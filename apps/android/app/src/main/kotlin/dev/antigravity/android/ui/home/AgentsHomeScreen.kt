@@ -2,19 +2,20 @@ package dev.antigravity.android.ui.home
 
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.neverEqualPolicy
@@ -117,6 +118,7 @@ import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -158,6 +160,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -172,7 +175,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -183,11 +185,10 @@ import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndica
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
@@ -228,6 +229,7 @@ import androidx.compose.material3.OutlinedTextField
 import dev.antigravity.android.ui.chat.ConversationMenuDropdown
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
+import dev.antigravity.shared.model.HomeListActionLabel
 import dev.antigravity.shared.model.HomeSectionRowBudget
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
@@ -370,10 +372,14 @@ fun AgentsHomeScreen(
     }
     val pendingChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val hostScope = connectionState.selectedHostScope
-    var isBatchApproving by remember(hostScope) { mutableStateOf(false) }
-    var approvingCascadeIds by remember(hostScope) { mutableStateOf<Set<String>>(emptySet()) }
+    val approvals = remember(hostScope) { HomeApprovals() }
+    val readWave = remember(hostScope) { HomeReadWave() }
     val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
-    val collapsingApprovedRows = remember(hostScope) { mutableStateMapOf<String, CascadeSummary>() }
+    val homeMotion = when {
+        coordinator.isVerificationMode -> HomeMotion.NONE
+        style.reducedMotion -> HomeMotion.FADE
+        else -> HomeMotion.FULL
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -676,6 +682,20 @@ fun AgentsHomeScreen(
             }
             .sortedByDescending { it.updatedAtEpochMs }
     }
+
+    // What the lists show while one of their buttons is at work; otherwise what the store has.
+    val waitingRows = remember(waitingApprovalSummaries, approvals.held, approvals.kept) {
+        homeWaitingRows(held = approvals.held, kept = approvals.kept, live = waitingApprovalSummaries)
+    }
+    LaunchedEffect(readWave, unreadSummaries) { readWave.onStoreRows(unreadSummaries) }
+    val unreadRows = if (readWave.isRunning) readWave.rows else unreadSummaries
+    val approvableCount = waitingApprovalSummaries.count {
+        !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
+    }
+    val isApproveButtonBusy by remember(approvals) {
+        derivedStateOf { approvals.button != HomeApproveState.Idle }
+    }
+    val showApproveButton = (approvableCount >= 1 && isCurrentHostOnline) || isApproveButtonBusy
 
     val hasFailedSend = remember(scopedSummaries, failedSendCascadeIds, workspaceState.displayOptions.archivedOnly) {
         if (failedSendCascadeIds.isEmpty()) {
@@ -1009,38 +1029,32 @@ fun AgentsHomeScreen(
         isSingleRetry: Boolean,
     ) {
         if (!isCurrentHostOnline) return
-        if (!isSingleRetry && isBatchApproving) return
+        if (!isSingleRetry && approvals.isBatchRunning) return
         val items = coordinator.buildBatchApprovalItems(targetSummaries)
             .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
         val targets = items.map { it.toTarget() }
         if (targets.isEmpty()) return
 
-        if (!isSingleRetry) {
-            isBatchApproving = true
-        }
+        val isBatch = !isSingleRetry
         val targetIds = targets.map { it.cascadeId }.toSet()
-        val snapshotById = targetSummaries.associateBy { it.cascadeId }
-        approvingCascadeIds = approvingCascadeIds + targetIds
+        approvals.begin(ids = targetIds, live = waitingApprovalSummaries, isBatch = isBatch)
         targetIds.forEach { failedApprovalReasons.remove(it) }
         val isZh = lang == AppLanguage.ZH_HANS
 
         scope.launch {
-            var approvedCount = 0
+            val approvedIds = HashSet<String>()
+            val unanswered = targetIds.toHashSet()
             var failedCount = 0
             coordinator.resolveBatchApprovals(
                 targets = targets,
                 maxConcurrency = 4,
                 onItemResolved = { cid, outcome ->
-                    approvingCascadeIds = approvingCascadeIds - cid
+                    unanswered.remove(cid)
+                    approvals.answer(cid, isApproved = outcome == BatchApprovalItemOutcome.Approved, isBatch = isBatch)
                     when (outcome) {
                         BatchApprovalItemOutcome.Approved -> {
-                            approvedCount += 1
+                            approvedIds += cid
                             failedApprovalReasons.remove(cid)
-                            if (!style.reducedMotion) {
-                                snapshotById[cid]?.let { snapshot ->
-                                    collapsingApprovedRows[cid] = snapshot
-                                }
-                            }
                         }
                         is BatchApprovalItemOutcome.Failed -> {
                             failedCount += 1
@@ -1058,16 +1072,20 @@ fun AgentsHomeScreen(
                     }
                 },
             )
-            if (!isSingleRetry) {
-                isBatchApproving = false
-            }
-            approvingCascadeIds = approvingCascadeIds - targetIds
+            unanswered.forEach { approvals.answer(it, isApproved = false, isBatch = isBatch) }
+            if (isBatch) approvals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
 
             if (failedCount > 0) {
                 performBatchHaptic(isSuccess = false)
-            } else if (approvedCount > 0) {
+            } else if (approvedIds.isNotEmpty()) {
                 performBatchHaptic(isSuccess = true)
             }
+
+            // "Approved" for half a second, then the approved rows leave together.
+            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.THROUGH_HOLD_MS.toLong())
+            approvals.release(approvedIds)
+            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.leaveMs(homeMotion).toLong())
+            approvals.forget(approvedIds, isBatch = isBatch)
         }
     }
 
@@ -1087,12 +1105,14 @@ fun AgentsHomeScreen(
         val action = when {
             isQuestionOnly -> tr("Answer a question", "回答问题")
             request?.isCommandPreview == true -> tr("Run a command", "运行命令")
-            waitingIconForSummary(summary) == Icons.Rounded.Public -> tr("Open a page", "打开页面")
+            waitingIconForSummary(summary) == HomeRowGlyphs.Page -> tr("Open a page", "打开页面")
             else -> tr("Review request", "查看请求")
         }
-        val waitingReason = if (request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH) {
-            action + tr(" · risky", " · 高风险")
-        } else action
+        val isRisky = request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH
+        val waitingReason = if (isRisky) action + tr(" · risky", " · 高风险") else action
+        val mark by remember(approvals, summary.cascadeId) {
+            derivedStateOf { approvals.markOf(summary.cascadeId) }
+        }
         val failureReason = failedApprovalReasons[summary.cascadeId]
         val subtitleText = when {
             summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
@@ -1106,10 +1126,11 @@ fun AgentsHomeScreen(
             subtitle = subtitleText,
             isWaiting = true,
             waitingIcon = waitingIconForSummary(summary),
-            animated = !coordinator.isVerificationMode,
+            motion = homeMotion,
             segmentPosition = pos,
             isOffline = !isCurrentHostOnline,
-            isApproving = summary.cascadeId in approvingCascadeIds,
+            isRisky = isRisky && summary.cascadeId !in pendingChecks,
+            mark = mark,
             failureReason = failureReason,
             onCheckClick = if (summary.cascadeId in pendingChecks) {
                 { coordinator.requestApprovalCheck(summary.cascadeId) }
@@ -1173,15 +1194,15 @@ fun AgentsHomeScreen(
             subtitle = runningRowSubtitle,
             startedAt = activity.second?.takeUnless { isStaleRunning },
             isWaiting = false,
-            waitingIcon = Icons.Rounded.Terminal,
-            animated = !coordinator.isVerificationMode,
+            waitingIcon = HomeRowGlyphs.Command,
+            motion = homeMotion,
             segmentPosition = pos,
             onClick = { openHomeRow(summary.cascadeId, inSheet) },
             modifier = Modifier.testTag(if (inSheet) "sheet-running-${summary.cascadeId}" else "home-running-item-${summary.cascadeId}"),
         )
     }
 
-    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Modifier, Boolean) -> Unit = { summary, pos, dotModifier, inSheet ->
         val isError = summary.status == CortexStepStatus.ERROR
         val runtimePrefix = if (summary.isCloud) {
             tr("Cloud", "云端")
@@ -1207,6 +1228,7 @@ fun AgentsHomeScreen(
             isError = isError,
             trailingTime = relTime.takeIf { it.isNotBlank() },
             segmentPosition = pos,
+            dotModifier = dotModifier,
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 openHomeRow(summary.cascadeId, inSheet)
@@ -1215,6 +1237,160 @@ fun AgentsHomeScreen(
                 if (inSheet) "sheet-unread-${summary.cascadeId}" else "home-unread-item-${summary.cascadeId}",
             ),
         )
+    }
+
+    val approveButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+        HomeApproveButton(
+            state = { approvals.button },
+            approvable = approvableCount,
+            total = waitingApprovalSummaries.size,
+            motion = homeMotion,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
+            },
+            modifier = buttonModifier,
+        )
+    }
+
+    val renderMore: @Composable (HomeListSection, HomeListEntry.More, PocketIonSegmentedPosition, Int) -> Unit =
+        { section, more, pos, index ->
+            val mark by remember(approvals, section.list, more) {
+                derivedStateOf {
+                    if (section.list == HomeList.WAITING) {
+                        homeMarkOfAll(more.rows.map { approvals.markOf(it.cascadeId) })
+                    } else {
+                        null
+                    }
+                }
+            }
+            val n = more.rows.size
+            PocketIonListRow(
+                title = when (section.list) {
+                    HomeList.WAITING -> tr("$n more waiting", "还有 $n 项待处理")
+                    HomeList.UNREAD -> tr("$n more unread", "还有 $n 项未读")
+                    HomeList.RUNNING -> tr("$n more running", "还有 $n 项运行中")
+                },
+                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                segmentPosition = pos,
+                trailingContent = { if (mark == null) HomeRowChevron(contentDescription = null) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    // After Mark all read there is nothing left to list.
+                    if (section.wave == null) openList = section.list
+                },
+                modifier = Modifier.testTag(
+                    when (section.list) {
+                        HomeList.WAITING -> "home-needs-approval-overflow"
+                        HomeList.UNREAD -> "home-unread-overflow"
+                        HomeList.RUNNING -> "home-running-overflow"
+                    },
+                ),
+                leadingContent = {
+                    when (section.list) {
+                        HomeList.WAITING -> HomeWaitingMark(
+                            mark = mark,
+                            motion = homeMotion,
+                            spinnerTag = "home-needs-approval-overflow-spinner",
+                        ) {
+                            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                                StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
+                            }
+                        }
+                        HomeList.UNREAD -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                            StatusDot(
+                                color = colors.slotEmerald,
+                                size = HomeUnreadDotSize,
+                                glow = false,
+                                modifier = section.wave.dotModifier(index, homeMotion),
+                            )
+                        }
+                        HomeList.RUNNING -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                            PocketIonBrandRingSpinner(
+                                size = 14.dp,
+                                strokeWidth = 1.8.dp,
+                                tint = colors.inkSecondary,
+                                animated = !coordinator.isVerificationMode,
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
+    val homeSection: @Composable (HomeListSection) -> Unit = { section ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+        ) {
+            when (section.list) {
+                HomeList.WAITING -> HomeListHead(
+                    title = tr("Needs you", "待你处理"),
+                    count = section.count,
+                    countColor = colors.slotAmberText,
+                    titleModifier = Modifier.testTag("home-needs-approval-count"),
+                    action = {
+                        AnimatedVisibility(
+                            visible = section.hasAction,
+                            enter = if (homeMotion == HomeMotion.NONE) {
+                                EnterTransition.None
+                            } else {
+                                fadeIn(tween(HomeListTiming.CHANGE_IN_MS))
+                            },
+                            exit = if (homeMotion == HomeMotion.NONE) {
+                                ExitTransition.None
+                            } else {
+                                fadeOut(tween(HomeListTiming.CHANGE_OUT_MS))
+                            },
+                        ) {
+                            approveButton(Modifier.testTag("btn-approve-all-home"))
+                        }
+                    },
+                )
+                HomeList.UNREAD -> HomeListHead(
+                    title = tr("Unread", "未读"),
+                    count = section.count,
+                    countColor = colors.slotEmeraldText,
+                    titleModifier = Modifier.testTag("home-unread-count"),
+                    action = {
+                        HomeMarkReadButton(
+                            isRead = section.wave != null,
+                            motion = homeMotion,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                // The store writes at once; only the picture takes its time.
+                                if (homeMotion != HomeMotion.NONE) readWave.start(unreadSummaries)
+                                coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
+                            },
+                            modifier = Modifier.testTag("btn-mark-all-read-home"),
+                        )
+                    },
+                )
+                HomeList.RUNNING -> HomeListHead(
+                    title = tr("Running", "运行中"),
+                    count = section.count,
+                    countColor = colors.inkMuted,
+                    titleModifier = Modifier.testTag("home-running-count"),
+                )
+            }
+            HomeFoldingColumn(
+                items = section.entries,
+                idOf = { it.id },
+                motion = homeMotion,
+                gap = spacing.androidSegmentedRowGap,
+            ) { entry, index, count ->
+                val pos = PocketIonSegmentedPosition.forIndex(index, count)
+                when (entry) {
+                    is HomeListEntry.Row -> when (section.list) {
+                        HomeList.WAITING -> renderWaiting(entry.summary, pos, index, false)
+                        HomeList.UNREAD ->
+                            renderUnread(entry.summary, pos, section.wave.dotModifier(index, homeMotion), false)
+                        HomeList.RUNNING -> renderRunning(entry.summary, pos, false)
+                    }
+                    is HomeListEntry.More -> renderMore(section, entry, pos, index)
+                }
+            }
+        }
     }
 
     Box(
@@ -1234,7 +1410,7 @@ fun AgentsHomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .antigravityDismissKeyboardOnTap()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = spacing.s4, vertical = spacing.s8),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
@@ -1640,35 +1816,56 @@ fun AgentsHomeScreen(
                         val approvalCount = waitingApprovalSummaries.size
                         val unreadCount = unreadSummaries.size
                         val runningCount = runningSummaries.size
-                        val activeHomeListCount =
-                            (if (approvalCount > 0) 1 else 0) +
-                                (if (unreadCount > 0) 1 else 0) +
-                                (if (runningCount > 0) 1 else 0)
-                        val hasBothHomeLists = showNeedsApprovalBanner && activeHomeListCount >= 2
-                        val disableHomeLayoutMotion = style.reducedMotion || coordinator.isVerificationMode
-                        val homeSpatialSpec = remember(disableHomeLayoutMotion) {
-                            AntigravityMotion.Springs.defaultSpatial<IntSize>(reducedMotion = disableHomeLayoutMotion)
+                        // What the lists show. A list that was just approved or read stays until its picture is done;
+                        // the numbers above are the store's.
+                        val rowBudget = HomeSectionRowBudget.allocate(
+                            needsYouCount = waitingRows.size,
+                            unreadCount = unreadRows.size,
+                            runningCount = runningCount,
+                        )
+                        val waitingEntries = remember(waitingRows, rowBudget.needsYouLimit) {
+                            homeListEntries(waitingRows, rowBudget.needsYouLimit)
                         }
-                        val homeFadeSpec = remember(disableHomeLayoutMotion) {
-                            AntigravityMotion.Springs.defaultEffects<Float>(reducedMotion = disableHomeLayoutMotion)
+                        val unreadEntries = remember(unreadRows, rowBudget.unreadLimit) {
+                            homeListEntries(unreadRows, rowBudget.unreadLimit)
                         }
-                        val homeSectionEnter = remember(homeFadeSpec, homeSpatialSpec) {
-                            fadeIn(animationSpec = homeFadeSpec) +
-                                expandVertically(animationSpec = homeSpatialSpec, expandFrom = Alignment.Top)
+                        val runningEntries = remember(runningSummaries, rowBudget.runningLimit) {
+                            homeListEntries(runningSummaries, rowBudget.runningLimit)
                         }
-                        val homeSectionExit = remember(homeFadeSpec, homeSpatialSpec) {
-                            fadeOut(animationSpec = homeFadeSpec) +
-                                shrinkVertically(animationSpec = homeSpatialSpec, shrinkTowards = Alignment.Top)
+                        LaunchedEffect(readWave, readWave.isRunning) {
+                            if (readWave.isRunning) readWave.run(dots = unreadEntries.size, motion = homeMotion)
                         }
+                        val homeSections = buildList {
+                            if (waitingEntries.isNotEmpty()) {
+                                add(
+                                    HomeListSection(
+                                        list = HomeList.WAITING,
+                                        entries = waitingEntries,
+                                        count = approvalCount,
+                                        hasAction = showApproveButton,
+                                    ),
+                                )
+                            }
+                            if (unreadEntries.isNotEmpty()) {
+                                add(
+                                    HomeListSection(
+                                        list = HomeList.UNREAD,
+                                        entries = unreadEntries,
+                                        count = unreadCount,
+                                        wave = readWave.takeIf { it.isRunning },
+                                    ),
+                                )
+                            }
+                            if (runningEntries.isNotEmpty()) {
+                                add(HomeListSection(list = HomeList.RUNNING, entries = runningEntries, count = runningCount))
+                            }
+                        }
+                        val isGreetingSmall = showNeedsApprovalBanner && homeSections.size >= 2
+                        // The first picture is already the right one: nothing moves until Home has its first data,
+                        // and nothing moves between two computers.
+                        val homeSettleKey = hostScope to
+                            (syncState.summaries.isNotEmpty() || syncState.lastSyncedAtEpochMs > 0L)
                         val homeScrollState = rememberScrollState()
-                        val showHomeStatusBanners = connectionState.isDemoMode ||
-                            shouldShowHomeCloudReauthBanner(
-                                isVerificationMode = coordinator.isVerificationMode,
-                                connectionState = connectionState,
-                                isConnectingToHost = isConnectingToHost,
-                            ) ||
-                            (!syncState.errorText.isNullOrBlank() &&
-                                syncState.errorText!!.contains("Cloud state sync failed"))
 
                         // Material 3 / M3 Expressive native pull-to-refresh wrapping the scrollable Home canvas
                         BoxWithConstraints(
@@ -1694,13 +1891,31 @@ fun AgentsHomeScreen(
                                         enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                     ),
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = viewportHeight),
-                                    verticalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    // Top slot: contextual status banners (plus compact hero when both lists are active)
+                                HomeCanvas(
+                                    isSmall = isGreetingSmall,
+                                    greeting = if (showGreeting) {
+                                        val greetingDisplayName = if (coordinator.isVerificationMode) {
+                                            connectionState.userDisplayName ?: "Alex"
+                                        } else {
+                                            connectionState.userDisplayName
+                                        }
+                                        HomeGreetingText(
+                                            hello = remember(greetingDisplayName, lang) {
+                                                UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
+                                            },
+                                            headline = tr(
+                                                "I’m PocketIon, your Personal Dev Agent.",
+                                                "我是 PocketIon，你的个人助理。",
+                                            ),
+                                            counts = homeCountsLine(approvalCount, unreadCount, runningCount, lang),
+                                        )
+                                    } else {
+                                        null
+                                    },
+                                    motion = homeMotion,
+                                    settleKey = homeSettleKey,
+                                    modifier = Modifier.heightIn(min = viewportHeight),
+                                    banners = {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         if (connectionState.isDemoMode) {
                                             Surface(
@@ -1846,491 +2061,22 @@ fun AgentsHomeScreen(
                                             }
                                         }
 
-                                        AnimatedVisibility(
-                                            visible = hasBothHomeLists,
-                                            enter = homeSectionEnter,
-                                            exit = homeSectionExit,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .antigravityDismissKeyboardOnTap(
-                                                        enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
-                                                    )
-                                                    .padding(horizontal = spacing.s20)
-                                                    .then(
-                                                        if (hasBothHomeLists) {
-                                                            Modifier.testTag("home-hero-canvas")
-                                                        } else {
-                                                            Modifier
-                                                        },
-                                                    ),
-                                                contentAlignment = Alignment.TopStart,
-                                            ) {
-                                                if (showGreeting) {
-                                                    val greetingDisplayName = if (coordinator.isVerificationMode) {
-                                                        connectionState.userDisplayName ?: "Alex"
-                                                    } else {
-                                                        connectionState.userDisplayName
-                                                    }
-                                                    val heroGreetingText = remember(greetingDisplayName, lang) {
-                                                        UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
-                                                    }
-                                                    val busyPartsEn = buildList {
-                                                        if (approvalCount > 0) {
-                                                            add(if (approvalCount == 1) "1 needs you" else "$approvalCount need you")
-                                                        }
-                                                        if (unreadCount > 0) {
-                                                            add("$unreadCount unread")
-                                                        }
-                                                        if (runningCount > 0) {
-                                                            add("$runningCount running")
-                                                        }
-                                                    }
-                                                    val busyPartsZh = buildList {
-                                                        if (approvalCount > 0) add("$approvalCount 项待处理")
-                                                        if (unreadCount > 0) add("$unreadCount 项未读")
-                                                        if (runningCount > 0) add("$runningCount 项运行中")
-                                                    }
-                                                    val busyHeadlineText = tr(
-                                                        busyPartsEn.joinToString(" · "),
-                                                        busyPartsZh.joinToString(" · "),
-                                                    )
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                                        modifier = Modifier.padding(vertical = spacing.s8),
-                                                    ) {
-                                                        PocketIonBrandMark(size = 40.dp, tint = colors.inkReading)
-                                                        Column(Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = heroGreetingText,
-                                                                style = style.typography.bodyMedium,
-                                                                color = colors.inkSecondary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.testTag("home-greeting"),
-                                                            )
-                                                            Text(
-                                                                text = busyHeadlineText,
-                                                                style = style.typography.titleMedium,
-                                                                color = colors.inkReading,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.testTag("home-greeting-subtitle"),
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (!hasBothHomeLists && !showHomeStatusBanners) {
-                                            Spacer(modifier = Modifier.height(0.dp))
-                                        }
                                     }
-
-                                    // Middle slot (Board 027 Calm / Single List): vertically centered Hero Canvas
-                                    AnimatedVisibility(
-                                        visible = !hasBothHomeLists,
-                                        enter = homeSectionEnter,
-                                        exit = homeSectionExit,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .antigravityDismissKeyboardOnTap(
-                                                    enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
-                                                )
-                                                .padding(horizontal = spacing.s24, vertical = spacing.s16)
-                                                .then(
-                                                    if (!hasBothHomeLists) {
-                                                        Modifier.testTag("home-hero-canvas")
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            if (showGreeting) {
-                                                val greetingDisplayName = if (coordinator.isVerificationMode) {
-                                                    connectionState.userDisplayName ?: "Alex"
-                                                } else {
-                                                    connectionState.userDisplayName
-                                                }
-                                                val heroGreetingText = remember(greetingDisplayName, lang) {
-                                                    UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
-                                                }
-                                                val heroHeadlineText = tr(
-                                                    "I’m PocketIon, your Personal Dev Agent.",
-                                                    "我是 PocketIon，你的个人助理。",
-                                                )
-                                                Column(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalAlignment = Alignment.Start,
-                                                ) {
-                                                    Surface(
-                                                        modifier = Modifier.size(spacing.s48),
-                                                        shape = RoundedCornerShape(radii.md12),
-                                                        color = colors.surfacePopover,
-                                                        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            PocketIonBrandMark(
-                                                                size = spacing.s28,
-                                                                tint = colors.inkReading,
-                                                            )
-                                                        }
-                                                    }
-                                                    Spacer(modifier = Modifier.height(spacing.s12))
-                                                    Text(
-                                                        text = heroGreetingText,
-                                                        style = style.typography.bodyLarge,
-                                                        color = colors.inkSecondary,
-                                                        modifier = Modifier.testTag("home-greeting"),
-                                                    )
-                                                    Spacer(modifier = Modifier.height(spacing.s2))
-                                                    Text(
-                                                        text = heroHeadlineText,
-                                                        style = style.typography.headlineMedium.copy(
-                                                            fontSize = 30.sp,
-                                                            lineHeight = 38.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.inkReading,
-                                                        modifier = Modifier.testTag("home-greeting-subtitle"),
-                                                    )
-                                                }
+                                    },
+                                    lists = {
+                                        if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
+                                            key(homeSettleKey) {
+                                                HomeFoldingColumn(
+                                                    items = homeSections,
+                                                    idOf = { it.list.name },
+                                                    motion = homeMotion,
+                                                    gap = spacing.androidSegmentedRowGap,
+                                                    modifier = Modifier.padding(horizontal = HomeGreetingMetrics.Edge),
+                                                ) { section, _, _ -> homeSection(section) }
                                             }
                                         }
-                                    }
-
-                                    // Bottom slot (Boards 027 & 033): Segmented `Needs you`, `Unread`, & `Running` stack directly above composer
-                                    if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
-                            val rowBudget = HomeSectionRowBudget.allocate(
-                                needsYouCount = waitingApprovalSummaries.size,
-                                unreadCount = unreadSummaries.size,
-                                runningCount = runningSummaries.size,
-                            )
-                            val topWaiting = waitingApprovalSummaries.take(rowBudget.needsYouLimit)
-                            val visibleUnread = unreadSummaries.take(rowBudget.unreadLimit)
-                            val visibleRunning = runningSummaries.take(rowBudget.runningLimit)
-                            val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
-                            val collapsingVisibleRows = collapsingApprovedRows.values.filter {
-                                it.cascadeId !in activeWaitingIds
-                            }
-                            val overflowItems = waitingApprovalSummaries.drop(topWaiting.size)
-                            val overflowCount = overflowItems.size
-                            val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
-                            val overflowIsApproving = overflowItems.any { it.cascadeId in approvingCascadeIds }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.s16),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                            ) {
-                                val approvableCount = waitingApprovalSummaries.count {
-                                    !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
-                                }
-                                val showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
-                                val showNeedsYouSection = totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()
-                                AnimatedVisibility(
-                                    visible = showNeedsYouSection,
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = spacing.s4),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tr("Needs you", "待你处理"),
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .testTag("home-needs-approval-count"),
-                                            )
-                                            if (showApproveAll) {
-                                                Spacer(modifier = Modifier.width(spacing.s8))
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = colors.tonalButtonBackground,
-                                                    contentColor = colors.tonalButtonForeground,
-                                                    modifier = Modifier
-                                                        .height(36.dp)
-                                                        .clip(CircleShape)
-                                                        .alpha(if (isBatchApproving) 0.42f else 1f)
-                                                        .clickable(enabled = !isBatchApproving) {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            launchBatchApprovals(
-                                                                targetSummaries = waitingApprovalSummaries,
-                                                                isSingleRetry = false,
-                                                            )
-                                                        }
-                                                        .testTag("btn-approve-all-home"),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(start = 12.dp, end = 16.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.tonalButtonForeground,
-                                                            modifier = Modifier.size(16.dp),
-                                                        )
-                                                        Text(
-                                                            text = tr("Approve all", "全部批准"),
-                                                            style = style.typography.labelLarge.copy(
-                                                                fontSize = 14.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.tonalButtonForeground,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
-                                            PocketIonSegmentedGroup(
-                                                modifier = Modifier.animateContentSize(
-                                                    animationSpec = homeSpatialSpec,
-                                                ),
-                                            ) {
-                                                topWaiting.forEachIndexed { idx, summary ->
-                                                    key(summary.cascadeId) {
-                                                        val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
-                                                        renderWaiting(summary, pos, idx, false)
-                                                    }
-                                                }
-                                                collapsingVisibleRows.forEach { collapsingSummary ->
-                                                    key("collapsing-${collapsingSummary.cascadeId}") {
-                                                        val visibleState = remember {
-                                                            MutableTransitionState(true).apply { targetState = false }
-                                                        }
-                                                        LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
-                                                            if (visibleState.isIdle && !visibleState.currentState) {
-                                                                collapsingApprovedRows.remove(collapsingSummary.cascadeId)
-                                                            }
-                                                        }
-                                                        AnimatedVisibility(
-                                                            visibleState = visibleState,
-                                                            exit = fadeOut(animationSpec = tween(250)) +
-                                                                shrinkVertically(animationSpec = tween(250)),
-                                                        ) {
-                                                            HomeNeedsYouSegmentedRow(
-                                                                title = coordinator.displayTitleForSummary(collapsingSummary),
-                                                                subtitle = tr("Processing request…", "正在处理请求…"),
-                                                                isWaiting = true,
-                                                                waitingIcon = waitingIconForSummary(collapsingSummary),
-                                                                animated = false,
-                                                                segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                                                isOffline = false,
-                                                                isApproving = true,
-                                                                onClick = {},
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                if (overflowCount > 0) {
-                                                    PocketIonListRow(
-                                                        title = tr("$overflowCount more waiting", "还有 $overflowCount 项待处理"),
-                                                        rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                        showChevron = !overflowIsApproving,
-                                                        onClick = {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            openList = HomeList.WAITING
-                                                        },
-                                                        modifier = Modifier.testTag("home-needs-approval-overflow"),
-                                                        leadingContent = {
-                                                            Box(
-                                                                modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                StatusDot(
-                                                                    color = colors.slotAmber,
-                                                                    size = style.metrics.statusDotSize,
-                                                                    glow = false,
-                                                                )
-                                                            }
-                                                        },
-                                                        trailingContent = if (overflowIsApproving) {
-                                                            {
-                                                                PocketIonBrandRingSpinner(
-                                                                    size = 18.dp,
-                                                                    animated = !coordinator.isVerificationMode,
-                                                                    modifier = Modifier.testTag("home-needs-approval-overflow-spinner"),
-                                                                )
-                                                            }
-                                                        } else {
-                                                            null
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                AnimatedVisibility(
-                                    visible = unreadSummaries.isNotEmpty(),
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tr("Unread · ${unreadSummaries.size}", "未读 · ${unreadSummaries.size}"),
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .testTag("home-unread-count"),
-                                            )
-                                            Spacer(modifier = Modifier.width(spacing.s8))
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.tonalButtonBackground,
-                                                contentColor = colors.tonalButtonForeground,
-                                                modifier = Modifier
-                                                    .height(36.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
-                                                    }
-                                                    .testTag("btn-mark-all-read-home"),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        text = tr("Mark all read", "全部标为已读"),
-                                                        style = style.typography.labelLarge.copy(
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.tonalButtonForeground,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = homeSpatialSpec,
-                                            ),
-                                        ) {
-                                            val unreadOverflow = unreadSummaries.size - visibleUnread.size
-                                            val totalUnreadRows = visibleUnread.size + if (unreadOverflow > 0) 1 else 0
-                                            visibleUnread.forEachIndexed { idx, summary ->
-                                                key(summary.cascadeId) {
-                                                    renderUnread(
-                                                        summary,
-                                                        PocketIonSegmentedPosition.forIndex(idx, totalUnreadRows),
-                                                        false,
-                                                    )
-                                                }
-                                            }
-                                            if (unreadOverflow > 0) {
-                                                PocketIonListRow(
-                                                    title = tr("$unreadOverflow more unread", "还有 $unreadOverflow 项未读"),
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = true,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        openList = HomeList.UNREAD
-                                                    },
-                                                    modifier = Modifier.testTag("home-unread-overflow"),
-                                                    leadingContent = {
-                                                        Box(
-                                                            modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            StatusDot(
-                                                                color = colors.slotEmerald,
-                                                                size = style.metrics.statusDotSize,
-                                                                glow = false,
-                                                            )
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                AnimatedVisibility(
-                                    visible = runningSummaries.isNotEmpty(),
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Text(
-                                            text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
-                                            style = style.typography.titleSmall,
-                                            color = colors.inkSecondary,
-                                            modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                        )
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = homeSpatialSpec,
-                                            ),
-                                        ) {
-                                            val runningOverflow = runningSummaries.size - visibleRunning.size
-                                            val total = visibleRunning.size + if (runningOverflow > 0) 1 else 0
-                                            visibleRunning.forEachIndexed { idx, summary ->
-                                                key(summary.cascadeId) {
-                                                    renderRunning(summary, PocketIonSegmentedPosition.forIndex(idx, total), false)
-                                                }
-                                            }
-                                            if (runningOverflow > 0) {
-                                                PocketIonListRow(
-                                                    title = tr("$runningOverflow more running", "还有 $runningOverflow 项运行中"),
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = true,
-                                                    onClick = { openList = HomeList.RUNNING },
-                                                    modifier = Modifier.testTag("home-running-overflow"),
-                                                    leadingContent = {
-                                                        Box(Modifier.size(style.metrics.androidIconBoxSize), contentAlignment = Alignment.Center) {
-                                                            PocketIonBrandRingSpinner(size = 18.dp, animated = !coordinator.isVerificationMode)
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                                    } else {
-                                        Spacer(modifier = Modifier.height(0.dp))
-                                    }
-                                }
+                                    },
+                                )
                             }
 
                             AntigravityPullToRefreshIndicator(
@@ -2347,7 +2093,7 @@ fun AgentsHomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = HomeGreetingMetrics.Edge)
                                 .padding(bottom = 8.dp)
                                 .onSizeChanged { size ->
                                     if (size.height > 0 && homeComposerHeightPx != size.height) {
@@ -2367,7 +2113,7 @@ fun AgentsHomeScreen(
                                         reducedMotion = style.reducedMotion,
                                     ),
                                 )
-                                .padding(top = spacing.s8, start = 2.dp, end = 2.dp),
+                                .padding(top = spacing.s8, bottom = spacing.s4),
                             spacing = 8.dp,
                         ) {
                             Box {
@@ -3433,8 +3179,8 @@ fun AgentsHomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(
-                                        start = 12.dp,
-                                        end = 12.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
                                         top = 8.dp,
                                         bottom = composerOffsetDp + 8.dp,
                                     ),
@@ -3492,8 +3238,8 @@ fun AgentsHomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(
-                                        start = 12.dp,
-                                        end = 12.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
                                         top = 8.dp,
                                         bottom = composerOffsetDp + 8.dp,
                                     ),
@@ -3504,29 +3250,29 @@ fun AgentsHomeScreen(
         }
 
         openList?.let { section ->
-            val source = when (section) {
-                HomeList.WAITING -> waitingApprovalSummaries
-                HomeList.UNREAD -> unreadSummaries
-                HomeList.RUNNING -> runningSummaries
-            }
-            val trailingAction: Pair<String, () -> Unit>? = when (section) {
-                HomeList.WAITING -> {
-                    val allowBatch = isCurrentHostOnline && !isBatchApproving &&
-                        source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 1
-                    if (allowBatch) tr("Approve all", "全部批准") to { launchBatchApprovals(source, false) } else null
-                }
-                HomeList.UNREAD, HomeList.RUNNING -> null
-            }
             HomeSectionSheet(
                 section = section,
-                summaries = source,
-                trailingActionText = trailingAction?.first,
-                onTrailingAction = trailingAction?.second,
+                summaries = when (section) {
+                    HomeList.WAITING -> waitingRows
+                    HomeList.UNREAD -> unreadSummaries
+                    HomeList.RUNNING -> runningSummaries
+                },
+                count = when (section) {
+                    HomeList.WAITING -> waitingApprovalSummaries.size
+                    HomeList.UNREAD -> unreadSummaries.size
+                    HomeList.RUNNING -> runningSummaries.size
+                },
+                // Mark all read stays on Home; only Needs you has its button here too.
+                action = if (section == HomeList.WAITING && showApproveButton) {
+                    { approveButton(Modifier.testTag("btn-approve-all-sheet")) }
+                } else {
+                    null
+                },
                 onDismiss = { openList = null },
             ) { summary, position, index ->
                 when (section) {
                     HomeList.WAITING -> renderWaiting(summary, position, index, true)
-                    HomeList.UNREAD -> renderUnread(summary, position, true)
+                    HomeList.UNREAD -> renderUnread(summary, position, Modifier, true)
                     HomeList.RUNNING -> renderRunning(summary, position, true)
                 }
             }
@@ -3717,11 +3463,77 @@ fun AgentsHomeScreen(
 private fun waitingIconForSummary(summary: CascadeSummary): androidx.compose.ui.graphics.vector.ImageVector {
     val reason = summary.pendingInteractionTitle.orEmpty().lowercase()
     return when {
-        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> Icons.Rounded.Public
-        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> Icons.Rounded.ChatBubbleOutline
-        else -> Icons.Rounded.Terminal
+        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> HomeRowGlyphs.Page
+        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> HomeRowGlyphs.Question
+        else -> HomeRowGlyphs.Command
     }
 }
+
+/** Android rows of Home's lists and their sheets: a 40 tile with 12 above and below. */
+private val HomeRowMinHeight = 64.dp
+private val HomeUnreadDotSize = 9.dp
+private val HomeRowRingSize = 16.dp
+private val HomeRowRingStroke = 2.dp
+
+@Composable
+private fun HomeRowChevron(contentDescription: String? = tr("Open conversation", "打开会话")) {
+    val style = LocalPocketIonStyle.current
+    Icon(
+        imageVector = HomeRowGlyphs.Chevron,
+        contentDescription = contentDescription,
+        tint = style.colors.inkSecondary,
+        modifier = Modifier.size(style.iconSizes.toolbar),
+    )
+}
+
+/** The mark of a waiting row: its tile, a ring while its ask is being approved, then a check. */
+@Composable
+private fun HomeWaitingMark(
+    mark: HomeApprovalMark?,
+    motion: HomeMotion,
+    spinnerTag: String?,
+    idle: @Composable () -> Unit,
+) {
+    AnimatedContent(
+        targetState = mark,
+        transitionSpec = { homeChangeOver(motion) },
+        label = "homeWaitingMark",
+    ) { shown ->
+        when (shown) {
+            null -> idle()
+            HomeApprovalMark.BUSY -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                PocketIonBrandRingSpinner(
+                    size = HomeRowRingSize,
+                    strokeWidth = HomeRowRingStroke,
+                    animated = motion != HomeMotion.NONE,
+                    modifier = if (spinnerTag != null) Modifier.testTag(spinnerTag) else Modifier,
+                )
+            }
+            HomeApprovalMark.THROUGH -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.EMERALD) {
+                var isDrawn by remember { mutableStateOf(motion == HomeMotion.NONE) }
+                LaunchedEffect(Unit) { isDrawn = true }
+                PocketIonDoneCheckMorph(
+                    completed = isDrawn,
+                    size = LocalPocketIonStyle.current.iconSizes.row,
+                    strokeWidth = 2.dp,
+                    tint = LocalPocketIonStyle.current.colors.slotEmeraldText,
+                )
+            }
+        }
+    }
+}
+
+/** Marks and words change over in place: in 160 ms, out 120 ms. */
+private fun homeChangeOver(motion: HomeMotion): ContentTransform =
+    if (motion == HomeMotion.NONE) {
+        ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+    } else {
+        ContentTransform(
+            targetContentEnter = fadeIn(tween(HomeListTiming.CHANGE_IN_MS)),
+            initialContentExit = fadeOut(tween(HomeListTiming.CHANGE_OUT_MS)),
+            sizeTransform = null,
+        )
+    }
 
 @Composable
 private fun HomeNeedsYouSegmentedRow(
@@ -3729,12 +3541,13 @@ private fun HomeNeedsYouSegmentedRow(
     subtitle: String,
     isWaiting: Boolean,
     waitingIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    animated: Boolean,
+    motion: HomeMotion,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
     startedAt: Long? = null,
     isOffline: Boolean = false,
-    isApproving: Boolean = false,
+    isRisky: Boolean = false,
+    mark: HomeApprovalMark? = null,
     failureReason: String? = null,
     onCheckClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
@@ -3745,13 +3558,15 @@ private fun HomeNeedsYouSegmentedRow(
     val colors = style.colors
     val spacing = style.spacing
     val shape = pocketIonSegmentedShape(segmentPosition)
-    val isCoral = isWaiting && failureReason != null
+    val isCoral = isWaiting && (failureReason != null || isRisky)
+    val busyLabel = tr("Approving", "正在批准")
 
     Surface(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
+            .defaultMinSize(minHeight = HomeRowMinHeight)
+            .semantics { if (mark == HomeApprovalMark.BUSY) stateDescription = busyLabel },
         shape = shape,
         color = colors.surfaceElevated,
         tonalElevation = 0.dp,
@@ -3763,22 +3578,30 @@ private fun HomeNeedsYouSegmentedRow(
                 .padding(
                     start = spacing.androidRowLeadingInset,
                     end = spacing.androidRowTrailingInset,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
+                    top = spacing.s8,
+                    bottom = spacing.s8,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
         ) {
             if (isWaiting) {
-                PocketIonLeadingIconBox(
-                    icon = waitingIcon,
-                    slot = if (isCoral) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
-                )
+                HomeWaitingMark(
+                    mark = mark,
+                    motion = motion,
+                    spinnerTag = cascadeIdForTags?.let { "home-needs-approval-spinner-$it" },
+                ) {
+                    PocketIonLeadingIconBox(
+                        icon = waitingIcon,
+                        slot = if (isCoral) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
+                        iconSize = style.iconSizes.toolbar,
+                    )
+                }
             } else {
                 PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                     PocketIonBrandRingSpinner(
-                        size = style.iconSizes.row,
-                        animated = animated,
+                        size = HomeRowRingSize,
+                        strokeWidth = HomeRowRingStroke,
+                        animated = motion != HomeMotion.NONE,
                     )
                 }
             }
@@ -3794,18 +3617,25 @@ private fun HomeNeedsYouSegmentedRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = subtitle,
-                    style = style.typography.rowSubtitle,
-                    color = when {
-                        !isWaiting -> colors.inkSecondary
-                        isOffline -> colors.inkSecondary
-                        isCoral -> colors.slotCoralText
-                        else -> colors.slotAmberText
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (isWaiting) {
+                    AnimatedContent(
+                        targetState = mark == HomeApprovalMark.THROUGH,
+                        transitionSpec = { homeChangeOver(motion) },
+                        label = "homeWaitingSubtitle",
+                    ) { isThrough ->
+                        HomeRowSubtitle(
+                            text = if (isThrough) HomeListActionLabel.through(LocalAppLanguage.current) else subtitle,
+                            color = when {
+                                isThrough -> colors.slotEmeraldText
+                                isOffline -> colors.inkSecondary
+                                isCoral -> colors.slotCoralText
+                                else -> colors.slotAmberText
+                            },
+                        )
+                    }
+                } else {
+                    HomeRowSubtitle(text = subtitle, color = colors.inkSecondary)
+                }
             }
 
             if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
@@ -3819,21 +3649,12 @@ private fun HomeNeedsYouSegmentedRow(
                 Text(
                     if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
                     style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
+                    color = colors.inkMuted,
                 )
             }
             when {
-                isApproving -> {
-                    PocketIonBrandRingSpinner(
-                        size = 18.dp,
-                        animated = animated,
-                        modifier = if (cascadeIdForTags != null) {
-                            Modifier.testTag("home-needs-approval-spinner-$cascadeIdForTags")
-                        } else {
-                            Modifier
-                        },
-                    )
-                }
+                // The place of the chevron stays: the words beside it do not move.
+                mark != null -> Spacer(Modifier.size(style.iconSizes.toolbar))
                 onCheckClick != null -> {
                     TextButton(onClick = onCheckClick, enabled = !isOffline) {
                         Text(tr("Check status", "核对状态"))
@@ -3859,16 +3680,22 @@ private fun HomeNeedsYouSegmentedRow(
                     }
                 }
                 else -> {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = tr("Open conversation", "打开会话"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.toolbar),
-                    )
+                    HomeRowChevron()
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HomeRowSubtitle(text: String, color: Color) {
+    Text(
+        text = text,
+        style = LocalPocketIonStyle.current.typography.rowSubtitle,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -3879,6 +3706,7 @@ private fun HomeUnreadSegmentedRow(
     trailingTime: String?,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    dotModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -3890,7 +3718,7 @@ private fun HomeUnreadSegmentedRow(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
+            .defaultMinSize(minHeight = HomeRowMinHeight),
         shape = shape,
         color = colors.surfaceElevated,
         tonalElevation = 0.dp,
@@ -3902,8 +3730,8 @@ private fun HomeUnreadSegmentedRow(
                 .padding(
                     start = spacing.androidRowLeadingInset,
                     end = spacing.androidRowTrailingInset,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
+                    top = spacing.s8,
+                    bottom = spacing.s8,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
@@ -3911,8 +3739,9 @@ private fun HomeUnreadSegmentedRow(
             PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                 StatusDot(
                     color = if (isError) colors.slotCoral else colors.slotEmerald,
-                    size = style.metrics.statusDotSize,
+                    size = HomeUnreadDotSize,
                     glow = false,
+                    modifier = dotModifier,
                 )
             }
 
@@ -3927,12 +3756,9 @@ private fun HomeUnreadSegmentedRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
+                HomeRowSubtitle(
                     text = subtitle,
-                    style = style.typography.rowSubtitle,
                     color = if (isError) colors.slotCoralText else colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -3940,31 +3766,67 @@ private fun HomeUnreadSegmentedRow(
                 Text(
                     text = trailingTime,
                     style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
+                    color = colors.inkMuted,
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = tr("Open conversation", "打开会话"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(style.iconSizes.toolbar),
-            )
+            HomeRowChevron()
         }
     }
 }
 
 private enum class HomeList { WAITING, UNREAD, RUNNING }
 
+/** A row of one of Home's lists: a conversation, or the ones that did not fit. */
+@Immutable
+private sealed interface HomeListEntry {
+    val id: String
+
+    data class Row(val summary: CascadeSummary) : HomeListEntry {
+        override val id: String get() = summary.cascadeId
+    }
+
+    data class More(val rows: List<CascadeSummary>) : HomeListEntry {
+        override val id: String get() = "more"
+    }
+}
+
+private fun homeListEntries(rows: List<CascadeSummary>, limit: Int): List<HomeListEntry> = buildList {
+    rows.take(limit).forEach { add(HomeListEntry.Row(it)) }
+    if (rows.size > limit) add(HomeListEntry.More(rows.drop(limit)))
+}
+
+/** What one of Home's lists shows. A list that folds away keeps the last one it had. */
+@Immutable
+private data class HomeListSection(
+    val list: HomeList,
+    val entries: List<HomeListEntry>,
+    val count: Int,
+    val hasAction: Boolean = false,
+    /** Set while the dots go out after Mark all read. */
+    val wave: HomeReadWave? = null,
+)
+
+/** "2 need you · 6 unread · 9 running" */
+private fun homeCountsLine(waiting: Int, unread: Int, running: Int, lang: AppLanguage): String = buildList {
+    if (waiting > 0) {
+        add(lang.t(if (waiting == 1) "1 needs you" else "$waiting need you", "$waiting 项待处理"))
+    }
+    if (unread > 0) add(lang.t("$unread unread", "$unread 项未读"))
+    if (running > 0) add(lang.t("$running running", "$running 项运行中"))
+}.joinToString(" · ")
+
+/** All rows of one list. As high as its rows, up to the screen; the title starts where the cards do. */
 @Composable
 private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
-    trailingActionText: String?,
-    onTrailingAction: (() -> Unit)?,
+    count: Int,
+    action: (@Composable () -> Unit)?,
     onDismiss: () -> Unit,
     row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
-    val spacing = LocalPocketIonStyle.current.spacing
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
     var order by remember(section) { mutableStateOf(summaries.map { it.cascadeId }) }
     val sorted = remember(order, summaries) {
         val ranks = order.withIndex().associate { it.value to it.index }
@@ -3993,24 +3855,50 @@ private fun HomeSectionSheet(
         HomeList.UNREAD -> "home-unread-scrim"
         HomeList.RUNNING -> "home-running-scrim"
     }
-    PocketIonModalSheet(
-        title = "$sheetTitle · ${sorted.size}",
-        trailingActionText = trailingActionText,
-        onTrailingActionClick = onTrailingAction,
+    AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        showCloseButton = true,
-        closeTestTag = closeTag,
         sheetModifier = Modifier.testTag(sheetTag),
         scrimTestTag = scrimTag,
-        contentPadding = PaddingValues(start = spacing.s16, end = spacing.s16, bottom = spacing.s20),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = HomeGreetingMetrics.Edge, end = HomeGreetingMetrics.Edge, bottom = spacing.s20),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
-                Box(Modifier.animateItem()) {
-                    row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = style.metrics.minTouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                Text(
+                    text = "$sheetTitle · $count",
+                    style = style.typography.titleLarge,
+                    color = style.colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
+                action?.invoke()
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = tr("Close", "关闭"),
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag(closeTag),
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+            ) {
+                itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
+                    Box(Modifier.animateItem()) {
+                        row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
+                    }
                 }
             }
         }
