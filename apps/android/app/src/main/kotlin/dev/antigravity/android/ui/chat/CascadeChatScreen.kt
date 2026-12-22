@@ -1502,8 +1502,16 @@ fun CascadeChatScreen(
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
     val isUncachedOfflineEmptyTopLevel = !isBrandNewEmptyTopLevel && chatState.activeSteps.isEmpty()
+    var activeLongTextPresentation by remember(activeCascadeId) {
+        mutableStateOf<LongTextViewerPresentation?>(null)
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
+    CompositionLocalProvider(
+        LocalOpenLongTextViewer provides { presentation ->
+            activeLongTextPresentation = presentation
+        },
+    ) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -6737,6 +6745,13 @@ fun CascadeChatScreen(
             onRetryCheck = {
                 scope.launch { coordinator.reconnectNow() }
             },
+        )
+    }
+    }
+    activeLongTextPresentation?.let { presentation ->
+        LongTextViewerOverlay(
+            presentation = presentation,
+            onDismiss = { activeLongTextPresentation = null },
         )
     }
     }

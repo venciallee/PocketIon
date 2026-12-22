@@ -4400,4 +4400,88 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping Undo on the Mark all read toast must restore the Home Unread section"
         )
     }
+
+    /// Domain: Cascade Chat — Long User Message Card + Dedicated Reading Page + Scroll Preservation.
+    func testLongTextMessageCardOpenCopyAndPreserveScroll() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let syntheticLines: [String] = ["Synthetic Rollout Incident Log"] + (2...214).map { idx in
+            let mm = String(format: "%02d", idx / 60)
+            let ss = String(format: "%02d", idx % 60)
+            return "2026-12-22T09:\(mm):\(ss)Z worker-\(idx) processed batch shard-\(idx) status=ok"
+        }
+        let longMessage = syntheticLines.joined(separator: "\n")
+
+        // Seed surrounding turns so the conversation is scrollable, plus the 214-line user message.
+        for turn in 1...4 {
+            server.injectPCMessage(
+                cascadeId: "cid-sample-review",
+                userText: "Synthetic context turn \(turn) before long message",
+                assistantReply: "Acknowledged synthetic context turn \(turn) with sufficient height to make the chat scrollable."
+            )
+        }
+        server.injectPCMessage(
+            cascadeId: "cid-sample-review",
+            userText: longMessage,
+            assistantReply: "Reviewed all 214 synthetic incident log lines."
+        )
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
+        row.tap()
+
+        let cardPredicate = NSPredicate(format: "identifier BEGINSWITH %@", "card-long-text-")
+        let card = app.buttons.matching(cardPredicate).firstMatch
+        XCTAssertTrue(
+            card.waitForExistence(timeout: 10),
+            "214-line user message must render as a compact long-text card"
+        )
+
+        // 1. Card/bubble area must stay compact (< 120pt tall).
+        XCTAssertLessThan(
+            card.frame.height,
+            120.0,
+            "Long-text card height must stay under 120pt, got \(card.frame.height)"
+        )
+        let minYBeforeOpen = card.frame.minY
+
+        // 2. Tapping the card opens the dedicated reading page.
+        card.tap()
+        let viewer = app.descendants(matching: .any)["sheet-long-text-viewer"].firstMatch
+        XCTAssertTrue(
+            viewer.waitForExistence(timeout: 6),
+            "Tapping a long-text card must open the dedicated reading page"
+        )
+        XCTAssertTrue(
+            app.staticTexts["Text · 214 lines"].waitForExistence(timeout: 4),
+            "Dedicated reading page must display 'Text · 214 lines'"
+        )
+
+        // 3. Copy writes the exact 214-line message to the pasteboard.
+        let copyButton = app.buttons["btn-long-text-copy"].firstMatch
+        XCTAssertTrue(copyButton.waitForExistence(timeout: 4), "Reading page must expose Copy button")
+        copyButton.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 3.0) { UIPasteboard.general.string == longMessage },
+            "Copy on the long-text reading page must copy the exact 214-line text"
+        )
+
+        // 4. Closing dismisses the reading page and preserves the exact chat scroll position.
+        let closeButton = app.buttons["btn-long-text-close"].firstMatch
+        XCTAssertTrue(closeButton.waitForExistence(timeout: 4), "Reading page must expose Close button")
+        closeButton.tap()
+        XCTAssertTrue(
+            waitForNonExistence(viewer, timeout: 6),
+            "Tapping Close must dismiss the long-text reading page"
+        )
+        XCTAssertTrue(card.waitForExistence(timeout: 4), "Long-text card must remain visible after closing")
+        XCTAssertEqual(
+            card.frame.minY,
+            minYBeforeOpen,
+            accuracy: 2.0,
+            "Closing the long-text reading page must preserve exact chat scroll position"
+        )
+    }
 }

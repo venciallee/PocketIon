@@ -3946,8 +3946,11 @@ public enum CascadeSummaryTitleResolver {
     }
 
     public static func deriveTitle(from steps: [CascadeStep], maxLength: Int = 64) -> String? {
-        if let rawPrompt = steps.first(where: { $0.type == .userInput })?.userInput,
-           let firstPrompt = cleanSingleLine(rawPrompt) {
+        if let firstUser = steps.first(where: { $0.type == .userInput }),
+           let firstPrompt = LongText.singleLinePreview(
+               promptText: firstUser.userInput,
+               userInputItems: firstUser.userInputItems
+           ) ?? cleanSingleLine(firstUser.userInput) {
             return truncateTitle(firstPrompt, maxLength: maxLength)
         }
         if let rawTask = steps.first(where: { $0.type == .taskBoundary })?.taskBoundary?.taskName,

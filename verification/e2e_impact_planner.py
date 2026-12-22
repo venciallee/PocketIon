@@ -46,6 +46,7 @@ ALL_XCUITESTS: list[str] = [
     "testTopHostSwitcherMenuHorizontalStability",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testHomeUnreadSectionMarkAllReadAndUndo",
+    "testLongTextMessageCardOpenCopyAndPreserveScroll",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):

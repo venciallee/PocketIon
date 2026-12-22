@@ -4117,9 +4117,13 @@ public object CascadeSummaryTitleResolver {
      * 3. First meaningful line of a `PLANNER_RESPONSE` / `NOTIFY_USER` reply.
      */
     public fun deriveTitleFromSteps(steps: List<CascadeStep>, maxLength: Int = 64): String? {
-        val firstPrompt = steps.firstOrNull { it.type == CortexStepType.USER_INPUT }
-            ?.userInput
-            ?.let(::cleanSingleLine)
+        val firstUserStep = steps.firstOrNull { it.type == CortexStepType.USER_INPUT }
+        val firstPrompt = firstUserStep?.let { step ->
+            LongText.singleLinePreview(
+                promptText = step.userInput,
+                userInputItems = step.userInputItems,
+            ) ?: cleanSingleLine(step.userInput)
+        }
         if (!firstPrompt.isNullOrEmpty()) return truncateTitle(firstPrompt, maxLength)
 
         val firstTaskName = steps.firstOrNull { it.type == CortexStepType.TASK_BOUNDARY }
