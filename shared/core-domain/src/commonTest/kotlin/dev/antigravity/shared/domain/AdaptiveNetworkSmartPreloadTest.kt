@@ -10,7 +10,9 @@ import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import dev.antigravity.shared.platform.PowerStateProviding
 import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.currentTimeMillis
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -514,5 +516,302 @@ class AdaptiveNetworkSmartPreloadTest {
         )
         assertEquals(NetworkQualityTier.WEAK, relayWeak.tier)
         assertEquals(0, relayWeak.adjacentPagePrefetchDepth)
+    }
+
+    @Test
+    fun testRecoveryQuietWindowDefersAndAutoReschedulesUnreadPreload() = runTest {
+        withContext(Dispatchers.Default) {
+            val cidUnread = "cas-kmp-quiet-unread"
+            val totalSteps = 40
+            val reqMutex = Mutex()
+            val requestedSlices = mutableListOf<Pair<String, Pair<Int?, Int?>>>()
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond("""{"workspaceInfos":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond("""{"trajectorySummaries":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/StreamAgentStateUpdates") -> {
+                        val bounds = parseBounds(bytes)
+                        reqMutex.withLock { requestedSlices.add(cidUnread to bounds) }
+                        val s = (bounds.first ?: 0).coerceAtLeast(0)
+                        val e = (bounds.second ?: totalSteps).coerceAtMost(totalSteps)
+                        respond(
+                            content = buildStreamFrame(cidUnread, totalSteps, s, e),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                powerStateProvider = MutablePowerStateProvider(),
+                autoPreloadConversations = true,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42121", "csrf-quiet", "demo-mac", startSummaryStream = false)
+                val client = coordinator.connectionStore.activeClient()!!
+                repeat(12) { client.recordTestEwmaSampleMs(40L) }
+                coordinator.coldStartSettlingUntilMs = 0L
+                coordinator.conversationSyncStore.seedFixtureData(
+                    workspaces = emptyList(),
+                    projects = emptyList(),
+                    summaries = listOf(
+                        CascadeSummary(
+                            cascadeId = cidUnread,
+                            title = "Unread after quiet window",
+                            projectSlug = "demo",
+                            workspaceUri = "file:///Users/dev/demo",
+                            status = CortexStepStatus.DONE,
+                            stepCount = totalSteps,
+                            updatedAtEpochMs = 1_750_000_500_000L,
+                            isUnread = true,
+                            hasResolvedTitle = true,
+                        )
+                    ),
+                )
+
+                // Set a short recovery quiet window and schedule preload during it.
+                coordinator.recoveryPreloadQuietUntilMs = currentTimeMillis() + 120L
+                coordinator.scheduleConversationPreload()
+                delay(50)
+                assertTrue(
+                    reqMutex.withLock { requestedSlices.isEmpty() },
+                    "Preload must stay quiet while recoveryPreloadQuietUntilMs is active",
+                )
+
+                // Must automatically wake up and preload once the quiet window ends.
+                for (i in 0 until 80) {
+                    if (reqMutex.withLock { requestedSlices.any { it.first == cidUnread } }) break
+                    delay(25)
+                }
+                assertTrue(
+                    reqMutex.withLock { requestedSlices.any { it.first == cidUnread } },
+                    "Deferred preload timer must automatically preload P1 unread session after quiet window",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun testPrioritizeConversationPreloadsIncludesLargeAndStaleCachedUnread() = runTest {
+        withContext(Dispatchers.Default) {
+            val cidLarge = "cas-kmp-large-unread"
+            val totalSteps = 260
+            val reqMutex = Mutex()
+            val requestedSlices = mutableListOf<Pair<String, Pair<Int?, Int?>>>()
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond("""{"workspaceInfos":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond("""{"trajectorySummaries":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/StreamAgentStateUpdates") -> {
+                        val bounds = parseBounds(bytes)
+                        reqMutex.withLock { requestedSlices.add(cidLarge to bounds) }
+                        val s = (bounds.first ?: 0).coerceAtLeast(0)
+                        val e = (bounds.second ?: totalSteps).coerceAtMost(totalSteps)
+                        respond(
+                            content = buildStreamFrame(cidLarge, totalSteps, s, e),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                powerStateProvider = MutablePowerStateProvider(),
+                autoPreloadConversations = true,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42122", "csrf-large", "demo-mac", startSummaryStream = false)
+                val client = coordinator.connectionStore.activeClient()!!
+                repeat(12) { client.recordTestEwmaSampleMs(40L) }
+                coordinator.coldStartSettlingUntilMs = 0L
+                coordinator.recoveryPreloadQuietUntilMs = 0L
+
+                // Seed stale earlier steps (extent 15 < summary stepCount 260).
+                coordinator.chatStore.seedCachedSteps(
+                    cidLarge,
+                    listOf(
+                        CascadeStep(
+                            cascadeId = cidLarge,
+                            stepIndex = 14,
+                            type = CortexStepType.PLANNER_RESPONSE,
+                            status = CortexStepStatus.DONE,
+                        )
+                    ),
+                )
+                coordinator.conversationSyncStore.seedFixtureData(
+                    workspaces = emptyList(),
+                    projects = emptyList(),
+                    summaries = listOf(
+                        CascadeSummary(
+                            cascadeId = cidLarge,
+                            title = "Large unread chat",
+                            projectSlug = "demo",
+                            workspaceUri = "file:///Users/dev/demo",
+                            status = CortexStepStatus.DONE,
+                            stepCount = totalSteps,
+                            updatedAtEpochMs = 1_750_000_900_000L,
+                            isUnread = true,
+                            hasResolvedTitle = true,
+                        )
+                    ),
+                )
+
+                coordinator.prioritizeConversationPreloads(listOf(cidLarge))
+                for (i in 0 until 80) {
+                    if (reqMutex.withLock { requestedSlices.any { it.first == cidLarge } }) break
+                    delay(25)
+                }
+                val fetched = reqMutex.withLock { requestedSlices.firstOrNull { it.first == cidLarge } }
+                assertTrue(fetched != null, "Visible large/stale-cached unread conversation must be prioritized for bounded tail preload")
+                assertEquals(230 to 260, fetched.second, "Must preload bounded 30-step tail [230, 260)")
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun testLiveSummaryStreamBecomingUnreadTriggersPriorityPreload() = runTest {
+        withContext(Dispatchers.Default) {
+            val cidStreamUnread = "cas-kmp-stream-unread"
+            val totalSteps = 48
+            val reqMutex = Mutex()
+            val requestedSlices = mutableListOf<Pair<String, Pair<Int?, Int?>>>()
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond("""{"workspaceInfos":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond("""{"trajectorySummaries":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/StreamAgentStateUpdates") -> {
+                        val bounds = parseBounds(bytes)
+                        reqMutex.withLock { requestedSlices.add(cidStreamUnread to bounds) }
+                        val s = (bounds.first ?: 0).coerceAtLeast(0)
+                        val e = (bounds.second ?: totalSteps).coerceAtMost(totalSteps)
+                        respond(
+                            content = buildStreamFrame(cidStreamUnread, totalSteps, s, e),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                powerStateProvider = MutablePowerStateProvider(),
+                autoPreloadConversations = true,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42123", "csrf-stream", "demo-mac", startSummaryStream = false)
+                val client = coordinator.connectionStore.activeClient()!!
+                repeat(12) { client.recordTestEwmaSampleMs(40L) }
+                coordinator.coldStartSettlingUntilMs = 0L
+                coordinator.recoveryPreloadQuietUntilMs = 0L
+
+                coordinator.conversationSyncStore.seedFixtureData(
+                    workspaces = emptyList(),
+                    projects = emptyList(),
+                    summaries = listOf(
+                        CascadeSummary(
+                            cascadeId = cidStreamUnread,
+                            title = "Idle read chat",
+                            projectSlug = "demo",
+                            workspaceUri = "file:///Users/dev/demo",
+                            status = CortexStepStatus.DONE,
+                            stepCount = 12,
+                            updatedAtEpochMs = 1_750_000_100_000L,
+                            isUnread = false,
+                            hasResolvedTitle = true,
+                        )
+                    ),
+                )
+
+                // Deliver a live stream update that stays DONE but advances stepCount & flips isUnread -> true.
+                coordinator.conversationSyncStore.applyStreamEvent(
+                    JsonStepAndSummaryDecoder.JetboxDecodedEvent(
+                        summaries = listOf(
+                            CascadeSummary(
+                                cascadeId = cidStreamUnread,
+                                title = "Idle read chat",
+                                projectSlug = "demo",
+                                workspaceUri = "file:///Users/dev/demo",
+                                status = CortexStepStatus.DONE,
+                                stepCount = totalSteps,
+                                updatedAtEpochMs = 1_750_000_200_000L,
+                                isUnread = true,
+                                hasResolvedTitle = true,
+                            )
+                        )
+                    )
+                )
+
+                for (i in 0 until 80) {
+                    if (reqMutex.withLock { requestedSlices.any { it.first == cidStreamUnread } }) break
+                    delay(25)
+                }
+                assertTrue(
+                    reqMutex.withLock { requestedSlices.any { it.first == cidStreamUnread } },
+                    "Live summary stream delta flipping a non-active chat to unread must trigger automatic P1 preload",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
     }
 }

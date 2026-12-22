@@ -1716,6 +1716,8 @@ public final class AntigravitySessionStore {
     }
     @ObservationIgnored internal var conversationPreloadTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var conversationPreloadQueue: [String] = []
+    @ObservationIgnored internal var deferredPreloadScheduleTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var deferredPreloadPriorityCascadeIds: [String] = []
     @ObservationIgnored internal var preloadAttemptedAtByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var completedPreloadedVersionByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var runningPreloadLastFetchedAtByCascadeId: [String: Date] = [:]
@@ -4261,6 +4263,7 @@ public final class AntigravitySessionStore {
                 }
                 let hadPriorSummaries = !byId.isEmpty
                 var pendingNotificationTransitions: [(previous: CascadeSummary?, updated: CascadeSummary)] = []
+                var newlyUnreadCascadeIds: [String] = []
                 var shouldSyncActiveChat = false
 
                 for incoming in updatedSummaries {
@@ -4461,6 +4464,12 @@ public final class AntigravitySessionStore {
                                 reason: .runningStepDelta,
                                 targetHostId: merged.originInstanceUuid
                             )
+                        } else if !merged.isArchived
+                            && (!isViewingThisChat || self.activeRoute != .cascadeChat(self.activeCascadeId))
+                            && merged.isUnread
+                            && (!existing.isUnread || hasNewActivity)
+                            && (existingLoadedSteps.isEmpty || hasUnfetchedSteps || !existing.isUnread) {
+                            newlyUnreadCascadeIds.append(preferredCid)
                         }
                     } else {
                         var fresh = incoming
@@ -4478,6 +4487,13 @@ public final class AntigravitySessionStore {
                         }
                         if hadPriorSummaries && (fresh.status == .waiting || fresh.status == .blocked) {
                             pendingNotificationTransitions.append((previous: nil, updated: fresh))
+                        }
+                        if hadPriorSummaries
+                            && !fresh.isArchived
+                            && fresh.isUnread
+                            && cid != self.activeCascadeId
+                            && !AntigravityCloudDetector.matchesCascadeIdentifier(cid, self.activeCascadeId) {
+                            newlyUnreadCascadeIds.append(cid)
                         }
                         if cid == self.activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(cid, self.activeCascadeId) {
                             let loadedSteps = self.stepsByCascadeId[cid] ?? self.stepsByCascadeId[self.activeCascadeId] ?? []
@@ -4589,6 +4605,9 @@ public final class AntigravitySessionStore {
                         forceRefresh: false,
                         cancelInFlight: false
                     )
+                }
+                if !newlyUnreadCascadeIds.isEmpty {
+                    self.scheduleConversationPreload(priorityCascadeIds: newlyUnreadCascadeIds)
                 }
     }
 
