@@ -225,7 +225,6 @@ import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.HomeSectionRowBudget
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
-import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController

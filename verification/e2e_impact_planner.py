@@ -45,6 +45,7 @@ ALL_XCUITESTS: list[str] = [
     "testStepsV4RailRunningDoneOpenAndWaiting",
     "testTopHostSwitcherMenuHorizontalStability",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
+    "testHomeUnreadSectionMarkAllReadAndUndo",
 ]
 
 # PR smoke subset for large UI/UE PRs (`--ui-smoke`, set by scripts/test-gap-guard.py):
