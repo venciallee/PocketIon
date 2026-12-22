@@ -205,6 +205,38 @@ fun AddContextSheetScreen(
         isCloudSession,
         connectionState.isConnected,
         activeWorkspaceUri,
+        resolvedInstanceUuid,
+        syncState.workspaces,
+        workspaceState.projects,
+    ) {
+        if (coordinator.isVerificationMode || isCloudSession || !connectionState.isConnected) {
+            return@LaunchedEffect
+        }
+        val prewarmRoot = coordinator.resolveWorkspaceBrowseRootUri(
+            workspaceUri = activeWorkspaceUri,
+            instanceUuidOverride = resolvedInstanceUuid,
+        ).orEmpty()
+        if (prewarmRoot.isBlank()) {
+            return@LaunchedEffect
+        }
+        try {
+            coordinator.browseWorkspaceDirectoryForMention(
+                directoryPath = "",
+                workspaceRootUri = prewarmRoot,
+                isCloudSession = false,
+                instanceUuidOverride = resolvedInstanceUuid,
+                forceRefresh = false,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        }
+    }
+
+    LaunchedEffect(
+        isCloudSession,
+        connectionState.isConnected,
+        activeWorkspaceUri,
         activeCascadeId,
         resolvedInstanceUuid,
     ) {
@@ -223,7 +255,7 @@ fun AddContextSheetScreen(
                     cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
                     instanceUuidOverride = resolvedInstanceUuid,
                     force = false,
-                    userInitiated = true,
+                    userInitiated = false,
                 )
             } catch (e: CancellationException) {
                 throw e

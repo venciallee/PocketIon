@@ -328,6 +328,7 @@ public class AntigravityKmpRpcClient(
             "GetCascadeTrajectoryGeneratorMetadata",
             "GetCascadeTrajectoryExecutorMetadata",
             "StreamAgentStateUpdates",
+            "GetAllSkills",
             "ReadFile",
             "ReadArtifactFile",
             "GetArtifactSnapshots",
@@ -1962,6 +1963,11 @@ public class AntigravityKmpRpcClient(
             cascadeId = opCtx?.cascadeId,
             consumer = "rpc-client",
             deadlineMs = opCtx?.monotonicDeadlineMs?.takeIf { it > 0L },
+            resourceClass = if (method == "GetAllSkills") {
+                SchedulerResourceClass.BULK_RESPONSE
+            } else {
+                intent.defaultResourceClass
+            },
         )
         return scheduler.execute(descriptor) {
             operationTrace.recordPhysicalHttpAttempt(scheduledViaScheduler = true)
@@ -6287,6 +6293,11 @@ public class AntigravityKmpRpcClient(
             priority = resolvedPriority,
             deadlineMs = deadlineBudget?.let { currentTimeMillis() + it.remainingMs() }
                 ?: if (intent.isSpeculative) currentTimeMillis() + timeoutMs else null,
+            resourceClass = if (method == "GetAllSkills") {
+                SchedulerResourceClass.BULK_RESPONSE
+            } else {
+                intent.defaultResourceClass
+            },
             generation = targetCtx?.generation ?: 0L,
             isSpeculative = intent.isSpeculative,
         )
@@ -20208,12 +20219,13 @@ public class AntigravityKmpRpcClient(
         val (customAgents, standaloneSkills, pluginsResult) = coroutineScope {
             val agentsDeferred = async {
                 try {
-                    val agentResp = callUnaryJson(
+                    val agentResp = callUnaryJsonInternal(
                         method = "GetAllCustomAgentConfigs",
                         body = JsonObject(emptyMap()),
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
                         perCallTimeoutMs = 6_000L,
+                        allowMicroCacheWithTimeout = true,
                     )
                     V233RpcPayloadCodec.parseCustomAgentNames(agentResp)
                 } catch (c: CancellationException) {
@@ -20224,14 +20236,14 @@ public class AntigravityKmpRpcClient(
             }
             val skillsDeferred = async {
                 try {
-                    val skillsResp = callUnaryJson(
+                    val skillsResp = callUnaryJsonInternal(
                         method = "GetAllSkills",
                         body = pluginsBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
                         perCallTimeoutMs = 15_000L,
+                        allowMicroCacheWithTimeout = true,
                         bypassMetadataShedding = true,
-                        requestPriority = SchedulerPriority.P2_ESSENTIAL_SYNC,
                     )
                     V233RpcPayloadCodec.parseGetAllSkillsResponse(skillsResp).skills
                 } catch (c: CancellationException) {
@@ -20244,12 +20256,13 @@ public class AntigravityKmpRpcClient(
             }
             val pluginsDeferred = async {
                 try {
-                    val pluginsResp = callUnaryJson(
+                    val pluginsResp = callUnaryJsonInternal(
                         method = "GetAllPlugins",
                         body = pluginsBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
                         perCallTimeoutMs = 12_000L,
+                        allowMicroCacheWithTimeout = true,
                     )
                     Result.success(pluginsResp)
                 } catch (c: CancellationException) {
@@ -20351,11 +20364,13 @@ public class AntigravityKmpRpcClient(
         cascadeId: String? = null,
         instanceUuidOverride: String? = null,
         userInitiated: Boolean = false,
+        forceFreshRead: Boolean = false,
     ): List<SlashCommandItem>? = fetchSlashCommandsDetailed(
         workspaceUris = workspaceUris,
         cascadeId = cascadeId,
         instanceUuidOverride = instanceUuidOverride,
         userInitiated = userInitiated,
+        forceFreshRead = forceFreshRead,
         onPartialCommands = null,
     ).commands
 
@@ -20371,6 +20386,7 @@ public class AntigravityKmpRpcClient(
         cascadeId: String? = null,
         instanceUuidOverride: String? = null,
         userInitiated: Boolean = false,
+        forceFreshRead: Boolean = false,
         onPartialCommands: ((List<SlashCommandItem>) -> Unit)? = null,
     ): SlashCommandDiscoveryResult {
         val startedAtMs = currentTimeMillis()
@@ -20465,12 +20481,14 @@ public class AntigravityKmpRpcClient(
         coroutineScope {
             val slashDeferred = async {
                 try {
-                    val resp = callUnaryJson(
+                    val resp = callUnaryJsonInternal(
                         method = "GetSlashCommands",
                         body = slashReqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
                         perCallTimeoutMs = 10_000L,
+                        allowMicroCacheWithTimeout = !forceFreshRead,
+                        forceFreshRead = forceFreshRead,
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
@@ -20492,7 +20510,7 @@ public class AntigravityKmpRpcClient(
             }
             val skillsDeferred = async {
                 try {
-                    val resp = callUnaryJson(
+                    val resp = callUnaryJsonInternal(
                         method = "GetAllSkills",
                         body = workspaceReqBody,
                         instanceUuidOverride = instanceUuidOverride,
@@ -20500,6 +20518,8 @@ public class AntigravityKmpRpcClient(
                         // `GetAllSkillsResponse` embeds full `SKILL.md` `content` per skill and can reach
                         // several MB on hosts with hundreds of installed skills; give it extra budget.
                         perCallTimeoutMs = 25_000L,
+                        allowMicroCacheWithTimeout = !forceFreshRead,
+                        forceFreshRead = forceFreshRead,
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
@@ -20521,12 +20541,14 @@ public class AntigravityKmpRpcClient(
             }
             val workflowsDeferred = async {
                 try {
-                    val resp = callUnaryJson(
+                    val resp = callUnaryJsonInternal(
                         method = "GetAllWorkflows",
                         body = workspaceReqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
                         perCallTimeoutMs = 8_000L,
+                        allowMicroCacheWithTimeout = !forceFreshRead,
+                        forceFreshRead = forceFreshRead,
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
@@ -20548,12 +20570,14 @@ public class AntigravityKmpRpcClient(
             }
             val mcpDeferred = async {
                 try {
-                    val resp = callUnaryJson(
+                    val resp = callUnaryJsonInternal(
                         method = "ListMcpPrompts",
                         body = JsonObject(emptyMap()),
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
                         perCallTimeoutMs = 8_000L,
+                        allowMicroCacheWithTimeout = !forceFreshRead,
+                        forceFreshRead = forceFreshRead,
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
@@ -20831,12 +20855,13 @@ public class AntigravityKmpRpcClient(
                         batch.map { pid ->
                             async {
                                 val readResp = runCatching {
-                                    callUnaryJson(
+                                    callUnaryJsonInternal(
                                         method = "ReadProject",
                                         body = buildJsonObject { put("id", pid) },
                                         instanceUuidOverride = targetUuid,
                                         allowCrossHostFailover = true,
                                         perCallTimeoutMs = 6_000L,
+                                        allowMicroCacheWithTimeout = true,
                                     )
                                 }.getOrNull() ?: return@async null
                                 val projObj = readResp["project"] as? JsonObject ?: return@async null
@@ -21177,7 +21202,7 @@ public class AntigravityKmpRpcClient(
         val targetUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedPath = RemoteFolderPathUtils.fileUriToPath(pathOrUri)
         val requestUri = RemoteFolderPathUtils.pathToFileUri(normalizedPath)
-        val res = callUnaryJson(
+        val res = callUnaryJsonInternal(
             method = "ReadDir",
             body = buildJsonObject {
                 put("uri", requestUri)
@@ -21185,6 +21210,13 @@ public class AntigravityKmpRpcClient(
             },
             instanceUuidOverride = targetUuid,
             perCallTimeoutMs = 10_000L,
+            deadlineBudget = OperationDeadlineBudget(
+                kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+                totalBudgetMs = 10_000L,
+                singleStageCapMs = 10_000L,
+                clockMs = clockMsProvider,
+            ),
+            requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
         )
         val entries = (res["entries"] as? JsonArray).orEmpty()
         return entries.mapNotNull { elem ->
@@ -21222,7 +21254,7 @@ public class AntigravityKmpRpcClient(
         val normalizedPath = RemoteFolderPathUtils.fileUriToPath(pathOrUri)
         val requestUri = RemoteFolderPathUtils.pathToFileUri(normalizedPath)
         return try {
-            val res = callUnaryJson(
+            val res = callUnaryJsonInternal(
                 method = "StatUri",
                 body = buildJsonObject {
                     put("uri", requestUri)
@@ -21230,6 +21262,13 @@ public class AntigravityKmpRpcClient(
                 },
                 instanceUuidOverride = targetUuid,
                 perCallTimeoutMs = 8_000L,
+                deadlineBudget = OperationDeadlineBudget(
+                    kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+                    totalBudgetMs = 8_000L,
+                    singleStageCapMs = 8_000L,
+                    clockMs = clockMsProvider,
+                ),
+                requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
             )
             val rawType = res["fileType"] ?: res["file_type"]
             val returnedUri = (res["normalizedUri"] as? JsonPrimitive)?.contentOrNull
@@ -21718,11 +21757,12 @@ public class AntigravityKmpRpcClient(
                     batch.map { pid ->
                         async {
                             val readResp = try {
-                                callUnaryJson(
+                                callUnaryJsonInternal(
                                     method = "ReadProject",
                                     body = buildJsonObject { put("id", pid) },
                                     instanceUuidOverride = instanceUuidOverride,
                                     perCallTimeoutMs = batchCallTimeoutMs,
+                                    allowMicroCacheWithTimeout = true,
                                 )
                             } catch (e: CancellationException) {
                                 throw e
@@ -22128,12 +22168,13 @@ public class AntigravityKmpRpcClient(
             toFetch.map { pid ->
                 async {
                     try {
-                        val readResp = callUnaryJson(
+                        val readResp = callUnaryJsonInternal(
                             method = "ReadProject",
                             body = buildJsonObject { put("id", pid) },
                             instanceUuidOverride = targetUuid,
                             allowCrossHostFailover = false,
                             perCallTimeoutMs = 3_500L,
+                            allowMicroCacheWithTimeout = true,
                         )
                         val projObj = readResp["project"] as? JsonObject ?: return@async null
                         val name = (projObj["name"] as? JsonPrimitive)?.contentOrNull?.trim()
@@ -24193,21 +24234,31 @@ public class AntigravityKmpRpcClient(
             }
             put("limit", clampedLimit)
         }
+        val searchDeadline = OperationDeadlineBudget(
+            kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+            totalBudgetMs = searchTimeoutMs,
+            singleStageCapMs = searchTimeoutMs,
+            clockMs = clockMsProvider,
+        )
         return try {
             val res = if (currentProfile.isMethodKnownUnsupported("SearchFiles")) {
-                callUnaryJson(
+                callUnaryJsonInternal(
                     method = "SearchWorkspaceFiles",
                     body = legacyBody,
                     instanceUuidOverride = instanceUuidOverride,
                     perCallTimeoutMs = searchTimeoutMs,
+                    deadlineBudget = searchDeadline,
+                    requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
                 )
             } else {
                 try {
-                    callUnaryJson(
+                    callUnaryJsonInternal(
                         method = "SearchFiles",
                         body = searchFilesBody,
                         instanceUuidOverride = instanceUuidOverride,
                         perCallTimeoutMs = searchTimeoutMs,
+                        deadlineBudget = searchDeadline,
+                        requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -24217,11 +24268,13 @@ public class AntigravityKmpRpcClient(
                             ProtocolCompatibilityEngine.isRelayUnknownMethodFallbackError(e))
                     if (!searchFilesUnsupported) throw e
                     mutateCapabilityProfile(instanceUuidOverride) { it.recordMethodUnsupported("SearchFiles") }
-                    callUnaryJson(
+                    callUnaryJsonInternal(
                         method = "SearchWorkspaceFiles",
                         body = legacyBody,
                         instanceUuidOverride = instanceUuidOverride,
                         perCallTimeoutMs = searchTimeoutMs,
+                        deadlineBudget = searchDeadline,
+                        requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
                     )
                 }
             }
@@ -24382,7 +24435,7 @@ public class AntigravityKmpRpcClient(
         val nowMs = currentTimeMillis()
         if (!forceRefresh) {
             val cached = stateMutex.withLock {
-                readDirDirectoryCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < 30_000L }?.items
+                readDirDirectoryCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < 120_000L }?.items
             }
             if (cached != null) {
                 return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = cached)
@@ -24392,7 +24445,7 @@ public class AntigravityKmpRpcClient(
         val targetUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
         val requestUri = RemoteFolderPathUtils.pathToFileUri(dirPath)
         val res = try {
-            callUnaryJson(
+            callUnaryJsonInternal(
                 method = "ReadDir",
                 body = buildJsonObject {
                     put("uri", requestUri)
@@ -24400,6 +24453,14 @@ public class AntigravityKmpRpcClient(
                 },
                 instanceUuidOverride = targetUuid,
                 perCallTimeoutMs = 8_000L,
+                deadlineBudget = OperationDeadlineBudget(
+                    kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+                    totalBudgetMs = 8_000L,
+                    singleStageCapMs = 8_000L,
+                    clockMs = clockMsProvider,
+                ),
+                requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
+                forceFreshRead = forceRefresh,
             )
         } catch (e: CancellationException) {
             throw e
@@ -24469,43 +24530,79 @@ public class AntigravityKmpRpcClient(
         val cachedItems = stateMutex.withLock {
             readDirWorkspaceFileCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < 60_000L }?.items
         }
+        val q = query.trim().lowercase()
+        val rootDirCacheKey = "$hostKey|${workspacePath.lowercase()}|${workspacePath.lowercase()}"
         val baseItems: List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = if (cachedItems != null) {
             cachedItems
         } else {
-            val rootEntries = fetchReadDirMentionEntries(
+            val cachedRootEntries = stateMutex.withLock {
+                readDirDirectoryCache[rootDirCacheKey]?.takeIf { nowMs - it.fetchedAtMs < 120_000L }?.items
+            }
+            val rootEntries = cachedRootEntries ?: fetchReadDirMentionEntries(
                 dirPath = workspacePath,
                 workspaceRootPath = workspacePath,
                 instanceUuidOverride = instanceUuidOverride,
-            ) ?: return null
+            )?.also { fetched ->
+                stateMutex.withLock {
+                    if (readDirDirectoryCache.size >= 64 && !readDirDirectoryCache.containsKey(rootDirCacheKey)) {
+                        readDirDirectoryCache.keys.firstOrNull()?.let { readDirDirectoryCache.remove(it) }
+                    }
+                    readDirDirectoryCache[rootDirCacheKey] = ReadDirWorkspaceFileCacheEntry(fetched, currentTimeMillis())
+                }
+            } ?: return null
             val collected = linkedMapOf<String, dev.antigravity.shared.model.WorkspaceFileSearchItem>()
             for (item in rootEntries) {
                 val key = item.path.lowercase()
                 if (!collected.containsKey(key)) collected[key] = item
             }
-            val subdirs = rootEntries.filter { item ->
-                item.isDirectory &&
-                    !item.displayName.startsWith(".") &&
-                    item.displayName.trimEnd('/').lowercase() !in READ_DIR_IGNORED_DIRS
-            }.take(12)
-            if (subdirs.isNotEmpty() && collected.size < 400) {
-                val childBatches = coroutineScope {
-                    subdirs.map { dir ->
-                        async {
-                            runCatching {
-                                fetchReadDirMentionEntries(
-                                    dirPath = RemoteFolderPathUtils.fileUriToPath(dir.uri).trimEnd('/'),
-                                    workspaceRootPath = workspacePath,
-                                    instanceUuidOverride = instanceUuidOverride,
-                                )
-                            }.getOrNull().orEmpty()
+            // Only fan out into subdirectories when the user entered a non-empty search query;
+            // empty-query fallback returns root entries immediately in 1 ReadDir RTT instead of
+            // blasting 12 extra ReadDir RPCs across the Relay tunnel.
+            if (q.isNotEmpty() && collected.size < 400) {
+                val subdirs = rootEntries.filter { item ->
+                    item.isDirectory &&
+                        !item.displayName.startsWith(".") &&
+                        item.displayName.trimEnd('/').lowercase() !in READ_DIR_IGNORED_DIRS
+                }.take(6)
+                if (subdirs.isNotEmpty()) {
+                    val childBatches = coroutineScope {
+                        subdirs.map { dir ->
+                            async {
+                                val childPath = RemoteFolderPathUtils.fileUriToPath(dir.uri).trimEnd('/')
+                                val childCacheKey = "$hostKey|${childPath.lowercase()}|${workspacePath.lowercase()}"
+                                val cachedChild = stateMutex.withLock {
+                                    readDirDirectoryCache[childCacheKey]
+                                        ?.takeIf { nowMs - it.fetchedAtMs < 120_000L }
+                                        ?.items
+                                }
+                                if (cachedChild != null) {
+                                    cachedChild
+                                } else {
+                                    runCatching {
+                                        fetchReadDirMentionEntries(
+                                            dirPath = childPath,
+                                            workspaceRootPath = workspacePath,
+                                            instanceUuidOverride = instanceUuidOverride,
+                                        )
+                                    }.getOrNull()?.also { fetchedChild ->
+                                        stateMutex.withLock {
+                                            if (readDirDirectoryCache.size >= 64 && !readDirDirectoryCache.containsKey(childCacheKey)) {
+                                                readDirDirectoryCache.keys.firstOrNull()?.let { readDirDirectoryCache.remove(it) }
+                                            }
+                                            readDirDirectoryCache[childCacheKey] =
+                                                ReadDirWorkspaceFileCacheEntry(fetchedChild, currentTimeMillis())
+                                        }
+                                    }.orEmpty()
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    for (batch in childBatches) {
+                        for (item in batch) {
+                            if (collected.size >= 400) break
+                            val key = item.path.lowercase()
+                            if (!collected.containsKey(key)) collected[key] = item
                         }
-                    }.awaitAll()
-                }
-                for (batch in childBatches) {
-                    for (item in batch) {
-                        if (collected.size >= 400) break
-                        val key = item.path.lowercase()
-                        if (!collected.containsKey(key)) collected[key] = item
                     }
                 }
             }
@@ -24519,7 +24616,6 @@ public class AntigravityKmpRpcClient(
             built
         }
 
-        val q = query.trim().lowercase()
         if (q.isEmpty()) {
             return baseItems.take(limit)
         }
@@ -24528,7 +24624,7 @@ public class AntigravityKmpRpcClient(
             val hostPrefix = "$hostKey|"
             readDirDirectoryCache.entries.asSequence()
                 .filter { (key, entry) ->
-                    key.startsWith(hostPrefix) && key.endsWith(rootSuffix) && (nowMs - entry.fetchedAtMs < 60_000L)
+                    key.startsWith(hostPrefix) && key.endsWith(rootSuffix) && (nowMs - entry.fetchedAtMs < 120_000L)
                 }
                 .flatMap { it.value.items.asSequence() }
                 .toList()
@@ -24569,7 +24665,7 @@ public class AntigravityKmpRpcClient(
         val targetUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
         val requestUri = RemoteFolderPathUtils.pathToFileUri(dirPath)
         val res = try {
-            callUnaryJson(
+            callUnaryJsonInternal(
                 method = "ReadDir",
                 body = buildJsonObject {
                     put("uri", requestUri)
@@ -24577,6 +24673,13 @@ public class AntigravityKmpRpcClient(
                 },
                 instanceUuidOverride = targetUuid,
                 perCallTimeoutMs = 8_000L,
+                deadlineBudget = OperationDeadlineBudget(
+                    kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+                    totalBudgetMs = 8_000L,
+                    singleStageCapMs = 8_000L,
+                    clockMs = clockMsProvider,
+                ),
+                requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
             )
         } catch (e: CancellationException) {
             throw e

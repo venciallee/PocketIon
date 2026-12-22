@@ -365,7 +365,10 @@ public class UnifiedTaskNetworkScheduler(
         val host = hostStateLocked(hostKey, nowMs)
         val liveHostQueueWaitMs = waitQueue
             .asSequence()
-            .filter { it.descriptor.hostKey == host.hostKey }
+            .filter {
+                it.descriptor.hostKey == host.hostKey &&
+                    it.descriptor.priority.rank < SchedulerPriority.P4_METADATA.rank
+            }
             .maxOfOrNull { (nowMs - it.enqueuedAtMs).coerceAtLeast(0L) } ?: 0L
         val observedQueueWaitMs = maxOf(signals.queueWaitMs, maxOf(host.lastQueueWaitMs, liveHostQueueWaitMs))
         // Consume historical lastQueueWaitMs so a past spike cannot trap the host in congestion forever.
@@ -928,9 +931,20 @@ public class UnifiedTaskNetworkScheduler(
                 }
             }
             SchedulerResourceClass.ORDINARY_READ -> {
-                val perHostCap = host.lastDecision.ordinaryReadConcurrencyCap.coerceAtLeast(1)
+                // Dedicated fast-lane headroom for native interactive P1 reads (e.g. open chat,
+                // history paging, Add Context workspace browse/search) so an in-flight slow
+                // background/metadata read holding a degraded cap=1 slot never stalls UI loading.
+                val basePerHostCap = host.lastDecision.ordinaryReadConcurrencyCap.coerceAtLeast(1)
+                val isNativeInteractiveRead =
+                    desc.priority == SchedulerPriority.P1_ACTIVE_CHAT && !desc.isSpeculative
+                val perHostCap = if (isNativeInteractiveRead) basePerHostCap + 1 else basePerHostCap
+                val globalCap = if (isNativeInteractiveRead) {
+                    config.globalOrdinaryReadCap + 2
+                } else {
+                    config.globalOrdinaryReadCap
+                }
                 host.activeOrdinaryReads < perHostCap &&
-                    globalActiveOrdinaryReads < config.globalOrdinaryReadCap
+                    globalActiveOrdinaryReads < globalCap
             }
             SchedulerResourceClass.LONG_STREAM ->
                 host.activeLongStreams < config.maxPerHostLongStreams &&
@@ -963,14 +977,13 @@ public class UnifiedTaskNetworkScheduler(
                 }
                 if (!canAcquireLocked(candidate, host)) continue
                 val (effPriority, promoted) = effectivePriorityLocked(candidate, nowMs)
-                val subRank = when (candidate.descriptor.intent) {
-                    SchedulerTaskIntent.APPROVAL,
-                    SchedulerTaskIntent.CANCEL_OPERATION,
-                    -> 0
-                    SchedulerTaskIntent.SEND_MESSAGE,
-                    SchedulerTaskIntent.AUTH_RECOVERY,
-                    -> 1
-                    SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC -> 2
+                val subRank = when {
+                    candidate.descriptor.intent == SchedulerTaskIntent.APPROVAL ||
+                        candidate.descriptor.intent == SchedulerTaskIntent.CANCEL_OPERATION -> 0
+                    candidate.descriptor.intent == SchedulerTaskIntent.SEND_MESSAGE ||
+                        candidate.descriptor.intent == SchedulerTaskIntent.AUTH_RECOVERY -> 1
+                    candidate.descriptor.intent == SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC -> 2
+                    !promoted && candidate.descriptor.priority == SchedulerPriority.P1_ACTIVE_CHAT -> 2
                     else -> 3
                 }
                 if (effPriority.rank < bestPriorityRank ||
@@ -1015,7 +1028,9 @@ public class UnifiedTaskNetworkScheduler(
                 globalInFlightBytes += reservedBytes
 
                 val waitMs = (nowMs - chosen.enqueuedAtMs).coerceAtLeast(0L)
-                host.lastQueueWaitMs = waitMs
+                if (chosen.descriptor.priority.rank < SchedulerPriority.P4_METADATA.rank) {
+                    host.lastQueueWaitMs = waitMs
+                }
                 lastQueueWaitMs = waitMs
                 if (waitMs > maxQueueWaitMs) maxQueueWaitMs = waitMs
                 totalQueueWaitMs += waitMs
