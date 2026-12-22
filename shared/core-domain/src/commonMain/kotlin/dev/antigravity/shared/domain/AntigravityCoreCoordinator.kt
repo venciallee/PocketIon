@@ -1393,6 +1393,7 @@ public class AntigravityCoreCoordinator(
 
         hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
         val catchUpConcurrency = Semaphore(2)
+        val transientFailures = MutableStateFlow<Map<String, String>>(emptyMap())
         val verifiedCount = coroutineScope {
             plan.map { item ->
                 async(workDispatcher) {
@@ -1492,13 +1493,17 @@ public class AntigravityCoreCoordinator(
                                 succeeded = false,
                                 failureReason = failLabel,
                             )
-                            hostSyncHealthTracker.recordSyncFailure(
-                                hostId = itemHost,
-                                reason = failLabel,
-                                isTunnelUnavailable = isTunnel,
-                                isAuthInvalidated = isAuth,
-                                generation = generation,
-                            )
+                            if (isAuth || isTunnel) {
+                                hostSyncHealthTracker.recordSyncFailure(
+                                    hostId = itemHost,
+                                    reason = failLabel,
+                                    isTunnelUnavailable = isTunnel,
+                                    isAuthInvalidated = isAuth,
+                                    generation = generation,
+                                )
+                            } else {
+                                transientFailures.update { it + (itemHost to failLabel) }
+                            }
                             0
                         }
                     }
@@ -1506,16 +1511,26 @@ public class AntigravityCoreCoordinator(
             }.awaitAll().sum()
         }
 
-        val remainingQueued = approvalSyncCoordinator.state.value.conversationsByKey.values.count {
+        val remaining = approvalSyncCoordinator.state.value.conversationsByKey.values.filter {
             it.hostId == resolvedHostId &&
                 (it.catchUpState == ConversationCatchUpState.QUEUED || it.catchUpState == ConversationCatchUpState.FAILED)
         }
-        if (verifiedCount > 0) {
+        val remainingQueued = remaining.size
+        if (verifiedCount == 0) {
+            // Several reads failing in one pass are one failed attempt, not proof that the host is down.
+            transientFailures.value.forEach { (failedHost, failLabel) ->
+                hostSyncHealthTracker.recordSyncFailure(hostId = failedHost, reason = failLabel, generation = generation)
+            }
+        } else {
+            // A conversation that failed once is retried on its own; it counts against the host only if it fails again.
+            val unverifiedCount = remaining.count {
+                it.catchUpState == ConversationCatchUpState.QUEUED || it.consecutiveFailures >= 2
+            }
             hostSyncHealthTracker.recordApprovalVerified(
                 hostId = resolvedHostId,
                 fromCache = false,
-                pendingCatchUpCount = remainingQueued,
-                staleConversationCount = remainingQueued,
+                pendingCatchUpCount = unverifiedCount,
+                staleConversationCount = unverifiedCount,
                 generation = generation,
             )
             if (remainingQueued > 0 && plan.size >= maxItems) {
