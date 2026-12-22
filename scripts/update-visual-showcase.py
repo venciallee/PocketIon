@@ -80,14 +80,14 @@ PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
 ]
 
 WATCH_SCREEN_CATALOG: list[tuple[str, str, str]] = [
-    ("w01-sessions", "W01 · Sessions", "Glance status & voice FAB"),
+    ("w01-sessions", "W01 · Sessions", "Glance status & voice"),
     ("w02-devices", "W02 · Online Devices", "Host & Cloud switcher"),
     ("w03-chat-stream", "W03 · Chat Stream", "Progress, walkthrough & voice"),
     ("w04-artifact-summary", "W04 · Artifact Summary", "3-point summary & See changes"),
-    ("w05-changed-files-compact", "W05 · Changes (Compact)", "Compact files & wrist-unlocked Accept all"),
+    ("w05-changed-files-compact", "W05 · Changes (Compact)", "Compact files & Mark reviewed"),
     ("w06-changed-files-grouped", "W06 · Risk-Grouped & Handoff", "Risk highlights & iPhone handoff"),
     ("w07-voice-input", "W07 · Voice Input", "Double Tap to send from wrist"),
-    ("w08-approval-notification", "W08 · Command Approval", "Wrist-unlocked Allow / Deny"),
+    ("w08-approval-notification", "W08 · Command Approval", "Hold to allow, Deny & On iPhone handoff"),
 ]
 
 IOS_HERO_SLUGS = [
@@ -105,7 +105,7 @@ ANDROID_HERO_SLUGS = [
 ]
 
 WATCH_HERO_SLUGS = [
-    ("w01-sessions", "W01 · Sessions", "Glance status & voice FAB"),
+    ("w01-sessions", "W01 · Sessions", "Glance status & voice"),
     ("w03-chat-stream", "W03 · Chat Stream", "Progress, walkthrough & voice"),
     ("w07-voice-input", "W07 · Voice Task", "Double Tap to send from wrist"),
     ("w08-approval-notification", "W08 · Approval Gate", "Hold to allow, Deny & On iPhone handoff"),

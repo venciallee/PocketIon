@@ -78,7 +78,7 @@ All screenshots below are captured directly from the real simulators — **iOS**
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/images/screenshots/watch/w01-sessions.png" alt="Apple Watch W01 · Sessions" width="175"/><br/><sub><b>W01 · Sessions</b><br/>Glance status &amp; voice FAB</sub></td>
+    <td align="center" width="25%"><img src="docs/images/screenshots/watch/w01-sessions.png" alt="Apple Watch W01 · Sessions" width="175"/><br/><sub><b>W01 · Sessions</b><br/>Glance status &amp; voice</sub></td>
     <td align="center" width="25%"><img src="docs/images/screenshots/watch/w03-chat-stream.png" alt="Apple Watch W03 · Chat Stream" width="175"/><br/><sub><b>W03 · Chat Stream</b><br/>Progress, walkthrough &amp; voice</sub></td>
     <td align="center" width="25%"><img src="docs/images/screenshots/watch/w07-voice-input.png" alt="Apple Watch W07 · Voice Task" width="175"/><br/><sub><b>W07 · Voice Task</b><br/>Double Tap to send from wrist</sub></td>
     <td align="center" width="25%"><img src="docs/images/screenshots/watch/w08-approval-notification.png" alt="Apple Watch W08 · Approval Gate" width="175"/><br/><sub><b>W08 · Approval Gate</b><br/>Hold to allow, Deny &amp; On iPhone handoff</sub></td>
