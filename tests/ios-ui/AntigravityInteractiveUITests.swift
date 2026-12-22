@@ -4467,4 +4467,41 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Pull-to-refresh on Home must trigger a live GetAllCascadeTrajectories sync"
         )
     }
+
+    /// Verifies that Agents Home displays the Unread section (`Unread · N` + `Mark all read`),
+    /// collapses it immediately when `Mark all read` is tapped with an Undo toast, and restores
+    /// the section when `Undo` is tapped.
+    func testHomeUnreadSectionMarkAllReadAndUndo() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let unreadHeader = app.descendants(matching: .any)["home-unread-count"].firstMatch
+        let markAllReadButton = app.buttons["btn-mark-all-read-home"].firstMatch
+        XCTAssertTrue(
+            unreadHeader.waitForExistence(timeout: 12),
+            "Agents Home must show Unread section header when unread completed conversations exist"
+        )
+        XCTAssertTrue(
+            markAllReadButton.waitForExistence(timeout: 5),
+            "Agents Home Unread section must expose btn-mark-all-read-home"
+        )
+
+        markAllReadButton.tap()
+        XCTAssertTrue(
+            waitForNonExistence(unreadHeader, timeout: 5),
+            "Tapping Mark all read must immediately collapse the Home Unread section"
+        )
+
+        let undoButton = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(
+            undoButton.waitForExistence(timeout: 5),
+            "Tapping Mark all read must present a toast with an Undo action"
+        )
+        undoButton.tap()
+        XCTAssertTrue(
+            unreadHeader.waitForExistence(timeout: 5),
+            "Tapping Undo on the Mark all read toast must restore the Home Unread section"
+        )
+    }
 }
