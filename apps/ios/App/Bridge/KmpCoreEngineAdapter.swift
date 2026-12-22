@@ -1357,19 +1357,27 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         instanceUuidOverride: String?,
         userInitiated: Bool
     ) async throws -> [AntigravityData.SlashCommandItem]? {
-        do {
-            let items = try await coordinator.refreshSlashCommands(
-                workspaceUris: workspaceUris,
-                cascadeId: cascadeId,
-                instanceUuidOverride: instanceUuidOverride,
-                force: true,
-                userInitiated: userInitiated
-            )
-            guard let items else { return nil }
-            let knownByLower = Dictionary(
-                uniqueKeysWithValues: AntigravityData.SlashCommandItem.allCommands.map { ($0.command.lowercased(), $0) }
-            )
-            return items.map { item in
+        try await fetchSlashCommandsDetailed(
+            workspaceUris: workspaceUris,
+            cascadeId: cascadeId,
+            instanceUuidOverride: instanceUuidOverride,
+            userInitiated: userInitiated,
+            onPartialCommands: nil
+        ).commands
+    }
+
+    public func fetchSlashCommandsDetailed(
+        workspaceUris: [String],
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        userInitiated: Bool,
+        onPartialCommands: (@Sendable ([AntigravityData.SlashCommandItem]) -> Void)?
+    ) async throws -> AntigravityData.AntigravityRPCClient.SlashCommandDiscoveryResult {
+        let knownByLower = Dictionary(
+            uniqueKeysWithValues: AntigravityData.SlashCommandItem.allCommands.map { ($0.command.lowercased(), $0) }
+        )
+        @Sendable func mapItems(_ rawItems: [AntigravityShared.SlashCommandItem]) -> [AntigravityData.SlashCommandItem] {
+            rawItems.map { item in
                 let lower = item.command.lowercased()
                 let known = knownByLower[lower]
                 let category: AntigravityData.SlashCommandCategory = {
@@ -1405,6 +1413,25 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                     wireName: item.wireName
                 )
             }
+        }
+        do {
+            let items = try await coordinator.refreshSlashCommandsWithProgress(
+                workspaceUris: workspaceUris,
+                cascadeId: cascadeId,
+                instanceUuidOverride: instanceUuidOverride,
+                force: true,
+                userInitiated: userInitiated,
+                onPartialCommands: onPartialCommands.map { callback in
+                    { partial in
+                        callback(mapItems(partial))
+                    }
+                }
+            )
+            let incomplete = coordinator.isLastSlashCommandsFetchIncomplete()
+            return AntigravityData.AntigravityRPCClient.SlashCommandDiscoveryResult(
+                commands: items.map(mapItems),
+                hasPartialPrimaryFailure: incomplete
+            )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }

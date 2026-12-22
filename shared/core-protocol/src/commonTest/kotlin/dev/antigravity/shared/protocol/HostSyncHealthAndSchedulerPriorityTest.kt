@@ -136,6 +136,35 @@ class HostSyncHealthAndSchedulerPriorityTest {
     }
 
     @Test
+    fun singleFailedReadKeepsLiveHostFreshAndRepeatedFailureMarksItDelayed() {
+        val nowMs = 1_000_000L
+        val tracker = HostSyncHealthTracker(clockMs = { nowMs })
+        fun state() = tracker.snapshot("host-a").syncState
+
+        // Nothing verified yet: still syncing, not delayed.
+        tracker.recordSyncStarted("host-a")
+        tracker.recordSyncFailure("host-a", reason = "http-504")
+        assertEquals(HostBusinessSyncState.UNKNOWN, state())
+
+        tracker.recordStreamFrame("host-a", hasBusinessPayload = true, nowMs = nowMs)
+        tracker.recordSyncStarted("host-a")
+        tracker.recordSyncFailure("host-a", reason = "http-504")
+        assertEquals(HostBusinessSyncState.FRESH, state())
+        tracker.recordSyncStarted("host-a")
+        tracker.recordSyncFailure("host-a", reason = "http-504")
+        assertEquals(HostBusinessSyncState.STALE, state())
+
+        // A host whose stream dropped, or whose evidence is old, is still reported as delayed at once.
+        tracker.recordStreamFrame("host-a", hasBusinessPayload = true, nowMs = nowMs)
+        tracker.recordSyncFailure("host-a", reason = "http-504", nowMs = nowMs + 600_000L)
+        assertEquals(HostBusinessSyncState.DEGRADED, state())
+        tracker.recordStreamFrame("host-a", hasBusinessPayload = true, nowMs = nowMs)
+        tracker.recordStreamDisconnected("host-a")
+        tracker.recordSyncFailure("host-a", reason = "http-504")
+        assertEquals(HostBusinessSyncState.DEGRADED, state())
+    }
+
+    @Test
     fun perHostNetworkQualityIsolationPreventsHostAFailureFromDegradingHostB() {
         var nowMs = 50_000L
         val quality = AdaptiveNetworkQualityTracker(clockMs = { nowMs })

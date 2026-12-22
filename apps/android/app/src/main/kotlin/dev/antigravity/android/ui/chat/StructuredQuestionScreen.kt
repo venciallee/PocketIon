@@ -71,7 +71,21 @@ fun StructuredQuestionScreen(
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
+    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
+    val headerTitle = activeSummary?.let { coordinator.displayTitleForSummary(it) }?.takeIf { it.isNotBlank() }
+        ?: if (coordinator.isVerificationMode) {
+            tr("Audit log for admin actions", "管理员操作审计日志")
+        } else {
+            tr("Plan interview", "规划访谈")
+        }
+    val headerProject = activeSummary?.projectSlug?.trim().orEmpty()
+    val headerSubtitle = when {
+        headerProject.isNotBlank() -> "$headerProject · ${tr("/plan interview", "/plan 需求访谈")}"
+        coordinator.isVerificationMode -> tr("ledger-svc · /plan interview", "ledger-svc · /plan 需求访谈")
+        else -> tr("/plan interview", "/plan 需求访谈")
+    }
 
     val questions = chatState.structuredQuestions.ifEmpty { defaultStructuredQuestionsFallback() }
     val activeIdx = chatState.activeQuestionStepIndex.coerceIn(0, questions.lastIndex)
@@ -107,14 +121,14 @@ fun StructuredQuestionScreen(
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = tr("Audit log for admin actions", "管理员操作审计日志"),
+                        text = headerTitle,
                         style = style.typography.titleMedium.copy(fontSize = 18.sp),
                         color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = tr("ledger-svc · /plan interview", "ledger-svc · /plan 需求访谈"),
+                        text = headerSubtitle,
                         style = style.typography.bodySmall,
                         color = colors.inkSecondary,
                         maxLines = 1,

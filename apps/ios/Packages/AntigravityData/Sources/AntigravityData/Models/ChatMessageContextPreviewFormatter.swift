@@ -113,6 +113,19 @@ public enum ChatMessageContextPreviewFormatter {
         let rawTrimmed = promptText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedText: String = {
             if !rawTrimmed.isEmpty || !userInputItems.isEmpty {
+                let longSplit = LongText.split(
+                    promptText: rawTrimmed.isEmpty ? nil : rawTrimmed,
+                    userInputItems: userInputItems
+                )
+                if longSplit.hasCards {
+                    let typed = longSplit.bubblePromptText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !typed.isEmpty {
+                        return typed
+                    }
+                    if let firstCard = longSplit.cards.first {
+                        return "\(firstCard.title)\n\(firstCard.size.subtitle(isChinese: isChinese))"
+                    }
+                }
                 let parsed = UserPromptCapsuleParser.parse(
                     promptText: rawTrimmed.isEmpty ? nil : rawTrimmed,
                     attachedMentions: contextChips,

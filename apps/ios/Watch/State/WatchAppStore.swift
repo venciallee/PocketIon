@@ -345,7 +345,6 @@ public final class WatchAppStore {
     }
 
     public func handleDeepLinkRoute(_ route: WatchDeepLinkRoute) {
-        WatchHaptics.click()
         switch route {
         case .home:
             activeApprovalSheet = nil
@@ -601,6 +600,7 @@ public final class WatchAppStore {
         activeVoiceCapturePurpose = purpose
         activeVoiceSessionId = UUID().uuidString
         isVoiceListening = true
+        WatchHaptics.start()
         voiceEngine.startListening(
             purpose: purpose,
             isVerificationMode: isVerificationMode,
@@ -609,7 +609,6 @@ public final class WatchAppStore {
     }
 
     public func toggleVoiceCaptureOrStop() {
-        WatchHaptics.click()
         if voiceEngine.phase == .interrupted {
             resumeVoiceSession()
             return
@@ -621,6 +620,7 @@ public final class WatchAppStore {
         }
         if isVoiceListening || voiceEngine.phase == .listening {
             isVoiceListening = false
+            WatchHaptics.stop()
             if isVerificationMode {
                 voiceEngine.phase = .idle
             } else {
@@ -637,7 +637,7 @@ public final class WatchAppStore {
     }
 
     public func resumeVoiceSession() {
-        WatchHaptics.click()
+        WatchHaptics.start()
         isVoiceListening = true
         voiceEngine.resumeAfterInterruption(
             isVerificationMode: isVerificationMode,
@@ -646,12 +646,10 @@ public final class WatchAppStore {
     }
 
     public func toggleVoiceMute() {
-        WatchHaptics.click()
         voiceEngine.toggleMute()
     }
 
     public func toggleVoiceFeedback() {
-        WatchHaptics.click()
         voiceEngine.isVoiceFeedbackEnabled.toggle()
         showToast(voiceEngine.isVoiceFeedbackEnabled ? "Voice reply on" : "Voice reply muted")
     }
@@ -738,7 +736,6 @@ public final class WatchAppStore {
                 queuedMessages.append(queued)
                 persistQueuedMessages()
                 scheduleQueueExpiryCheckIfNeeded()
-                WatchHaptics.click()
                 sendQueuedMessageCommand(command)
                 showToast(link.queuedToastText, showsClockIcon: true)
             } else {
@@ -795,7 +792,6 @@ public final class WatchAppStore {
                 queuedMessages.append(queued)
                 persistQueuedMessages()
                 scheduleQueueExpiryCheckIfNeeded()
-                WatchHaptics.click()
                 sendQueuedMessageCommand(command)
                 showToast(link.queuedToastText, showsClockIcon: true)
             } else {
@@ -874,7 +870,6 @@ public final class WatchAppStore {
             )
             persistQueuedMessages()
             scheduleQueueExpiryCheckIfNeeded()
-            WatchHaptics.click()
             sendQueuedMessageCommand(freshCommand)
             showToast(link.queuedToastText, showsClockIcon: true)
         }
@@ -1035,7 +1030,6 @@ public final class WatchAppStore {
         }
         let remainingWaiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
         activeApprovalSheet = (!isVerificationMode && nextPending != nil) ? nextPending : nil
-        WatchHaptics.click()
         persistCachedSnapshot()
         showToast(remainingWaiting > 0 ? "Denied · \(remainingWaiting) more waiting" : "Denied")
         if !isVerificationMode {
@@ -1283,7 +1277,6 @@ public final class WatchAppStore {
     }
 
     public func openOnPhone(cascadeId: String, target: WatchPhoneHandoffTarget) {
-        WatchHaptics.click()
         advertiseHandoff(cascadeId: cascadeId, target: target)
         sendCommand(
             WatchRemoteCommand(
@@ -1600,7 +1593,6 @@ public final class WatchAppStore {
                 voiceCommittedText += " " + cleaned
             }
             voicePartialWord = response.partialText
-            WatchHaptics.click()
         }
     }
 

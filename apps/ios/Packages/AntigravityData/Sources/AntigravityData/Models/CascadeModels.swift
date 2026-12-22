@@ -3946,8 +3946,11 @@ public enum CascadeSummaryTitleResolver {
     }
 
     public static func deriveTitle(from steps: [CascadeStep], maxLength: Int = 64) -> String? {
-        if let rawPrompt = steps.first(where: { $0.type == .userInput })?.userInput,
-           let firstPrompt = cleanSingleLine(rawPrompt) {
+        if let firstUser = steps.first(where: { $0.type == .userInput }),
+           let firstPrompt = LongText.singleLinePreview(
+               promptText: firstUser.userInput,
+               userInputItems: firstUser.userInputItems
+           ) ?? cleanSingleLine(firstUser.userInput) {
             return truncateTitle(firstPrompt, maxLength: maxLength)
         }
         if let rawTask = steps.first(where: { $0.type == .taskBoundary })?.taskBoundary?.taskName,
@@ -4109,7 +4112,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public init(
         cascadeId: String,
         title: String,
-        projectSlug: String = "ledger-svc",
+        projectSlug: String = "",
         workspaceUri: String,
         branchName: String = "main",
         status: CortexStepStatus,
@@ -4234,7 +4237,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
 
         self.cascadeId = cid
         self.title = decodedTitle
-        self.projectSlug = try container.decodeIfPresent(String.self, forKey: .projectSlug) ?? "ledger-svc"
+        self.projectSlug = try container.decodeIfPresent(String.self, forKey: .projectSlug) ?? ""
         self.workspaceUri = wsUri
         self.branchName = try container.decodeIfPresent(String.self, forKey: .branchName) ?? "main"
         self.status = decodedStatus

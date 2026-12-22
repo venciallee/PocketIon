@@ -89,7 +89,7 @@ fun AndroidLiveUpdatesSpecGallery(
     val totalSteps = snapshot.totalSteps.coerceIn(1, 7)
     val completedSteps = snapshot.currentStepIndex.coerceIn(0, totalSteps)
     val waitingStepNumber = (completedSteps + 1).coerceAtMost(totalSteps)
-    val hostName = snapshot.hostName.ifBlank { "MacBook Pro" }
+    val hostName = snapshot.hostName.ifBlank { "Desktop" }
     val primaryTitle = remember(snapshot.cascadeTitle) {
         val raw = snapshot.cascadeTitle.trim()
         when {

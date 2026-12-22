@@ -120,18 +120,7 @@ final class AntigravityPerformanceUITests: XCTestCase {
             let addContextButton = app.buttons[PocketIonAccessibilityID.Composer.addContext]
             if addContextButton.waitForExistence(timeout: 3.0) {
                 addContextButton.tap()
-                let modelRow = app.buttons["ctx-menu-model"]
-                if modelRow.waitForExistence(timeout: 3.0) {
-                    modelRow.tap()
-                    let doneButton = app.buttons["btn-model-done"]
-                    if doneButton.waitForExistence(timeout: 3.0) {
-                        doneButton.tap()
-                    } else {
-                        app.swipeDown()
-                    }
-                } else {
-                    app.swipeDown()
-                }
+                app.swipeDown()
             }
 
             let searchButton = app.buttons["btn-global-search"]
@@ -159,6 +148,30 @@ final class AntigravityPerformanceUITests: XCTestCase {
             scrollView.swipeDown(velocity: .fast)
             scrollView.swipeUp(velocity: .fast)
             scrollView.swipeUp(velocity: .fast)
+        }
+    }
+
+    @MainActor
+    func testPerfS7ComposerKeyboardRise() throws {
+        try XCTSkipUnless(perfEnabled, "Opt-in perf suite (set ANTIGRAVITY_RUN_PERF_TESTS=1)")
+
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "agents-home", "--ui-appearance", "dark"]
+        app.launch()
+
+        let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        XCTAssertTrue(composerInput.waitForExistence(timeout: 8.0))
+        let heroGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
+
+        measure(metrics: makePerfMetrics(), options: makeMeasureOptions()) {
+            composerInput.tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            if heroGreeting.exists && heroGreeting.isHittable {
+                heroGreeting.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.16)).tap()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
     }
 }

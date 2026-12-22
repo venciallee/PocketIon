@@ -183,6 +183,7 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.EvidenceRowPosition
 import dev.antigravity.shared.model.ForkConversationTarget
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.GitHubPullRequestInfo
@@ -683,7 +684,7 @@ internal fun formatChatRelativeTime(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UserInputStepView(
+internal fun UserInputStepView(
     step: CascadeStep,
     isBackendOnline: Boolean = false,
     onFlushQueuedOutbox: () -> Unit = {},
@@ -743,15 +744,39 @@ private fun UserInputStepView(
         } else {
             null
         }
-    val parsedPrompt = remember(text, remainingMentions, step.userInputItems) {
-        UserPromptCapsuleParser.parse(
+    val lineLimit = LongTextDeviceThreshold.rememberLimit()
+    val openLongTextViewer = LocalOpenLongTextViewer.current
+    val longTextSplit = remember(text, step.userInputItems, lineLimit) {
+        LongText.split(
             promptText = text,
-            attachedMentions = remainingMentions,
             userInputItems = step.userInputItems,
+            limit = lineLimit,
         )
     }
-    val copyableText = remember(text, parsedPrompt) {
-        if (parsedPrompt.hasInlineCapsules) parsedPrompt.accessibilityText else text
+    val remainingPromptText = longTextSplit.bubblePromptText
+    val parsedPrompt = remember(longTextSplit, remainingMentions) {
+        UserPromptCapsuleParser.parse(
+            promptText = remainingPromptText,
+            attachedMentions = remainingMentions,
+            userInputItems = longTextSplit.bubbleUserInputItems,
+        )
+    }
+    val copyableText = remember(text, longTextSplit, parsedPrompt) {
+        if (longTextSplit.cards.isEmpty()) {
+            if (parsedPrompt.hasInlineCapsules) parsedPrompt.accessibilityText else text
+        } else if (!text.isNullOrBlank() && !parsedPrompt.hasInlineCapsules) {
+            text
+        } else {
+            buildList {
+                longTextSplit.cards.forEach { add(it.text) }
+                val trailing = if (parsedPrompt.hasInlineCapsules) {
+                    parsedPrompt.accessibilityText
+                } else {
+                    remainingPromptText
+                }
+                if (!trailing.isNullOrBlank()) add(trailing)
+            }.joinToString(separator = "\n\n").ifBlank { text }
+        }
     }
     val isFailed = failedSend != null
     val isQueued = step.isQueuedInOutbox && !isFailed
@@ -809,9 +834,9 @@ private fun UserInputStepView(
             }
 
             val hasTextBubbleBody = nonImageMedia.isNotEmpty() ||
-                !text.isNullOrBlank() ||
+                !remainingPromptText.isNullOrBlank() ||
                 parsedPrompt.remainingChips.isNotEmpty() ||
-                isQueued
+                (isQueued && longTextSplit.cards.isEmpty())
 
             Column(
                 horizontalAlignment = Alignment.End,
@@ -881,53 +906,87 @@ private fun UserInputStepView(
                     }
                 }
 
-                if (hasTextBubbleBody) {
-                    val effectiveBubbleColor = if (bubbleAlpha < 1f) {
-                        colors.surfaceBubble.copy(alpha = bubbleAlpha)
-                    } else {
-                        colors.surfaceBubble
-                    }
-                    val effectiveTextColor = if (bubbleAlpha < 1f) {
-                        colors.inkReading.copy(alpha = bubbleAlpha)
-                    } else {
-                        colors.inkReading
-                    }
+                if (longTextSplit.cards.isNotEmpty() || hasTextBubbleBody) {
                     Box {
-                        Surface(
-                            shape = bubbleShape,
-                            color = effectiveBubbleColor,
-                            border = bubbleBorder,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .clip(bubbleShape)
-                                .pointerInput(isQueued, copyableText, canRevert) {
-                                    detectTapGestures(
-                                        onLongPress = { offset ->
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (longTextSplit.cards.isNotEmpty()) {
+                                longTextSplit.cards.forEachIndexed { idx, card ->
+                                    val sourceId = "step-${step.id}-card-$idx"
+                                    LongTextMessageCard(
+                                        card = card,
+                                        sourceId = sourceId,
+                                        alpha = bubbleAlpha,
+                                        borderOverride = bubbleBorder,
+                                        onLongClick = {
                                             if (!isQueued && (!copyableText.isNullOrBlank() || canRevert)) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                userMenuAnchorOffset = offset
+                                                userMenuAnchorOffset = Offset.Zero
                                                 userMenuExpanded = true
                                             }
                                         },
+                                        onClick = { bounds ->
+                                            openLongTextViewer?.invoke(
+                                                LongTextViewerPresentation(
+                                                    sourceId = sourceId,
+                                                    card = card,
+                                                    sourceBoundsInRoot = bounds,
+                                                ),
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("long-text-card-${step.stepIndex}-$idx"),
                                     )
-                                },
-                        ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (parsedPrompt.hasInlineCapsules) {
-                                UserPromptInlineText(
-                                    parsed = parsedPrompt,
-                                    textColor = effectiveTextColor,
-                                )
-                            } else if (!text.isNullOrBlank()) {
-                                Text(
-                                    text = text,
-                                    style = style.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                                    color = effectiveTextColor,
-                                )
+                                }
                             }
+
+                            if (hasTextBubbleBody) {
+                                val effectiveBubbleColor = if (bubbleAlpha < 1f) {
+                                    colors.surfaceBubble.copy(alpha = bubbleAlpha)
+                                } else {
+                                    colors.surfaceBubble
+                                }
+                                val effectiveTextColor = if (bubbleAlpha < 1f) {
+                                    colors.inkReading.copy(alpha = bubbleAlpha)
+                                } else {
+                                    colors.inkReading
+                                }
+                                Surface(
+                                    shape = bubbleShape,
+                                    color = effectiveBubbleColor,
+                                    border = bubbleBorder,
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .clip(bubbleShape)
+                                        .pointerInput(isQueued, copyableText, canRevert) {
+                                            detectTapGestures(
+                                                onLongPress = { offset ->
+                                                    if (!isQueued && (!copyableText.isNullOrBlank() || canRevert)) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        userMenuAnchorOffset = offset
+                                                        userMenuExpanded = true
+                                                    }
+                                                },
+                                            )
+                                        },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (parsedPrompt.hasInlineCapsules) {
+                                            UserPromptInlineText(
+                                                parsed = parsedPrompt,
+                                                textColor = effectiveTextColor,
+                                            )
+                                        } else if (!remainingPromptText.isNullOrBlank()) {
+                                            Text(
+                                                text = remainingPromptText,
+                                                style = style.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                                                color = effectiveTextColor,
+                                            )
+                                        }
 
                             if (parsedPrompt.remainingChips.isNotEmpty()) {
                                 Row(
@@ -1012,7 +1071,9 @@ private fun UserInputStepView(
                                     )
                                 }
                             }
-                        }
+                                    }
+                                }
+                            }
                         }
                         Box(
                             modifier = Modifier.offset {

@@ -193,7 +193,7 @@ internal fun buildGlanceWidgetPresentation(
         ordered.firstOrNull()?.let { first ->
             val host = first.originHostName?.takeIf { it.isNotBlank() }
                 ?: fallbackHostName?.takeIf { it.isNotBlank() }
-                ?: "MacBook Pro"
+                ?: "Desktop"
             val age = first.relativeTimeLabel.takeIf { it.isNotBlank() } ?: "4m"
             "$host offline · $age"
         }

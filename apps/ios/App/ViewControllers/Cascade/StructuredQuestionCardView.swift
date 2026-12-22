@@ -899,14 +899,16 @@ public struct StructuredQuestionCardView: View {
     }
 
     private var showcaseNavBar: some View {
-        let navTitle = (!store.isVerificationMode ? store.activeSummary?.title : nil) ?? "Add rate limiter"
+        let navTitle = store.isVerificationMode
+            ? "Add rate limiter"
+            : (store.activeSummary?.title ?? lang.t("Plan interview", "规划访谈"))
         let rawProject = store.activeSummary?.projectSlug ?? ""
-        let projectLabel = !store.isVerificationMode
-            ? AntigravityCloudDetector.displayProjectLabel(
+        let projectLabel = store.isVerificationMode
+            ? "ledger-svc"
+            : AntigravityCloudDetector.displayProjectLabel(
                 rawProject,
                 fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
             )
-            : "ledger-svc"
 
         return HStack(spacing: PocketIonSpacing.s10) {
             AntigravityBackButton(

@@ -2635,6 +2635,45 @@ internal object V233RpcPayloadCodec {
         return out
     }
 
+    public fun skillSummariesToSlashCommands(skills: List<SkillSummary>): List<SlashCommandItem> {
+        val out = mutableListOf<SlashCommandItem>()
+        val seen = mutableSetOf<String>()
+        for (skill in skills) {
+            if (!skill.isEnabled || skill.disableSlashCommand) continue
+            val cleanName = skill.name.trim().removePrefix("/").trim()
+            if (cleanName.isEmpty()) continue
+            val cmd = "/$cleanName"
+            if (!seen.add(cmd.lowercase())) continue
+            val known = knownCommandsByLowercase[cmd.lowercase()]
+            val scope = skill.scope.trim().ifEmpty { "Workspace" }
+            val cleanPath = skill.path?.trim()?.takeIf { it.isNotEmpty() }
+            val isBuiltIn = scope.equals("Built-in", ignoreCase = true) ||
+                (cleanPath?.contains("/builtin/", ignoreCase = true) == true) ||
+                known?.isBuiltInSkill == true
+            out.add(
+                SlashCommandItem(
+                    command = cmd,
+                    title = known?.title ?: cleanName,
+                    summary = skill.description.trim().ifEmpty { known?.summary ?: "$scope skill" },
+                    icon = known?.icon ?: SemanticIcon.COMMAND_CUSTOM_SKILL,
+                    category = SlashCommandCategory.CUSTOM_SKILL,
+                    availableInRemoteAgent = known?.availableInRemoteAgent ?: true,
+                    requiresPaidPlan = known?.requiresPaidPlan ?: false,
+                    aliases = known?.aliases ?: emptyList(),
+                    executionKind = SlashCommandExecutionKind.PROMPT_PREFIX,
+                    availableInNewConversation = known?.availableInNewConversation ?: true,
+                    scopeLabel = scope,
+                    isBuiltInSkill = isBuiltIn,
+                    slashCommandType = "SLASH_COMMAND_TYPE_SKILL",
+                    definitionPath = cleanPath,
+                    modelFacingText = null,
+                    wireName = cleanName,
+                ),
+            )
+        }
+        return out
+    }
+
     public fun mergeLiveSlashCommands(
         slashCommands: List<SlashCommandItem>,
         skills: List<SlashCommandItem> = emptyList(),

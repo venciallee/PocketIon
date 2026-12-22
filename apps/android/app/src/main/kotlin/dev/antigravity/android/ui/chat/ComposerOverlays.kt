@@ -389,6 +389,9 @@ fun SlashCommandAutocompletePopup(
     modifier: Modifier = Modifier,
     maxHeight: Dp = 480.dp,
     projectName: String? = null,
+    hasActiveQuery: Boolean = false,
+    isLoading: Boolean = false,
+    onRetry: (() -> Unit)? = null,
     onTopCommandChanged: ((SlashCommandItem?) -> Unit)? = null,
 ) {
     if (commands.isEmpty()) return
@@ -399,11 +402,15 @@ fun SlashCommandAutocompletePopup(
     val lang = LocalAppLanguage.current
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 44.dp.toPx() }
-    val orderedCommands = remember(commands) {
-        val actions = commands.filterNot { it.isSkillSection || it.isPocketIonSection }
-        val skills = commands.filter { it.isSkillSection }
-        val pocketIon = commands.filter { it.isPocketIonSection }
-        actions + skills + pocketIon
+    val orderedCommands = remember(commands, hasActiveQuery) {
+        if (hasActiveQuery) {
+            commands
+        } else {
+            val actions = commands.filterNot { it.isSkillSection || it.isPocketIonSection }
+            val skills = commands.filter { it.isSkillSection }
+            val pocketIon = commands.filter { it.isPocketIonSection }
+            actions + skills + pocketIon
+        }
     }
     val firstCommand = orderedCommands.firstOrNull()
     LaunchedEffect(firstCommand?.id) {
@@ -476,6 +483,7 @@ fun SlashCommandAutocompletePopup(
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)
                     .testTag("composer-slash-hint"),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = tr("Commands and skills", "命令与技能"),
@@ -483,7 +491,24 @@ fun SlashCommandAutocompletePopup(
                     color = colors.inkMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                if (isLoading) {
+                    Box(modifier = Modifier.testTag("composer-slash-loading")) {
+                        PocketIonBrandRingSpinner(size = 12.dp)
+                    }
+                } else if (onRetry != null) {
+                    Text(
+                        text = tr("Retry", "重试"),
+                        style = style.typography.secondary.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.inkReading,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("composer-slash-retry"),
+                    )
+                }
             }
 
             LazyColumn(

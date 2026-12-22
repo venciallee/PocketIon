@@ -255,7 +255,7 @@ fun DesktopCompatUpdateGuideSheet(
     val spacing = style.spacing
     val isZh = lang == AppLanguage.ZH_HANS
     fun tr(en: String, zh: String): String = if (isZh) zh else en
-    val resolvedHost = hostName.trim().ifEmpty { "MacBook Pro" }
+    val resolvedHost = hostName.trim().ifEmpty { tr("Desktop", "桌面端") }
 
     val steps = listOf(
         tr("On $resolvedHost, open Antigravity.", "在 $resolvedHost 上打开 Antigravity。"),

@@ -139,6 +139,12 @@ android {
                     "robolectric.dependency.repo.url",
                     "https://maven-central.storage-download.googleapis.com/maven2",
                 )
+                System.getProperty("pocketion.perf.run")?.let { perfRun ->
+                    it.systemProperty("pocketion.perf.run", perfRun)
+                }
+                System.getProperty("pocketion.perf.strict")?.let { perfStrict ->
+                    it.systemProperty("pocketion.perf.strict", perfStrict)
+                }
                 it.jvmArgs("-Xmx2048m")
                 it.testLogging {
                     events("failed")

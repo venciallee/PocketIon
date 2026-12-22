@@ -45,7 +45,7 @@ def motion():
     lab = on((b1 + .2, t + .05), (b2 + .2, z), base=1)
     sync = L.an('opacity: $', [(0, 1), (1.2, 1), (1.35, 0), (12.8, 0), (13, 1)], 'opacity: 0;', 'linear')
     live = on((1.25, z), base=1)
-    return (band('PocketIon') + L.tap(26, 50, t)
+    return (band('PocketIon') + L.tap(26, ROW_Y + 16, t)
             + f'<div class="{lw}" style="{SHELL} left: {EDGE}px; overflow: hidden">{lay(sync, dot(BLUE_, 7) + "Syncing…", TXT + "; left: 9px; gap: 7px")}{lay(live, host_icon("laptop"), "left: 6px; top: 6.5px")}{lay(name, "MacBook Pro" + CHEV, TXT + "; left: 31px; gap: 7px")}</div>'
             + f'<div class="{live}"><div class="{rw}" style="{SHELL} right: {EDGE}px; overflow: hidden">{lay(lab, "Hold to speak", TXT + "; left: 13px")}<span style="position: absolute; right: 7px; top: 7px; display: flex">{ic("mic", 16)}</span></div></div>'
             + f'<div class="{live}">{shapes(MACBOOK)}</div><div class="{sync}">{shapes(card(*FS.WAIT, button("Sync now", off=True)))}</div>' + L.style())

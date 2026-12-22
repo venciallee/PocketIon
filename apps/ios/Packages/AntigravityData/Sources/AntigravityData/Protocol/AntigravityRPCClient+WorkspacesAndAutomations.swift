@@ -2002,8 +2002,8 @@ extension AntigravityRPCClient {
             guard let obj = item.objectValue,
                   let id = obj["id"]?.stringValue,
                   let title = obj["title"]?.stringValue else { return nil }
-            let slug = obj["projectSlug"]?.stringValue ?? "ledger-svc"
-            let summary = obj["scheduleSummary"]?.stringValue ?? "\(slug) · Daily · Flash"
+            let slug = obj["projectSlug"]?.stringValue ?? ""
+            let summary = obj["scheduleSummary"]?.stringValue ?? (slug.isEmpty ? "Daily · Flash" : "\(slug) · Daily · Flash")
             let sectionRaw = (obj["section"]?.stringValue ?? AutomationSectionKind.scheduled.rawValue).uppercased()
             let section = AutomationSectionKind(rawValue: sectionRaw) ?? .scheduled
             return AutomationItem(

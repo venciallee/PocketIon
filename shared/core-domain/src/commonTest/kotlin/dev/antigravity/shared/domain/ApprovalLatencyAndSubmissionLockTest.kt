@@ -655,6 +655,79 @@ class ApprovalLatencyAndSubmissionLockTest {
     }
 
     @Test
+    fun failedBackgroundStepReadsDoNotMarkALiveHostDelayed() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-failed-reads"
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    // Keep the summary stream open so that only the step reads can change the host state.
+                    path.endsWith("/StreamProxyCommand") -> awaitCancellation()
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        if (method == "GetCascadeTrajectorySteps") {
+                            respond("", HttpStatusCode.UnsupportedMediaType)
+                        } else {
+                            respond(
+                                content = proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                coordinator.hostSyncHealthTracker.recordStreamFrame(hostId = hostUuid, hasBusinessPayload = true)
+                val running = (1..3).map { idx ->
+                    CascadeSummary(
+                        cascadeId = "cas-failed-read-$idx",
+                        title = "Running #$idx",
+                        workspaceUri = "file:///Users/dev/demo-repo",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 20 + idx,
+                        originInstanceUuid = hostUuid,
+                        originHostName = "Demo-Mac",
+                    )
+                }
+                running.forEach { coordinator.conversationSyncStore.upsertSummary(it) }
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(hostId = hostUuid, summaries = running)
+
+                val verified = coordinator.runBoundedRunningApprovalCatchUp(
+                    reason = CatchUpReason.FOREGROUND_RECOVERY,
+                    targetHostId = hostUuid,
+                )
+                assertEquals(0, verified)
+                val health = coordinator.hostSyncHealthTracker.snapshot(hostUuid)
+                assertEquals(1, health.consecutiveSyncFailures, "Reads that fail in one pass are one failed attempt")
+                assertEquals(HostBusinessSyncState.FRESH, health.syncState)
+                // Each conversation still records its own failure and waits for its own retry.
+                val records = coordinator.approvalSyncCoordinator.state.value.conversationsByKey.values
+                    .filter { it.cascadeId.startsWith("cas-failed-read-") }
+                assertEquals(3, records.count { it.consecutiveFailures == 1 && it.nextRetryAtMs != null })
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
     fun boundedRunningApprovalCatchUpSkipsDispatchWhenHostCircuitIsOpen() = runTest {
         withContext(Dispatchers.Default) {
             val hostUuid = "host-circuit-open-catchup"
@@ -693,6 +766,8 @@ class ApprovalLatencyAndSubmissionLockTest {
                     relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
                     strictTargetMatch = false,
                 )
+                // The push stream connects in the background and would mark the host reachable again.
+                coordinator.conversationSyncStore.stopSummarySubscriptionStream()
                 val runningSummary = CascadeSummary(
                     cascadeId = "cas-circuit-open-1",
                     title = "Running While Circuit Open",

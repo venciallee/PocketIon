@@ -1,9 +1,7 @@
 import SwiftUI
 import AntigravityData
 
-/// Screen `W01_SESSIONS` (Board `144` · Watch v2 Agents):
-/// Ambient OLED canvas, Liquid Glass top bar (host status pill + voice circle), and translucent session platters
-/// featuring the unified PocketIon open-ring + prompt mark (`WatchPocketIonMark`).
+/// Screen `W01_SESSIONS`: Watch v4 Agents Home built on `WatchFrame`, `WatchRow`, `WatchCard`, and `WatchMark`.
 public struct WatchSessionsListView: View {
     @Bindable public var store: WatchAppStore
 
@@ -12,53 +10,9 @@ public struct WatchSessionsListView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                topActionBar
-
-                let sessions = store.displayedSessions
-                if sessions.isEmpty {
-                    emptyStateCard
-                        .padding(.horizontal, WatchMetrics.listHorizontalInset)
-                        .padding(.top, WatchMetrics.listStackGap)
-                        .padding(.bottom, WatchMetrics.scrollBottomClearanceList)
-                } else {
-                    LazyVStack(spacing: WatchMetrics.listStackGap) {
-                        ForEach(sessions) { session in
-                            sessionRowCard(session)
-                        }
-                    }
-                    .padding(.horizontal, WatchMetrics.listHorizontalInset)
-                    .padding(.top, WatchMetrics.listStackGap)
-                    .padding(.bottom, WatchMetrics.scrollBottomClearanceList)
-                }
-            }
-        }
-        .contentMargins(.vertical, 0, for: .scrollContent)
-        .overlay(alignment: .topLeading) {
-            // Compact watchOS clock-band title opposite the system clock (keeps rows above the fold).
-            Text("Agents")
-                .font(WatchTypography.pageEyebrow)
-                .foregroundStyle(WatchTheme.v2InkSecondary)
-                .lineLimit(1)
-                .padding(.leading, WatchMetrics.chromeHorizontalInset)
-                .padding(.top, WatchMetrics.topBarTopOffset)
-                .allowsHitTesting(false)
-        }
-        .watchBackdrop()
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
-        .toolbar(.hidden, for: .automatic)
-    }
-
-    // MARK: - Top Liquid Glass Action Bar (`144`: `[ ● MacBook ]` + `( 🎤 )`)
-
-    private var topActionBar: some View {
-        WatchTopChromeBar(
-            topInset: WatchMetrics.topSafeInsetWithRightChrome,
-            horizontalInset: WatchMetrics.chromeHorizontalInset
-        ) {
+        WatchFrame(title: "Agents") {
             deviceSwitcherGlassPill
-        } trailing: {
+        } rightControl: {
             WatchGlassCircleButton(
                 systemName: "mic",
                 accessibilityLabel: "New request by voice",
@@ -66,11 +20,24 @@ public struct WatchSessionsListView: View {
             ) {
                 store.openNewVoiceTask()
             }
+        } bodyContent: {
+            let sessions = store.displayedSessions
+            if sessions.isEmpty {
+                emptyStateCard
+                    .padding(.horizontal, WatchMetrics.shapeEdge)
+            } else {
+                LazyVStack(spacing: WatchMetrics.sibling) {
+                    ForEach(sessions) { session in
+                        sessionRowCard(session)
+                    }
+                }
+                .padding(.horizontal, WatchMetrics.shapeEdge)
+            }
         }
     }
 
-    /// Single cohesive `30pt` Liquid Glass capsule (`144` & `v2-watch-home-*`) naming the exact broken link
-    /// (`No iPhone` / `No network` / coral host dot) without adding a banner above the fold.
+    // MARK: - Top Control Pill
+
     private var deviceSwitcherGlassPill: some View {
         let awaitingSync = store.isAwaitingInitialSync
         let link = store.homeLinkState
@@ -79,49 +46,45 @@ public struct WatchSessionsListView: View {
             : (link.topChipLabel ?? store.snapshot.activeDeviceName)
         let statusColor: Color = {
             if awaitingSync {
-                return WatchTheme.slotIonBlue
+                return WatchTheme.blue
             }
             return store.snapshot.activeDeviceOnline
-                ? WatchTheme.slotEmerald
-                : WatchTheme.slotCoralGlyph
+                ? WatchTheme.emerald
+                : WatchTheme.coral
         }()
 
         return HStack(spacing: 0) {
             Button {
-                WatchHaptics.click()
                 store.navigationPath.append(.devices)
             } label: {
                 Group {
                     if !awaitingSync, let symbolName = link.topChipSymbolName {
                         Image(systemName: symbolName)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(WatchTheme.slotCoralGlyph)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(WatchTheme.coral)
                     } else {
-                        Circle()
-                            .fill(statusColor)
-                            .frame(width: WatchMetrics.glassPillDotSize, height: WatchMetrics.glassPillDotSize)
+                        WatchMark.dot(statusColor, size: 7)
                     }
                 }
-                .padding(.leading, WatchMetrics.glassPillHorizontalPadding)
-                .padding(.trailing, WatchSpacing.xs)
-                .frame(height: WatchMetrics.glassPillHeight)
+                .padding(.leading, WatchMetrics.shapeEdge)
+                .padding(.trailing, WatchMetrics.pair)
+                .frame(height: WatchMetrics.control)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Devices")
             .accessibilityIdentifier("watch.home.devicesButton")
 
             Button {
-                WatchHaptics.click()
                 store.navigationPath.append(.devices)
             } label: {
                 Text(labelText)
-                    .font(WatchTypography.glassPill)
-                    .foregroundStyle(WatchTheme.v2InkPrimary)
+                    .watchFont(.act, weight: .semibold)
+                    .foregroundStyle(WatchTheme.ink)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .padding(.leading, WatchMetrics.glassPillSpacing - WatchSpacing.xs)
-                    .padding(.trailing, WatchMetrics.glassPillHorizontalPadding)
-                    .frame(height: WatchMetrics.glassPillHeight)
+                    .padding(.leading, WatchMetrics.pair)
+                    .padding(.trailing, WatchMetrics.shapeEdge)
+                    .frame(height: WatchMetrics.control)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("watch.home.activeDeviceLabel")
@@ -129,42 +92,21 @@ public struct WatchSessionsListView: View {
         .background(WatchGlassCapsuleBackground())
     }
 
-    // MARK: - Session Platter Row (`144`: `54pt`, `r18`, `white 11%`, `24pt` Open-Ring Mark)
+    // MARK: - Session Row (`WatchRow` + `WatchMark`)
 
     private func sessionRowCard(_ session: WatchSessionSnapshot) -> some View {
-        Button {
-            WatchHaptics.click()
-            store.navigationPath.append(.chat(cascadeId: session.cascadeId))
-        } label: {
-            WatchPlatterCard(
-                cornerRadius: WatchMetrics.platterCornerRadius,
-                horizontalPadding: WatchMetrics.sessionRowHorizontalPadding,
-                verticalPadding: WatchMetrics.sessionRowVerticalPadding,
-                minHeight: WatchMetrics.sessionRowMinHeight
-            ) {
-                HStack(alignment: .center, spacing: WatchMetrics.rowLeadGap) {
-                    WatchPocketIonMark(
-                        variant: markVariant(for: session),
-                        size: WatchMetrics.markListSize
-                    )
-
-                    VStack(alignment: .leading, spacing: WatchSpacing.xxs) {
-                        Text(session.title)
-                            .font(WatchTypography.rowTitle)
-                            .foregroundStyle(WatchTheme.v2InkPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        sessionSubtitleView(for: session)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-
-                    Spacer(minLength: 0)
-                }
+        WatchRow(
+            title: session.title,
+            action: {
+                store.navigationPath.append(.chat(cascadeId: session.cascadeId))
+            },
+            lead: {
+                WatchMark.ring(markVariant(for: session), size: 24)
+            },
+            subtitle: {
+                sessionSubtitleView(for: session)
             }
-        }
-        .buttonStyle(WatchTactileButtonStyle())
+        )
         .accessibilityIdentifier("watch.home.session.\(session.cascadeId)")
     }
 
@@ -205,96 +147,96 @@ public struct WatchSessionsListView: View {
                 (
                     Text("Not sent")
                         .fontWeight(.semibold)
-                        .foregroundStyle(WatchTheme.slotCoralGlyph)
+                        .foregroundStyle(WatchTheme.coral)
                     + Text(" · Send again")
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .foregroundStyle(WatchTheme.soft)
                 )
-                .font(WatchTypography.rowSubtitle)
+                .watchFont(.glance)
             } else {
                 (
                     Text("Queued")
                         .fontWeight(.semibold)
-                        .foregroundStyle(WatchTheme.slotAmber)
+                        .foregroundStyle(WatchTheme.amber)
                     + Text(" · \(queued.rowReason)")
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .foregroundStyle(WatchTheme.soft)
                 )
-                .font(WatchTypography.rowSubtitle)
+                .watchFont(.glance)
             }
         } else if let queuedBubble = snapshotQueued {
             if queuedBubble.deliveryState == .failed {
                 (
                     Text("Not sent")
                         .fontWeight(.semibold)
-                        .foregroundStyle(WatchTheme.slotCoralGlyph)
+                        .foregroundStyle(WatchTheme.coral)
                     + Text(" · Send again")
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .foregroundStyle(WatchTheme.soft)
                 )
-                .font(WatchTypography.rowSubtitle)
+                .watchFont(.glance)
             } else {
                 (
                     Text("Queued")
                         .fontWeight(.semibold)
-                        .foregroundStyle(WatchTheme.slotAmber)
+                        .foregroundStyle(WatchTheme.amber)
                     + Text(" · \(queuedBubble.queuedReason ?? sessionLink.queuedRowSuffix)")
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .foregroundStyle(WatchTheme.soft)
                 )
-                .font(WatchTypography.rowSubtitle)
+                .watchFont(.glance)
             }
         } else if !sessionLink.isOk && session.status != .done {
             if session.status == .waitingApproval {
-                HStack(spacing: 4) {
+                HStack(spacing: WatchMetrics.pair) {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(WatchTheme.v2InkMuted)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(WatchTheme.soft)
                     Text(lockedApprovalRowLabel(for: sessionLink))
-                        .font(WatchTypography.rowSubtitle)
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .watchFont(.glance)
+                        .foregroundStyle(WatchTheme.soft)
                 }
             } else if case .hostOffline(let hostName) = sessionLink {
                 Text("\(hostName) offline")
-                    .font(WatchTypography.rowSubtitle)
-                    .foregroundStyle(WatchTheme.v2InkMuted)
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.soft)
             } else {
                 Text("Cached · \(store.cachedAgeLabel())")
-                    .font(WatchTypography.rowSubtitle)
-                    .foregroundStyle(WatchTheme.v2InkMuted)
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.soft)
             }
         } else {
             switch session.status {
             case .waitingApproval:
                 Text(session.statusSubtitle.isEmpty ? "Needs approval" : session.statusSubtitle)
-                    .font(WatchTypography.rowSubtitle)
-                    .foregroundStyle(WatchTheme.slotAmber)
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.amber)
             case .running:
                 Text(session.statusSubtitle.isEmpty ? "Running" : session.statusSubtitle)
-                    .font(WatchTypography.rowSubtitle)
-                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.soft)
             case .done:
                 if session.additions > 0 || session.deletions > 0 {
                     (
                         Text("Done · ")
-                            .foregroundStyle(WatchTheme.v2InkSecondary)
+                            .foregroundStyle(WatchTheme.soft)
                         + Text("+\(session.additions)")
-                            .foregroundStyle(WatchTheme.slotEmerald)
+                            .foregroundStyle(WatchTheme.emerald)
                         + Text(" ")
-                            .foregroundStyle(WatchTheme.v2InkSecondary)
+                            .foregroundStyle(WatchTheme.soft)
                         + Text("\u{2212}\(session.deletions)")
-                            .foregroundStyle(WatchTheme.slotCoralGlyph)
+                            .foregroundStyle(WatchTheme.coral)
                     )
-                    .font(WatchTypography.rowSubtitle)
+                    .watchFont(.glance)
                 } else {
                     Text(session.statusSubtitle.isEmpty ? "Done" : session.statusSubtitle)
-                        .font(WatchTypography.rowSubtitle)
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .watchFont(.glance)
+                        .foregroundStyle(WatchTheme.soft)
                 }
             case .error:
                 Text(session.statusSubtitle.isEmpty ? "Needs attention" : session.statusSubtitle)
-                    .font(WatchTypography.rowSubtitle)
-                    .foregroundStyle(WatchTheme.slotCoralGlyph)
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.coral)
             case .idle:
                 Text(session.statusSubtitle.isEmpty ? "Ready" : session.statusSubtitle)
-                    .font(WatchTypography.rowSubtitle)
-                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.soft)
             }
         }
     }
@@ -308,7 +250,7 @@ public struct WatchSessionsListView: View {
         }
     }
 
-    // MARK: - Empty / Awaiting Sync Card
+    // MARK: - Empty / Awaiting Sync Card (`WatchMessageCard`)
 
     private var emptyStateCard: some View {
         let isUnpairedOnPhone = store.hasSyncedFromPhone && store.snapshot.devices.isEmpty
@@ -333,34 +275,14 @@ public struct WatchSessionsListView: View {
             return "Tap the mic above to start a task, or open PocketIon on iPhone."
         }()
 
-        return WatchPlatterCard(
-            cornerRadius: WatchMetrics.platterCornerRadius,
-            horizontalPadding: WatchMetrics.inlineCardHorizontalPadding,
-            verticalPadding: WatchMetrics.inlineCardVerticalPadding
-        ) {
-            VStack(alignment: .leading, spacing: WatchMetrics.listStackGap) {
-                HStack(spacing: WatchMetrics.glassPillSpacing) {
-                    WatchAppIconTile(size: WatchMetrics.appIconTileSize)
-                    Text(titleText)
-                        .font(WatchTypography.rowTitle)
-                        .foregroundStyle(WatchTheme.v2InkPrimary)
-                        .lineLimit(1)
-                }
-
-                Text(bodyText)
-                    .font(WatchTypography.metaCompact)
-                    .foregroundStyle(WatchTheme.v2InkSecondary)
-
-                WatchPrimaryCTAButton(
-                    "Sync now",
-                    height: WatchMetrics.compactCTAHeight,
-                    enableDoubleTap: false,
-                    accessibilityId: "watch.home.syncNow"
-                ) {
-                    store.requestRefreshFromPhone(userInitiated: true)
-                }
-                .padding(.top, WatchSpacing.xs)
+        return WatchMessageCard(
+            heading: titleText,
+            message: bodyText,
+            buttonTitle: "Sync now",
+            buttonAccessibilityId: "watch.home.syncNow",
+            buttonAction: {
+                store.requestRefreshFromPhone(userInitiated: true)
             }
-        }
+        )
     }
 }

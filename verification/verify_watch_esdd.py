@@ -73,26 +73,37 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
 
     ir = json.loads(ir_path.read_text(encoding="utf-8"))
 
-    # 1. Verify OLED color tokens against WatchTheme.swift
+    # 1. Verify Watch v4 9-colour kit + v2InkOnPrimaryCTA against WatchTheme.swift
     theme_path = repo_root / "apps" / "ios" / "Watch" / "Theme" / "WatchTheme.swift"
     if not theme_path.is_file():
         errors.append("Missing apps/ios/Watch/Theme/WatchTheme.swift")
     else:
         theme_src = theme_path.read_text(encoding="utf-8")
         tokens = ir.get("designTokens", {}).get("colors", {})
+        if len(tokens) != 10:
+            errors.append(f"Expected 10 Watch v4 color tokens (9 core + v2InkOnPrimaryCTA), found {len(tokens)}")
         missing_hexes: list[str] = []
-        for name, hex_str in tokens.items():
-            if hex_str.upper() == "#000000":
-                if "Color.black" not in theme_src and "0x000000" not in theme_src:
-                    missing_hexes.append(f"{name}({hex_str})")
-            else:
-                swift_hex = ("0x" + hex_str.lstrip("#")).upper()
-                if swift_hex not in theme_src.upper():
-                    missing_hexes.append(f"{name}({hex_str})")
+        for name, spec_val in tokens.items():
+            hex_matches = re.findall(r"#[0-9A-Fa-f]{6}", str(spec_val))
+            if hex_matches:
+                for hex_str in hex_matches:
+                    if hex_str.upper() == "#000000":
+                        if "Color.black" not in theme_src and "0x000000" not in theme_src:
+                            missing_hexes.append(f"{name}({hex_str})")
+                    else:
+                        swift_hex = ("0x" + hex_str.lstrip("#")).upper()
+                        if swift_hex not in theme_src.upper():
+                            missing_hexes.append(f"{name}({hex_str})")
+            elif name == "platter":
+                if "0.11" not in theme_src or "0.16" not in theme_src:
+                    missing_hexes.append(f"{name}({spec_val})")
+            elif name == "glass":
+                if "0.10" not in theme_src or "0.04" not in theme_src:
+                    missing_hexes.append(f"{name}({spec_val})")
         if missing_hexes:
             errors.append(f"WatchTheme.swift missing IR color tokens: {missing_hexes}")
         else:
-            checks.append(f"All {len(tokens)} OLED Watch color tokens verified 1:1 in WatchTheme.swift")
+            checks.append(f"All {len(tokens)} Watch v4 color tokens verified 1:1 in WatchTheme.swift")
 
     # 2. Validate 8 States & 416x496 @2x Reference Mockups
     states_list = ir.get("states", [])
@@ -317,6 +328,43 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         if v12_test not in uitest_swift:
             errors.append(f"PocketIonWatchUITests.swift missing v1.2 E2E test: {v12_test}")
 
+    # 8. Watch v4 one-kit invariants: 8 canonical parts, deleted unused components, >=12pt floor, haptics discipline
+    components_path = repo_root / "apps" / "ios" / "Watch" / "Theme" / "WatchComponents.swift"
+    if not components_path.is_file():
+        errors.append("Missing apps/ios/Watch/Theme/WatchComponents.swift")
+    else:
+        comp_src = components_path.read_text(encoding="utf-8", errors="ignore")
+        for part in ("WatchFrame", "WatchRow", "WatchCard", "WatchWords", "WatchButton", "WatchAsk", "WatchMark", "WatchToast"):
+            if part not in comp_src:
+                errors.append(f"WatchComponents.swift missing canonical Watch v4 part: {part}")
+
+    for deleted_comp in ("WatchGlassPillButton", "WatchNavigationHeader", "WatchAmberHaloDot", "WatchBrandGlyphView"):
+        if deleted_comp in combined_watch_swift:
+            errors.append(f"Deleted Watch component still referenced in apps/ios/Watch/: {deleted_comp}")
+
+    sub12_fonts: list[str] = []
+    for sw_file in watch_swift_files:
+        rel_sw = sw_file.relative_to(repo_root)
+        src = sw_file.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r"\.system\(size:\s*([0-9]+(?:\.[0-9]+)?)", src):
+            if float(m.group(1)) < 12.0:
+                sub12_fonts.append(f"{rel_sw}:{m.group(0)}")
+    if sub12_fonts:
+        errors.append(f"Sub-12pt hardcoded Watch fonts found: {sub12_fonts}")
+
+    if "WatchHaptics.directionUp" in combined_watch_swift or "func directionUp(" in combined_watch_swift:
+        errors.append("WatchHaptics.directionUp() must be removed in Watch v4")
+
+    views_dir = watch_dir / "Views"
+    if views_dir.exists():
+        stray_clicks: list[str] = []
+        for vw_file in sorted(views_dir.rglob("*.swift")):
+            vw_src = vw_file.read_text(encoding="utf-8", errors="ignore")
+            if "WatchHaptics.click(" in vw_src:
+                stray_clicks.append(str(vw_file.relative_to(repo_root)))
+        if stray_clicks:
+            errors.append(f"Ordinary tap WatchHaptics.click() found in Watch views: {stray_clicks}")
+
     icon_path = repo_root / "apps" / "ios" / "Watch" / "Resources" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
     if not icon_path.is_file():
         errors.append("Missing Watch AppIcon.png (1024x1024 RGB)")
@@ -327,7 +375,7 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
 
     if not errors:
         checks.append(
-            "Swift 6 invariants, 6 product guardrails, Watch v1.2 Complications/AppIntents/Path-A Voice/Tiered Approvals & Watch AppIcon verified"
+            "Swift 6 invariants, 6 product guardrails, Watch v1.2 Complications/AppIntents/Path-A Voice/Tiered Approvals, Watch v4 one-kit & Watch AppIcon verified"
         )
 
     return {"passed": len(errors) == 0, "errors": errors, "checks": checks, "ir": ir}
@@ -1119,6 +1167,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Apple Watch ESDD Spec, Contract & Interactive E2E Verifier")
     parser.add_argument("--stage1-only", action="store_true", help="Run fast static Watch Spec-DAG & Swift contract checks only")
+    parser.add_argument("--stage", choices=["w1", "w2", "all"], default=None, help="Verification stage to run (w1, w2, or all)")
     parser.add_argument("--out-dir", default="verification/output/watch", help="Output directory for Watch E2E artifacts")
     args = parser.parse_args()
 
@@ -1131,7 +1180,7 @@ def main() -> int:
             print(f"  ✗ {err}", file=sys.stderr)
         return 1
 
-    if args.stage1_only:
+    if args.stage1_only or args.stage == "w1":
         print("WATCH ESDD STAGE W1 PASSED.")
         return 0
 

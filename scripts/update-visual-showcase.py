@@ -50,7 +50,7 @@ GIF_WATCH_WIDTH = 280
 PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
     ("ue00-welcome", "Welcome & Get Started", "Clean onboarding & quick connect entry"),
     ("ue00b-connect-host", "Connect to Remote Host", "QR pairing & offline demo floating card"),
-    ("ue01-agents-home", "Agents Home", "Host switcher, Needs you & Approve all, inline model composer"),
+    ("ue01-agents-home", "Agents Home", "Needs you & Approve all, Unread & Mark all read, Running"),
     ("ue01-agents-home-light", "Agents Home (Light)", "Porcelain light mode home & composer"),
     ("ue01b-sidebar-drawer", "Sidebar Drawer", "Local/Cloud projects, pinned & quick navigation"),
     ("ue01c-global-search", "Global Search", "Liquid Glass / M3 conversation & project search"),
@@ -73,8 +73,6 @@ PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
     ("ue12-turn-diff-review", "Changed Files & Diff", "All changed files in one scroll, sticky headers & line comments"),
     ("ue12-turn-diff-review-light", "Changed Files & Diff (Light)", "Light mode changed files & inline line comments"),
     ("ue13-live-activity-spec", "Live Activity / Live Updates", "7-state Dynamic Island / ProgressStyle showcase"),
-    ("ue13b-dynamic-island-compact", "Dynamic Island (Live Compact)", "Real system Dynamic Island on Home Screen"),
-    ("ue13c-dynamic-island-expanded", "Dynamic Island (Live Expanded)", "Real long-pressed Dynamic Island on Home Screen"),
     ("ue13b-live-update-notification", "Live Update (System Shade)", "Real Android notification shade Live Update"),
     ("ue14-rules-and-skills", "Rules, Skills & Plugins", "Token budget & project plugin toggles"),
     ("ue15-settings", "Settings", "Hosts, appearance, language & permissions"),
@@ -82,32 +80,32 @@ PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
 ]
 
 WATCH_SCREEN_CATALOG: list[tuple[str, str, str]] = [
-    ("w01-sessions", "W01 · Sessions", "Glance status & voice FAB"),
+    ("w01-sessions", "W01 · Sessions", "Glance status & voice"),
     ("w02-devices", "W02 · Online Devices", "Host & Cloud switcher"),
     ("w03-chat-stream", "W03 · Chat Stream", "Progress, walkthrough & voice"),
     ("w04-artifact-summary", "W04 · Artifact Summary", "3-point summary & See changes"),
-    ("w05-changed-files-compact", "W05 · Changes (Compact)", "Compact files & wrist-unlocked Accept all"),
+    ("w05-changed-files-compact", "W05 · Changes (Compact)", "Compact files & Mark reviewed"),
     ("w06-changed-files-grouped", "W06 · Risk-Grouped & Handoff", "Risk highlights & iPhone handoff"),
     ("w07-voice-input", "W07 · Voice Input", "Double Tap to send from wrist"),
-    ("w08-approval-notification", "W08 · Command Approval", "Wrist-unlocked Allow / Deny"),
+    ("w08-approval-notification", "W08 · Command Approval", "Hold to allow, Deny & On iPhone handoff"),
 ]
 
 IOS_HERO_SLUGS = [
-    ("ue01-agents-home", "Agents Home", "Host switcher, Needs you & Approve all, inline model composer"),
+    ("ue01-agents-home", "Agents Home", "Needs you & Approve all, Unread & Mark all read, Running"),
     ("ue07-chat-and-composer", "Cascade Chat & Approval", "Unified turn status, task progress & command approval"),
     ("ue13-live-activity-spec", "Dynamic Island & Live Activity", "Compact, expanded & Lock Screen approval"),
     ("ue12-turn-diff-review", "Changed Files & Diff", "All changed files, sticky headers & line comments"),
 ]
 
 ANDROID_HERO_SLUGS = [
-    ("ue01-agents-home", "Agents Home", "Needs you & Approve all, two-state composer"),
+    ("ue01-agents-home", "Agents Home", "Needs you & Approve all, Unread & Mark all read, Running"),
     ("ue07-chat-and-composer", "Cascade Chat & Approval", "Worked-for summary, progress & command approval"),
     ("ue13b-live-update-notification", "Live Update (System Shade)", "Real Android ProgressStyle notification"),
     ("ue09-model-and-mode", "Model & Thinking Effort", "Orchestrator, model catalog & thinking effort chips"),
 ]
 
 WATCH_HERO_SLUGS = [
-    ("w01-sessions", "W01 · Sessions", "Glance status & voice FAB"),
+    ("w01-sessions", "W01 · Sessions", "Glance status & voice"),
     ("w03-chat-stream", "W03 · Chat Stream", "Progress, walkthrough & voice"),
     ("w07-voice-input", "W07 · Voice Task", "Double Tap to send from wrist"),
     ("w08-approval-notification", "W08 · Approval Gate", "Hold to allow, Deny & On iPhone handoff"),
@@ -124,6 +122,9 @@ SKIP_SOURCE_STEMS = {
     "REAL_SIMULATOR_LIGHT_DARK_COMPARISON",
     "WATCH_8_SCREENS_OVERVIEW",
     "WATCH_REF_VS_SIM_COMPARISON",
+    # The simulator capture shows an empty Home Screen: no Live Activity in the island.
+    "UE13B_DYNAMIC_ISLAND_COMPACT",
+    "UE13C_DYNAMIC_ISLAND_EXPANDED",
 }
 
 

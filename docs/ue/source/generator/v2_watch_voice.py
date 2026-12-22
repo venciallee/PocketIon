@@ -10,7 +10,7 @@ from v2_watch_kit import *
 
 HOST = 'Mac mini'
 holding = lambda: voice_page(HOST) + finger()
-sliding = lambda: voice_page(HOST, 'off') + finger(112, 150)
+sliding = lambda: voice_page(HOST, 'off') + finger(112, 156)
 hands_free = lambda: voice_page(HOST, 'tap')
 replying = lambda: voice_page('Add rate limiter', title='Reply', word='To') + finger()
 R_WAIT = row(ring(24, 1 / 12, INK, TRK), 'New task', 'Transcribing…')
@@ -18,7 +18,7 @@ R_NEW = row(ring(24, 1 / 12, INK, TRK), 'Health check', 'Starting…')
 R_GO, R_MET = row(SPIN(), 'Upgrade Go', '1 of 3 done'), row(DONE(), 'Ledger metrics', 'Done · 40m')
 home = lambda *r, top=None: frame('PocketIon', *(top or (left_btn('desktop'), speak())), shapes(''.join(r)))
 ready, sent, landed = (lambda: home(R_GO, R_MET)), (lambda: home(R_WAIT, R_GO, R_MET)), (lambda: home(R_NEW, R_GO, R_MET))
-replied = lambda: frame('Add rate limiter', back(), REPLY(), words(status(ring(14, 4 / 7, INK, TRK, prompt=False), 'Working') + say('Tests pass. The load test needs your OK.', 3) + bubble('Use one thousand per second')))
+replied = lambda: frame('Add rate limiter', back(), REPLY(), words(worked('Worked 39s', ('run', 'Ran go test ./ratelimit')) + say('Tests pass. The load test needs your OK.') + bubble('Use one thousand per second') + step('edit', 'Editing config.yaml', live=True)))
 
 
 def motion():
@@ -62,7 +62,7 @@ def motion():
     p = f'left: {WORD}px; right: {WORD}px'
     where = f'<span style="{F13}; color: {SOFT}; white-space: nowrap">On <span style="color: {INK}; {B}">{HOST}</span></span>'
     two = lambda a, b, c=INK: f'<span style="display: block; {F17}; {B}; color: {c}">{a}</span><span style="display: block; margin-top: 8px">{soft(b)}</span>'
-    body = (lay(at_voice, where, f'{p}; top: 80px') + lay(on_, two('Release to send', 'Slide off to cancel.'), f'{p}; top: 104px') + lay(off_, two('Release to cancel', 'Slide back to go on.', CORAL), f'{p}; top: 104px'))
+    body = (lay(at_voice, where, f'{p}; top: {BODY_Y - 2}px') + lay(on_, two('Release to send', 'Slide off to cancel.'), f'{p}; top: {BODY_Y + 22}px') + lay(off_, two('Release to cancel', 'Slide back to go on.', CORAL), f'{p}; top: {BODY_Y + 22}px'))
     at = f'position: absolute; left: {EDGE}px; right: {EDGE}px; top: {BODY_Y}px'
     first = f'<div style="position: relative; height: 54px"><div class="{w0}" style="position: absolute; inset: 0">{R_WAIT}</div><div class="{w1}" style="position: absolute; inset: 0">{R_NEW}</div></div>'
     rows = (f'<div class="{at_home}" style="position: absolute; inset: 0"><div class="{lst}" style="position: absolute; inset: 0"><div class="{new}" style="{at}">{first}</div>'

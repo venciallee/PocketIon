@@ -1,6 +1,6 @@
 """Apple Watch kit: one frame, a few tokens, a few parts. Every Watch board is built from this file.
 
-  Frame    clock band (page name left, system clock right) · control row (circle + pill) · content · dock (asks only)
+  Frame    clock band (page name left, at most 112 pt: the system puts its own icon beside the clock) · control row (circle + pill) · content · dock (asks only)
   Colour   two inks, one platter, one white action, four signals
   Type     17 / 15 / 13 — the system's Body, Caption 2 and Footnote 2 at 46 mm, so Dynamic Type works
   Space    4 inside a pair · 8 between siblings · 12 padding · 16 between groups; shapes start at 10, words at 16
@@ -18,12 +18,12 @@ INK, SOFT, PLAT, WHITE, ON_WHITE = '#F4F5F6', '#9A9CA2', 'rgba(255,255,255,0.11)
 AMBER, EMERALD, CORAL, BLUE_ = '#F2B866', '#6FD8A6', '#F48A81', '#8EB4FF'
 EDGE, WORD = 10, 16                      # shapes start at 10, words at 16
 PAIR, SIB, PAD, GROUP = 4, 8, 12, 16     # inside a pair · siblings · padding · groups
-BAND_Y, ROW_Y, CTRL = 10, 34, 32
-BODY_Y = ROW_Y + CTRL + GROUP            # 82
+BAND_Y, ROW_Y, CTRL = 18, 40, 32         # the system clock's digits are at 20 to 31.5 on 46 mm (simulator), so the row starts 8 under them
+BODY_Y = ROW_Y + CTRL + GROUP            # 88
 F17 = 'font-size: 17px; line-height: 19.5px; letter-spacing: -0.01em'
 F15 = 'font-size: 15px; line-height: 17.5px; letter-spacing: -0.01em'
 F13 = 'font-size: 13px; line-height: 15.5px'
-MONO13 = f'{MONO}; font-size: 13px; line-height: 16px; letter-spacing: -0.03em'
+MONO13 = f'{MONO}; font-size: 13px; line-height: 15.5px; letter-spacing: -0.03em'
 B = 'font-weight: 600'
 CUT = 'white-space: nowrap; overflow: hidden; text-overflow: ellipsis'
 clamp = lambda n: f'display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: {n}; overflow: hidden'
@@ -53,13 +53,27 @@ GLYPH = {'laptop': '<rect x="4.5" y="5" width="15" height="10.5" rx="2"/><path d
          'image': '<rect x="3" y="4.500" width="18" height="15" rx="2.500"/><circle cx="8.500" cy="10" r="1.600"/><path d="m4 17.500 5-4.500 3.500 3 3-2.500 4.500 4"/>',
          'files': '<path d="M8 7V5a2 2 0 0 1 2-2h5l4 4v8a2 2 0 0 1-2 2h-1"/><path d="M5 7h6l4 4v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/>',
          'other': '<path d="M12 3 4 7.500v9L12 21l8-4.500v-9z"/><path d="m4 7.500 8 4.500 8-4.500M12 12v9"/>',
+         'tasks': '<path d="m4 6.500 1.500 1.500L8 5.500M4 12.500l1.500 1.500L8 11.500M4 18.500l1.500 1.500L8 17.500M12 7h8M12 13h8M12 19h8"/>',
+         'link': '<path d="M10 14a4.500 4.500 0 0 0 6.400 0l3-3a4.500 4.500 0 0 0-6.400-6.400l-1 1M14 10a4.500 4.500 0 0 0-6.400 0l-3 3a4.500 4.500 0 0 0 6.400 6.400l1-1"/>',
+         'pdf': '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5M9 17.500c2-1.500 3.500-4.500 3.300-6.500-.1-1-1.300-1-1.300 0 0 2.500 2 5 4.500 5"/>',
+         'book': '<rect x="5" y="3" width="14" height="18" rx="2.400"/><path d="M9 3v18M12.500 8h3.500M12.500 12h3.500"/>',
+         'play': '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.500 9.300v5.400l4.500-2.700z"/>',
+         'wave': '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.500v3"/>',
+         'office': '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5M8.500 13h7M8.500 16.500h7M12 13v3.500"/>',
+         'table': '<rect x="3.500" y="4.500" width="17" height="15" rx="2.400"/><path d="M3.500 9.500h17M3.500 14.500h17M9.500 4.500v15"/>',
+         'graph': '<rect x="8" y="3" width="8" height="5.500" rx="1.600"/><rect x="2.500" y="15.500" width="7.500" height="5.500" rx="1.600"/><rect x="14" y="15.500" width="7.500" height="5.500" rx="1.600"/><path d="M12 8.500V12M6.250 15.500V12h11.500v3.500"/>',
+         'sigma': '<path d="M17.500 7V4.500h-11l6 7.500-6 7.500h11V17"/>',
+         'slides': '<rect x="3" y="6" width="13" height="12" rx="2.200"/><path d="M19 8v8M22 9.500v5"/>',
+         'clock_': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/>',
+         'key': '<circle cx="8" cy="15.500" r="4.500"/><path d="m11.300 12.200 8.200-8.200M16 7.500l3 3"/>',
+         'plug': '<path d="M9 3v5M15 3v5M6.500 8h11v3.500a5.500 5.500 0 0 1-11 0zM12 17v4"/>',
          'phone': '<rect x="7" y="2.500" width="10" height="19" rx="2.500"/><path d="M11 18.500h2"/>'}
 
 
 # ---------------------------------------------------------------- frame
-def band(title):
-    return (f'<span style="position: absolute; left: {WORD}px; top: {BAND_Y}px; max-width: 124px; {F13}; {B}; color: {SOFT}; {CUT}">{title}</span>'
-            f'<span aria-hidden="true" style="position: absolute; right: 18px; top: 8px; font-size: 15px; line-height: 20px; font-weight: 500; color: {INK}">10:09</span>')
+def band(title, y=BAND_Y):
+    return (f'<span style="position: absolute; left: {WORD}px; top: {y}px; max-width: 112px; {F13}; {B}; color: {SOFT}; {CUT}">{title}</span>'
+            f'<span aria-hidden="true" style="position: absolute; right: 17px; top: 16px; font-size: 16px; line-height: 20px; font-weight: 500; color: {INK}">10:09</span>')
 
 
 def frame(title, left='', right='', body=''):
@@ -170,19 +184,36 @@ GREY = lambda size=24, dot_c=None: ring(size, 4 / 7, '#808288', TRK, prompt_colo
 status = lambda mark, text, c=SOFT: f'<span style="display: flex; align-items: center; gap: 6px; {F13}; {B}; color: {c}; white-space: nowrap">{mark}{text}</span>'
 soft = lambda s, icon='': f'<span style="{F13}; letter-spacing: -0.02em; color: {SOFT}; display: flex; align-items: center; gap: 5px; white-space: nowrap">{icon}{s}</span>'
 quiet = lambda s, icon='', c=SOFT, href='#': f'<a href="{href}" style="min-height: 24px; display: flex; align-items: center; gap: 5px; {F13}; {B}; color: {c}; text-decoration: none">{icon}{s}</a>'
-say = lambda s, n=5, bold=False: f'<p style="margin: 0; {F17}; {B if bold else ""}; color: {INK}; {clamp(n)}">{s}</p>'
+LINES = 10                               # a message shows whole up to here; longer ones fold
+
+
+def say(s, n=LINES, bold=False):
+    """A message. A list is its paragraphs, 8 apart."""
+    if isinstance(s, (list, tuple)):
+        s = ''.join(f'<span style="display: block{"; margin-top: 8px" if i else ""}">{x}</span>' for i, x in enumerate(s))
+    return f'<div style="margin: 0; {F17}; {B if bold else ""}; color: {INK}; {clamp(n)}">{s}</div>'
+
+
+
 PHONE = lambda c=SOFT, size=13: svg(GLYPH['phone'], size, c, 2.2)
+fold = lambda told=False: f'<div style="align-self: stretch; margin: 0 -6px">{product("doc", "Full reply", "1,240 words", told)}</div>'      # after ten lines
 OK_ = lambda size=13: ic('check', size, EMERALD, 3)
 
 
 def product(kind, name, sort, sent=False):
-    """Something the agent made: what it is, never what's in it. A tap hands it to the iPhone; the row says so."""
-    return row(tile(kind), name, (OK_() + 'Ready on iPhone') if sent else sort, '#', sub_c=EMERALD if sent else SOFT)
+    """Something to read elsewhere: what it is, never what's in it. It doesn't open here; a tap says where, for 3 s."""
+    return row(tile(kind), name, 'On iPhone or Mac' if sent else sort, '#', sub_c=INK if sent else SOFT)
+
+
+def ref(title, sort, told=False):
+    """A long text of yours, as a card on your side."""
+    return (f'<a href="#" style="align-self: flex-end; width: 174px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 0 12px 0 10px; border-radius: 16px 16px 4px 16px; background: rgba(255,255,255,0.16); color: {INK}; text-decoration: none">{tile("doc")}'
+            f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="{F15}; {B}; {CUT}">{title}</span><span style="{F13}; color: {INK if told else SOFT}; {CUT}">{"On iPhone or Mac" if told else sort}</span></span></a>')
 
 
 def well(text, n=4):
-    """A command. Four lines are what fits above the dock on 46 mm: 80 + 19.5 + 8 + 16 + 4 x 15.5 = 185.5, dock at 196."""
-    return f'<div style="align-self: stretch; margin: 0 -6px; border-radius: 12px; background: {PLAT}; padding: 8px 10px"><span style="{MONO13}; color: {INK}; white-space: pre-wrap; word-break: break-word; {clamp(n)}">{text}</span></div>'
+    """A command. Four lines are what fits above the dock on 46 mm: 86 + 19.5 + 8 + 12 + 4 x 15.5 = 187.5, dock at 196."""
+    return f'<div style="align-self: stretch; margin: 0 -6px; border-radius: 12px; background: {PLAT}; padding: 6px 10px"><span style="{MONO13}; color: {INK}; white-space: pre-wrap; word-break: break-word; {clamp(n)}">{text}</span></div>'
 
 
 def hold(frac=0.0, label='Hold to allow'):
@@ -211,9 +242,41 @@ def approve(main=None, cmd=CMD, ask='Run on MacBook Pro?', name='Add rate limite
             + (bottom or dock(main or hold())))
 
 
-def chat(name, act, stat, text, n=5, more=False, after='', at='#'):
-    """The latest exchange only: where it stands, the last reply, what it made."""
-    m = quiet('More on iPhone', PHONE()) if more else ''
+STEP_IC = {'run': 'M5 7l5 5-5 5M12.500 17H19', 'edit': 'M4 20h4L19.500 8.500a2.100 2.100 0 0 0-3-3L5 17z', 'read': 'M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5',
+           'find': 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500 20 20', 'folder': 'M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+           'web': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.600 2.600 3.800 5.600 3.800 9s-1.200 6.400-3.800 9c-2.600-2.600-3.800-5.600-3.800-9S9.400 5.600 12 3z',
+           'agent': 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.500 20c.8-3.600 3.800-5.500 7.500-5.500s6.700 1.900 7.500 5.500', 'think': 'M12 3l1.900 5.600L19.500 10.500l-5.600 1.900L12 18l-1.900-5.600L4.500 10.500l5.600-1.900z',
+           'tool': 'M14.500 6.500a4 4 0 0 0-5.300 4.800L4 16.500 7.500 20l5.200-5.200a4 4 0 0 0 4.800-5.300L15 12l-3-3z', 'image': 'M5 4.500h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM4 17.500l5-4.500 3.500 3 3-2.500 4.500 4',
+           'flow': 'M6 4v5a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v5M15 17l3 3 3-3', 'clock': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.500V12l3 2'}
+
+
+def step(kind, text, bad=False, live=False):
+    """The step itself, in the iPhone's own sentence: what it was and on what. File names, never paths. Not a button."""
+    c = CORAL if bad else SOFT
+    lead = f'<span class="kspin" style="display: flex; flex: none">{ring(14, 1 / 3, INK, TRK, prompt=False)}</span>' if live else svg(f'<path d="{STEP_IC[kind]}"/>', 13, c, 2.2)
+    return f'<span style="align-self: stretch; display: flex; align-items: center; gap: 6px; {F13}; color: {c}; min-width: 0">{lead}<span style="{CUT}; letter-spacing: -0.015em">{text}</span></span>'
+
+
+def worked(text, last=None, fail=''):
+    """A stretch of work: how long, and the last thing it did. Nothing unfolds."""
+    bad = f'<span style="color: {CORAL}">· {fail}</span>' if fail else ''
+    head = f'<span style="display: flex; align-items: center; gap: 4px; {F13}; {B}; letter-spacing: -0.015em; color: {SOFT}; white-space: nowrap">{text}{bad}</span>'
+    return f'<div style="align-self: stretch; display: flex; flex-direction: column; gap: {PAIR}px">{head}{step(*last) if last else ""}</div>'
+
+
+code_ = lambda s: f'<span style="{MONO}; font-size: 15px; letter-spacing: -0.03em">{s}</span>'
+FADE_TOP = 'mask-image: linear-gradient(180deg, transparent 0, #000 16px); -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16px)'
+
+
+def scrolled(inner, y=0):
+    """Content somewhere in the middle of a scroll: it fades out under the control row."""
+    return (f'<div style="position: absolute; left: 0; right: 0; top: {ROW_Y + CTRL}px; bottom: 0; overflow: hidden; {FADE_TOP}">'
+            f'<div style="position: absolute; left: {WORD}px; right: {WORD}px; top: {y}px; display: flex; flex-direction: column; align-items: flex-start; gap: {SIB}px">{inner}</div></div>')
+
+
+def chat(name, act, stat, text, n=LINES, more=False, after='', at='#'):
+    """The latest turn, as the page opens: what it did, what it answered, what it made."""
+    m = fold() if more else ''
     return frame(name, back(), act, words(stat + say(text, n) + m + (f'<div style="align-self: stretch; margin: {SIB}px -6px 0; display: flex; flex-direction: column; gap: {SIB}px">{after}</div>' if after else '')))
 
 
@@ -229,14 +292,14 @@ def voice_page(target, mode='hold', title='New task', word='On'):
     return frame(title, x, voice_pill(mode == 'off'), words(where + f'<span style="{F17}; {B}; color: {CORAL if mode == "off" else INK}">{head}</span>' + soft(sub)))
 
 
-def finger(x=178, y=50, r=22):
+def finger(x=178, y=ROW_Y + 16, r=22):
     """Where the finger is, on the boards only."""
     return f'<span aria-hidden="true" style="position: absolute; left: {x - r}px; top: {y - r}px; width: {2 * r}px; height: {2 * r}px; border-radius: {r}px; background: rgba(255,255,255,0.22); border: 1.5px solid rgba(255,255,255,0.55); box-sizing: border-box; z-index: 9"></span>'
 
 
 def bubble(text, dashed=False):
     st = 'background: rgba(255,255,255,0.09); border: 1px dashed rgba(255,255,255,0.24)' if dashed else f'background: rgba(255,255,255,0.16); border: 1px solid transparent'
-    return f'<span style="align-self: flex-end; max-width: 156px; {F15}; padding: 8px 12px; border-radius: 16px 16px 4px 16px; {st}; {clamp(2)}">{text}</span>'
+    return f'<span style="align-self: flex-end; max-width: 156px; {F15}; padding: 8px 12px; border-radius: 16px 16px 4px 16px; {st}; {clamp(LINES)}">{text}</span>'
 
 
 def toast(text, icon=''):

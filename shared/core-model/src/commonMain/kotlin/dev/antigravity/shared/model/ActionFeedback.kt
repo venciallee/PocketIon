@@ -28,7 +28,8 @@ public data class ActionFeedbackAction(
 
 /**
  * App-level transient result toast payload.
- * One toast is displayed at a time; auto-dismiss is 2000ms without an action or 4000ms with an action.
+ * One toast is displayed at a time; auto-dismiss is 2000ms without an action or 8000ms with an action,
+ * so there is time to read the toast and reach its button.
  * Progress toasts (`tone == ActionFeedbackTone.PROGRESS`) remain until replaced or dismissed.
  */
 public data class ActionFeedback(
@@ -45,7 +46,7 @@ public data class ActionFeedback(
     public companion object {
         public const val PENDING_SPINNER_DELAY_MS: Long = 600L
         public const val AUTO_DISMISS_NO_ACTION_MS: Long = 2000L
-        public const val AUTO_DISMISS_WITH_ACTION_MS: Long = 4000L
+        public const val AUTO_DISMISS_WITH_ACTION_MS: Long = 8000L
 
         public fun defaultAutoDismissMs(tone: ActionFeedbackTone, hasAction: Boolean): Long? {
             if (tone == ActionFeedbackTone.PROGRESS) return null

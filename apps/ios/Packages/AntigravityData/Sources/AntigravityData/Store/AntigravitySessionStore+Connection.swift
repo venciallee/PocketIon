@@ -1949,10 +1949,13 @@ extension AntigravitySessionStore {
         targetVerificationState = nil
         cachedSlashCommandsByHostId.removeAll()
         liveSlashCommands = nil
+        isRefreshingSlashCommands = false
         lastSlashCommandsFetchDate = nil
         lastSlashCommandsScopeKey = nil
+        lastSlashCommandsIncomplete = false
         lastSlashCommandsFailedDate = nil
         lastSlashCommandsFailedScopeKey = nil
+        lastSlashCommandsFailedUserInitiated = false
         lastConfirmedOnlineAtByHostId.removeAll()
         summaryRevisionByHostKey.removeAll()
         confirmedSyncedAtByHostKey.removeAll()

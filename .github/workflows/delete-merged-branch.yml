@@ -1,0 +1,51 @@
+name: Delete Merged Branch
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  delete-branch:
+    name: Delete head branch after merge into main
+    # Fork branches are not ours to delete; closed-but-unmerged PRs keep their branch.
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref != github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # delete the merged branch
+      pull-requests: read # keep branches that other open PRs still use
+
+    steps:
+      - name: Delete the branch unless it is still in use
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          keep() { echo "::notice::Kept ${HEAD_REF}: $1"; exit 0; }
+          # Escape characters such as '#' or '%' but keep the slashes.
+          ref_path="$(jq -rn '"heads/" + env.HEAD_REF | split("/") | map(@uri) | join("/")')"
+
+          # matching-refs returns [] for a missing branch, so real API errors still fail the job.
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/${ref_path}" \
+            --jq '.[] | select(.ref == "refs/heads/" + env.HEAD_REF) | .object.sha')"
+          [ -n "$tip" ] || keep "already deleted"
+          [ "$tip" = "$HEAD_SHA" ] || keep "it has commits pushed after the merge"
+
+          open_prs() {
+            gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "$1" --jq length
+          }
+          stacked="$(open_prs "base=${HEAD_REF}")"
+          [ "$stacked" = 0 ] || keep "an open PR targets it"
+          reused="$(open_prs "head=${GITHUB_REPOSITORY_OWNER}:${HEAD_REF}")"
+          [ "$reused" = 0 ] || keep "another open PR is using it"
+
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/${ref_path}"
+          echo "::notice::Deleted ${HEAD_REF} (was ${HEAD_SHA})"

@@ -82,6 +82,7 @@ public data class SettingsState(
     public val isRefreshingCustomizations: Boolean = false,
     public val hasLiveCustomizationsCatalog: Boolean = false,
     public val liveSlashCommands: List<SlashCommandItem>? = null,
+    public val isRefreshingSlashCommands: Boolean = false,
     public val appearance: AppAppearancePreferences = AppAppearancePreferences(),
     public val isRefreshingModels: Boolean = false,
     public val hasLiveModelCatalog: Boolean = false,
@@ -953,6 +954,13 @@ public class SettingsAndCustomizationStore(
         _state.update { prev -> prev.copy(liveSlashCommands = commands) }
     }
 
+    public fun setRefreshingSlashCommands(isRefreshing: Boolean) {
+        _state.update { prev ->
+            if (prev.isRefreshingSlashCommands == isRefreshing) prev
+            else prev.copy(isRefreshingSlashCommands = isRefreshing)
+        }
+    }
+
     public fun resetCustomizations() {
         _state.update { prev ->
             prev.copy(
@@ -964,6 +972,7 @@ public class SettingsAndCustomizationStore(
                 isRefreshingCustomizations = false,
                 hasLiveCustomizationsCatalog = false,
                 liveSlashCommands = null,
+                isRefreshingSlashCommands = false,
             )
         }
     }

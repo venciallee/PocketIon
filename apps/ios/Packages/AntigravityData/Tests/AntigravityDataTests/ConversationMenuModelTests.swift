@@ -129,7 +129,7 @@ final class ConversationMenuModelTests: XCTestCase {
         XCTAssertEqual(archived.textZh, "已归档")
         XCTAssertEqual(archived.action?.labelEn, "Undo")
         XCTAssertEqual(archived.action?.labelZh, "撤销")
-        XCTAssertEqual(archived.autoDismissMilliseconds, 4000)
+        XCTAssertEqual(archived.autoDismissMilliseconds, 8000)
 
         let unarchived = ActionFeedback.confirmedArchive(id: "3", isArchived: false)
         XCTAssertEqual(unarchived.textEn, "Moved back to the list")
@@ -151,7 +151,7 @@ final class ConversationMenuModelTests: XCTestCase {
         )
         XCTAssertEqual(failed.textEn, "Couldn't pin \u{00B7} MacBook is offline")
         XCTAssertEqual(failed.action?.labelEn, "Try again")
-        XCTAssertEqual(failed.autoDismissMilliseconds, 4000)
+        XCTAssertEqual(failed.autoDismissMilliseconds, 8000)
 
         let unimplementedReason = ActionFeedback.resolveFailureReason(
             hostName: "MacBook",

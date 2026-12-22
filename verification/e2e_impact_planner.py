@@ -46,6 +46,7 @@ ALL_XCUITESTS: list[str] = [
     "testTopHostSwitcherMenuHorizontalStability",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testHomeUnreadSectionMarkAllReadAndUndo",
+    "testLongTextMessageCardOpenCopyAndPreserveScroll",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -190,6 +191,7 @@ def classify_file(path: str) -> dict[str, Any]:
         ".github/workflows/batch-e2e.yml",
         ".github/workflows/ios-duo-e2e.yml",
         ".github/workflows/ios-kmp-cache.yml",
+        ".github/workflows/ios-kmp-cache-retry.yml",
         ".github/workflows/history-guard.yml",
         ".github/workflows/ios-appstore-ops.yml",
         ".github/workflows/ios-release.yml",
@@ -1638,6 +1640,7 @@ def run_self_tests() -> None:
         changed_files=[
             ".github/workflows/ios-duo-e2e.yml",
             ".github/workflows/ios-kmp-cache.yml",
+            ".github/workflows/ios-kmp-cache-retry.yml",
             ".github/workflows/history-guard.yml",
             ".github/workflows/ios-release.yml",
             ".github/workflows/ios-appstore-ops.yml",

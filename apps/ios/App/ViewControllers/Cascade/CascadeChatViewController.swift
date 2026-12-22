@@ -148,9 +148,11 @@ public struct CascadeChatViewController: View {
     @State private var anchoredCascadeId: String? = nil
     @State private var scrollOverlayState = ChatScrollOverlayState()
     @State private var scrollBookkeeping = ChatScrollBookkeeping()
+    @Namespace private var longTextTransitionNamespace
     @State private var pendingRevertStep: CascadeStep? = nil
     @State private var inspectedArtifactURI: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
+    @State private var longTextPresentation: LongTextPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
     @State private var isDeleteAlertPresented: Bool = false
@@ -1987,6 +1989,10 @@ public struct CascadeChatViewController: View {
         .environment(\.antigravityOpenImagePreview) { presentation in
             imagePreviewPresentation = presentation
         }
+        .environment(\.antigravityOpenLongText) { presentation in
+            longTextPresentation = presentation
+        }
+        .environment(\.antigravityLongTextNamespace, longTextTransitionNamespace)
         .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
             handleDesktopOnlyLink(kind)
         }
@@ -2058,7 +2064,12 @@ public struct CascadeChatViewController: View {
                         )
                         .contextMenu {
                             if step.type == .userInput {
-                                if let userText = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines), !userText.isEmpty {
+                                let fullUserText: String = {
+                                    let direct = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                    if !direct.isEmpty { return direct }
+                                    return step.userInputItems.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                                }()
+                                if let userText = fullUserText.isEmpty ? nil : fullUserText {
                                     Button {
                                         MarkdownClipboardHelper.copyText(userText)
                                     } label: {
@@ -3113,6 +3124,10 @@ public struct CascadeChatViewController: View {
                 .environment(\.antigravityOpenImagePreview) { presentation in
                     imagePreviewPresentation = presentation
                 }
+                .environment(\.antigravityOpenLongText) { presentation in
+                    longTextPresentation = presentation
+                }
+                .environment(\.antigravityLongTextNamespace, longTextTransitionNamespace)
                 .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
                     handleDesktopOnlyLink(kind)
                 }
@@ -3356,7 +3371,10 @@ public struct CascadeChatViewController: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                if newHeight > 1, abs(draftState.chatBodyHeight - newHeight) > 1 {
+                guard newHeight > 1 else { return }
+                draftState.latestChatBodyHeight = newHeight
+                if draftState.isAutocompletePopupVisible,
+                   abs(draftState.chatBodyHeight - newHeight) > 1 {
                     draftState.chatBodyHeight = newHeight
                 }
             }
@@ -3653,6 +3671,16 @@ public struct CascadeChatViewController: View {
                             store: store
                         )
                     }
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $longTextPresentation) { presentation in
+                        LongTextZoomDestinationView(
+                            presentation: presentation,
+                            namespace: longTextTransitionNamespace,
+                            store: store,
+                            onClose: { longTextPresentation = nil }
+                        )
+                    }
                 #else
                 Color.clear
                     .frame(width: 0, height: 0)
@@ -3661,6 +3689,15 @@ public struct CascadeChatViewController: View {
                             items: presentation.items,
                             initialIndex: presentation.initialIndex,
                             store: store
+                        )
+                    }
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(item: $longTextPresentation) { presentation in
+                        LongTextViewerView(
+                            card: presentation.card,
+                            store: store,
+                            onClose: { longTextPresentation = nil }
                         )
                     }
                 #endif
@@ -4514,11 +4551,11 @@ public struct CascadeChatViewController: View {
         let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
         let navTitle = activePendingDraft?.title
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
-            ?? (isLiveOrPaired ? lang.t("Conversation", "对话") : "Add rate limiter to /transfers")
+            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
         let rawProjectLabel = activeProjectWorkspace?.name
             ?? activePendingDraft?.projectSlug
             ?? store.activeSummary?.projectSlug
-            ?? (isLiveOrPaired ? AntigravityCloudDetector.noProjectDisplayName : "ledger-svc")
+            ?? (store.isVerificationMode ? "ledger-svc" : AntigravityCloudDetector.noProjectDisplayName)
         let strippedProjectLabel = AntigravityCloudDetector.stripProjectScopePrefix(rawProjectLabel)
         let isNoProjChat = (activePendingDraft != nil || isLiveOrPaired)
             && ((activeProjectWorkspace?.isNoProject == true) || AntigravityCloudDetector.isNoProjectSlug(strippedProjectLabel))
@@ -4712,7 +4749,7 @@ public struct CascadeChatViewController: View {
         let diffCounts = resolvedMenuDiffCounts(isLiveOrPaired: isLiveOrPaired)
         let navTitle = activePendingDraft?.title
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
-            ?? (isLiveOrPaired ? lang.t("Conversation", "对话") : "Add rate limiter to /transfers")
+            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
         let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
         let hasPersistedConversation = !targetCascadeId.isEmpty
         let hasWorkspace: Bool = {
@@ -5161,6 +5198,8 @@ private final class ChatDraftUIState {
     /// Isolated from `CascadeChatViewController.body` so keyboard show/hide and interactive
     /// keyboard-dismiss animations never trigger message-list re-flattening or diffing.
     var chatBodyHeight: CGFloat = 520
+    @ObservationIgnored var latestComposerHeight: CGFloat = 100
+    @ObservationIgnored var latestChatBodyHeight: CGFloat = 520
     var isMentionPopupDismissed: Bool = false
     /// Set by the composer "Actions" button when the draft cannot take a `/` trigger.
     var isSlashPopupForced: Bool = false
@@ -5522,7 +5561,11 @@ private struct CascadeComposerDockSection<Header: View>: View {
                        store.hasPairedBackend || store.isLiveBackendConnected {
                         let wsUri = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
                         let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
-                        let cid = store.activeCascadeId.isEmpty ? nil : store.activeCascadeId
+                        let cid: String? = {
+                            let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
+                            return raw
+                        }()
                         let hostOverride = store.activeSummary?.originInstanceUuid
                         if store.needsSlashCommandsRefresh(workspaceUris: wsUris, instanceUuidOverride: hostOverride) {
                             Task { @MainActor in
@@ -5576,7 +5619,10 @@ private struct CascadeComposerDockSection<Header: View>: View {
             .padding(.bottom, 8)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-            if newHeight > 1, abs(draftState.composerHeight - newHeight) > 1 {
+            guard newHeight > 1 else { return }
+            draftState.latestComposerHeight = newHeight
+            if draftState.isAutocompletePopupVisible,
+               abs(draftState.composerHeight - newHeight) > 1 {
                 draftState.composerHeight = newHeight
             }
         }
@@ -5692,14 +5738,20 @@ private struct CascadeAutocompleteOverlay: View {
         let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
         let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
         let effectiveTopChrome = max(topChromeHeight, 56)
-        let bottomOffset = max(draftState.composerHeight, 92) + PocketIonSpacing.s8
-        let popupMaxHeight = max(120, draftState.chatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
+        let activeComposerHeight: CGFloat = isPopupVisible
+            ? (draftState.isAutocompletePopupVisible ? draftState.composerHeight : draftState.latestComposerHeight)
+            : 100
+        let activeChatBodyHeight: CGFloat = isPopupVisible
+            ? (draftState.isAutocompletePopupVisible ? draftState.chatBodyHeight : draftState.latestChatBodyHeight)
+            : 520
+        let bottomOffset = max(activeComposerHeight, 92) + PocketIonSpacing.s8
+        let popupMaxHeight = max(120, activeChatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
 
         ZStack(alignment: .bottom) {
             if isPopupVisible {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, max(draftState.composerHeight, 92))
+                    .padding(.bottom, max(activeComposerHeight, 92))
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if !chatSlashMatches.isEmpty {
@@ -5721,11 +5773,33 @@ private struct CascadeAutocompleteOverlay: View {
                     let last = trimmed.split(separator: "/").last.map(String.init)
                     return (last?.isEmpty ?? true) ? nil : last
                 }()
+                let hasActiveSlashQuery = !draftState.isSlashPopupForced
+                    && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
+                let showSlashRetry = !isActiveSessionCloud && store.canRetrySlashCommandsDiscovery
+                let wsUrisForRetry = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
+                let cidForRetry: String? = {
+                    let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
+                    return raw
+                }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
                     workspaceName: workspaceShortName,
                     language: lang,
                     maxHeight: popupMaxHeight,
+                    hasActiveQuery: hasActiveSlashQuery,
+                    isLoading: !isActiveSessionCloud && store.isRefreshingSlashCommands,
+                    onRetry: showSlashRetry ? {
+                        Task { @MainActor in
+                            await store.refreshSlashCommands(
+                                workspaceUris: wsUrisForRetry,
+                                cascadeId: cidForRetry,
+                                instanceUuidOverride: instanceUuidOverride,
+                                force: true,
+                                userInitiated: true
+                            )
+                        }
+                    } : nil,
                     onSelect: { cmd in
                         handleChatSlashSelection(cmd)
                     },
@@ -5794,6 +5868,14 @@ private struct CascadeAutocompleteOverlay: View {
         // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
         .animation(.easeOut(duration: 0.16), value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
+            if visible {
+                if abs(draftState.chatBodyHeight - draftState.latestChatBodyHeight) > 1 {
+                    draftState.chatBodyHeight = draftState.latestChatBodyHeight
+                }
+                if abs(draftState.composerHeight - draftState.latestComposerHeight) > 1 {
+                    draftState.composerHeight = draftState.latestComposerHeight
+                }
+            }
             if draftState.isAutocompletePopupVisible != visible {
                 draftState.isAutocompletePopupVisible = visible
             }
@@ -5809,7 +5891,11 @@ private struct CascadeAutocompleteOverlay: View {
         ) { _, _ in
             let slashVisible = !chatSlashMatches.isEmpty
             let wsUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
-            let cid = store.activeCascadeId.isEmpty ? nil : store.activeCascadeId
+            let cid: String? = {
+                let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
+                return raw
+            }()
             let hostOverride = instanceUuidOverride
             guard slashVisible,
                   !isActiveSessionCloud,

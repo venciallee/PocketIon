@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.QueuedMessageItem
 
 private const val QUEUED_BUBBLE_DIMMED_ALPHA = 0.58f
@@ -234,57 +235,100 @@ fun QueuedInlineMessageBubble(
         BorderStroke(1.dp, colors.cardBorder)
     }
 
+    val lineLimit = LongTextDeviceThreshold.rememberLimit()
+    val openLongTextViewer = LocalOpenLongTextViewer.current
+    val longTextSplit = remember(item.text, lineLimit) {
+        LongText.split(promptText = item.text, limit = lineLimit)
+    }
+    val remainingPromptText = longTextSplit.bubblePromptText.orEmpty()
+    val showTextBubble = longTextSplit.cards.isEmpty() ||
+        remainingPromptText.isNotBlank() ||
+        item.attachments.isNotEmpty()
+
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.CenterEnd,
     ) {
         Box(contentAlignment = Alignment.CenterEnd) {
-            Surface(
-                shape = UserPromptBubbleShape,
-                color = colors.surfaceBubble.copy(alpha = bubbleAlpha),
-                border = bubbleBorder,
-                tonalElevation = 0.dp,
-                shadowElevation = if (menuExpanded) 8.dp else 0.dp,
-                modifier = Modifier
-                    .graphicsLayer {
-                        if (menuExpanded && !style.reducedMotion) {
-                            scaleX = 1.02f
-                            scaleY = 1.02f
-                        }
-                    }
-                    .clip(UserPromptBubbleShape)
-                    .combinedClickable(
-                        role = Role.Button,
-                        onClickLabel = actionsLabel,
-                        onLongClickLabel = actionsLabel,
-                        onClick = { menuExpanded = true },
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menuExpanded = true
-                        },
-                    )
-                    .semantics {
-                        stateDescription = queuedStateDesc
-                        customActions = listOf(
-                            CustomAccessibilityAction(editLabel) {
-                                onEdit()
-                                true
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (longTextSplit.cards.isNotEmpty()) {
+                    longTextSplit.cards.forEachIndexed { idx, card ->
+                        val sourceId = "queued-${item.id}-card-$idx"
+                        LongTextMessageCard(
+                            card = card,
+                            sourceId = sourceId,
+                            alpha = bubbleAlpha,
+                            borderOverride = bubbleBorder,
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuExpanded = true
                             },
-                            CustomAccessibilityAction(unsendLabel) {
-                                onUnsend()
-                                true
+                            onClick = { bounds ->
+                                openLongTextViewer?.invoke(
+                                    LongTextViewerPresentation(
+                                        sourceId = sourceId,
+                                        card = card,
+                                        sourceBoundsInRoot = bounds,
+                                    ),
+                                )
                             },
+                            modifier = Modifier.testTag("queued-long-text-card-${item.id}-$idx"),
                         )
                     }
-                    .testTag("queued-inline-bubble-${item.id}"),
-            ) {
-                UserPromptBubbleTextContent(
-                    text = item.text,
-                    attachments = item.attachments,
-                    fallbackLabel = queuedFallbackPreviewText(item),
-                    textColor = colors.inkReading.copy(alpha = bubbleAlpha),
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                )
+                }
+
+                if (showTextBubble) {
+                    Surface(
+                        shape = UserPromptBubbleShape,
+                        color = colors.surfaceBubble.copy(alpha = bubbleAlpha),
+                        border = bubbleBorder,
+                        tonalElevation = 0.dp,
+                        shadowElevation = if (menuExpanded) 8.dp else 0.dp,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                if (menuExpanded && !style.reducedMotion) {
+                                    scaleX = 1.02f
+                                    scaleY = 1.02f
+                                }
+                            }
+                            .clip(UserPromptBubbleShape)
+                            .combinedClickable(
+                                role = Role.Button,
+                                onClickLabel = actionsLabel,
+                                onLongClickLabel = actionsLabel,
+                                onClick = { menuExpanded = true },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuExpanded = true
+                                },
+                            )
+                            .semantics {
+                                stateDescription = queuedStateDesc
+                                customActions = listOf(
+                                    CustomAccessibilityAction(editLabel) {
+                                        onEdit()
+                                        true
+                                    },
+                                    CustomAccessibilityAction(unsendLabel) {
+                                        onUnsend()
+                                        true
+                                    },
+                                )
+                            }
+                            .testTag("queued-inline-bubble-${item.id}"),
+                    ) {
+                        UserPromptBubbleTextContent(
+                            text = if (longTextSplit.cards.isEmpty()) item.text else remainingPromptText,
+                            attachments = item.attachments,
+                            fallbackLabel = queuedFallbackPreviewText(item),
+                            textColor = colors.inkReading.copy(alpha = bubbleAlpha),
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                        )
+                    }
+                }
             }
 
             DropdownMenu(

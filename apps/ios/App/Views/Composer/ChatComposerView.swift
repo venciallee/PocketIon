@@ -97,7 +97,6 @@ public struct ChatComposerView: View {
     @State private var isStandaloneSlashPopupForced: Bool = false
     @State private var voiceEditHandoffHighlight: Bool = false
     @State private var voiceEditHandoffTask: Task<Void, Never>? = nil
-    @State private var isExpandedToolbarVisible: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -509,11 +508,15 @@ public struct ChatComposerView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             // Contextual Slash Command Popup (fallback when embedded standalone without a parent floating host)
             if !activeSlashCommands.isEmpty {
+                let hasActiveSlashQuery = !isStandaloneSlashPopupForced
+                    && !(SlashCommandItem.activeSlashContext(in: currentDraftText)?.query.isEmpty ?? true)
                 SlashCommandAutocompletePopupView(
                     commands: activeSlashCommands,
                     workspaceName: activeWorkspaceShortName,
                     language: lang,
                     maxHeight: 360,
+                    hasActiveQuery: hasActiveSlashQuery,
+                    isLoading: !resolvedIsRemoteSession && store.isRefreshingSlashCommands,
                     onSelect: { cmd in
                         handleSlashCommandSelection(cmd)
                     },
@@ -833,7 +836,7 @@ public struct ChatComposerView: View {
                             composerTrailingActionSlot(isExpanded: true)
                                 .layoutPriority(2)
                         }
-                        .opacity(isExpandedToolbarVisible ? 1.0 : 0.0)
+                        .transition(.opacity)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("composer-idle-toolbar")
                     }
@@ -918,16 +921,6 @@ public struct ChatComposerView: View {
             }
             if !store.composerAttachments.isEmpty {
                 attachedChipLabels = store.composerAttachments.map(\.label)
-            }
-            isExpandedToolbarVisible = isComposerExpanded
-        }
-        .onChange(of: isComposerExpanded) { _, expandedNow in
-            withAnimation(
-                expandedNow
-                    ? AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion)
-                    : .easeOut(duration: 0.08)
-            ) {
-                isExpandedToolbarVisible = expandedNow
             }
         }
         .onChange(of: isEditingQueuedMessage) { _, editingNow in

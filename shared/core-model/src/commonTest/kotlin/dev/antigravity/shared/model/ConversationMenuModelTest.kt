@@ -188,7 +188,7 @@ class ConversationMenuModelTest {
         assertNotNull(archived.action)
         assertEquals("Undo", archived.action?.labelEn)
         assertEquals("撤销", archived.action?.labelZh)
-        assertEquals(4000L, archived.autoDismissMs)
+        assertEquals(8000L, archived.autoDismissMs)
 
         val unarchived = ActionFeedback.confirmedArchive("3", isArchived = false)
         assertEquals("Moved back to the list", unarchived.textEn)
@@ -205,7 +205,7 @@ class ConversationMenuModelTest {
         val failed = ActionFeedback.failedPin("4", isPinning = true, reasonEn = offlineReason.first, reasonZh = offlineReason.second)
         assertEquals("Couldn't pin \u00B7 MacBook is offline", failed.textEn)
         assertEquals("Try again", failed.action?.labelEn)
-        assertEquals(4000L, failed.autoDismissMs)
+        assertEquals(8000L, failed.autoDismissMs)
 
         val unimplementedReason = ActionFeedback.resolveFailureReason(
             hostName = "MacBook",

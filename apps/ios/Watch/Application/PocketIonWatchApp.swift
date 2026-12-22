@@ -35,7 +35,7 @@ public struct PocketIonWatchApp: App {
     }
 }
 
-/// Root navigation & sheet router hosting all Apple Watch v2 companion screens (`144`–`152` / `W01`..`W08`).
+/// Root navigation & sheet router hosting all Apple Watch companion screens (`W01`..`W08`).
 public struct WatchRootContainerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable public var store: WatchAppStore
@@ -108,7 +108,7 @@ public struct WatchRootContainerView: View {
             }
 
             if let toast = store.statusToastMessage {
-                WatchToastBanner(toast, showsClockIcon: store.statusToastShowsClock)
+                WatchToast(toast, showsClockIcon: store.statusToastShowsClock)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }
@@ -119,15 +119,15 @@ public struct WatchRootContainerView: View {
         }
         .watchBackdrop()
         .animation(
-            WatchMotion.adaptive(WatchMotion.sheetSpring, reduceMotion: reduceMotion),
+            WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion),
             value: store.statusToastMessage
         )
         .animation(
-            WatchMotion.adaptive(WatchMotion.sheetSpring, reduceMotion: reduceMotion),
+            WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion),
             value: store.activeApprovalSheet?.id
         )
         .animation(
-            WatchMotion.adaptive(WatchMotion.sheetSpring, reduceMotion: reduceMotion),
+            WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion),
             value: store.isVoiceSheetPresented
         )
     }
@@ -139,17 +139,16 @@ public struct WatchRootContainerView: View {
     }
 }
 
-/// Invisible record of the toasts shown in verification mode. A toast clears after a few seconds,
-/// and on a loaded simulator XCUITest can spend that long between a tap and its first query, so
-/// tests read the toast text from this element's accessibility value instead.
+/// Invisible record of the toasts shown in verification mode.
 private struct WatchVerificationToastLog: View {
     let messages: [String]
 
     var body: some View {
         Text(" ")
-            .font(.system(size: 1))
+            .watchFont(.glance)
             .opacity(0.01)
             .frame(width: 1, height: 1)
+            .clipped()
             .allowsHitTesting(false)
             .accessibilityLabel("Toast log")
             .accessibilityValue(messages.joined(separator: "\n"))
