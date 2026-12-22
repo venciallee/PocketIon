@@ -52,7 +52,7 @@ import dev.antigravity.shared.model.ForkConversationTarget
  * Used for both Chat `⋮` overflow and Home row long-press.
  *
  * Rows are fixed while the menu is open. Live updates add and remove rows (Stop when a turn ends,
- * Fork when its step changes), and a row that moves under a pressed finger loses the tap.
+ * Fork once a reply finishes), and a row that moves under a pressed finger loses the tap.
  */
 @Composable
 fun ConversationMenuDropdown(

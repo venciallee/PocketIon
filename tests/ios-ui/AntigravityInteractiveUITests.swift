@@ -32,8 +32,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var streamsGrowingReply = false
     private var stepsBeforeGrowingReply: [String: [[String: Any]]] = [:]
     /// Keeps `StreamAgentStateUpdates` open and pushes every 400 ms: the reply grows and the turn
-    /// alternates between running and idle, so Fork comes and goes in the chat menu. Without it the
-    /// stream ends after one snapshot.
+    /// alternates between running and idle. Without it the stream ends after one snapshot.
     func startStreamingGrowingReply() {
         lock.lock()
         streamsGrowingReply = true
