@@ -14,7 +14,11 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -517,85 +521,93 @@ class GetAllSkillsAndSlashEncodingTest {
 
     @Test
     fun userInitiatedSlashCommandsBypassCloudRelayMetadataSheddingWhileBackgroundRespectsIt() = runTest {
-        val hostUuid = "inst-skill-shed-1"
-        var proxyCalls = 0
-        var failListWith504 = false
-        val engine = MockEngine { req ->
-            val path = req.url.encodedPath
-            when {
-                path.endsWith("/ListInstances") -> if (failListWith504) {
-                    respond(
-                        content = "gateway timeout",
-                        status = HttpStatusCode.GatewayTimeout,
-                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
-                    )
-                } else {
-                    respond(
-                        content = """[[["$hostUuid",["demo-mac","2.38.0",true],1,[1740000000,0]]],5]""",
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                    )
-                }
-                path.endsWith("/ProxyCommand") -> {
-                    proxyCalls += 1
-                    val bodyText = req.body.toByteArray().decodeToString()
-                    val jspb = Json.parseToJsonElement(bodyText).jsonArray
-                    val rpcPath = jspb[1].jsonPrimitive.content
-                    val innerJson = when {
-                        rpcPath.endsWith("/GetAllSkills") -> """{"skills":[{"name":"codex-computer-use","description":"Manual PC skill","path":"/Users/dev/.gemini/config/skills/codex-computer-use/SKILL.md"}]}"""
-                        rpcPath.endsWith("/GetSlashCommands") -> """{"commands":[]}"""
-                        rpcPath.endsWith("/GetAllWorkflows") -> """{"workflows":[]}"""
-                        rpcPath.endsWith("/ListMcpPrompts") -> """{"prompts":[]}"""
-                        else -> "{}"
+        withContext(Dispatchers.Default) {
+            val hostUuid = "inst-skill-shed-1"
+            val stateMutex = Mutex()
+            var proxyCalls = 0
+            var failListWith504 = false
+            val validKey = "AI" + "zaSySKILLSHED0000000000000000000000000"
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> if (stateMutex.withLock { failListWith504 }) {
+                        respond(
+                            content = "gateway timeout",
+                            status = HttpStatusCode.GatewayTimeout,
+                            headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                        )
+                    } else {
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.38.0",true],1,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
                     }
-                    val b64 = innerJson.encodeToByteArray().toByteString().base64()
-                    respond(
-                        content = """["$b64",[["content-type","application/json"]]]""",
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        stateMutex.withLock { proxyCalls += 1 }
+                        val bodyText = req.body.toByteArray().decodeToString()
+                        val jspb = Json.parseToJsonElement(bodyText).jsonArray
+                        val rpcPath = jspb[1].jsonPrimitive.content
+                        val innerJson = when {
+                            rpcPath.endsWith("/GetAllSkills") -> """{"skills":[{"name":"codex-computer-use","description":"Manual PC skill","path":"/Users/dev/.gemini/config/skills/codex-computer-use/SKILL.md"}]}"""
+                            rpcPath.endsWith("/GetSlashCommands") -> """{"commands":[]}"""
+                            rpcPath.endsWith("/GetAllWorkflows") -> """{"workflows":[]}"""
+                            rpcPath.endsWith("/ListMcpPrompts") -> """{"prompts":[]}"""
+                            else -> "{}"
+                        }
+                        val b64 = innerJson.encodeToByteArray().toByteString().base64()
+                        respond(
+                            content = """["$b64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
-                else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+            val relayHost = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo-mac",
+                endpointUrl = "https://antigravity.google.com",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+            )
+            val client = AntigravityKmpRpcClient(
+                host = relayHost,
+                sessionCookie = "SAPISID=test-sapisid",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            try {
+                // Seed reachable instance, then trigger 2 consecutive core control-plane 504 failures to open shedding gate.
+                assertEquals(1, client.listRelayInstances().size)
+                stateMutex.withLock { failListWith504 = true }
+                runCatching { client.listRelayInstances() }
+                runCatching { client.listRelayInstances() }
+                assertTrue(client.isMetadataSheddingActive(targetUuid = hostUuid))
+
+                // 1. Background refresh (userInitiated = false) respects metadata shedding and hits zero network calls.
+                val background = client.fetchSlashCommands(
+                    workspaceUris = listOf("file:///Users/dev/repo"),
+                    instanceUuidOverride = hostUuid,
+                    userInitiated = false,
+                )
+                assertNull(background)
+                assertEquals(0, stateMutex.withLock { proxyCalls }, "Background slash refresh must stay shed during weak-network recovery")
+                assertTrue(client.shedMetadataRpcCount >= 1)
+
+                // 2. Interactive `/` trigger (userInitiated = true) bypasses shedding and fetches PC skills.
+                val interactive = client.fetchSlashCommands(
+                    workspaceUris = listOf("file:///Users/dev/repo"),
+                    instanceUuidOverride = hostUuid,
+                    userInitiated = true,
+                )
+                assertNotNull(interactive)
+                assertTrue(interactive.any { it.command == "/codex-computer-use" })
+                assertTrue(stateMutex.withLock { proxyCalls } >= 1)
+            } finally {
+                client.close()
             }
         }
-        val relayHost = RemoteHostInstance(
-            instanceId = hostUuid,
-            hostname = "demo-mac",
-            endpointUrl = "https://antigravity.google.com",
-            channel = RemoteConnectionChannel.CLOUD_RELAY,
-        )
-        val client = AntigravityKmpRpcClient(
-            host = relayHost,
-            sessionCookie = "SAPISID=test-sapisid",
-            resolvedInstanceUuid = hostUuid,
-            relayApiKey = "test-api-key",
-            httpClientOverride = HttpClient(engine),
-        )
-        // Seed reachable instance, then trigger 2 consecutive core control-plane 504 failures to open shedding gate.
-        assertEquals(1, client.listRelayInstances().size)
-        failListWith504 = true
-        runCatching { client.listRelayInstances() }
-        runCatching { client.listRelayInstances() }
-        assertTrue(client.isMetadataSheddingActive(targetUuid = hostUuid))
-
-        // 1. Background refresh (userInitiated = false) respects metadata shedding and hits zero network calls.
-        val background = client.fetchSlashCommands(
-            workspaceUris = listOf("file:///Users/dev/repo"),
-            instanceUuidOverride = hostUuid,
-            userInitiated = false,
-        )
-        assertNull(background)
-        assertEquals(0, proxyCalls, "Background slash refresh must stay shed during weak-network recovery")
-        assertTrue(client.shedMetadataRpcCount >= 1)
-
-        // 2. Interactive `/` trigger (userInitiated = true) bypasses shedding and fetches PC skills.
-        val interactive = client.fetchSlashCommands(
-            workspaceUris = listOf("file:///Users/dev/repo"),
-            instanceUuidOverride = hostUuid,
-            userInitiated = true,
-        )
-        assertNotNull(interactive)
-        assertTrue(interactive.any { it.command == "/codex-computer-use" })
-        assertTrue(proxyCalls >= 1)
     }
 }
