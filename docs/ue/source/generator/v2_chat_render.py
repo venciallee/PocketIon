@@ -120,7 +120,7 @@ def s_media(k):
     two = f'<div style="display: flex; gap: 8px; margin-right: -16px; overflow: hidden">{k.pic(132, "#F5E3E1", "Before", w)}{k.pic(132, "#E1F2E9", "After", w, (24, 30, 36, 32, 40, 30, 22))}</div>'
     return [k.bubble('Show me before and after.'),
             flow(k.p('p99 per tenant, on staging:'), '<div>' + k.pic(168, label='p99 by tenant') + k.cap('load-test-p99.png') + '</div>', '<div>' + two + k.cap('1 of 3') + '</div>',
-                 k.box(k.row(ficon(k, 'puzzle', 'cyan'), 'Metrics', 'Plugin · Connect on the Mac', pill(k, 'Open'))))]
+                 k.box(k.row(ficon(k, 'puzzle', 'cyan'), 'Metrics', 'Plugin · Connect on MacBook Pro', pill(k, 'Open'))))]
 
 
 def s_embeds(k):
@@ -177,7 +177,7 @@ def columns(k, full=True):
           cell(k, 'Diagram', 'Drag it, or expand it', mermaid(k)),
           cell(k, 'Files', 'The phone’s own list. The row opens it', k.files(k.row(ficon(k, 'doc', 'coral'), 'rfc-rate-limits.pdf', 'PDF · 12 pages'), k.row(fileicon('go', 22, k.th), 'ratelimit.go', 'Go · 1,840 lines')))]
     C5 = [cell(k, 'Video', '', '<div>' + video(k, 150) + k.cap('failing-run.webm') + '</div>')]
-    C6 = [cell(k, 'Sound', '', audio(k)), cell(k, 'Plugin', 'Set up on the Mac', k.box(k.row(ficon(k, 'puzzle', 'cyan'), 'Metrics', 'Plugin · Connect on the Mac', pill(k, 'Open')))),
+    C6 = [cell(k, 'Sound', '', audio(k)), cell(k, 'Plugin', 'Set up on the Mac', k.box(k.row(ficon(k, 'puzzle', 'cyan'), 'Metrics', 'Plugin · Connect on MacBook Pro', pill(k, 'Open')))),
           cell(k, 'A key it uses', 'Read-only: name and purpose, never the value', k.box(k.row(ficon(k, 'shield', 'amber'), 'REDIS_URL', 'Environment · Read-only', '')))]
     C2 += [C5[0], C6[2]]; C1.append(C6[1]); C3.append(C6[0])
     return [C1, C2, C3, C4]
@@ -257,6 +257,8 @@ def spec():
              ('Expand', f'One button for what is shown in part, a wide table, a page or a diagram: {Chat("dark").expand()} &nbsp; {Chat("dark").expand("展开")}. It always means full screen, and it is there only when something is cut off.'),
              ('An expanded table', 'Text at 13 on iPhone, 14 on Android, and columns only as wide as their longest cell, so twice as many show. It scrolls both ways; the names and the heads hold still. When the phone is turned the iPhone’s text is 15 again. The app never turns the screen by itself.'),
              ('HTML', 'Tags the app knows look like their Markdown. A page the agent made is shown live: as tall as it is, at least 140, at most a third of the screen. Only a longer one fades, over 36. It doesn’t scroll there, and a link in it opens in the browser.'),
+             ('Video', 'A still picture with a play button, as tall as the video’s own shape makes it, within the limits of a page: at least 140, at most a third of the screen. A tap plays it full screen, and it starts over at the end.'),
+             ('An expanded diagram', 'Share hands a picture of the whole diagram to the system. Behind Code, Copy takes its place.'),
              ('A line before a heading', 'Isn’t drawn: the space above the heading says it. Elsewhere a divider is one hairline.'),
              ('Hold', 'Copy the code, the table or the picture; share a file. The system’s own menu on each phone.'),
              ('Code in a sentence', 'Markdown’s grey chip: mono in ink, a light fill, no border. It starts on the margin and never touches its neighbours.'),
@@ -314,5 +316,5 @@ def motion(th='light'):
 
 if __name__ == '__main__':
     page('v2-ios-rich-table-motion', 'PocketIon v4 · A wide table, in motion', motion(), 390, 844, 'light')
-    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 1720, 8320, 'dark')
+    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 1720, 8412, 'dark')
     print('chat render ok')

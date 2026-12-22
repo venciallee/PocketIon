@@ -66,6 +66,11 @@ def rich_mermaid(plat):
 B({'id': 'rich-mermaid', 'name': 'Mermaid in chat', 'custom': rich_mermaid})
 
 
+# Android's own share mark: three dots, two lines
+SHARE_AND = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></svg>'
+
+
+# The diagram is shared as a picture. Its source, behind Code, is copied instead: Diagram + Copy.
 def mermaid_full(plat):
     inner, W, H = diagram(1.25)
     canvas = f'<div style="position: absolute; left: 12px; top: 190px">{inner}</div>'
@@ -77,9 +82,9 @@ def mermaid_full(plat):
       <span style="width: 1px; height: 22px; background: rgba(255,255,255,0.14); margin: 0 4px"></span>
       <button style="height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; font-weight: 600">Fit</button></div>'''
     if plat == 'ios':
-        top = f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gpill(th, "Done", h=40, pad="0 16px", fs=15)}<span style="flex: 1; text-align: center; font-size: 16px; font-weight: 700">Diagram</span>{gpill(th, "Code", h=40, pad="0 14px", fs=14)}{gbtn(th, ic("copy", 17), "Copy", size=40)}</div>'
+        top = f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gpill(th, "Done", h=40, pad="0 16px", fs=15)}<span style="flex: 1; text-align: center; font-size: 16px; font-weight: 700">Diagram</span>{gpill(th, "Code", h=40, pad="0 14px", fs=14)}{gbtn(th, ic("share", 18), "Share", size=40)}</div>'
         return '<div style="position: absolute; inset: 0; background: #0B0C0E"></div>' + grid + canvas + top + zoom
-    top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px; background: #0B0C0E">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; font-size: 20px">Diagram</span>{btn("Code", "text", "and", h=40, fs=14)}{A.icon_btn(ic("copy", 22), "Copy")}</div>'
+    top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px; background: #0B0C0E">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; font-size: 20px">Diagram</span>{btn("Code", "text", "and", h=40, fs=14)}{A.icon_btn(SHARE_AND, "Share")}</div>'
     return '<div style="position: absolute; inset: 0; background: #0B0C0E"></div>' + grid + canvas + top + zoom
 
 
