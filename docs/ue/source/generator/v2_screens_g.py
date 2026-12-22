@@ -1,6 +1,6 @@
 """Completeness pass G: Approve all from Home, one tap.
 
-Tap "Approve all" and it runs: the button dims, every approvable row gets a spinner, approved rows fold
+Tap "Approve all" and it runs: the button counts, every approvable row gets a spinner, approved rows fold
 away into Running. A row that fails stays with its reason and Retry. Nothing else: no sheet, no checkboxes,
 no Face ID / fingerprint, no toast, no auto-retry (如无必要，勿增实体). Questions need a typed answer, so they are skipped
 and stay. Risk is shown on the Home row itself ("risky"), before the tap. Each Allow goes through the
@@ -49,6 +49,15 @@ def headline(state):
     return {'idle': '5 things need you', 'approving': '5 things need you', 'done': '1 thing needs you', 'failed': '2 things need you'}[state]
 
 
+def left(state):
+    return {'idle': 5, 'approving': 5, 'done': 1, 'failed': 2}[state]
+
+
+def act(state, plat='ios'):
+    """4 of the 5 can be allowed at once; the fifth is a question."""
+    return list_action(th, 'approve', 4, 5, plat=plat) if state == 'idle' else list_action(th, 'approve', 0, 4, 'busy', plat) if state == 'approving' else ''
+
+
 def running_after(state):
     running = [('Dark mode for settings page', 'Updating the settings screens…')]
     if state in ('done', 'failed'):
@@ -58,7 +67,7 @@ def running_after(state):
 
 # ------------------------------------------------------------------ iOS
 def ios_retry():
-    return f'<span role="button" style="height: 30px; padding: 0 12px; border-radius: 15px; display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: {INK}; flex: none; {glass_btn(th)}">{ic("retry", 13, INK, 2.2)}Retry</span>'
+    return f'<span role="button" style="height: 30px; padding: 0 12px; border-radius: 15px; display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: {INK}; flex: none; background: {rgba(INK, .11)}">{ic("retry", 13, INK, 2.2)}Retry</span>'
 
 
 def ios_row(key, g, ttl, sub, tn, st):
@@ -79,6 +88,10 @@ def ios_capsule(state):
 
 
 def ios_home(state):
+    return margins(_ios_home(state))
+
+
+def _ios_home(state):
     rows = _visible(state)
     div_ = f'<div style="height: 1px; background: {HAIR}; margin-left: 60px"></div>'
     items = div_.join(ios_row(*r) for r in rows)
@@ -103,9 +116,9 @@ def ios_home(state):
   <div style="position: absolute; left: 20px; right: 20px; top: 124px; display: flex; align-items: center; gap: 12px">
     {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em">{headline(state)}</span></span></div>
   <div style="position: absolute; left: 16px; right: 16px; top: 196px; display: flex; flex-direction: column; gap: 8px">
-    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 4px; font-size: 13px; font-weight: 600; color: {SEC}"><span>Needs you</span>{ios_capsule(state)}</div>
+    {list_head(th, f'Needs you · {left(state)}', act(state))}
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {HAIR}; overflow: hidden">{items}{more}</div>
-    <div style="padding: 10px 4px 0; font-size: 13px; font-weight: 600; color: {SEC}">Running · {len(running)}</div>
+    {list_head(th, f'Running · {len(running)}')}
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {HAIR}; overflow: hidden">{rrows}</div>
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 90px; display: flex; gap: 8px">
@@ -138,6 +151,10 @@ def and_button(state):
 
 
 def and_home(state):
+    return margins(_and_home(state), 'and')
+
+
+def _and_home(state):
     rows = _visible(state)
     total = len(rows) + (1 if state in ('idle', 'approving') else 0)
     items = ''
@@ -158,8 +175,8 @@ def and_home(state):
     {A.icon_btn(ic('menu', 24, sw=2), 'Open navigation drawer')}{A.m3chip(dot(EM, 8) + 'MacBook Pro' + ic('chev_d', 16, SEC, 2.2), label='Host')}{A.icon_btn(ic('search', 22), 'Search')}</div>
   <div style="position: absolute; left: 20px; right: 20px; top: 118px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 22px">{headline(state)}</span></span></div>
   <div style="position: absolute; left: 12px; right: 12px; top: 186px; display: flex; flex-direction: column; gap: 2px">
-    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 8px 4px"><span style="font-size: 14px; font-weight: 600; color: {SEC}">Needs you</span>{and_button(state)}</div>{items}
-    <span style="padding: 18px 4px 8px; font-size: 14px; font-weight: 600; color: {SEC}">Running · {len(running)}</span>
+    {list_head(th, f'Needs you · {left(state)}', act(state, 'and'), 'and')}{items}
+    {list_head(th, f'Running · {len(running)}', plat='and')}
     {ritems}
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
@@ -189,7 +206,7 @@ def mini(body, plat, label, sub):
 
 STEPS = [
     ('idle', '① Tap', 'Risk is on the row (“risky”, coral) before you tap. Questions can’t be batch-approved; they stay.'),
-    ('approving', '② Approving', 'Runs at once. The button dims (no new label); every approvable row, and “1 more”, swaps its chevron for a spinner.'),
+    ('approving', '② Approving', 'Runs at once. The button counts them; every approvable row, and “1 more”, swaps its chevron for a spinner.'),
     ('done', '③ Done', 'Each row folds into Running as soon as its own Allow lands; the headline recounts. Success haptic. No toast — the list is the feedback.'),
     ('failed', '④ One failed', 'The failed row stays with its reason and Retry; the rest went through. Error haptic. No toast, no second Retry.'),
 ]
@@ -198,15 +215,15 @@ and_panels = ''.join(mini(and_home(s), 'and', l, d) for s, l, d in STEPS)
 
 rules = [
     ('One tap', 'Tapping Approve all is the decision, the same as tapping Allow on one ask — single Allow has no biometric gate either.'),
-    ('Nothing extra', '如无必要，勿增实体: no sheet, no checkboxes, no Face ID / fingerprint, no “Approving…” label, no toast or Snackbar, no auto-retry, no second Retry. The rows already show every state.'),
-    ('What it approves', 'Every waiting command, browser and file ask on this host, including the ones folded into “N more”. Questions are skipped (they need a typed answer). Shown only when ≥ 2 asks are approvable and the host is online.'),
+    ('Nothing extra', '如无必要，勿增实体: no sheet, no checkboxes, no Face ID / fingerprint, no toast or Snackbar, no auto-retry, no second Retry. The rows already show every state.'),
+    ('What it approves', 'Every waiting command, browser and file ask on this host, including the ones folded into “N more”. Questions are skipped (they need a typed answer). The button says how many when that isn’t all of them: “Approve 4” of five. For a single ask it says “Approve”. Shown when at least one can be approved and the host is online.'),
     ('Risk', 'The Home row carries the risk before the tap: coral sub-line “Merge PR #42 into main · risky” (same classifier as before). Approve all includes risky asks — the row is the review.'),
-    ('Progress', 'The button dims (disabled, same label). Rows: chevron → spinner. Asks resolve in parallel (max 4) through the same path as a single Allow; each row folds into Running as soon as its own Allow lands.'),
+    ('Progress', 'The button keeps its place and counts, a ring and “1 of 4”. Rows: chevron → spinner. Asks resolve in parallel (max 4) through the same path as a single Allow; each row folds into Running as soon as its own Allow lands.'),
     ('Done', 'The list is the feedback: rows gone, headline recounts (“1 thing needs you”), success haptic.'),
     ('Failure', 'The row stays with a coral reason (“Failed · host didn’t answer”) and Retry, which retries only that ask. Error haptic.'),
-    ('Header', '“Needs you” only — the count is already in the headline, the order is visible.'),
+    ('Header', '“Needs you” and its count in amber, the button at the right: v2-ds-home-actions.'),
     ('Watch', 'No Approve all on the watch; it keeps hold-to-allow per ask.'),
-    ('中文', '全部批准 ／ 失败 · 主机未响应 ／ 重试 ／ 合并 PR #42 到 main · 有风险'),
+    ('中文', '全部批准 ／ 批准 4 项 ／ 失败 · 主机未响应 ／ 重试 ／ 合并 PR #42 到 main · 有风险'),
 ]
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {HAIR}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
 

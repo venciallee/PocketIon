@@ -126,16 +126,16 @@ def home():
     <h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 500; letter-spacing: -0.01em">I’m PocketIon, your Personal Dev Agent.</h1>
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 156px; display: flex; flex-direction: column; gap: 2px">
-    <span style="padding: 0 4px 8px; font-size: 14px; font-weight: 600; color: {t['sec']}">Needs you</span>
+    {list_head(th, 'Needs you · 1', list_action(th, 'approve', 1, 1, plat='and'), 'and')}
     {seg_item(lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14)), 'Add rate limiter to /transfers', f'<span style="color: {tone(th, "amber", True)}">Run a command · 3m</span>', ic('chev_r', 20, t['sec'], 2), 'only', 'v2-and-chat.dc.html')}
-    <span style="padding: 14px 4px 8px; font-size: 14px; font-weight: 600; color: {t['sec']}">Running · 1</span>
+    {list_head(th, 'Running · 1', plat='and')}
     {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Updating the settings screens…', ic('chev_r', 20, t['sec'], 2), 'only')}
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
     {m3chip(ic('folder', 18, t['sec']) + 'ledger-svc' + ic('chev_d', 16, t['sec'], 2.2), label='Project')}
     {m3chip(ic('branch', 18, t['sec']) + 'main' + ic('chev_d', 16, t['sec'], 2.2), href='v2-and-branch-picker.dc.html', label='Branch: main')}
   </div>''' + input_bar('Ask anything, @ files, / actions', running=False)
-    page('v2-and-home', 'PocketIon v2 · Android home', body, W, H, th, family=ROBOTO, font_size=16)
+    page('v2-and-home', 'PocketIon v2 · Android home', margins(body, 'and'), W, H, th, family=ROBOTO, font_size=16)
 
 
 # ------------------------------------------------------------------ artifacts bottom sheet

@@ -126,13 +126,13 @@ def ios_home_bg(th, pressed=1):
     rows = [('amber', 'Add rate limiter', 'Run a command · 3m'), ('blue', 'Dark mode settings', 'Swapping colours for tokens'), ('emerald', 'Fix flaky test', 'Done · 12m')]
     out = ''
     for i, (tn, a, b) in enumerate(rows):
-        out += (f'<div style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 14px; border-radius: 20px; background: {t["card"]}; border: 1px solid {t["hair"]}; '
+        out += (f'<div style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 16px; border-radius: 20px; background: {t["card"]}; border: 1px solid {t["hair"]}; '
                 f'{"opacity: 0;" if i == pressed else ""}">{dot(tone(th, tn), 8)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">{a}</span>'
                 f'<span style="font-size: 13px; color: {t["sec"]}">{b}</span></span></div>')
     head = (f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 2">'
             f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro", "Host", h=40, fs=14)}{gbtn(th, ic("search", 20), "Search")}</div>')
-    return (mist(th, 150) + head + f'<div style="position: absolute; left: 16px; right: 16px; top: 132px; display: flex; flex-direction: column; gap: 8px">'
-            f'<span style="font-size: 13px; font-weight: 600; color: {t["sec"]}; padding: 0 4px">Running</span>{out}</div>')
+    return margins(mist(th, 150) + head + f'<div style="position: absolute; left: 16px; right: 16px; top: 132px; display: flex; flex-direction: column; gap: 8px">'
+            f'<span style="font-size: 13px; font-weight: 600; color: {t["sec"]}">Running</span>{out}</div>')
 
 
 def ios_home_menu(th):
@@ -184,8 +184,8 @@ def and_home_menu():
                 f'<span style="font-size: 14px; color: {t["sec"]}">{b}</span></span></div>')
     hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("menu", 24, sw=2), "Menu")}'
            f'<span style="flex: 1; font-size: 22px">MacBook Pro</span>{A.icon_btn(ic("search", 22), "Search")}</div>')
-    lst = f'<div style="position: absolute; left: 12px; right: 12px; top: 128px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 500; color: {t["sec"]}; padding: 0 16px 8px">Running</span>{out}</div>'
-    return hdr + lst + f'<div style="position: absolute; left: 56px; top: 286px; z-index: 5">{and_menu_panel(rows_for("l", running=True), width=250)}</div>'
+    lst = f'<div style="position: absolute; left: 12px; right: 12px; top: 128px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 500; color: {t["sec"]}; padding: 0 0 8px">Running</span>{out}</div>'
+    return bars(hdr + lst) + f'<div style="position: absolute; left: 56px; top: 286px; z-index: 5">{and_menu_panel(rows_for("l", running=True), width=250)}</div>'
 
 
 AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)

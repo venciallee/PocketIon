@@ -58,6 +58,10 @@ def i_card(rows):
     return f'<div style="border-radius: 18px; background: {t["card"]}; border: 1px solid {HAIR}; overflow: hidden">{DIV.join(rows)}</div>'
 
 
+def capsule_(n=4, of=5, wide=False):
+    return list_action(th, 'approve', n, of, wide=wide)
+
+
 def capsule(href='v2-ios-review-asks.dc.html'):
     return (f'<a href="{href}" role="button" style="display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px; font-weight: 600; color: {INK}; text-decoration: none; {glass_btn(th)}">'
             f'{ic("check", 13, INK, 2.6)}Approve all</a>')
@@ -68,10 +72,14 @@ def i_head(text, right=''):
 
 
 def ios_home(lists=None):
+    return margins(_ios_home(lists))
+
+
+def _ios_home(lists=None):
     if lists is None:
         need = [i_need(*n) for n in NEED[:3]] + [i_more(f'{len(NEED) - 3} more waiting', dot(AM, 8), 'v2-ios-home-waiting-sheet.dc.html')]
         runs = [i_run(*r) for r in RUN[:3]] + [i_more(f'{len(RUN) - 3} more running', arc(th, 14, 1.8, SEC), 'v2-ios-home-running-open.dc.html')]
-        lists = i_head('Needs you', capsule()) + i_card(need) + i_head(f'Running · {len(RUN)}') + i_card(runs)
+        lists = list_head(th, f'Needs you · {len(NEED)}', capsule_()) + i_card(need) + list_head(th, f'Running · {len(RUN)}') + i_card(runs)
     return mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
     {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
@@ -92,6 +100,10 @@ def ios_home(lists=None):
 
 
 def ios_sheet(kind):
+    return margins(_ios_sheet(kind))
+
+
+def _ios_sheet(kind):
     """The whole section in a sheet: title with the count (and Approve all for Needs you), the same rows, scrolling
     inside the sheet. It opens at the height of its content, up to the large detent. Tap a row: the sheet closes and
     the chat opens."""
@@ -99,13 +111,13 @@ def ios_sheet(kind):
     if kind == 'run':
         title, right, rows = f'Running · {len(RUN)}', '', [i_run(*r) for r in RUN]
     else:
-        title, right, rows = f'Needs you · {len(NEED)}', capsule(), [i_need(*n) for n in NEED]
-    head_ = f'<div style="display: flex; align-items: center; gap: 10px"><span style="flex: 1; font-size: 17px; font-weight: 600">{title}</span>{right}{close}</div>'
+        title, right, rows = f'Needs you · {len(NEED)}', capsule_(wide=True), [i_need(*n) for n in NEED]
+    head_ = f'<div style="display: flex; align-items: center; height: 44px; position: relative; flex: none"><span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">{title}</span><span style="position: absolute; right: 0">{close}</span></div>'
     card = f'<div style="border-radius: 18px; {lg_card(th)}; overflow: hidden; flex: none">{DIV.join(rows)}</div>'
     fade = f'<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(180deg, rgba(28,29,32,0), rgba(28,29,32,0.95))"></div>'
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column">{card}{fade if kind == "run" else ""}</div>'
-    top = 150 if kind == 'run' else 330
-    return ios_home() + SB.scrim(0.35) + SB.ios_sheet_shell(top, head_ + lst, title)
+    top = 150 if kind == 'run' else 384
+    return ios_home() + SB.scrim(0.35) + SB.ios_sheet_shell(top, head_ + lst + right, title)
 
 
 # ---------------------------------------------------------------- Android
@@ -131,6 +143,10 @@ def a_button():
 
 
 def and_home():
+    return margins(_and_home(), 'and')
+
+
+def _and_home():
     need = ''.join(a_need(i, n, 'first' if i == 0 else 'mid') for i, n in enumerate(NEED[:3])) + a_more(f'{len(NEED) - 3} more waiting', dot(AM, 8), 'v2-and-home-waiting-sheet.dc.html')
     runs = ''.join(a_run(r, 'first' if i == 0 else 'mid') for i, r in enumerate(RUN[:3])) + a_more(f'{len(RUN) - 3} more running', arc(th, 16, 1.8, SEC), 'v2-and-home-running-open.dc.html')
     return f'''
@@ -142,8 +158,8 @@ def and_home():
   <div style="position: absolute; left: 24px; right: 24px; top: 112px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}
     <span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 22px; font-weight: 500">{len(NEED)} need you · {len(RUN)} running</span></span></div>
   <div style="position: absolute; left: 12px; right: 12px; top: 170px; display: flex; flex-direction: column; gap: 2px">
-    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 8px"><span style="font-size: 14px; font-weight: 600; color: {SEC}">Needs you</span>{a_button()}</div>{need}
-    <span style="padding: 12px 4px 8px; font-size: 14px; font-weight: 600; color: {SEC}">Running · {len(RUN)}</span>{runs}
+    {list_head(th, f'Needs you · {len(NEED)}', list_action(th, 'approve', 4, 5, plat='and'), 'and')}{need}
+    {list_head(th, f'Running · {len(RUN)}', plat='and')}{runs}
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
     {A.m3chip(ic('folder', 18, SEC) + 'ledger-svc' + ic('chev_d', 16, SEC, 2.2), label='Project')}
@@ -157,7 +173,7 @@ def and_sheet(kind):
         title, right = f'Running · {len(RUN)}', ''
         rows = ''.join(a_run(r, 'first' if i == 0 else ('last' if i == len(RUN) - 1 else 'mid')) for i, r in enumerate(RUN))
     else:
-        title, right = f'Needs you · {len(NEED)}', a_button()
+        title, right = f'Needs you · {len(NEED)}', list_action(th, 'approve', 4, 5, plat='and')
         rows = ''.join(a_need(i, n, 'first' if i == 0 else ('last' if i == len(NEED) - 1 else 'mid')) for i, n in enumerate(NEED))
     head_ = f'<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 22px">{title}</span>{right}{close}</div>'
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px">{rows}</div>'
@@ -202,9 +218,9 @@ def today():
 row = ''.join([mini('✕', 'Today', '“Running · 9” but three rows and no way to the other six. Waiting rows show raw commands; running rows repeat the host, “Running” and a step number.', today(), True),
                mini('①', 'Same pattern in both', 'Three rows each. The last row of the card: “2 more waiting ›” / “6 more running ›”, with the section’s own glyph.', ios_home()),
                mini('②', '“6 more running” → sheet', 'The whole section, the same rows, scrolling inside the sheet. Tap a row: the sheet closes, the chat opens.', ios_sheet('run')),
-               mini('③', '“2 more waiting” → sheet', 'Same sheet for Needs you, with Approve all in its title row.', ios_sheet('need'))])
+               mini('③', '“2 more waiting” → sheet', 'Same sheet for Needs you, with its button under the list. One of the five needs an answer, so it says Approve 4.', ios_sheet('need'))])
 rules = [('One pattern', 'Needs you and Running work the same: three rows, then “N more waiting ›” / “N more running ›” as the last row of the same card, then a sheet. No “See all”, no inline growing.'),
-         ('The sheet', 'Title with the count (Needs you adds Approve all). The same rows as Home. It opens at the height of its content, up to the large detent, and the list scrolls inside it — Home itself never grows or scrolls.'),
+         ('The sheet', 'Title with the count, and for Needs you the Approve button at full width under the list. The same rows as Home. It opens at the height of its content, up to the large detent, and the list scrolls inside it — Home itself never grows or scrolls.'),
          ('Rows', 'Running: title, then what it is doing now; on the right, how long the turn has run (only when known). No host — the pill already says it, so “Cloud ·” / “MacBook Pro ·” appears only in All hosts. Never “Running” or “Step 386”. Waiting: what it asks in words (“Run a command · 12m”, “Merge PR #42 into main · risky”), never the raw command.'),
          ('Order', 'Needs you: oldest first. Running: most recent activity first. Rows keep their order while the sheet is open; a finished one fades out.'),
          ('Greeting', 'With lists on screen the big greeting is one line: “5 need you · 9 running”.')]

@@ -84,7 +84,7 @@ def home(th):
   </div>
 
   <div style="position: absolute; left: 16px; right: 16px; bottom: 156px; display: flex; flex-direction: column; gap: 8px">
-    {eyebrow(th, 'Needs you')}
+    {list_head(th, 'Needs you · 1', list_action(th, 'approve', 1, 1))}
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       <a href="v2-ios-chat.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
         {badge(th, 'amber', 'terminal')}
@@ -92,7 +92,7 @@ def home(th):
         {ic('chev_r', 16, t['muted'], 2.2)}
       </a>
     </div>
-    {eyebrow(th, 'Running · 1')}
+    {list_head(th, 'Running · 1')}
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       <a href="v2-ios-typing.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
         <span style="width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none">{arc(th, 16)}</span>
@@ -111,7 +111,7 @@ def home(th):
     <span style="flex: 1; min-width: 0; font-size: 15.5px; color: {t['muted']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Ask anything, @ files, / actions</span>
     <button aria-label="Dictate" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('mic', 21)}</button>
   </div>'''
-    page('v2-ios-home' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Home', body, W, H, th)
+    page('v2-ios-home' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Home', margins(body), W, H, th)
 
 
 # ------------------------------------------------------------------ Chat: approval docked in the control layer
