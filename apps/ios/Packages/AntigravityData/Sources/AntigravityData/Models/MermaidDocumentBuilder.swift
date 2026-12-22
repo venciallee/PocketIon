@@ -275,7 +275,7 @@ public enum MermaidDocumentBuilder {
         let isFullscreen = mode == .fullscreenInteractive
         // Always lock browser viewport scaling; fullscreen uses our unified crisp-vector pinch + toolbar engine
         // so two-finger pinch, double-tap, and toolbar buttons stay 100% in sync without fighting each other.
-        let viewportMeta = "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+        let viewportMeta = "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, shrink-to-fit=no"
 
         let sourceLiteral = escapeForJsStringLiteral(source.trimmingCharacters(in: .whitespacesAndNewlines))
         let hasCachedSvg = !(cachedSvg?.isEmpty ?? true)
@@ -298,6 +298,9 @@ public enum MermaidDocumentBuilder {
               color: \(text);
               font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
               -webkit-text-size-adjust: 100%;
+            }
+            /* Not on the body too: it would scroll by itself, and the page, which the script follows, never would. */
+            html {
               overflow-x: auto;
               overflow-y: \(isFullscreen ? "auto" : "hidden");
               -webkit-overflow-scrolling: touch;
@@ -317,6 +320,7 @@ public enum MermaidDocumentBuilder {
               display: block;
               max-width: none !important;
               height: auto;
+              overflow: visible;
             }
             #diagram svg .cluster rect {
               rx: 10px;
@@ -365,8 +369,22 @@ public enum MermaidDocumentBuilder {
               fill: \(edgePillBg) !important;
               margin: 0 !important;
             }
+            /* The pill is wider than the text Mermaid measured: center it there and let it reach out. */
+            #diagram svg .edgeLabel foreignObject {
+              overflow: visible;
+            }
             #diagram svg .edgeLabel .labelBkg {
+              display: block !important;
               background-color: transparent !important;
+            }
+            #diagram svg .edgeLabel span.edgeLabel {
+              display: inline-block;
+              margin: 0 -9px !important;
+              border-radius: 11px;
+              background-color: \(edgePillBg) !important;
+            }
+            #diagram svg .edgeLabel span.edgeLabel:empty {
+              display: none;
             }
             #diagram svg .flowchart-link,
             #diagram svg path.path {
