@@ -326,6 +326,12 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
                 isEnabled: true,
                 path: "/Users/dev/repo/.agents/skills/internal-hidden/SKILL.md",
                 disableSlashCommand: true
+            ),
+            SkillSummary(
+                name: "switched-off",
+                description: "Disabled skill",
+                scope: "Workspace",
+                isEnabled: false
             )
         ]
 
@@ -336,6 +342,7 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         XCTAssertEqual(geminiCmd?.definitionPath, "/Users/dev/.gemini/config/skills/gemini-app/SKILL.md")
         XCTAssertEqual(geminiCmd?.wireName, "gemini-app")
         XCTAssertFalse(cmds.contains(where: { $0.command == "/internal-hidden" }))
+        XCTAssertFalse(cmds.contains(where: { $0.command == "/switched-off" }))
 
         // Existing built-in base command (/generative_ui) is enriched with path/type/wireName from customSkills
         let genUiCmd = cmds.first(where: { $0.command == "/generative_ui" })
@@ -381,6 +388,7 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
 
         // Paths and URLs must NEVER trigger
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "apps/ios/App"))
+        XCTAssertNil(SlashCommandItem.activeSlashContext(in: "fix apps/ios/App"))
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "/Users/dev/foo"))
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "open /Users/dev/foo"))
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "//comment"))

@@ -120,18 +120,7 @@ final class AntigravityPerformanceUITests: XCTestCase {
             let addContextButton = app.buttons[PocketIonAccessibilityID.Composer.addContext]
             if addContextButton.waitForExistence(timeout: 3.0) {
                 addContextButton.tap()
-                let modelRow = app.buttons["ctx-menu-model"]
-                if modelRow.waitForExistence(timeout: 3.0) {
-                    modelRow.tap()
-                    let doneButton = app.buttons["btn-model-done"]
-                    if doneButton.waitForExistence(timeout: 3.0) {
-                        doneButton.tap()
-                    } else {
-                        app.swipeDown()
-                    }
-                } else {
-                    app.swipeDown()
-                }
+                app.swipeDown()
             }
 
             let searchButton = app.buttons["btn-global-search"]

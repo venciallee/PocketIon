@@ -4,12 +4,15 @@
 Answers one question for a branch diff (merge-base(origin/main, HEAD)..HEAD):
 "does this change need new or updated tests, and did it bring them?"
 
-Three checks, cheapest first:
+Four checks, cheapest first:
 
 1. STALE_TEST_ID (hard error, no waiver except an explicit `test-gap-guard: ignore-id <id>` line):
    an accessibility identifier / Compose testTag string literal was removed from app sources,
    no longer exists anywhere in app sources at HEAD, but a UI test still references it.
    Those tests will fail on the next Batch E2E run, so the push / PR is stopped now.
+   UNKNOWN_TEST_ID (same severity and waiver) covers what the diff cannot show: an iOS / watchOS UI
+   test queries a literal identifier that no app source produces, removed long ago or never there.
+   "Must not exist" assertions on such an id always pass, so they only cost E2E time.
 2. MUST_REVIEW (blocks the PR unless tests changed or the PR body carries a waiver line
    `无需新增用例：<reason>` / `No new tests needed: <reason>`):
    - the release classifier from `scripts/audit-release-e2e-gaps.py`, run on the whole diff;
@@ -207,6 +210,16 @@ def _git_grep_literals(head: str, literals: list[str], pathspecs: list[str], rep
     return hits
 
 
+def _git_grep_lines(head: str, pattern: str, pathspecs: list[str], repo_root: Path) -> list[tuple[str, int, str]]:
+    """(path, line, text) for every Swift line at `head` matching a basic regex."""
+    try:
+        out = _git(["grep", "-n", "-e", pattern, head, "--", *(f"{p}*.swift" for p in pathspecs)], repo_root)
+    except subprocess.CalledProcessError:  # exit 1 = no match
+        return []
+    rows = (row[len(head) + 1 :].split(":", 2) for row in out.splitlines())
+    return [(path, int(line), text) for path, line, text in rows]
+
+
 def find_stale_test_ids(base: str, head: str, changed: list[ChangedFile], repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
     app_paths = [c.path for c in changed if is_app_source(c.path)]
     removed_ids = sorted({m for ln in removed_lines(base, head, app_paths, repo_root) for m in ID_LITERAL_RE.findall(ln)})
@@ -224,6 +237,49 @@ def find_stale_test_ids(base: str, head: str, changed: list[ChangedFile], repo_r
         if is_ui_test_file(path) and path.endswith((".swift", ".kt")):
             refs.setdefault(m.strip('"'), []).append(f"{path}:{line}")
     return [{"id": i, "references": refs[i]} for i in gone if i in refs]
+
+
+# Literal element queries: `app.buttons["btn-x"]`, `descendants(matching: .any)["x-y"]`.
+TEST_QUERY_RE = re.compile(r'[\w)]\["([a-z][a-z0-9]*(?:[-_][A-Za-z0-9.]+)+)"\]')
+ELEMENT_QUERY_RE = re.compile(
+    r"(?:buttons|staticTexts|otherElements|textFields|textViews|images|cells|switches|scrollViews|sheets|menuItems"
+    r"|descendants\(matching: \.\w+\))$"
+)
+SWIFT_INTERPOLATION_RE = re.compile(r"\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)")
+QUOTED_RE = re.compile(r'"([^"\n]*)"')
+
+
+def find_unknown_test_ids(head: str, repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
+    """Identifiers iOS / watchOS UI tests query that no iOS app source produces (literal or interpolated)."""
+    refs: dict[str, list[str]] = {}
+    for path, line, text in _git_grep_lines(head, '\\["[a-z]', list(UI_TEST_PREFIXES), repo_root):
+        if text.lstrip().startswith("//"):
+            continue
+        for m in TEST_QUERY_RE.finditer(text):
+            if ELEMENT_QUERY_RE.search(text[: m.start() + 1]):
+                refs.setdefault(m.group(1), []).append(f"{path}:{line}")
+    if not refs:
+        return []
+    literals: set[str] = set()
+    patterns: set[str] = set()
+    for path, _, text in _git_grep_lines(head, '"', list(IOS_APP_SOURCE_PREFIXES), repo_root):
+        if not is_app_source(path) or text.lstrip().startswith("//"):
+            continue
+        # NUL marks an interpolation, so quotes nested inside it do not split the outer literal.
+        for lit in QUOTED_RE.findall(SWIFT_INTERPOLATION_RE.sub("\0", text)):
+            if "\0" in lit:
+                # `"\(idPrefix)-5h"` may build any id ending in -5h; `"\(a)-\(b)"` says nothing.
+                if re.search(r"[A-Za-z0-9]", lit):
+                    patterns.add(".+".join(re.escape(p) for p in lit.split("\0")))
+            else:
+                literals.add(lit)
+        literals.update(QUOTED_RE.findall(text))
+    dynamic = re.compile("|".join(sorted(patterns))) if patterns else None
+    return [
+        {"id": i, "unknown": True, "references": refs[i]}
+        for i in sorted(refs)
+        if i not in literals and not (dynamic and dynamic.fullmatch(i))
+    ]
 
 
 # Shared identifier constants (`apps/ios/SharedUI/AccessibilityIDs/PocketIonAccessibilityID.swift`).
@@ -426,6 +482,8 @@ def run_guard(base: str, head: str, subject: str, pr_body: str, labels: list[str
     ignored = {m.group("id") for m in IGNORE_ID_RE.finditer(pr_body or "")}
     stale = find_stale_test_ids(merge_base, head, changed, repo_root)
     stale += find_stale_shared_id_refs(merge_base, head, changed, repo_root)
+    known = {s["id"] for s in stale}
+    stale += [u for u in find_unknown_test_ids(head, repo_root) if u["id"] not in known]
     result.stale_ids = [s for s in stale if s["id"] not in ignored]
     result.ignored_ids = sorted(s["id"] for s in stale if s["id"] in ignored)
     result.classifier = run_release_classifier(subject or "chore: branch diff", changed)
@@ -440,13 +498,15 @@ def render_markdown(r: GuardResult, mode: str) -> str:
     lines = ["## Test-gap guard", ""]
     lines.append(f"- Diff: `{r.base[:10]}..{r.head[:10] if len(r.head) > 10 else r.head}` ({len(r.changed)} files)")
     if r.stale_ids:
-        lines += ["", "### ❌ Removed IDs still used by UI tests", ""]
+        lines += ["", "### ❌ UI tests use IDs the app does not have", ""]
         lines += [
             f"- `{s['id']}`" + (f" (`{s['constant']}`, no longer used by any view)" if s.get("constant") else "")
+            + (" (not produced by any app source)" if s.get("unknown") else "")
             + f" → {', '.join(s['references'][:4])}"
             for s in r.stale_ids
         ]
-        lines += ["", "Update those tests to the new identifier (or add a stable identifier back in app code)."]
+        lines += ["", "Update those tests to the new identifier (or add a stable identifier back in app code). "
+                  "Delete an assertion that only checks a removed element stays gone."]
     if r.ignored_ids:
         lines += ["", "- Ignored by PR body: " + ", ".join(f"`{i}`" for i in r.ignored_ids)]
     gaps = r.must_review
@@ -570,6 +630,23 @@ def run_self_test() -> int:
         sh(repo, "git", "commit", "-qam", "feat(ui): new overflow button")
         r5 = run_guard("main", "HEAD", "feat(ui): new overflow button", "", [], repo)
         assert [(s["id"], s.get("constant")) for s in r5.stale_ids] == [("btn-chat-more-menu", "PocketIonAccessibilityID.Chat.more")], r5.stale_ids
+
+        # Never-existing ids are caught even when the diff does not touch them; interpolated ids are not.
+        view.write_text(
+            'Text("y").accessibilityIdentifier("chat-title")\n'
+            'Text("z").accessibilityIdentifier("row-\\(kind.map { "x\\($0)" } ?? "none")-\\(id)")\n'
+            'Text("w").accessibilityIdentifier("\\(idPrefix)-5h")\n'
+        )
+        test.write_text(
+            'let payload = ["session-name": "x"]; let s = streams["cid-sample"]\n'
+            'XCTAssertFalse(app.buttons["btn-legacy-pill"].exists)\n'
+            'app.descendants(matching: .any)["row-a-1"].firstMatch.tap(); app.buttons["usage-5h"].tap()\n'
+            'app.staticTexts["chat-title"].tap()\n'
+        )
+        sh(repo, "git", "commit", "-qam", "test: legacy pill")
+        sh(repo, "git", "branch", "-f", "main", "HEAD")
+        r6 = run_guard("main", "HEAD", "docs: x", "", [], repo)
+        assert [s["id"] for s in r6.stale_ids] == ["btn-legacy-pill"], r6.stale_ids
 
     assert WAIVER_RE.search("- No new tests needed: docs-only rename") is not None
     assert WAIVER_RE.search("无需新增用例：") is None

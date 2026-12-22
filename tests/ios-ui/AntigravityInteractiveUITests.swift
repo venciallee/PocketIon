@@ -994,10 +994,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Host switcher pill must display the single inline connecting state while backend handshake is in progress (saw value: \(String(describing: hostPill.value)))"
         )
         XCTAssertFalse(
-            app.descendants(matching: .any)["agents-loading-conversations"].firstMatch.exists,
-            "Home screen must not render a second duplicate connecting banner beneath the host switcher pill"
-        )
-        XCTAssertFalse(
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Connecting to ")).firstMatch.exists,
             "Home screen must not display a duplicate 'Connecting to ...' pill while host switcher pill is already spinning"
         )
@@ -1194,14 +1190,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             localHostInfoButton.label.contains("sample_app_ai") || localHostInfoButton.label.contains("MacBook-Pro-Live"),
             "Local conversation header subtitle must advertise project/host context (got '\(localHostInfoButton.label)')"
         )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["chat-env-badge"].exists,
-            "v2 chat header removes standalone chat-env-badge in favor of clean 2-line repo · branch header"
-        )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["chat-header-cloud-divider"].exists,
-            "v2 chat header removes legacy chat-header-cloud-divider"
-        )
         XCTAssertTrue(
             app.buttons["btn-back-sessions"].waitForExistence(timeout: 5),
             "CascadeChatViewController must render top-left back button (btn-back-sessions)"
@@ -1265,9 +1253,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping Allow Once must dispatch HandleCascadeUserInteraction and stream resumed steps"
         )
 
-        // Verify zero offline ESDD mock artifacts leak into live conversation view
+        // Verify the offline ESDD mock chip does not leak into live conversation view
         XCTAssertFalse(app.buttons["composer-chip-ratelimit"].exists, "Offline @ratelimit.go mock chip must not appear in live mode")
-        XCTAssertFalse(app.buttons["chat-diff-pill"].exists, "Offline +128/-14 mock diff pill must not appear when live diffs are zero")
         attachScreenshot(named: "02_Opened_Live_Conversation_Detail")
 
         // 2d. Verify Codex-style Liquid Glass scroll-to-bottom button appears when scrolled up (content covered by composer) and hides after tapping
@@ -1747,11 +1734,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "03_Opened_Live_Conversation_From_Sidebar")
 
-        // 4. Verify UE v3 chat nav removes standalone +128/-14 diff pill and exposes Artifacts inside `•••` menu
-        XCTAssertFalse(
-            app.buttons["chat-diff-pill"].exists,
-            "UE v3 chat header must not show standalone +128/-14 nav diff pill"
-        )
+        // 4. Verify chat nav exposes Artifacts inside `•••` menu
         // UE v4: the overflow button is `btn-chat-more-menu` and opens a native SwiftUI `Menu`
         // (`UIMenu` exposes each action row by its visible label rather than `.accessibilityIdentifier`).
         let chatMoreButton = app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton]
@@ -1929,12 +1912,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let webRunningSignal = app.descendants(matching: .any)["project-collapsed-running-web-console"].firstMatch
         XCTAssertTrue(webToggle.waitForExistence(timeout: 8), "web-console toggle button must exist in sidebar")
 
-        // Global status summary bar and inline header syncing badge must not be rendered.
-        XCTAssertFalse(app.descendants(matching: .any)["sidebar-status-summary-bar"].firstMatch.exists)
-        XCTAssertFalse(app.buttons["sidebar-status-filter-running"].exists)
-        XCTAssertFalse(app.buttons["sidebar-status-filter-waiting"].exists)
-        XCTAssertFalse(app.buttons["sidebar-status-filter-done"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["sidebar-syncing-indicator"].firstMatch.exists)
         XCTAssertFalse(webRunningSignal.exists, "Collapsed running signal must be hidden while project is expanded")
 
         webToggle.tap()
@@ -2059,14 +2036,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.buttons["row-settings-rate"].waitForExistence(timeout: 3),
             "Settings screen must render Rate PocketIon entry"
         )
-        XCTAssertFalse(
-            app.buttons["row-settings-support"].exists,
-            "Help & support must live in About screen instead of top-level Settings"
-        )
-        XCTAssertFalse(
-            app.buttons["row-settings-privacy"].exists,
-            "Privacy policy must live in About screen instead of top-level Settings"
-        )
         XCTAssertTrue(
             aboutEntry.waitForExistence(timeout: 5),
             "Settings screen must render row-settings-about entry"
@@ -2081,8 +2050,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["row-about-support"].waitForExistence(timeout: 3), "About screen must render Help & support row")
         XCTAssertTrue(app.buttons["row-about-features"].waitForExistence(timeout: 3), "About screen must render Features row")
         XCTAssertTrue(app.buttons["row-about-check-update"].waitForExistence(timeout: 3), "About screen must render Check for Updates row")
-        XCTAssertFalse(app.buttons["row-about-rate"].exists, "Rate PocketIon must live in top-level Settings instead of About screen")
-        XCTAssertFalse(app.buttons["row-about-feedback"].exists, "Feedback must live in top-level Settings instead of About screen")
 
         let copyrightCard = app.descendants(matching: .any)["card-about-copyright"].firstMatch
         scrollUntilHittable(copyrightCard, in: app, maxSwipes: 4)
@@ -2197,7 +2164,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Create with Prompt must show the unsent draft card rather than immediately sending /automation"
         )
         XCTAssertFalse(
-            app.buttons["btn-stop-turn"].exists,
+            app.buttons[PocketIonAccessibilityID.Composer.stop].exists,
             "Create with Prompt must NOT immediately start streaming before user taps Send"
         )
         XCTAssertFalse(
@@ -2223,16 +2190,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let heroGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
         XCTAssertTrue(heroGreeting.waitForExistence(timeout: 12))
 
-        // 1. Verify legacy Planning/Fast pill & /btw clutter are completely absent from the unified composer
-        XCTAssertFalse(app.descendants(matching: .any)["composer-pill-mode"].firstMatch.exists, "Legacy Planning/Fast pill must not appear")
-        XCTAssertFalse(app.descendants(matching: .any)["composer-btn-btw"].firstMatch.exists, "Legacy /btw pill must not appear above input")
-        XCTAssertFalse(app.descendants(matching: .any)["composer-btn-attach-file"].firstMatch.exists, "Legacy Attach pill must not appear above input")
-
-        // 2. Verify unified v2 3-part glass composer (`+`, input pill, `mic`/`↑`) with Model & Permission inside `+`
+        // 1. Verify unified v2 3-part glass composer (`+`, input pill, `mic`/`↑`) with Model & Permission inside `+`
         let addContextButton = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.addContext].firstMatch
         XCTAssertTrue(addContextButton.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["composer-pill-model"].exists, "v2 3-part composer keeps Model inside '+' AddContextSheetView")
-        XCTAssertFalse(app.buttons["composer-pill-permissions"].exists, "v2 3-part composer keeps Permission inside '+' AddContextSheetView")
         // Tap `+` to verify AddContextSheetView presents Model & Permission rows and dismisses cleanly
         addContextButton.tap()
         let closeAddContextButton = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
@@ -2241,8 +2201,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping composer '+' button must present AddContextSheetView responsively without freezing"
         )
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.permission].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-permission")
-        // #517 moved Model out of `+` into the expanded composer's inline chip (`composer-btn-model`, checked below once typing expands it).
-        XCTAssertFalse(app.buttons["ctx-menu-model"].exists, "Model now lives in the inline composer-btn-model chip, not in AddContextSheetView")
         closeAddContextButton.tap()
         let micButton = app.buttons[PocketIonAccessibilityID.Composer.mic]
         XCTAssertTrue(micButton.waitForExistence(timeout: 5))
@@ -2261,14 +2219,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             micButton.waitForExistence(timeout: 5) || voiceStopButton.exists || voiceCancelButton.exists,
             "Composer voice controls must stay responsive after tapping voice"
         )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["composer-voice-listening-bar"].firstMatch.exists,
-            "Tapping mic must not show Listening / Auto language switcher bar above composer"
-        )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["composer-voice-language-menu"].firstMatch.exists,
-            "Tapping mic must not display Auto language picker chip in composer"
-        )
         if voiceCancelButton.exists {
             voiceCancelButton.tap()
             XCTAssertTrue(micButton.waitForExistence(timeout: 5), "Cancelling dictation must restore idle composer toolbar")
@@ -2286,10 +2236,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send]
         XCTAssertTrue(micButton.waitForExistence(timeout: 5), "Empty Home draft must show composer-btn-mic in the trailing slot")
         XCTAssertFalse(sendButton.exists, "Send must not be offered while the draft is empty")
-        XCTAssertFalse(
-            app.buttons["home-runtime-toggle"].exists,
-            "Redundant top-right cloud/local toggle button must not appear in Home composer"
-        )
 
         // Initial cloud project (`venciallee/iOSAntigravity`) must open Remote Permissions via `+` -> Permission without local-only Auto mode
         addContextButton.tap()
@@ -2494,14 +2440,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitForTextContaining("收到来自 iOS 真模拟器的实时指令", in: app, timeout: 20),
             "Sending a message in Composer must dispatch StartCascade + SendUserCascadeMessage and render streamed reply"
         )
-        XCTAssertFalse(
-            app.buttons["btn-user-copy-0"].exists,
-            "UE v3 Simple removes inline Copy footer action under user bubbles (uses long-press menu)"
-        )
-        XCTAssertFalse(
-            app.buttons["btn-user-revert-0"].exists,
-            "UE v3 Simple removes inline Revert footer action under user bubbles (uses long-press menu)"
-        )
         XCTAssertTrue(
             app.buttons["btn-assistant-copy-1"].waitForExistence(timeout: 5),
             "Latest completed assistant reply must render Copy footer action"
@@ -2648,9 +2586,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(systemButton.waitForExistence(timeout: 5), "appearance-mode-system must exist in Appearance")
         XCTAssertTrue(darkButton.waitForExistence(timeout: 5), "appearance-mode-dark must exist in Appearance")
         XCTAssertTrue(lightButton.waitForExistence(timeout: 5), "appearance-mode-light must exist in Appearance")
-        XCTAssertFalse(app.buttons["theme-preset-obsidian"].exists, "Theme swatch presets must not render in Settings")
-        XCTAssertFalse(app.buttons["theme-preset-nord"].exists, "Theme swatch presets must not render in Settings")
-        XCTAssertFalse(app.buttons["theme-preset-everforest"].exists, "Theme swatch presets must not render in Settings")
 
         // 2. Switch to Light Mode, Dark Mode, and back to Light Mode.
         // The first tap can land while the Settings push transition is still settling
@@ -2720,10 +2655,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             settingsBackBtn.waitForExistence(timeout: 5),
             "Pushed Settings screen must render floating top-left Liquid Glass back button (btn-settings-back)"
-        )
-        XCTAssertFalse(
-            app.buttons["btn-settings-close"].exists,
-            "Settings must use a secondary Back button rather than a top-right X close button"
         )
         XCTAssertTrue(
             settingsBackBtn.isHittable,
@@ -2915,10 +2846,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             sortRow.waitForExistence(timeout: 6),
             "Display Options sheet must present inline segmented row-sort-conversations"
         )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["sort-popover-menu"].firstMatch.exists,
-            "v2 Display Options uses an inline segmented control rather than a floating sort popover"
-        )
 
         // 2. Tap 'Title' directly in the inline Sort segmented control -> updates store.displayOptions immediately
         let titleOption = app.buttons[PocketIonAccessibilityID.DisplayOptions.sortOption("title")]
@@ -2980,6 +2907,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [onlineExpectation], timeout: 12), .completed)
 
         func clearComposerText(_ input: XCUIElement) {
+            // Right after typing, the caret is already at the end: delete without the two taps below.
+            if (input.value(forKey: "hasKeyboardFocus") as? Bool) == true {
+                let typed = (input.value as? String) ?? ""
+                if !typed.isEmpty, typed != input.placeholderValue {
+                    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
+                    let left = (input.value as? String) ?? ""
+                    if left.isEmpty || left == input.placeholderValue { return }
+                }
+            }
             focusComposerInput(input, in: app)
             let placeholder = input.placeholderValue ?? ""
             for _ in 0..<3 {
@@ -3086,22 +3022,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4), "Deleting '/' trigger must close slash popup")
         XCTAssertTrue(branchSelector.waitForExistence(timeout: 4), "Project/branch chips must return once / list closes")
 
-        // Enabled custom skill `/go-testing` is visible while disabled `/hidden-skill` is excluded
+        // A live custom skill from GetCustomizationsCatalog reaches the popup. Which skills are hidden, and which
+        // text triggers the popup (paths, emails, aliases), is covered by DesktopSkillsAndSlashCommandsTests,
+        // AntigravityV233Tests and MentionAutocompleteEngineTests.
         clearComposerText(composerInput)
         composerInput.typeText("/go-t")
         XCTAssertTrue(app.buttons["composer-slash-item-go-testing"].waitForExistence(timeout: 4), "Live enabled custom skill /go-testing must appear in / popup")
-        clearComposerText(composerInput)
-        composerInput.typeText("/hidden")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertFalse(slashPopup.exists, "Disabled custom skill /hidden-skill must not appear in / popup")
 
-        // Path prose (`fix apps/ios/App`) must NOT trigger slash popup
-        clearComposerText(composerInput)
-        composerInput.typeText("fix apps/ios/App")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertFalse(slashPopup.exists, "Mid-sentence file paths containing '/' must not trigger slash popup")
-
-        // 2. Home immediate client slash actions: `/model` click, `/mode` + Send, `/permissions` click, `/voice` click
+        // 2. Home immediate client slash actions: `/model` click, `/mode` + Send
         clearComposerText(composerInput)
         composerInput.typeText("/mod")
         let modelSlashRow = app.buttons["composer-slash-item-model"].firstMatch
@@ -3120,26 +3048,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(modelSheet.waitForExistence(timeout: 5), "Submitting /mode must open Model Picker sheet")
         app.buttons["btn-model-done"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(modelSheet, timeout: 4))
-
-        // `/permissions` from popup opens Permissions sheet
-        clearComposerText(composerInput)
-        composerInput.typeText("/perm")
-        let permSlashRow = app.buttons["composer-slash-item-permissions"].firstMatch
-        XCTAssertTrue(permSlashRow.waitForExistence(timeout: 4))
-        permSlashRow.tap()
-        let permDone = app.buttons["btn-permissions-done"].firstMatch
-        XCTAssertTrue(permDone.waitForExistence(timeout: 5), "Selecting /permissions must open Permissions sheet")
-        permDone.tap()
-        XCTAssertTrue(waitForNonExistence(permDone, timeout: 4))
-
-        // Retired `/voice` shortcut must NOT appear in slash autocomplete (purged in PR #335)
-        clearComposerText(composerInput)
-        composerInput.typeText("/voi")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        XCTAssertFalse(
-            app.buttons["composer-slash-item-voice"].exists,
-            "Retired /voice command must not appear in slash autocomplete"
-        )
 
         // 3. Composable `/` chaining + combined `@` mention selection (Rule, File, Conversation, Plugin) + chip removal + Send
         clearComposerText(composerInput)
@@ -3214,7 +3122,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "07c_Live_Chat_Sent_Slash_And_Mentions")
 
-        // 4. Active Chat `/` & `@` E2E: `/compact`, `/clear` alias, email non-trigger, attachment-only send, and `/new`
+        // 4. Active Chat `/` & `@` E2E: `/compact`, attachment-only send, and `/new`
         let chatInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
         chatInput.tap()
@@ -3223,16 +3131,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(compactRow.waitForExistence(timeout: 4), "Active Chat must expose /compact in floating slash popup")
         compactRow.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
-
-        clearComposerText(chatInput)
-        chatInput.typeText("/cl")
-        XCTAssertTrue(app.buttons["composer-slash-item-new"].waitForExistence(timeout: 4), "Active Chat /clear alias must match /new")
-
-        // Email address must NOT trigger mention popup
-        clearComposerText(chatInput)
-        chatInput.typeText("contact dev@example.com")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        XCTAssertFalse(mentionPopup.exists, "Email addresses must never trigger @ mention popup")
 
         // Attachment-only send (empty text + `@README.md` chip)
         clearComposerText(chatInput)
@@ -4124,10 +4022,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertFalse(
             app.descendants(matching: .any)["queued-messages-sheet"].firstMatch.exists,
             "UE v3 Simple must not present legacy queued-messages-sheet"
-        )
-        XCTAssertFalse(
-            app.buttons["btn-queued-clear-all"].firstMatch.exists,
-            "UE v3 Simple removes Clear all button"
         )
         XCTAssertTrue(
             waitForTextContaining("First queued task", in: app, timeout: 5),
