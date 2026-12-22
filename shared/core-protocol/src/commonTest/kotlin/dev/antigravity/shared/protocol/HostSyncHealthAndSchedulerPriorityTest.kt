@@ -211,4 +211,77 @@ class HostSyncHealthAndSchedulerPriorityTest {
         discovery1.await()
         discovery2.await()
     }
+
+    @Test
+    fun approvalAndCancelNeverBlockBehindSaturatedSendMessageCalls() = runTest {
+        val scheduler = UnifiedTaskNetworkScheduler(
+            clockMs = { 30_000L },
+            config = SchedulerBudgetConfig(
+                maxPerHostInteractive = 2,
+                globalInteractiveCap = 4,
+            ),
+        )
+        val send1Entered = CompletableDeferred<Unit>()
+        val send2Entered = CompletableDeferred<Unit>()
+        val releaseSends = CompletableDeferred<Unit>()
+
+        val send1 = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.SEND_MESSAGE,
+                    rpcMethod = "SendUserCascadeMessage",
+                    hostKey = "host-slow",
+                ),
+            ) {
+                send1Entered.complete(Unit)
+                releaseSends.await()
+            }
+        }
+        val send2 = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.SEND_MESSAGE,
+                    rpcMethod = "SendUserCascadeMessage",
+                    hostKey = "host-slow",
+                ),
+            ) {
+                send2Entered.complete(Unit)
+                releaseSends.await()
+            }
+        }
+        send1Entered.await()
+        send2Entered.await()
+        assertTrue(scheduler.hasActiveInteractiveWritesUnsafe("host-slow"))
+
+        // Even with maxPerHostInteractive (2) slow SEND_MESSAGE calls active, explicit APPROVAL
+        // and CANCEL_OPERATION must immediately enter the reserved fast-lane with 0ms wait.
+        var approvalWaitMs = -1L
+        scheduler.execute(
+            ScheduledTaskDescriptor(
+                intent = SchedulerTaskIntent.APPROVAL,
+                rpcMethod = "HandleCascadeUserInteraction",
+                hostKey = "host-slow",
+            ),
+        ) { permit ->
+            approvalWaitMs = permit.queueWaitMs
+        }
+        assertEquals(0L, approvalWaitMs, "Explicit APPROVAL must never queue behind slow SendUserCascadeMessage")
+
+        var cancelWaitMs = -1L
+        scheduler.execute(
+            ScheduledTaskDescriptor(
+                intent = SchedulerTaskIntent.CANCEL_OPERATION,
+                rpcMethod = "CancelCascadeInvocation",
+                hostKey = "host-slow",
+            ),
+        ) { permit ->
+            cancelWaitMs = permit.queueWaitMs
+        }
+        assertEquals(0L, cancelWaitMs, "Explicit CANCEL_OPERATION must never queue behind slow SendUserCascadeMessage")
+
+        releaseSends.complete(Unit)
+        send1.await()
+        send2.await()
+        assertFalse(scheduler.hasActiveInteractiveWritesUnsafe("host-slow"))
+    }
 }

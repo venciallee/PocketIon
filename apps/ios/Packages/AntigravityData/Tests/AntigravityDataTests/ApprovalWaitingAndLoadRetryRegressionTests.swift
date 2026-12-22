@@ -4,9 +4,15 @@ import XCTest
 private actor ApprovalRetryTestKmpEngineDouble: AntigravityKmpEnginePort {
     nonisolated var engineName: String { "ApprovalRetryTestKmpEngineDouble" }
     nonisolated var lastHandshakeDiagnostic: String { "engine=ApprovalRetryTestKmpEngineDouble" }
+    nonisolated let validatesRelayCommandBeforeWrite: Bool
+
+    init(validatesRelayCommandBeforeWrite: Bool = false) {
+        self.validatesRelayCommandBeforeWrite = validatesRelayCommandBeforeWrite
+    }
 
     var syncStepsCalls: [String] = []
     var forceSyncStepsCalls: [String] = []
+    var checkApprovalStepCount = 0
     var resolvedInteractions: [(stepIndex: Int, commandLine: String, decision: InteractionDecision, originUuid: String?)] = []
     var cancelledCascadeIds: [String] = []
     var resetPoolReasons: [String] = []
@@ -115,6 +121,7 @@ private actor ApprovalRetryTestKmpEngineDouble: AntigravityKmpEnginePort {
     }
 
     func checkApprovalStep(cascadeId: String, sourceCascadeId: String, index: Int, origin: String?, isCloud: Bool) async throws -> CascadeStep? {
+        checkApprovalStepCount += 1
         if let err = nextError { throw err }
         return nextSteps.first { $0.stepIndex == index }
     }
@@ -1445,5 +1452,102 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             AntigravitySessionStore.conciseBatchApprovalFailureReason(err.localizedDescription, isChinese: true),
             "主机未响应"
         )
+    }
+
+    func testBatchApprovalOnCloudRelayWithKmpDelegatesAllNonCommandTypesWithoutDuplicateRead() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let hostId = "host-batch-all-types"
+        let engine = ApprovalRetryTestKmpEngineDouble(validatesRelayCommandBeforeWrite: true)
+        await engine.setNextResult(steps: [], error: AntigravityRPCError.httpError(statusCode: 504, body: "Gateway timeout"))
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        store.activeHost = RemoteHostInstance(
+            instanceId: hostId,
+            hostname: "Demo-Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostId)")!,
+            isOnline: true
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+
+        let permStep = CascadeStep(
+            cascadeId: "cas-batch-perm",
+            stepIndex: 12,
+            type: .mcpToolCall,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .permission,
+                permission: PermissionInteractionSpec(action: "tool", target: "git-read"),
+                rawMemberKey: "permission"
+            )
+        )
+        let filePermStep = CascadeStep(
+            cascadeId: "cas-batch-file",
+            stepIndex: 15,
+            type: .viewFile,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .filePermission,
+                filePermission: FilePermissionInteractionSpec(absolutePathUri: "file:///tmp/demo.txt"),
+                rawMemberKey: "filePermission"
+            )
+        )
+        let mcpStep = CascadeStep(
+            cascadeId: "cas-batch-mcp",
+            stepIndex: 19,
+            type: .mcpToolCall,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .mcp,
+                mcpServerName: "demo-mcp",
+                mcpToolName: "list_items",
+                rawMemberKey: "mcp"
+            )
+        )
+
+        let steps = [permStep, filePermStep, mcpStep]
+        store.summaries = steps.map { step in
+            CascadeSummary(
+                cascadeId: step.cascadeId,
+                title: step.cascadeId,
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .waiting,
+                stepCount: step.stepIndex + 1,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                statusSubtitle: "Waiting",
+                originInstanceUuid: hostId,
+                originHostName: "Demo-Mac",
+                pendingWaitingSteps: [step]
+            )
+        }
+        for step in steps {
+            store.stepsByCascadeId[step.cascadeId] = [step]
+        }
+
+        for step in steps {
+            let outcome = await store.resolveBatchApprovalItem(
+                BatchApprovalTarget(
+                    cascadeId: step.cascadeId,
+                    expectedStepIndex: step.stepIndex,
+                    expectedCommandPreview: ""
+                )
+            )
+            XCTAssertEqual(outcome, .approved, "Batch approval for \(step.effectiveRequestedInteraction?.kind.rawValue ?? "unknown") should delegate directly to KMP")
+        }
+
+        let duplicateReads = await engine.checkApprovalStepCount
+        let writes = await engine.writeCount
+        XCTAssertEqual(duplicateReads, 0, "Cloud Relay KMP batch approvals must not run redundant Swift readApprovalStep for non-command types")
+        XCTAssertEqual(writes, 3)
+        store.suspendNetworkingForBackground()
     }
 }

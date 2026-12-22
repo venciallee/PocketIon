@@ -760,6 +760,19 @@ public class UnifiedTaskNetworkScheduler(
     /** Non-suspending best-effort active count snapshot for synchronous assertions/diagnostics. */
     public fun currentActivePermitsCountUnsafe(): Int = activePermits.size
 
+    /**
+     * Non-suspending best-effort check for whether any P0 interactive write/approval is active
+     * (globally or for [hostKey]). Used to suppress non-essential diagnostic probes during user actions.
+     */
+    public fun hasActiveInteractiveWritesUnsafe(hostKey: String? = null): Boolean {
+        val clean = hostKey?.trim()?.takeIf { it.isNotEmpty() }
+        return if (clean != null) {
+            (hosts[clean]?.activeInteractive ?: 0) > 0
+        } else {
+            globalActiveInteractive > 0
+        }
+    }
+
     /** Non-suspending best-effort compact diagnostic summary for synchronous report formatting. */
     public fun formatCompactLineUnsafe(): String {
         val avgWait = if (queueWaitSamples > 0L) totalQueueWaitMs / queueWaitSamples else 0L
@@ -880,18 +893,27 @@ public class UnifiedTaskNetworkScheduler(
 
         return when (desc.resourceClass) {
             SchedulerResourceClass.INTERACTIVE_WRITE -> {
-                // Keep at least 1 interactive write slot reserved for explicit user actions
-                // (APPROVAL / SEND_MESSAGE / CANCEL_OPERATION) so background approval discovery
-                // catch-ups cannot saturate the interactive lane and stall Allow taps.
-                val perHostCap = if (desc.intent == SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC) {
-                    (config.maxPerHostInteractive - 1).coerceAtLeast(1)
-                } else {
-                    config.maxPerHostInteractive
+                // Dedicated fast-lane isolation inside the interactive tier:
+                // - Explicit user APPROVAL / CANCEL_OPERATION get +1 reserved fast-lane headroom
+                //   above `maxPerHostInteractive` so even saturated slow `SEND_MESSAGE` calls
+                //   (e.g. 20s+ weak-network sends) NEVER queue or starve an Approve/Deny/Stop tap.
+                // - Background `APPROVAL_DISCOVERY_SYNC` stays strictly capped below `maxPerHostInteractive`
+                //   so background catch-up cannot crowd out explicit user actions.
+                val perHostCap = when (desc.intent) {
+                    SchedulerTaskIntent.APPROVAL,
+                    SchedulerTaskIntent.CANCEL_OPERATION,
+                    -> config.maxPerHostInteractive + 1
+                    SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC ->
+                        (config.maxPerHostInteractive - 1).coerceAtLeast(1)
+                    else -> config.maxPerHostInteractive
                 }
-                val globalCap = if (desc.intent == SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC) {
-                    (config.globalInteractiveCap - 1).coerceAtLeast(1)
-                } else {
-                    config.globalInteractiveCap
+                val globalCap = when (desc.intent) {
+                    SchedulerTaskIntent.APPROVAL,
+                    SchedulerTaskIntent.CANCEL_OPERATION,
+                    -> config.globalInteractiveCap + 2
+                    SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC ->
+                        (config.globalInteractiveCap - 1).coerceAtLeast(1)
+                    else -> config.globalInteractiveCap
                 }
                 host.activeInteractive < perHostCap &&
                     globalActiveInteractive < globalCap
@@ -928,6 +950,7 @@ public class UnifiedTaskNetworkScheduler(
             progress = false
             var bestIndex = -1
             var bestPriorityRank = Int.MAX_VALUE
+            var bestSubRank = Int.MAX_VALUE
             var bestSeq = Long.MAX_VALUE
             var bestPriority = SchedulerPriority.P5_MAINTENANCE
             var bestPromoted = false
@@ -940,11 +963,23 @@ public class UnifiedTaskNetworkScheduler(
                 }
                 if (!canAcquireLocked(candidate, host)) continue
                 val (effPriority, promoted) = effectivePriorityLocked(candidate, nowMs)
+                val subRank = when (candidate.descriptor.intent) {
+                    SchedulerTaskIntent.APPROVAL,
+                    SchedulerTaskIntent.CANCEL_OPERATION,
+                    -> 0
+                    SchedulerTaskIntent.SEND_MESSAGE,
+                    SchedulerTaskIntent.AUTH_RECOVERY,
+                    -> 1
+                    SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC -> 2
+                    else -> 3
+                }
                 if (effPriority.rank < bestPriorityRank ||
-                    (effPriority.rank == bestPriorityRank && candidate.seq < bestSeq)
+                    (effPriority.rank == bestPriorityRank && subRank < bestSubRank) ||
+                    (effPriority.rank == bestPriorityRank && subRank == bestSubRank && candidate.seq < bestSeq)
                 ) {
                     bestIndex = i
                     bestPriorityRank = effPriority.rank
+                    bestSubRank = subRank
                     bestSeq = candidate.seq
                     bestPriority = effPriority
                     bestPromoted = promoted

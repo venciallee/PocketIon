@@ -472,6 +472,10 @@ public class AdaptiveNetworkQualityTracker(
         return timeouts.toDouble() / queue.size.toDouble()
     }
 
+    public fun currentTimeoutCount(targetId: String? = null): Int = lock.withLock {
+        recentTimeoutCount(targetId)
+    }
+
     private fun recentTimeoutCount(targetId: String? = null): Int {
         val cleanTarget = normalizeTargetId(targetId)
         val targetQueue = cleanTarget?.let { targetStates[it]?.recentOutcomeTimedOut }

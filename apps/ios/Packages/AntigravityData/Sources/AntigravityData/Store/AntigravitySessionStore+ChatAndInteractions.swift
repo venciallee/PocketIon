@@ -3417,7 +3417,19 @@ extension AntigravitySessionStore {
         if targetStep == nil && isLive {
             let isCloud = resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
             if let engine = kmpEngine {
-                if let fetched = try? await engine.syncSteps(
+                if let preferredStepIndex, preferredStepIndex >= 0,
+                   let single = try? await engine.checkApprovalStep(
+                       cascadeId: resolvedCid,
+                       sourceCascadeId: resolvedCid,
+                       index: preferredStepIndex,
+                       origin: summary?.originInstanceUuid,
+                       isCloud: isCloud
+                   ),
+                   single.isWaitingForUser {
+                    targetStep = single
+                }
+                if targetStep == nil,
+                   let fetched = try? await engine.syncSteps(
                     cascadeId: resolvedCid,
                     knownStepCount: summary?.stepCount ?? 0,
                     isCloud: isCloud,
@@ -3618,8 +3630,7 @@ extension AntigravitySessionStore {
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         let currentStep = waitingStep(forCascadeId: resolvedCid)
         let validatesAtDispatch = kmpEngine?.validatesRelayCommandBeforeWrite == true &&
-            activeHost.channel == .cloudRelay && summary?.isCloud == false &&
-            currentStep?.effectiveRequestedInteraction?.kind == .runCommand
+            activeHost.channel == .cloudRelay
         if isLive && (currentStep == nil || target.expectedStepIndex == nil) { return .changed }
         if isLive && !validatesAtDispatch {
             guard let step = currentStep, target.expectedStepIndex == step.stepIndex else { return .changed }

@@ -2064,8 +2064,15 @@ public class AntigravityKmpRpcClient(
     @Throws(Throwable::class)
     public suspend fun isWeakNetworkLink(targetUuid: String? = null): Boolean = stateMutex.withLock {
         val nowMs = currentTimeMillis()
+        val key = desktopHealthKey(targetUuid)
         if (isMetadataSheddingActiveLocked(nowMs, targetUuid)) return@withLock true
-        val ewma = desktopHealthByUuid[desktopHealthKey(targetUuid)]?.ewmaRttMs ?: ewmaRttMs ?: return@withLock false
+        if (networkQualityTracker.isTunnelRecentlyDegraded(nowMs, key) ||
+            (networkQualityTracker.currentTimeoutCount(key) >= 2 &&
+                networkQualityTracker.currentTimeoutRate(key) >= 0.25)
+        ) {
+            return@withLock true
+        }
+        val ewma = desktopHealthByUuid[key]?.ewmaRttMs ?: ewmaRttMs ?: return@withLock false
         ewma >= ConnectionPowerPolicy.EWMA_WEAK_NETWORK_RTT_MS.toDouble()
     }
 
@@ -6236,11 +6243,13 @@ public class AntigravityKmpRpcClient(
     ): ScheduledTaskDescriptor {
         val purpose = purposeContext?.purpose
         val intent = when {
-            purpose == RequestPurpose.INTERACTIVE_WRITE || method == "HandleCascadeUserInteraction" ->
+            purpose == RequestPurpose.INTERACTIVE_WRITE ||
+                purpose == RequestPurpose.APPROVAL_VERIFY ||
+                method == "HandleCascadeUserInteraction" ->
                 SchedulerTaskIntent.APPROVAL
             method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS ->
                 SchedulerTaskIntent.SEND_MESSAGE
-            purpose == RequestPurpose.APPROVAL_DISCOVERY || purpose == RequestPurpose.APPROVAL_VERIFY ->
+            purpose == RequestPurpose.APPROVAL_DISCOVERY ->
                 SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC
             isP0PriorityRelayMethod(method) ->
                 SchedulerTaskIntent.CANCEL_OPERATION
@@ -12569,6 +12578,9 @@ public class AntigravityKmpRpcClient(
         val scope = relaySegmentProbeScopeOverride ?: relaySegmentProbeScope
         // A closed client must not take the shared probe slot away from the client that replaced it.
         if (!scope.isActive) return
+        // Never pile extra diagnostic hop probes onto a slow tunnel while an explicit P0 user
+        // action (Approve / Send / Cancel) is already in flight on this host.
+        if (taskScheduler.hasActiveInteractiveWritesUnsafe(context.targetUuid)) return
         val claim = trace.tryBeginProbe(trigger, currentTimeMillis()) ?: return
         val poolResetsAtTrigger = transportPoolResetCount
         val job = scope.launch {
@@ -14312,7 +14324,11 @@ public class AntigravityKmpRpcClient(
         val totalBudgetMs = (perCallTimeoutMs ?: boundedPageTotalBudgetMs).coerceAtLeast(500L)
         val pageDeadlineMonoMs = pageStartMonoMs + totalBudgetMs
         fun remainingPageBudgetMs(): Long = (pageDeadlineMonoMs - monotonicClockMs()).coerceAtLeast(0L)
-        val singleAttemptCapMs = minOf(totalBudgetMs, boundedPageSingleAttemptCapMs).coerceAtLeast(500L)
+        val singleAttemptCapMs = if (perCallTimeoutMs != null) {
+            totalBudgetMs
+        } else {
+            minOf(totalBudgetMs, boundedPageSingleAttemptCapMs).coerceAtLeast(500L)
+        }
         val cidTag = cascadeId.take(20)
         val targetTag = targetUuid?.take(8) ?: "direct"
         val expectedSpan = safeEnd - safeStart
@@ -14544,6 +14560,9 @@ public class AntigravityKmpRpcClient(
             }
             if (timedOut) {
                 val nowMs = currentTimeMillis()
+                if (!isRemoteCloud && channel == RemoteConnectionChannel.CLOUD_RELAY && effectiveAttemptTimeoutMs >= 4_000L) {
+                    recordDesktopTransportFailure(targetUuid = targetUuid, isBulkRead = false)
+                }
                 operationTrace.recordReadRejected()
                 operationTrace.record(
                     DiagnosticEventRecord(

@@ -3203,7 +3203,13 @@ public actor AntigravityRPCClient {
                 }
                 return false
             }()
+            let isCancelledError: Bool = {
+                if error is CancellationError { return true }
+                if let urlErr = error as? URLError, urlErr.code == .cancelled { return true }
+                return false
+            }()
             let isTransientRelayTransportError: Bool = {
+                if isCancelledError { return false }
                 if isTransportTimeout || error is URLError {
                     return true
                 }
@@ -3215,7 +3221,11 @@ public actor AntigravityRPCClient {
             let isTightBudgetTimeout = isTransportTimeout && (timeoutInterval ?? 0) > 0 && (timeoutInterval ?? 0) < 5.0
             let isNonCriticalMetadataRpc = Self.nonCriticalMetadataRpcMethods.contains(method)
             let isBestEffortSearchRpc = Self.bestEffortSearchProxyMethods.contains(method)
-            if isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout {
+            let isBackgroundFallbackRpc = method == "UpdateConversationAnnotations"
+                || method == "GetArtifactSnapshots"
+                || method == "GetRevisionArtifact"
+                || method == "ListBackgroundTasks"
+            if isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isBackgroundFallbackRpc && !isTightBudgetTimeout {
                 self.recordCoreRelayTransportFailure()
             }
             if isInstanceUnregistered && !ignoreCachedOfflineStatus {
@@ -3225,6 +3235,7 @@ public actor AntigravityRPCClient {
                 && !isHeavyInteractiveWrite
                 && !isNonCriticalMetadataRpc
                 && !isBestEffortSearchRpc
+                && !isBackgroundFallbackRpc
                 && !isTightBudgetTimeout
                 && !Self.trajectoryReadMethods.contains(method) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtByUuid`
@@ -3251,11 +3262,13 @@ public actor AntigravityRPCClient {
             }()
             if allowTimeoutPoolResetRetry
                 && isTransportTimeout
+                && !isCancelledError
                 && !isServerReturnedHttp504
                 && !self.isPhoneToGoogleHttpSocketRecentlyHealthy()
                 && !isHeavyInteractiveWrite
                 && !isNonCriticalMetadataRpc
                 && !isBestEffortSearchRpc
+                && !isBackgroundFallbackRpc
                 && !isTightBudgetTimeout
                 && !Self.trajectoryReadMethods.contains(method) {
                 self.resetTransportConnectionPool(

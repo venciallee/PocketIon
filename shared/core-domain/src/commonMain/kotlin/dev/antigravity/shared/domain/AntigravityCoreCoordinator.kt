@@ -8853,9 +8853,9 @@ public class AntigravityCoreCoordinator(
         val knownCount = syncState.value.summaries.firstOrNull {
             it.cascadeId == sourceCascadeId && it.originInstanceUuid == owner
         }?.stepCount ?: 0
-        val isWeakLink = client.isWeakNetworkLink()
-        val checkTotalBudgetMs = if (isWeakLink) 12_000L else 10_000L
-        val firstStageCapMs = if (isWeakLink) 7_000L else 5_500L
+        val isWeakLink = client.isWeakNetworkLink(owner)
+        val checkTotalBudgetMs = if (isWeakLink) 18_000L else 10_000L
+        val firstStageCapMs = if (isWeakLink) 11_000L else 6_000L
         val checkBudget = OperationDeadlineBudget(
             kind = OperationDeadlineKind.HISTORY_PAGE_LOAD,
             totalBudgetMs = checkTotalBudgetMs,
@@ -9077,27 +9077,51 @@ public class AntigravityCoreCoordinator(
                 resolvedStepIndex = exactCached.stepIndex
                 resolvedStepOverride = exactCached
             } else if (exactCached == null) {
-                val refreshed = try {
-                    forceSyncSteps(
-                        cascadeId = targetCid,
-                        knownStepCount = summary?.stepCount ?: 0,
-                        isCloud = resolvedCloud,
-                        instanceUuidOverride = resolvedOrigin,
-                    )
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    cached
+                val singleStepHit = if (resolvedStepIndex >= 0) {
+                    try {
+                        withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
+                            checkApprovalStep(
+                                cascadeId = targetCid,
+                                sourceCascadeId = targetCid,
+                                index = resolvedStepIndex,
+                                origin = resolvedOrigin,
+                                isCloud = resolvedCloud,
+                            )
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
                 }
-                val matched = refreshed.firstOrNull {
-                    it.stepIndex == resolvedStepIndex && it.requestedInteraction != null
-                } ?: refreshed.lastOrNull {
-                    (it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED) &&
-                        it.requestedInteraction != null
-                } ?: refreshed.lastOrNull { it.requestedInteraction != null }
-                if (matched != null) {
-                    resolvedStepIndex = matched.stepIndex
-                    resolvedStepOverride = matched
+                if (singleStepHit != null && singleStepHit.effectiveRequestedInteraction != null) {
+                    resolvedStepIndex = singleStepHit.stepIndex
+                    resolvedStepOverride = singleStepHit
+                } else {
+                    val refreshed = try {
+                        forceSyncSteps(
+                            cascadeId = targetCid,
+                            knownStepCount = summary?.stepCount ?: 0,
+                            isCloud = resolvedCloud,
+                            instanceUuidOverride = resolvedOrigin,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        cached
+                    }
+                    val matched = refreshed.firstOrNull {
+                        it.stepIndex == resolvedStepIndex && it.requestedInteraction != null
+                    } ?: refreshed.lastOrNull {
+                        (it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED) &&
+                            it.requestedInteraction != null
+                    } ?: refreshed.lastOrNull { it.requestedInteraction != null }
+                    if (matched != null) {
+                        resolvedStepIndex = matched.stepIndex
+                        resolvedStepOverride = matched
+                    }
                 }
             }
         }
@@ -9113,14 +9137,18 @@ public class AntigravityCoreCoordinator(
         try {
             return withInteractivePriority(targetCid.takeIf { it.isNotBlank() }) {
                 // Pre-execution approval freshness validation (P0-5):
-                // - For shell `RUN_COMMAND` over Cloud Relay, always verify the single target step
-                //   (`[stepIndex, stepIndex+1)`) on the owning host before dispatching so mutated
-                //   or already-resolved commands are never re-executed.
-                // - For non-command approvals (MCP tools, permissions, file access, browser, etc.),
-                //   skip the extra round-trip when the step was just live-verified on this host
-                //   (<= 10s, or active live stream frame), because upstream rejects stale steps with
-                //   `input not registered for step N` cleanly; otherwise verify only the single step
-                //   via `checkApprovalStep` (~1 KB) instead of `forceSyncSteps` (48-step ~585 KB tail).
+                // - Denials (`InteractionDecision.Reject`) and interactive questions (`ASK_QUESTION` /
+                //   `ELICITATION`) never execute a mutated command and dispatch immediately with zero
+                //   preflight read.
+                // - On weak / degraded links (`isWeakLink == true`), any approval step that already
+                //   carries complete interaction metadata (including `RUN_COMMAND` with non-empty
+                //   `proposedCommandLine`) dispatches `HandleCascadeUserInteraction` directly with the
+                //   20s+ interactive write budget — matching Antigravity 2.42.0 — because Desktop
+                //   atomically binds `(cascadeId, trajectoryId, stepIndex, submittedCommandLine)` and
+                //   rejects stale steps cleanly with `input not registered`.
+                // - On healthy links, unverified steps run a fast 1-step `checkApprovalStep` (~1 KB)
+                //   on the dedicated `APPROVAL` fast-lane so already-resolved gates are caught before
+                //   writing without ever touching heavy 48-step `forceSyncSteps`.
                 if (!isVerificationMode && client != null && targetCid.isNotBlank()) {
                     if (!resolvedCloud && !resolvedOrigin.isNullOrBlank()) {
                         val connSnapshot = connectionStore.state.value
@@ -9134,30 +9162,41 @@ public class AntigravityCoreCoordinator(
                             )
                         }
                     }
-                    val freshLiveWindowMs = if (client.isWeakNetworkLink()) 15_000L else 10_000L
+                    val isRejectDecision = decision is InteractionDecision.Reject
                     val expectedStepBeforeRefresh = resolvedStepOverride
+                    val expectedKind = expectedStepBeforeRefresh?.effectiveRequestedInteraction?.kind
+                    val isQuestionOrElicitation = expectedKind == RequestedInteraction.MemberKind.ASK_QUESTION ||
+                        expectedKind == RequestedInteraction.MemberKind.ELICITATION
+                    val isWeakLink = client.isWeakNetworkLink(resolvedOrigin)
+                    val freshLiveWindowMs = if (isWeakLink) 15_000L else 10_000L
                     val isLiveStreamFresh = lastChatFrame?.let { frame ->
                         frame.first == targetCid &&
                             liveChatStreamCascadeId == targetCid &&
                             liveChatStreamJob?.isActive == true &&
                             (currentTimeMillis() - frame.third) in 0L..freshLiveWindowMs
                     } == true
-                    if (expectedStepBeforeRefresh != null && !resolvedCloud &&
+                    if (!isRejectDecision && !isQuestionOrElicitation &&
+                        expectedStepBeforeRefresh != null && !resolvedCloud &&
                         client.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                        expectedStepBeforeRefresh.effectiveRequestedInteraction?.kind == RequestedInteraction.MemberKind.RUN_COMMAND
+                        expectedKind == RequestedInteraction.MemberKind.RUN_COMMAND
                     ) {
-                        val isCommandFreshlyLiveVerified = !expectedStepBeforeRefresh.isSubagentWaitingStep && (
-                            (isLiveStreamFresh && chatState.value.stepsByCascadeId[targetCid]?.firstOrNull {
-                                it.stepIndex == resolvedStepIndex
-                            }?.let { expectedStepBeforeRefresh.samePendingAction(it) } == true) ||
-                                approvalSyncCoordinator.isStepFreshlyVerifiedFromLiveSteps(
-                                    hostId = approvalHostId,
-                                    cascadeId = targetCid,
-                                    stepIndex = resolvedStepIndex,
-                                    expectedStep = expectedStepBeforeRefresh,
-                                    maxAgeMs = freshLiveWindowMs,
+                        val proposedCommandLine = expectedStepBeforeRefresh.effectiveRequestedInteraction
+                            ?.runCommand?.proposedCommandLine?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: expectedStepBeforeRefresh.runCommand?.commandLine?.trim()?.takeIf { it.isNotEmpty() }
+                        val isCommandFreshlyLiveVerified = (
+                            !expectedStepBeforeRefresh.isSubagentWaitingStep && (
+                                (isLiveStreamFresh && chatState.value.stepsByCascadeId[targetCid]?.firstOrNull {
+                                    it.stepIndex == resolvedStepIndex
+                                }?.let { expectedStepBeforeRefresh.samePendingAction(it) } == true) ||
+                                    approvalSyncCoordinator.isStepFreshlyVerifiedFromLiveSteps(
+                                        hostId = approvalHostId,
+                                        cascadeId = targetCid,
+                                        stepIndex = resolvedStepIndex,
+                                        expectedStep = expectedStepBeforeRefresh,
+                                        maxAgeMs = freshLiveWindowMs,
+                                    )
                                 )
-                            )
+                            ) || (isWeakLink && proposedCommandLine != null)
                         if (!isCommandFreshlyLiveVerified) {
                             var preflightFailure: Throwable? = null
                             val live = try {
@@ -9211,13 +9250,16 @@ public class AntigravityCoreCoordinator(
                                 throw AntigravityRpcError.HttpError(409, "The approval changed. Review the current request on Desktop.")
                             }
                         }
-                    } else if (expectedStepBeforeRefresh != null && !expectedStepBeforeRefresh.isSubagentWaitingStep) {
+                    } else if (!isRejectDecision && !isQuestionOrElicitation &&
+                        expectedStepBeforeRefresh != null && !expectedStepBeforeRefresh.isSubagentWaitingStep
+                    ) {
                         val isFreshlyVerified = isLiveStreamFresh ||
+                            (isWeakLink && expectedStepBeforeRefresh.effectiveRequestedInteraction != null) ||
                             approvalSyncCoordinator.isStepFreshlyVerified(
                                 hostId = approvalHostId,
                                 cascadeId = targetCid,
                                 stepIndex = resolvedStepIndex,
-                                maxAgeMs = 10_000L,
+                                maxAgeMs = freshLiveWindowMs,
                             )
                         if (!isFreshlyVerified) {
                             val liveStep = try {
@@ -9573,25 +9615,44 @@ public class AntigravityCoreCoordinator(
         }
         val resolvedStep = existingStep ?: run {
             val isCloud = isSummaryCloudRuntime(resolvedCid, summary)
-            val refreshed = try {
-                forceSyncSteps(
-                    cascadeId = resolvedCid,
-                    knownStepCount = summary?.stepCount ?: 0,
-                    isCloud = isCloud,
-                    instanceUuidOverride = summary?.originInstanceUuid,
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            if (preferredStepIndex != null && preferredStepIndex >= 0) {
-                refreshed.lastOrNull { it.stepIndex == preferredStepIndex && it.isWaitingForUser }
-                    ?: refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
-                    ?: refreshed.lastOrNull { it.isWaitingForUser }
+            val singleStepHit = if (preferredStepIndex != null && preferredStepIndex >= 0) {
+                try {
+                    checkApprovalStep(
+                        cascadeId = resolvedCid,
+                        sourceCascadeId = resolvedCid,
+                        index = preferredStepIndex,
+                        origin = summary?.originInstanceUuid,
+                        isCloud = isCloud,
+                    )?.takeIf { it.isWaitingForUser }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
             } else {
-                refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
-                    ?: refreshed.lastOrNull { it.isWaitingForUser }
+                null
+            }
+            singleStepHit ?: run {
+                val refreshed = try {
+                    forceSyncSteps(
+                        cascadeId = resolvedCid,
+                        knownStepCount = summary?.stepCount ?: 0,
+                        isCloud = isCloud,
+                        instanceUuidOverride = summary?.originInstanceUuid,
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (preferredStepIndex != null && preferredStepIndex >= 0) {
+                    refreshed.lastOrNull { it.stepIndex == preferredStepIndex && it.isWaitingForUser }
+                        ?: refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
+                        ?: refreshed.lastOrNull { it.isWaitingForUser }
+                } else {
+                    refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
+                        ?: refreshed.lastOrNull { it.isWaitingForUser }
+                }
             }
         } ?: return false
         val kind = resolvedStep.effectiveRequestedInteraction?.kind
