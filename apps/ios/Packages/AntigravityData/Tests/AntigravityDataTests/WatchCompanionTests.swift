@@ -1099,4 +1099,82 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertFalse(decoded.sessions.isEmpty)
         XCTAssertEqual(decoded.sessions.first?.cascadeId, "cas-cjk-0")
     }
+
+    #if canImport(ObjectiveC)
+    /// Regression test for the Swift 6 `_dispatch_assert_queue_fail` crash triggered when a `@MainActor`
+    /// caller passes closures directly to an Objective-C `WCSession.sendMessage`-shaped API whose
+    /// `replyHandler`/`errorHandler` blocks lack `NS_SWIFT_SENDABLE` and are invoked on a background
+    /// concurrent `OperationQueue`.
+    @MainActor
+    func testNonisolatedObjCWatchCallbackWrapperSurvivesBackgroundConcurrentQueueDelivery() async {
+        final class FakeObjCSession: NSObject, @unchecked Sendable {
+            private let delegateQueue: OperationQueue = {
+                let q = OperationQueue()
+                q.name = "com.pocketion.test.wcsession.concurrent"
+                q.maxConcurrentOperationCount = 2
+                return q
+            }()
+
+            @objc func sendMessage(
+                _ message: [String: Any],
+                replyHandler: (([String: Any]) -> Void)?,
+                errorHandler: ((any Error) -> Void)?
+            ) {
+                let shouldFail = (message["fail"] as? Bool) == true
+                delegateQueue.addOperation {
+                    if shouldFail {
+                        let err = NSError(domain: "WCErrorDomain", code: 7018, userInfo: nil)
+                        errorHandler?(err)
+                    } else {
+                        replyHandler?(["ok": true])
+                    }
+                }
+            }
+
+            nonisolated func sendMessageNonisolated(
+                _ message: [String: Any],
+                replyHandler: (@Sendable ([String: Any]) -> Void)? = nil,
+                errorHandler: (@Sendable (any Error) -> Void)? = nil
+            ) {
+                let objcReply: (([String: Any]) -> Void)? = replyHandler.map { handler in
+                    { reply in handler(reply) }
+                }
+                let objcError: ((any Error) -> Void)? = errorHandler.map { handler in
+                    { error in handler(error) }
+                }
+                sendMessage(message, replyHandler: objcReply, errorHandler: objcError)
+            }
+        }
+
+        let session = FakeObjCSession()
+
+        // 1. Error path (WCErrorDomain:7018 on background concurrent queue)
+        let capturedErrorCode: Int = await withCheckedContinuation { continuation in
+            session.sendMessageNonisolated(
+                ["fail": true],
+                replyHandler: { _ in
+                    continuation.resume(returning: 0)
+                },
+                errorHandler: { error in
+                    continuation.resume(returning: (error as NSError).code)
+                }
+            )
+        }
+        XCTAssertEqual(capturedErrorCode, 7018)
+
+        // 2. Reply path on background concurrent queue
+        let replyOk: Bool = await withCheckedContinuation { continuation in
+            session.sendMessageNonisolated(
+                ["fail": false],
+                replyHandler: { reply in
+                    continuation.resume(returning: (reply["ok"] as? Bool) == true)
+                },
+                errorHandler: { _ in
+                    continuation.resume(returning: false)
+                }
+            )
+        }
+        XCTAssertTrue(replyOk)
+    }
+    #endif
 }

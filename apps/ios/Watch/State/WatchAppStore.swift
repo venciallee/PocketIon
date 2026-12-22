@@ -1387,7 +1387,7 @@ public final class WatchAppStore {
 
         // Always send with a `replyHandler` so watchOS keeps the iPhone companion wake-up alive
         // and immediately returns the current projected snapshot without waiting on a slow Relay refresh.
-        session.sendMessage(
+        session.sendMessageNonisolated(
             payload,
             replyHandler: { [weak self] reply in
                 let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
@@ -1404,6 +1404,7 @@ public final class WatchAppStore {
             },
             errorHandler: { [weak self] _ in
                 let activeSession = WCSession.default
+                let activated = (activeSession.activationState == .activated)
                 let reachable = activeSession.isReachable
                 let companionInstalled = activeSession.isCompanionAppInstalled
                 let needsUnlock = activeSession.iOSDeviceNeedsUnlockAfterRebootForReachability
@@ -1412,7 +1413,7 @@ public final class WatchAppStore {
                     guard let self else { return }
                     self.isRefreshingFromPhone = false
                     self.syncWatchSessionFlags(
-                        activated: activeSession.activationState == .activated,
+                        activated: activated,
                         reachable: reachable,
                         companionInstalled: companionInstalled,
                         needsUnlockAfterReboot: needsUnlock
@@ -1534,7 +1535,7 @@ public final class WatchAppStore {
                 voiceEngine.phase = .idle
                 return
             }
-            session.sendMessage(
+            session.sendMessageNonisolated(
                 payload,
                 replyHandler: { [weak self] reply in
                     let decoded = WatchConnectivityCodec.decodeVoiceTranscriptResponsePayload(reply)
@@ -1648,7 +1649,7 @@ public final class WatchAppStore {
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         return await withCheckedContinuation { continuation in
-            session.sendMessage(
+            session.sendMessageNonisolated(
                 payload,
                 replyHandler: { reply in
                     let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
@@ -1674,7 +1675,7 @@ public final class WatchAppStore {
               let data = WatchConnectivityCodec.encodeCommand(command) else { return }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil) { _ in
+            session.sendMessageNonisolated(payload, replyHandler: nil) { _ in
                 WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
             }
         } else {
@@ -1694,7 +1695,7 @@ public final class WatchAppStore {
               let data = WatchConnectivityCodec.encodeCommand(command) else { return }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil, errorHandler: nil)
+            session.sendMessageNonisolated(payload, replyHandler: nil, errorHandler: nil)
         } else if command.kind.allowsOfflineQueueing {
             session.transferUserInfo(payload)
         }
@@ -2011,6 +2012,26 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
             )
             weakStore.applyReceivedSnapshot(decoded)
         }
+    }
+}
+
+extension WCSession {
+    /// Invokes Objective-C `WCSession.sendMessage(_:replyHandler:errorHandler:)` from a
+    /// `nonisolated` context so Swift 6 does not infer `@MainActor` isolation on the
+    /// non-`@Sendable` ObjC completion blocks (which `WCSession` delivers on its background
+    /// concurrent `NSOperationQueue`, otherwise tripping `_dispatch_assert_queue_fail`).
+    nonisolated func sendMessageNonisolated(
+        _ message: [String: Any],
+        replyHandler: (@Sendable ([String: Any]) -> Void)? = nil,
+        errorHandler: (@Sendable (any Error) -> Void)? = nil
+    ) {
+        let objcReply: (([String: Any]) -> Void)? = replyHandler.map { handler in
+            { reply in handler(reply) }
+        }
+        let objcError: ((any Error) -> Void)? = errorHandler.map { handler in
+            { error in handler(error) }
+        }
+        sendMessage(message, replyHandler: objcReply, errorHandler: objcError)
     }
 }
 #endif

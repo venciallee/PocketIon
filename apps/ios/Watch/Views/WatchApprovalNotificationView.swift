@@ -701,7 +701,7 @@ private final class WatchNotificationSessionFallbackDelegate: NSObject, WCSessio
             }
             let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
             if session.isReachable {
-                session.sendMessage(payload, replyHandler: nil) { _ in
+                session.sendMessageNonisolated(payload, replyHandler: nil) { _ in
                     WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
                 }
             } else {
@@ -869,7 +869,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         return await withCheckedContinuation { continuation in
-            session.sendMessage(
+            session.sendMessageNonisolated(
                 payload,
                 replyHandler: { reply in
                     continuation.resume(returning: WatchConnectivityCodec.decodeCommandAckPayload(reply))
@@ -917,7 +917,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
     private static func sendEncodedPayload(_ data: Data, via session: WCSession) {
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil) { _ in
+            session.sendMessageNonisolated(payload, replyHandler: nil) { _ in
                 WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
             }
         } else {

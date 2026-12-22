@@ -197,6 +197,33 @@ def inspect_esdd_spec_and_swift_contracts(repo_root: Path, run_compat_guardrails
             "Pure Swift 6 AntigravityData isolation verified (zero UIKit/WebKit/AVFoundation imports; Official Cloud Relay + QR Scanner grounded)"
         )
 
+    # Guardrail: WatchConnectivity `WCSession.sendMessage` / `sendMessageData` ObjC callbacks are non-@Sendable
+    # and run on a background concurrent NSOperationQueue; direct `.sendMessage(` calls from @MainActor types crash
+    # with `_dispatch_assert_queue_fail` under Swift 6. Enforce routing through `sendMessageNonisolated`.
+    raw_wc_send_violations = []
+    wc_send_pattern = re.compile(r"\.\s*sendMessage(?:Data)?\s*\(")
+    for wc_dir in ("apps/ios/Watch", "apps/ios/App/Services"):
+        d = repo_root / wc_dir
+        if not d.exists():
+            continue
+        for sf in sorted(d.rglob("*.swift")):
+            txt = sf.read_text(encoding="utf-8", errors="ignore")
+            if "import WatchConnectivity" not in txt:
+                continue
+            for lineno, line in enumerate(txt.splitlines(), start=1):
+                code = line.split("//", 1)[0]
+                if wc_send_pattern.search(code):
+                    raw_wc_send_violations.append(f"{sf.relative_to(repo_root)}:{lineno}: {code.strip()}")
+    if raw_wc_send_violations:
+        errors.append(
+            "Direct WCSession.sendMessage/sendMessageData call found (use sendMessageNonisolated to avoid Swift 6 _dispatch_assert_queue_fail): "
+            + "; ".join(raw_wc_send_violations)
+        )
+    else:
+        checks.append(
+            "WatchConnectivity Swift 6 callback isolation verified (all WCSession sends routed via sendMessageNonisolated)"
+        )
+
     # 6. Validate Original AppIcon (1024x1024 opaque RGB) & App Store 5.2.2 Companion Compliance
     appicon_dir = repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "AppIcon.appiconset"
     expected_icons = ["AppIcon.png", "AppIcon-Dark.png", "AppIcon-Tinted.png"]

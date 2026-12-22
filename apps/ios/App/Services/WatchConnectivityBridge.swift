@@ -15,7 +15,7 @@ public final class WatchConnectivityBridge: NSObject {
     public static let shared = WatchConnectivityBridge()
 
     #if canImport(os)
-    private static let logger = Logger(
+    private nonisolated static let logger = Logger(
         subsystem: "com.thousandtimes.pocketion",
         category: "WatchConnectivity"
     )
@@ -164,9 +164,10 @@ public final class WatchConnectivityBridge: NSObject {
             }
         }
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil) { error in
+            let byteCount = packed.data.count
+            session.sendMessageNonisolated(payload, replyHandler: nil) { error in
                 #if canImport(os)
-                Self.logger.error("sendMessage snapshot failed (bytes=\(packed.data.count, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("sendMessage snapshot failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
                 #endif
                 Task { @MainActor in
                     WatchConnectivityBridge.shared.lastPushedSnapshot = nil
@@ -450,7 +451,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
                 guard let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) else { return }
                 let activeSession = WCSession.default
                 if activeSession.activationState == .activated && activeSession.isReachable {
-                    activeSession.sendMessage(payload, replyHandler: nil, errorHandler: nil)
+                    activeSession.sendMessageNonisolated(payload, replyHandler: nil, errorHandler: nil)
                 }
             }
             return
@@ -522,7 +523,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
             guard let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) else { return }
             let activeSession = WCSession.default
             if activeSession.activationState == .activated && activeSession.isReachable {
-                activeSession.sendMessage(payload, replyHandler: nil, errorHandler: nil)
+                activeSession.sendMessageNonisolated(payload, replyHandler: nil, errorHandler: nil)
             }
         }
     }
@@ -537,6 +538,26 @@ extension WatchConnectivityBridge: WCSessionDelegate {
                 deliveredViaQueuedTransfer: true
             )
         }
+    }
+}
+
+private extension WCSession {
+    /// Invokes Objective-C `WCSession.sendMessage(_:replyHandler:errorHandler:)` from a
+    /// `nonisolated` context so Swift 6 does not infer `@MainActor` isolation on the
+    /// non-`@Sendable` ObjC completion blocks (which `WCSession` delivers on its background
+    /// concurrent `NSOperationQueue`, otherwise tripping `_dispatch_assert_queue_fail`).
+    nonisolated func sendMessageNonisolated(
+        _ message: [String: Any],
+        replyHandler: (@Sendable ([String: Any]) -> Void)? = nil,
+        errorHandler: (@Sendable (any Error) -> Void)? = nil
+    ) {
+        let objcReply: (([String: Any]) -> Void)? = replyHandler.map { handler in
+            { reply in handler(reply) }
+        }
+        let objcError: ((any Error) -> Void)? = errorHandler.map { handler in
+            { error in handler(error) }
+        }
+        sendMessage(message, replyHandler: objcReply, errorHandler: objcError)
     }
 }
 #endif
