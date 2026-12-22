@@ -57,7 +57,7 @@ def _stream_command(
     cwd: Path,
     log_path: Path,
     *,
-    timeout_sec: int = 600,
+    timeout_sec: int = 1800,
     finish_grace_sec: int = 25,
     watch_test_markers: bool = False,
 ) -> None:
