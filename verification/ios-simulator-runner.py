@@ -464,6 +464,7 @@ def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_sta
         "allTestsSelected": all_tests_selected,
         "runLiveAppRPC": run_live_rpc,
         "runWatchOSSim": run_watchos_sim,
+        "uiTestSourcesChanged": any(f.startswith("tests/ios-ui/") for f in (plan or {}).get("changedFiles", [])),
         "screens": screens,
         "skippedScreens": [s for s in all_state_ids if s not in screens],
         "allScreensSelected": all_screens_selected,
@@ -658,13 +659,15 @@ def main() -> None:
     if cfg["simMode"] == "build-only":
         t_build = time.monotonic()
         host_arch = platform.machine() or "arm64"
+        # A plain `build` skips the UI-test bundle, so changed UI tests need `build-for-testing` to compile.
+        xcode_action = "build-for-testing" if cfg["uiTestSourcesChanged"] else "build"
         print(
-            f"=== [2/5] Build-Only Mode: Compiling {APP_WRAPPER} for generic iOS Simulator ({host_arch}) — skipping Simulator boot ===",
+            f"=== [2/5] Build-Only Mode: `xcodebuild {xcode_action}` {APP_WRAPPER} for generic iOS Simulator ({host_arch}) — skipping Simulator boot ===",
             flush=True,
         )
         build_cmd = [
             "xcodebuild",
-            "build",
+            xcode_action,
             "-project",
             "PocketIon.xcodeproj",
             "-scheme",

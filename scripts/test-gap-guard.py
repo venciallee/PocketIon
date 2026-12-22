@@ -15,8 +15,8 @@ Three checks, cheapest first:
    - the release classifier from `scripts/audit-release-e2e-gaps.py`, run on the whole diff;
    - impact signals beyond UI: KMP core-domain/model, RPC/relay protocol, auth/pairing/keychain,
      sync/store/cache, cross-platform runtime changes, and large runtime diffs.
-3. Smoke-plan outputs for CI: `ui_smoke` (large iOS UI change or removed iOS IDs -> run the
-   XCUITest smoke subset on the PR) and `kmp_ios_tests` (shared Kotlin sources that compile
+3. Smoke-plan outputs for CI: `ui_smoke` (`ui-smoke` PR label -> run the XCUITest smoke
+   subset on the PR; otherwise XCUITests wait for Batch E2E) and `kmp_ios_tests` (shared Kotlin sources that compile
    for iOS changed -> run `iosSimulatorArm64Test` on the PR).
 
 Modes:
@@ -55,21 +55,10 @@ ANDROID_APP_SOURCE_PREFIXES = ("apps/android/",)
 UI_TEST_PREFIXES = ("tests/ios-ui/", "tests/watchos-ui/")
 ANDROID_UI_TEST_MARKERS = ("/src/androidTest/", "/src/test/")
 
-IOS_UI_PREFIXES = (
-    "apps/ios/App/ViewControllers/",
-    "apps/ios/App/Views/",
-    "apps/ios/App/Navigation/",
-    "apps/ios/Watch/",
-    "apps/ios/Extensions/",
-    "apps/ios/SharedUI/",
-)
-
 KMP_IOS_SOURCE_RE = re.compile(r"^shared/[^/]+/src/(commonMain|iosMain|nativeMain|appleMain)/")
 KMP_TEST_RE = re.compile(r"^shared/[^/]+/src/\w*Test/")
 
 LARGE_RUNTIME_DIFF_LINES = 600
-UI_SMOKE_MIN_LINES = 400
-UI_SMOKE_MIN_FILES = 8
 
 SOURCE_EXTS = (".swift", ".kt", ".kts", ".py", ".ts", ".tsx", ".m", ".h")
 
@@ -421,30 +410,10 @@ def compute_signals(changed: list[ChangedFile]) -> list[Signal]:
 # ------------------------------------------------------------- 3. smoke outputs
 
 
-def compute_smoke(changed: list[ChangedFile], stale_or_removed_ios_ids: bool, labels: list[str]) -> tuple[bool, list[str], bool]:
-    ios_ui = [c for c in changed if c.path.startswith(IOS_UI_PREFIXES) and c.path.endswith(".swift")]
-    ios_ui_lines = sum(c.added + c.deleted for c in ios_ui)
-    reasons: list[str] = []
-    if ios_ui_lines >= UI_SMOKE_MIN_LINES:
-        reasons.append(f"iOS UI diff {ios_ui_lines} lines (>= {UI_SMOKE_MIN_LINES})")
-    if len(ios_ui) >= UI_SMOKE_MIN_FILES:
-        reasons.append(f"{len(ios_ui)} iOS UI files changed (>= {UI_SMOKE_MIN_FILES})")
-    if stale_or_removed_ios_ids:
-        reasons.append("iOS accessibility identifiers removed")
-    if any(c.path.startswith("tests/ios-ui/") for c in changed):
-        reasons.append("XCUITest sources changed")
-    if "ui-smoke" in labels:
-        reasons.append("`ui-smoke` label")
+def compute_smoke(changed: list[ChangedFile], labels: list[str]) -> tuple[bool, list[str], bool]:
+    reasons = ["`ui-smoke` label"] if "ui-smoke" in labels else []
     kmp_ios = any(KMP_IOS_SOURCE_RE.match(c.path) or KMP_TEST_RE.match(c.path) for c in changed) or "kmp-ios" in labels
     return bool(reasons), reasons, kmp_ios
-
-
-def ios_ids_removed(base: str, head: str, changed: list[ChangedFile], repo_root: Path = REPO_ROOT) -> bool:
-    ios_paths = [c.path for c in changed if is_app_source(c.path) and c.path.startswith("apps/ios/")]
-    for ln in removed_lines(base, head, ios_paths, repo_root):
-        if "accessibilityIdentifier" in ln or "accessibilityId" in ln:
-            return True
-    return False
 
 
 # --------------------------------------------------------------------- driver
@@ -463,9 +432,7 @@ def run_guard(base: str, head: str, subject: str, pr_body: str, labels: list[str
     result.signals = compute_signals(changed)
     waiver = WAIVER_RE.search(pr_body or "")
     result.waiver_reason = waiver.group("reason").strip() if waiver else ""
-    result.ui_smoke, result.ui_smoke_reasons, result.kmp_ios_tests = compute_smoke(
-        changed, ios_ids_removed(merge_base, head, changed, repo_root), labels
-    )
+    result.ui_smoke, result.ui_smoke_reasons, result.kmp_ios_tests = compute_smoke(changed, labels)
     return result
 
 
@@ -565,7 +532,8 @@ def run_self_test() -> int:
         r = run_guard("main", "HEAD", "feat(ui): rename chat more button", "", [], repo)
         assert [s["id"] for s in r.stale_ids] == ["btn-chat-more"], r.stale_ids
         assert any(s.key == "kmp-core" for s in r.signals), r.signals
-        assert r.blocked_by_gap and r.kmp_ios_tests and r.ui_smoke, to_json(r)
+        assert r.blocked_by_gap and r.kmp_ios_tests and not r.ui_smoke, to_json(r)
+        assert run_guard("main", "HEAD", "feat(ui): x", "", ["ui-smoke"], repo).ui_smoke
 
         r2 = run_guard("main", "HEAD", "feat(ui): x", "Summary\n\n无需新增用例：只改了文案和常量\n", [], repo)
         assert r2.waiver_reason == "只改了文案和常量" and not r2.blocked_by_gap

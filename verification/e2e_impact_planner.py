@@ -48,7 +48,7 @@ ALL_XCUITESTS: list[str] = [
     "testHomeUnreadSectionMarkAllReadAndUndo",
 ]
 
-# PR smoke subset for large UI/UE PRs (`--ui-smoke`, set by scripts/test-gap-guard.py):
+# Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
 # one test per main surface (home, sidebar, chat/composer, settings), ~10 min incl. build-for-testing.
 SMOKE_XCUITESTS: list[str] = [
     "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
@@ -189,6 +189,7 @@ def classify_file(path: str) -> dict[str, Any]:
         ".github/workflows/macos-xcode-verify.yml",
         ".github/workflows/batch-e2e.yml",
         ".github/workflows/ios-duo-e2e.yml",
+        ".github/workflows/ios-kmp-cache.yml",
         ".github/workflows/history-guard.yml",
         ".github/workflows/ios-appstore-ops.yml",
         ".github/workflows/ios-release.yml",
@@ -1028,12 +1029,12 @@ def build_verification_plan(
         android_emulator_e2e = False
         run_kmp_ios_xcframework = False
         if ui_smoke:
-            # Large UI/UE PR: run the XCUITest smoke subset instead of compile-only.
+            # Opted in: run the XCUITest smoke subset instead of compile-only.
             gate1 = True
             gate3_ios_build = True
             ordered_xcuitests = list(SMOKE_XCUITESTS)
             escalation_reasons.append(
-                f"UI smoke: large UI change -> {len(SMOKE_XCUITESTS)} XCUITest smoke case(s) on the PR"
+                f"UI smoke: `ui-smoke` label -> {len(SMOKE_XCUITESTS)} XCUITest smoke case(s) on the PR"
             )
 
     if not gate3_ios_build:
@@ -1636,6 +1637,7 @@ def run_self_tests() -> None:
     p22 = build_verification_plan(
         changed_files=[
             ".github/workflows/ios-duo-e2e.yml",
+            ".github/workflows/ios-kmp-cache.yml",
             ".github/workflows/history-guard.yml",
             ".github/workflows/ios-release.yml",
             ".github/workflows/ios-appstore-ops.yml",
@@ -1652,7 +1654,7 @@ def run_self_tests() -> None:
     assert p23["gates"]["gate1SwiftDataTests"]
     assert p23["gates"]["iosSimulatorMode"] == "build-only"
 
-    # 24. Large UI PR on the fast lane runs the XCUITest smoke subset (scoped), nothing else heavy
+    # 24. A PR labelled `ui-smoke` on the fast lane runs the XCUITest smoke subset (scoped), nothing else heavy
     p24 = build_verification_plan(
         changed_files=["apps/ios/App/Views/Chat/ChatView.swift"],
         pr_fast=True,
@@ -1685,7 +1687,7 @@ def main() -> int:
         "--ui-smoke",
         action="store_true",
         default=os.environ.get("ANTIGRAVITY_UI_SMOKE", "").strip().lower() in ("1", "true", "yes"),
-        help="PR Fast Lane only: run the XCUITest smoke subset (large UI/UE PRs, decided by scripts/test-gap-guard.py)",
+        help="PR Fast Lane only: run the XCUITest smoke subset (`ui-smoke` PR label)",
     )
     parser.add_argument("--base", default=None, help="Git base ref/SHA for diff")
     parser.add_argument("--head", default=None, help="Git head ref/SHA for diff")

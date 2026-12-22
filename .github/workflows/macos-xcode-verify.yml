@@ -53,7 +53,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Decide PR UI smoke (large iOS UI change -> XCUITest smoke subset)
+      - name: Decide PR UI smoke (`ui-smoke` label -> XCUITest smoke subset)
         id: smoke
         if: github.event_name == 'pull_request'
         env:

@@ -1,0 +1,78 @@
+name: iOS KMP Framework Cache (main)
+
+# PR caches are only readable by the PR that saved them; caches saved on main are readable by all.
+# Building the simulator XCFramework here lets PRs that leave shared/ alone skip the KMP build.
+# Path and key must match `kmp-xcf-sim` in macos-xcode-verify.yml and ios-duo-e2e.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shared/**"
+      - "gradle/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/ios-kmp-cache.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# At most one macOS slot: a burst of merges keeps the running build and only the newest pending one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  warm-kmp-cache:
+    name: Build & Cache Simulator AntigravityShared.xcframework
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Look up KMP AntigravityShared.xcframework cache
+        id: kmp-xcf-cache
+        uses: actions/cache@v4
+        with:
+          path: shared/umbrella/build/XCFrameworks/debug/AntigravityShared.xcframework
+          key: kmp-xcf-sim-xcode-27-${{ runner.os }}-${{ hashFiles('shared/**', 'gradle/**', 'settings.gradle.kts', 'build.gradle.kts', 'gradle.properties') }}
+
+      - name: Select stable Xcode 27.x (iOS 27 SDK)
+        if: steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        run: bash scripts/select-xcode.sh 27
+
+      - name: Restore Cached Kotlin/Native Toolchain (~/.konan)
+        if: steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-xcode-27-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            konan-xcode-27-${{ runner.os }}-
+
+      - name: Set up JDK 21
+        if: steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        if: steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble simulator-only AntigravityShared.xcframework
+        if: steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :shared:umbrella:assembleAntigravitySharedDebugXCFramework -Ppocketion.iosSimulatorOnly=true --build-cache --no-daemon
+          ls -la shared/umbrella/build/XCFrameworks/debug/AntigravityShared.xcframework
