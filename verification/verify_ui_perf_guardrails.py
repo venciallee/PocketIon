@@ -47,6 +47,10 @@ Catches high-frequency jank regressions before PR merge:
 14. android-sync-image-decode-in-remember:
     Calling `decodeBase64Sync(` or `decodeBytesSync(` directly inside a Compose `remember { ... }`
     block instead of O(1) `peekCached*` + off-main `LaunchedEffect`/`Dispatchers.Default`.
+15. ios-cascade-repeat-forever-with-animation:
+    Calling `withAnimation(...repeatForever...)` inside `apps/ios/App/Views/Cascade/` or
+    `apps/ios/App/ViewControllers/Cascade/`, which leaks repeating SwiftUI transactions into
+    enclosing `UICollectionView` `UIHostingConfiguration` cells/buttons and flashes whole cards.
 
 Escape hatch: add `// ui-perf-allow: <rule-id>` on the flagged line or the
 immediately preceding line when an exception is genuinely required.
@@ -109,6 +113,8 @@ IOS_SHADOW_START_RE = re.compile(r"\.shadow\s*\(")
 IOS_SHADOW_RADIUS_RE = re.compile(r"\bradius:\s*(\d+(?:\.\d+)?)")
 IOS_STRING_DESCRIBING_RE = re.compile(r"\bString\s*\(\s*describing:")
 IOS_SYNC_THUMBNAIL_DECODE_RE = re.compile(r"\bAntigravityImageCache\.thumbnail\s*\(")
+IOS_WITH_ANIMATION_START_RE = re.compile(r"\bwithAnimation\s*\(")
+IOS_REPEAT_FOREVER_RE = re.compile(r"\.repeatForever\s*\(")
 ANDROID_REMEMBER_START_RE = re.compile(r"\bremember\s*(?:\([^)]*\))?\s*\{")
 ANDROID_SYNC_IMAGE_DECODE_RE = re.compile(r"\b(?:decodeBase64Sync|decodeBytesSync)\s*\(")
 
@@ -367,6 +373,25 @@ def check_ios_source(rel_path: str, text: str) -> list[Violation]:
                         ),
                     )
                 )
+
+        if "/Views/Cascade/" in rel_path or "/ViewControllers/Cascade/" in rel_path:
+            if IOS_WITH_ANIMATION_START_RE.search(code):
+                call_window = _paren_call_window(lines, idx, max_lines=6)
+                if IOS_REPEAT_FOREVER_RE.search(call_window):
+                    rule_id = "ios-cascade-repeat-forever-with-animation"
+                    if not _is_allowed(lines, idx, rule_id):
+                        violations.append(
+                            Violation(
+                                rule_id=rule_id,
+                                file=rel_path,
+                                line=idx + 1,
+                                message=(
+                                    "Avoid `withAnimation(...repeatForever...)` inside Cascade timeline views; "
+                                    "use `TimelineView` + `Canvas` or GPU CoreAnimation so repeating transactions "
+                                    "cannot leak into enclosing `UIHostingConfiguration` cells/buttons."
+                                ),
+                            )
+                        )
 
         if "/Views/Cascade/" in rel_path:
             if IOS_STRING_DESCRIBING_RE.search(code):
@@ -821,7 +846,20 @@ def run_self_test() -> int:
     )
     assert len(v15_ok) == 0, v15_ok
 
-    print("[PASS] verify_ui_perf_guardrails.py self-test (30 assertions)")
+    # 16. iOS Cascade `withAnimation(...repeatForever...)` leaks repeating transactions onto cells/cards.
+    v16 = check_ios_source(
+        "apps/ios/App/Views/Cascade/StepCellViews.swift",
+        ".onAppear {\n    withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {\n        pulsePhase = true\n    }\n}\n",
+    )
+    assert len(v16) == 1 and v16[0].rule_id == "ios-cascade-repeat-forever-with-animation", v16
+
+    v16_ok = check_ios_source(
+        "apps/ios/App/Views/Cascade/StepCellViews.swift",
+        "TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in\n    Canvas { ctx, size in }\n}\n",
+    )
+    assert len(v16_ok) == 0, v16_ok
+
+    print("[PASS] verify_ui_perf_guardrails.py self-test (32 assertions)")
     return 0
 
 

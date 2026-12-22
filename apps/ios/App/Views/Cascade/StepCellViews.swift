@@ -1252,46 +1252,62 @@ private struct StepPlanFourDotIndicatorView: View {
     let isAnimated: Bool
     let tint: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsePhase: Bool = false
+
+    private static let dotSize: CGFloat = 3.2
+    private static let spacing: CGFloat = 2.6
+    /// Full sinusoidal pulse period (`0.75s` half-cycle matching the intended gentle pulse).
+    private static let cycleDuration: Double = 1.5
 
     var body: some View {
-        let dotSize: CGFloat = 3.2
-        let spacing: CGFloat = 2.6
         let animate = isAnimated && !reduceMotion
-        VStack(spacing: spacing) {
-            HStack(spacing: spacing) {
-                Circle()
-                    .fill(tint.opacity(animate && pulsePhase ? 0.35 : 0.95))
-                    .frame(width: dotSize, height: dotSize)
-                Circle()
-                    .fill(tint.opacity(animate && !pulsePhase ? 0.35 : 0.95))
-                    .frame(width: dotSize, height: dotSize)
-            }
-            HStack(spacing: spacing) {
-                Circle()
-                    .fill(tint.opacity(animate && !pulsePhase ? 0.35 : 0.95))
-                    .frame(width: dotSize, height: dotSize)
-                Circle()
-                    .fill(tint.opacity(animate && pulsePhase ? 0.35 : 0.95))
-                    .frame(width: dotSize, height: dotSize)
-            }
-        }
-        .onAppear {
-            guard animate else { return }
-            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
-                pulsePhase = true
-            }
-        }
-        .onChange(of: animate) { _, newValue in
-            if newValue {
-                withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
-                    pulsePhase = true
+        // Drive the 2x2 dot pulse with a self-contained `TimelineView` + `Canvas` instead of
+        // `withAnimation(.repeatForever)` in `.onAppear`: repeating SwiftUI transactions inside
+        // `UICollectionView` `UIHostingConfiguration` cells leak onto the enclosing `StepPlanCardView`
+        // / `Button` and cause the entire TODO card to flash in opacity.
+        Group {
+            if animate {
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let wave = 0.5 - 0.5 * cos(t * (2.0 * .pi / Self.cycleDuration))
+                    fourDotCanvas(
+                        diagonalAlphaA: 0.35 + 0.60 * wave,
+                        diagonalAlphaB: 0.95 - 0.60 * wave
+                    )
                 }
             } else {
-                pulsePhase = false
+                fourDotCanvas(diagonalAlphaA: 0.95, diagonalAlphaB: 0.95)
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private func fourDotCanvas(diagonalAlphaA: Double, diagonalAlphaB: Double) -> some View {
+        Canvas { ctx, size in
+            let d = Self.dotSize
+            let s = Self.spacing
+            let gridSide = d * 2 + s
+            let originX = (size.width - gridSide) * 0.5
+            let originY = (size.height - gridSide) * 0.5
+            let colorA = tint.opacity(diagonalAlphaA)
+            let colorB = tint.opacity(diagonalAlphaB)
+
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: originX, y: originY, width: d, height: d)),
+                with: .color(colorA)
+            )
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: originX + d + s, y: originY, width: d, height: d)),
+                with: .color(colorB)
+            )
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: originX, y: originY + d + s, width: d, height: d)),
+                with: .color(colorB)
+            )
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: originX + d + s, y: originY + d + s, width: d, height: d)),
+                with: .color(colorA)
+            )
+        }
     }
 }
 
@@ -1341,21 +1357,24 @@ public struct StepPlanCardView: View {
         )
         .contentShape(shape)
 
-        if let onOpenPlanReview {
-            Button {
-                AntigravityHaptics.selection()
-                onOpenPlanReview()
-            } label: {
-                box
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(lang.t("Opens plan review", "打开计划详情"))
-            .accessibilityIdentifier("card-step-plan-\(groupId)")
-        } else {
-            box
-                .accessibilityElement(children: .contain)
+        Group {
+            if let onOpenPlanReview {
+                Button {
+                    AntigravityHaptics.selection()
+                    onOpenPlanReview()
+                } label: {
+                    box
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(lang.t("Opens plan review", "打开计划详情"))
                 .accessibilityIdentifier("card-step-plan-\(groupId)")
+            } else {
+                box
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("card-step-plan-\(groupId)")
+            }
         }
+        .transaction { $0.animation = nil }
     }
 
     @ViewBuilder
