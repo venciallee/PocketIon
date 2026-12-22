@@ -647,6 +647,40 @@ extension AntigravitySessionStore {
         waitingApprovalSummaries(for: scope).count
     }
 
+    /// Unified Home `Unread` summaries matching `SidebarTaskStatusHelper.classifyConversation == .unreadDone`
+    /// (`isUnread`, not archived, not waiting for approval, and not running/pending/background-working).
+    /// Includes both completed (`DONE`/`UNSPECIFIED`) and failed (`ERROR`/`CANCELLED`) unread turns,
+    /// sorted most recently finished first. Pure in-memory O(S) projection with zero network calls.
+    public func unreadHomeSummaries(
+        for scope: AgentsHostFilterScope,
+        applyHostScope: Bool = true
+    ) -> [CascadeSummary] {
+        let waitingIds = Set(waitingApprovalSummaries(for: scope, applyHostScope: applyHostScope).map(\.cascadeId))
+        let failedSendIds = Set(lastFailedSendByCascadeId.keys)
+        let retryingSendIds = Set(retryingOutboxByCascadeId.keys)
+        return summaries
+            .filter { summary in
+                !summary.isArchived
+                    && !waitingIds.contains(summary.cascadeId)
+                    && !isUnsentLocalNewConversation(summary.cascadeId)
+                    && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
+                    && SidebarTaskStatusHelper.classifyConversation(
+                        status: summary.status,
+                        pendingInteractionTitle: summary.pendingInteractionTitle,
+                        isUnread: summary.isUnread,
+                        hasFailedSend: failedSendIds.contains(summary.cascadeId),
+                        isRetryingSend: retryingSendIds.contains(summary.cascadeId),
+                        isBackgroundWorking: summary.isBackgroundWorking,
+                        hasRunningSubagents: summary.hasRunningSubagents
+                    ) == .unreadDone
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    public func unreadHomeCount(for scope: AgentsHostFilterScope, applyHostScope: Bool = true) -> Int {
+        unreadHomeSummaries(for: scope, applyHostScope: applyHostScope).count
+    }
+
     /// Evaluates live business-sync health for the active/selected host scope.
     public var currentTargetHostSyncHealth: HostSyncHealth {
         _ = syncHealthRevision

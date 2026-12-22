@@ -52,6 +52,8 @@ import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.SidebarQuickStatusFilter
+import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepInterval
@@ -239,6 +241,7 @@ public class AntigravityCoreCoordinator(
     private val _capabilityErrorBanner = MutableStateFlow<String?>(null)
     public val capabilityErrorBanner: StateFlow<String?> = _capabilityErrorBanner.asStateFlow()
     private var nextActionFeedbackRevision: Long = 0L
+    private var unreadBatchWriteGeneration: Long = 0L
     private val _currentActionFeedback = MutableStateFlow<ActionFeedback?>(null)
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
@@ -1199,6 +1202,45 @@ public class AntigravityCoreCoordinator(
             summaries = scoped,
             excludedCascadeIds = excludedCascadeIds,
         )
+    }
+
+    /**
+     * Unified Home `Unread` projection matching `SidebarTaskStatusHelper.classifyConversation == UNREAD_DONE`
+     * (`isUnread`, not archived, not waiting for approval, and not running/pending/background-working).
+     * Includes both completed (`DONE`/`UNSPECIFIED`) and failed (`ERROR`/`CANCELLED`) unread turns,
+     * sorted most recently updated first. Zero network I/O — pure in-memory O(S) projection.
+     */
+    public fun unreadHomeSummaries(
+        hostScope: AgentsHostFilterScope = connectionStore.state.value.selectedHostScope,
+        waitingCascadeIds: Set<String>? = null,
+        excludedCascadeIds: Set<String> = emptySet(),
+        failedSendCascadeIds: Set<String> = emptySet(),
+        retryingSendCascadeIds: Set<String> = emptySet(),
+    ): List<CascadeSummary> {
+        val waitingIds = waitingCascadeIds ?: waitingApprovalSummaries(
+            hostScope = hostScope,
+            excludedCascadeIds = excludedCascadeIds,
+        ).mapTo(HashSet()) { it.cascadeId }
+        return conversationSyncStore.state.value.summaries
+            .asSequence()
+            .filter { summary ->
+                !summary.isArchived &&
+                    summary.cascadeId !in excludedCascadeIds &&
+                    summary.cascadeId !in waitingIds &&
+                    !isUnsentLocalNewConversation(summary.cascadeId) &&
+                    summaryMatchesHostScope(summary, hostScope) &&
+                    SidebarTaskStatusHelper.classifyConversation(
+                        status = summary.status,
+                        pendingInteractionTitle = summary.pendingInteractionTitle,
+                        isUnread = summary.isUnread,
+                        hasFailedSend = summary.cascadeId in failedSendCascadeIds,
+                        isRetryingSend = summary.cascadeId in retryingSendCascadeIds,
+                        isBackgroundWorking = summary.isBackgroundWorking,
+                        hasRunningSubagents = summary.hasRunningSubagents,
+                    ) == SidebarQuickStatusFilter.UNREAD_DONE
+            }
+            .sortedByDescending { it.updatedAtEpochMs }
+            .toList()
     }
 
     /**
@@ -11470,7 +11512,104 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun markAllConversationsRead() {
+        val unreadTargets = conversationSyncStore.state.value.summaries.filter { it.isUnread }
         conversationSyncStore.markAllRead()
+        if (unreadTargets.isNotEmpty()) {
+            dispatchUnreadBatchRemoteWrite(targets = unreadTargets, isUnread = false)
+        }
+    }
+
+    /**
+     * Marks the given Home Unread conversations as read immediately (optimistic local update +
+     * batched remote sync grouped per host) and shows a single Undo toast (`"Marked N as read · Undo"`).
+     * Tapping Undo restores `isUnread = true` locally and syncs back remotely.
+     */
+    public fun markHomeUnreadReadWithUndo(targets: List<CascadeSummary>) {
+        val uniqueTargets = targets
+            .filter { it.cascadeId.isNotBlank() && it.isUnread }
+            .distinctBy { it.cascadeId }
+        if (uniqueTargets.isEmpty()) return
+        val ids = uniqueTargets.map { it.cascadeId }
+        val gen = ++unreadBatchWriteGeneration
+
+        conversationSyncStore.setUnreadBatch(cascadeIds = ids, isUnread = false, recordOverride = true)
+        dispatchUnreadBatchRemoteWrite(targets = uniqueTargets, isUnread = false, expectedGeneration = gen)
+
+        val feedbackId = "mark-all-read-${++nextActionFeedbackRevision}"
+        postActionFeedback(
+            feedback = ActionFeedback.markedAllRead(
+                id = feedbackId,
+                count = uniqueTargets.size,
+            ),
+            onAction = {
+                val undoGen = ++unreadBatchWriteGeneration
+                conversationSyncStore.setUnreadBatch(cascadeIds = ids, isUnread = true, recordOverride = true)
+                dispatchUnreadBatchRemoteWrite(targets = uniqueTargets, isUnread = true, expectedGeneration = undoGen)
+            },
+        )
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun setConversationsUnreadBatch(
+        cascadeIds: List<String>,
+        isUnread: Boolean,
+        instanceUuidOverride: String? = null,
+    ) {
+        val cleanIds = cascadeIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanIds.isEmpty()) return
+        val summaryById = conversationSyncStore.state.value.summaries.associateBy { it.cascadeId }
+        val updatedAtById = buildMap {
+            for (cid in cleanIds) {
+                summaryById[cid]?.updatedAtEpochMs?.let { put(cid, it) }
+            }
+        }
+        conversationSyncStore.setUnreadBatch(cascadeIds = cleanIds, isUnread = isUnread, recordOverride = true)
+        if (isVerificationMode) return
+        val client = awaitActiveClientIfConnecting() ?: return
+        client.setCascadesUnreadBatch(
+            cascadeIds = cleanIds,
+            isUnread = isUnread,
+            updatedAtByCascadeId = updatedAtById,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+    }
+
+    private fun dispatchUnreadBatchRemoteWrite(
+        targets: List<CascadeSummary>,
+        isUnread: Boolean,
+        expectedGeneration: Long? = null,
+    ) {
+        if (isVerificationMode || targets.isEmpty()) return
+        val conn = connectionStore.state.value
+        val canDispatch = conn.isConnected || conn.hasPairedBackend || (targets.any { it.isCloud } && conn.isCloudOnline)
+        if (!canDispatch) return
+        scope.launch {
+            try {
+                if (expectedGeneration != null && unreadBatchWriteGeneration != expectedGeneration) return@launch
+                val client = awaitActiveClientIfConnecting() ?: return@launch
+                // Group by origin host UUID so Desktop / Cloud Relay sends only 1 batched RPC per host.
+                val grouped = targets.groupBy { summary ->
+                    if (summary.isCloud) "__cloud__" else summary.originInstanceUuid.orEmpty()
+                }
+                for ((groupKey, items) in grouped) {
+                    if (expectedGeneration != null && unreadBatchWriteGeneration != expectedGeneration) return@launch
+                    val ids = items.map { it.cascadeId }.filterNot { it.startsWith("cas-") }
+                    if (ids.isEmpty()) continue
+                    val updatedAtMap = items.associate { it.cascadeId to it.updatedAtEpochMs }
+                    val hostUuid = if (groupKey == "__cloud__" || groupKey.isBlank()) null else groupKey
+                    client.setCascadesUnreadBatch(
+                        cascadeIds = ids,
+                        isUnread = isUnread,
+                        updatedAtByCascadeId = updatedAtMap,
+                        instanceUuidOverride = hostUuid,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort remote sync; local read state remains consistent and refreshes on next sync.
+            }
+        }
     }
 
     public fun setAutoPinOnMessage(enabled: Boolean) {

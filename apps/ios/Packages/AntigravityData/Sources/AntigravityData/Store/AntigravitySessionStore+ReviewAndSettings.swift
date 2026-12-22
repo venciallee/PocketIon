@@ -273,44 +273,123 @@ extension AntigravitySessionStore {
     }
 
     public func markAllConversationsAsRead() {
-        let now = Date()
-        var targetsToSync: [(cascadeId: String, originUuid: String?)] = []
-        for idx in summaries.indices {
-            if summaries[idx].isUnread {
-                targetsToSync.append((summaries[idx].cascadeId, summaries[idx].originInstanceUuid))
+        let targets = summaries.filter { $0.isUnread }
+        applyUnreadBatchLocally(targets: targets, isUnread: false)
+        dispatchUnreadBatchRemoteSync(targets: targets, isUnread: false, expectedGeneration: nil)
+    }
+
+    /// Marks the given Home Unread conversations as read immediately (optimistic local update +
+    /// batched per-host remote sync) and posts a single Undo toast (`"Marked N as read · Undo"`).
+    /// Tapping Undo restores `isUnread = true` locally and syncs back remotely.
+    public func markHomeUnreadAsReadWithUndo(_ targets: [CascadeSummary]) {
+        var seen = Set<String>()
+        let uniqueTargets = targets.filter { !$0.cascadeId.isEmpty && $0.isUnread && seen.insert($0.cascadeId).inserted }
+        guard !uniqueTargets.isEmpty else { return }
+
+        unreadBatchWriteGeneration &+= 1
+        let gen = unreadBatchWriteGeneration
+        applyUnreadBatchLocally(targets: uniqueTargets, isUnread: false)
+        dispatchUnreadBatchRemoteSync(targets: uniqueTargets, isUnread: false, expectedGeneration: gen)
+
+        postActionFeedback(
+            .markedAllRead(count: uniqueTargets.count),
+            onAction: { [weak self] in
+                guard let self else { return }
+                self.unreadBatchWriteGeneration &+= 1
+                let undoGen = self.unreadBatchWriteGeneration
+                self.applyUnreadBatchLocally(targets: uniqueTargets, isUnread: true)
+                self.dispatchUnreadBatchRemoteSync(targets: uniqueTargets, isUnread: true, expectedGeneration: undoGen)
             }
-            let viewedAt = max(now, summaries[idx].updatedAt)
-            summaries[idx].isUnread = false
+        )
+    }
+
+    private func applyUnreadBatchLocally(targets: [CascadeSummary], isUnread: Bool) {
+        let targetIds = Set(targets.map(\.cascadeId))
+        guard !targetIds.isEmpty else { return }
+        let now = Date()
+        for idx in summaries.indices {
+            let cid = summaries[idx].cascadeId
+            guard targetIds.contains(cid) else { continue }
+            let viewedAt: Date
+            if isUnread {
+                let base = summaries[idx].updatedAt.timeIntervalSince1970 > 946_745_000
+                    ? summaries[idx].updatedAt.timeIntervalSince1970
+                    : now.timeIntervalSince1970
+                viewedAt = Date(timeIntervalSince1970: max(946_685_000, base - 60.0))
+                locallyViewedAtByCascadeId.removeValue(forKey: cid)
+            } else {
+                viewedAt = max(now, summaries[idx].updatedAt)
+                locallyViewedAtByCascadeId[cid] = viewedAt
+            }
+            summaries[idx].isUnread = isUnread
             summaries[idx].lastUserViewTime = viewedAt
+            summaries[idx].hasAuthoritativeAnnotations = true
             if hasPairedBackend || isLiveBackendConnected {
                 summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: summaries[idx].status,
                     stepCount: summaries[idx].stepCount,
-                    isUnread: false
+                    isUnread: isUnread,
+                    isBackgroundWorking: summaries[idx].isBackgroundWorking,
+                    backgroundTaskCount: summaries[idx].backgroundTaskCount,
+                    hasRunningSubagents: summaries[idx].hasRunningSubagents
                 )
             }
-            locallyViewedAtByCascadeId[summaries[idx].cascadeId] = viewedAt
+            recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
         }
-        pendingUnreadOverrideByCascadeId.removeAll()
         let snapshot = summaries
         let storeRef = projectionStore
-        let shouldSyncRemote = !isVerificationMode
-            && (hasPairedBackend || isLiveBackendConnected)
-            && activeHost.channel == .cloudRelay
-        let clientRef = shouldSyncRemote ? rpcClient : nil
-        Task { [weak self] in
+        Task {
             await storeRef.saveProjectedSummaries(snapshot)
-            if let clientRef {
-                for item in targetsToSync where !item.cascadeId.hasPrefix("cas-") {
-                    do {
-                        try await clientRef.markCascadeViewed(
-                            cascadeId: item.cascadeId,
-                            viewedAt: now,
-                            instanceUuidOverride: item.originUuid
+        }
+    }
+
+    private func dispatchUnreadBatchRemoteSync(
+        targets: [CascadeSummary],
+        isUnread: Bool,
+        expectedGeneration: Int?
+    ) {
+        guard !isVerificationMode, !targets.isEmpty else { return }
+        let canSync = hasPairedBackend || isLiveBackendConnected || (targets.contains(where: \.isCloud) && isCloudOnline)
+        guard canSync else { return }
+        let clientRef = rpcClient
+        let engineRef = kmpEngine
+        let syncItems = targets.filter { !$0.cascadeId.hasPrefix("cas-") }
+        guard !syncItems.isEmpty else { return }
+
+        Task { [weak self] in
+            if let expectedGeneration, let self, self.unreadBatchWriteGeneration != expectedGeneration {
+                return
+            }
+            // Group by origin host UUID so Desktop / Cloud Relay sends only 1 batched RPC per host.
+            let grouped = Dictionary(grouping: syncItems) { summary -> String in
+                summary.isCloud ? "__cloud__" : (summary.originInstanceUuid ?? "")
+            }
+            for (groupKey, items) in grouped {
+                if let expectedGeneration, let self, self.unreadBatchWriteGeneration != expectedGeneration {
+                    return
+                }
+                let ids = items.map(\.cascadeId)
+                let updatedAtMap = Dictionary(uniqueKeysWithValues: items.map { ($0.cascadeId, $0.updatedAt) })
+                let hostUuid = (groupKey == "__cloud__" || groupKey.isEmpty) ? nil : groupKey
+                do {
+                    if let activeClient = self?.rpcClient ?? clientRef {
+                        try await activeClient.setCascadesUnreadBatch(
+                            cascadeIds: ids,
+                            isUnread: isUnread,
+                            updatedAtByCascadeId: updatedAtMap,
+                            instanceUuidOverride: hostUuid
                         )
-                    } catch {
-                        await self?.refreshHostCapabilitiesFromClient()
+                    } else if let engineRef, engineRef.supportsNativePinSync {
+                        for item in items {
+                            try await engineRef.setConversationUnread(
+                                cascadeId: item.cascadeId,
+                                isUnread: isUnread,
+                                instanceUuidOverride: hostUuid
+                            )
+                        }
                     }
+                } catch {
+                    await self?.refreshHostCapabilitiesFromClient()
                 }
             }
         }

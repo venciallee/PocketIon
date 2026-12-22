@@ -3954,6 +3954,65 @@ public enum CascadeSummaryTitleResolver {
         }
         return nil
     }
+
+    public static func cleanPreviewFirstLine(_ raw: String?, maxLength: Int = 140) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.hasPrefix("```") { continue }
+            let stripped = trimmed
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#*->` \t\r"))
+                .replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "__", with: "")
+                .replacingOccurrences(of: "`", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let single = cleanSingleLine(stripped) {
+                return truncateTitle(single, maxLength: maxLength)
+            }
+        }
+        return nil
+    }
+
+    /// Derives a single-line preview of the latest turn outcome from already-fetched `steps`
+    /// (zero extra network requests — piggybacks on Smart Preload and chat visits).
+    public static func deriveLastMessagePreview(from steps: [CascadeStep], maxLength: Int = 140) -> String? {
+        guard !steps.isEmpty else { return nil }
+        let turnTail: ArraySlice<CascadeStep>
+        if let lastUserIdx = steps.lastIndex(where: { $0.type == .userInput }),
+           lastUserIdx + 1 < steps.count {
+            turnTail = steps[(lastUserIdx + 1)...]
+        } else {
+            turnTail = steps[...]
+        }
+
+        let lastError = turnTail.last(where: { $0.type == .errorMessage || $0.errorMessage != nil })
+        let errorSummary: String? = lastError?.errorMessage.flatMap { err in
+            cleanPreviewFirstLine(err.message, maxLength: maxLength)
+                ?? cleanPreviewFirstLine(err.detail, maxLength: maxLength)
+                ?? cleanPreviewFirstLine(err.errorCode, maxLength: maxLength)
+        }
+        if lastError != nil,
+           let finalStep = turnTail.last,
+           finalStep.type == .errorMessage || finalStep.status == .error,
+           let errorSummary {
+            let lower = errorSummary.lowercased()
+            let prefixed = (lower.hasPrefix("failed") || errorSummary.hasPrefix("失败"))
+                ? errorSummary
+                : "Failed · \(errorSummary)"
+            return truncateTitle(prefixed, maxLength: maxLength)
+        }
+
+        for step in turnTail.reversed() {
+            if step.type == .notifyUser || step.type == .plannerResponse,
+               let line = cleanPreviewFirstLine(step.plannerResponse?.response, maxLength: maxLength) {
+                return line
+            }
+        }
+        if let errorSummary {
+            return truncateTitle("Failed · \(errorSummary)", maxLength: maxLength)
+        }
+        return nil
+    }
 }
 
 /// Summary item emitted by `JetboxSubscribeToSummaries` and `GetAllCascadeTrajectories` (`UE01`, `UE03`, `UE04`, `UE13`).

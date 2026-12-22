@@ -17735,6 +17735,124 @@ public class AntigravityKmpRpcClient(
         )
     }
 
+    /**
+     * Batches read/unread synchronization across multiple conversations with minimal network overhead:
+     * - Direct OnePlatform Cloud: `UpsertConversationConfig` per conversation (bounded sequential/low-concurrency).
+     * - Desktop / Cloud Relay: single `UpdateConversationAnnotations` RPC per host using `cascadeIds: [...]`,
+     *   falling back to singular `cascadeId` only when an older host rejects `cascadeIds`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun setCascadesUnreadBatch(
+        cascadeIds: List<String>,
+        isUnread: Boolean,
+        updatedAtByCascadeId: Map<String, Long> = emptyMap(),
+        instanceUuidOverride: String? = null,
+    ) {
+        val cleanIds = cascadeIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanIds.isEmpty()) return
+        if (cleanIds.size == 1) {
+            val single = cleanIds.first()
+            setCascadeUnread(
+                cascadeId = single,
+                isUnread = isUnread,
+                updatedAtEpochMs = updatedAtByCascadeId[single],
+                instanceUuidOverride = instanceUuidOverride,
+            )
+            return
+        }
+
+        val nowMs = currentTimeMillis()
+        val maxUpdatedMs = cleanIds.mapNotNull { updatedAtByCascadeId[it] }.maxOrNull()
+        val minUpdatedMs = cleanIds.mapNotNull { updatedAtByCascadeId[it] }
+            .filter { it > 946_745_000_000L }
+            .minOrNull()
+        val targetViewEpochMs = if (isUnread) {
+            val baseMs = minUpdatedMs ?: nowMs
+            maxOf(946_685_000_000L, baseMs - 60_000L)
+        } else {
+            maxOf(nowMs, (maxUpdatedMs ?: 0L) + 1_000L)
+        }
+
+        val cloudIds = cleanIds.filter { AntigravityCloudDetector.isCloudWorkspaceUri("", cascadeId = it) }
+        val localIds = cleanIds.filterNot { it in cloudIds }
+
+        if (cloudIds.isNotEmpty()) {
+            // Bounded small-payload writes (<=2 concurrent) to avoid flooding Direct Cloud.
+            val semaphore = kotlinx.coroutines.sync.Semaphore(2)
+            kotlinx.coroutines.coroutineScope {
+                for (cid in cloudIds) {
+                    launch {
+                        semaphore.acquire()
+                        try {
+                            setCascadeUnread(
+                                cascadeId = cid,
+                                isUnread = isUnread,
+                                updatedAtEpochMs = updatedAtByCascadeId[cid],
+                                instanceUuidOverride = instanceUuidOverride,
+                            )
+                        } finally {
+                            semaphore.release()
+                        }
+                    }
+                }
+            }
+        }
+
+        if (localIds.isEmpty()) return
+
+        val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            instanceUuidOverride ?: localIds.firstNotNullOfOrNull { pinnedInstanceForCascade(it) }
+        } else {
+            instanceUuidOverride
+        }
+        val timestampIso = JsonStepAndSummaryDecoder.formatIso8601Utc(targetViewEpochMs)
+        val annotations = buildJsonObject {
+            if (isUnread) {
+                put("markedAsUnread", true)
+            } else {
+                put("lastUserViewTime", timestampIso)
+                put("markedAsUnread", false)
+            }
+        }
+        val batchBody = buildJsonObject {
+            put("cascadeIds", buildJsonArray { localIds.forEach { add(JsonPrimitive(it)) } })
+            put("annotations", annotations)
+            put("mergeAnnotations", true)
+        }
+        try {
+            callUnaryJson(
+                method = "UpdateConversationAnnotations",
+                body = batchBody,
+                instanceUuidOverride = effectiveInstanceUuid,
+                perCallTimeoutMs = 10_000L,
+            )
+            return
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: AntigravityRpcError.HttpError) {
+            if (e.statusCode != 400) throw e
+            // Older Desktop hosts may reject `cascadeIds` or `markedAsUnread`; fall back gracefully with bounded concurrency.
+            val semaphore = kotlinx.coroutines.sync.Semaphore(2)
+            kotlinx.coroutines.coroutineScope {
+                for (cid in localIds) {
+                    launch {
+                        semaphore.acquire()
+                        try {
+                            setCascadeUnread(
+                                cascadeId = cid,
+                                isUnread = isUnread,
+                                updatedAtEpochMs = updatedAtByCascadeId[cid],
+                                instanceUuidOverride = effectiveInstanceUuid,
+                            )
+                        } finally {
+                            semaphore.release()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Signed-In User Profile (`GetUserStatus`)
 
     @Throws(Throwable::class)

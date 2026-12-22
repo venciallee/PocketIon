@@ -152,6 +152,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var title: String
     public var titleColor: Color
     public var subtitle: String?
+    public var subtitleColor: Color
     public var subtitleIsMonospaced: Bool
     public var trailingValue: String?
     public var showsChevron: Bool
@@ -164,6 +165,7 @@ public struct PocketIonListRow<Trailing: View>: View {
         title: String,
         titleColor: Color = AntigravityTheme.inkReading,
         subtitle: String? = nil,
+        subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
         trailingValue: String? = nil,
         showsChevron: Bool = false,
@@ -175,6 +177,7 @@ public struct PocketIonListRow<Trailing: View>: View {
         self.title = title
         self.titleColor = titleColor
         self.subtitle = subtitle
+        self.subtitleColor = subtitleColor
         self.subtitleIsMonospaced = subtitleIsMonospaced
         self.trailingValue = trailingValue
         self.showsChevron = showsChevron
@@ -212,7 +215,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .pocketIonFont(subtitleIsMonospaced ? .monoSmall : .footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .foregroundStyle(subtitleColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -281,6 +284,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
         title: String,
         titleColor: Color = AntigravityTheme.inkReading,
         subtitle: String? = nil,
+        subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
         trailingValue: String? = nil,
         showsChevron: Bool = false,
@@ -292,6 +296,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
             title: title,
             titleColor: titleColor,
             subtitle: subtitle,
+            subtitleColor: subtitleColor,
             subtitleIsMonospaced: subtitleIsMonospaced,
             trailingValue: trailingValue,
             showsChevron: showsChevron,

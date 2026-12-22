@@ -4122,6 +4122,71 @@ public object CascadeSummaryTitleResolver {
 
         return null
     }
+
+    /**
+     * Derives a single-line preview of the latest turn outcome from already-fetched [steps]
+     * (zero extra network requests — piggybacks on Smart Preload and chat visits).
+     *
+     * Prefers the latest turn's `ERROR_MESSAGE` reason when the turn ended in error, otherwise
+     * extracts the first clean line of the latest `NOTIFY_USER` or `PLANNER_RESPONSE`.
+     */
+    public fun deriveLastMessagePreviewFromSteps(steps: List<CascadeStep>, maxLength: Int = 140): String? {
+        if (steps.isEmpty()) return null
+        val lastUserIdx = steps.indexOfLast { it.type == CortexStepType.USER_INPUT }
+        val turnTail = if (lastUserIdx >= 0 && lastUserIdx + 1 < steps.size) {
+            steps.subList(lastUserIdx + 1, steps.size)
+        } else {
+            steps
+        }
+
+        val lastError = turnTail.lastOrNull {
+            it.type == CortexStepType.ERROR_MESSAGE || it.errorMessage != null
+        }
+        val errorSummary = lastError?.errorMessage?.let { err ->
+            listOf(err.message, err.detail, err.errorCode)
+                .firstNotNullOfOrNull { cleanMarkdownFirstLine(it) }
+        }
+        if (lastError != null &&
+            turnTail.lastOrNull()?.let { it.type == CortexStepType.ERROR_MESSAGE || it.status == CortexStepStatus.ERROR } == true
+        ) {
+            if (!errorSummary.isNullOrEmpty()) {
+                val prefixed = if (errorSummary.startsWith("Failed", ignoreCase = true) ||
+                    errorSummary.startsWith("失败")
+                ) {
+                    errorSummary
+                } else {
+                    "Failed · $errorSummary"
+                }
+                return truncateTitle(prefixed, maxLength)
+            }
+        }
+
+        val latestReply = turnTail.asReversed().firstNotNullOfOrNull { step ->
+            if (step.type == CortexStepType.NOTIFY_USER || step.type == CortexStepType.PLANNER_RESPONSE) {
+                cleanMarkdownFirstLine(step.plannerResponse?.response)
+            } else {
+                null
+            }
+        }
+        if (!latestReply.isNullOrEmpty()) return truncateTitle(latestReply, maxLength)
+        if (!errorSummary.isNullOrEmpty()) return truncateTitle("Failed · $errorSummary", maxLength)
+        return null
+    }
+
+    private fun cleanMarkdownFirstLine(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val firstLine = raw.lineSequence()
+            .map { line ->
+                line.trim()
+                    .trimStart('#', '*', '-', '>', '`', ' ')
+                    .replace("**", "")
+                    .replace("__", "")
+                    .replace("`", "")
+                    .trim()
+            }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("```") }
+        return cleanSingleLine(firstLine)
+    }
 }
 
 @Serializable

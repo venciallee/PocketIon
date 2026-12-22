@@ -1958,6 +1958,19 @@ extension AntigravityRPCClient {
             return Self.nonEmptyString(req.rawSummary)
         }()
 
+        let summaryPreview: String? = {
+            let notifyObj = obj["latestNotifyUserStep"]?.objectValue?["step"]?.objectValue?["notifyUser"]?.objectValue
+                ?? obj["latestNotifyUserStep"]?.objectValue?["step"]?.objectValue?["notify_user"]?.objectValue
+            let raw = Self.nonEmptyString(obj["lastMessagePreview"]?.stringValue)
+                ?? Self.nonEmptyString(obj["last_message_preview"]?.stringValue)
+                ?? Self.nonEmptyString(notifyObj?["notificationContent"]?.stringValue)
+                ?? Self.nonEmptyString(notifyObj?["notification_content"]?.stringValue)
+                ?? Self.nonEmptyString(notifyObj?["message"]?.stringValue)
+                ?? Self.nonEmptyString(notifyObj?["reviewContent"]?.stringValue)
+                ?? Self.nonEmptyString(notifyObj?["review_content"]?.stringValue)
+            return CascadeSummaryTitleResolver.cleanPreviewFirstLine(raw, maxLength: 140)
+        }()
+
         return CascadeSummary(
             cascadeId: cascadeId,
             title: title,
@@ -1975,6 +1988,7 @@ extension AntigravityRPCClient {
             isArchived: isArchived,
             isUnread: isUnread,
             pendingInteractionTitle: pendingInteractionTitle,
+            lastMessagePreview: summaryPreview,
             isCloud: isCloud,
             cloudProjectId: cloudProjectId,
             localProjectId: localProjectId,

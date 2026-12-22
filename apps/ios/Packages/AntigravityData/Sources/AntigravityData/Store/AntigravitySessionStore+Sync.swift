@@ -2596,6 +2596,10 @@ extension AntigravitySessionStore {
                     merged.totalSteps = max(1, merged.stepCount)
                     merged.cloudProjectId = decoded.cloudProjectId ?? existing.cloudProjectId
                     merged.localProjectId = merged.isCloud ? nil : (decoded.localProjectId ?? existing.localProjectId)
+                    if (merged.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                       let existingPreview = existing.lastMessagePreview, !existingPreview.isEmpty {
+                        merged.lastMessagePreview = existingPreview
+                    }
                     preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
                     // Prevent a different peer window's stale IDLE snapshot from clobbering an active run at equal stepCount,
@@ -4497,6 +4501,11 @@ extension AntigravitySessionStore {
                                     self.hydratingCascadeIds.remove(cascadeId)
                                     self.settledEmptyTitleCascadeIds.insert(cascadeId)
                                 }
+                            }
+                            if let derivedPreview = CascadeSummaryTitleResolver.deriveLastMessagePreview(from: effectiveRemoteSteps),
+                               derivedPreview != self.summaries[sumIdx].lastMessagePreview {
+                                self.summaries[sumIdx].lastMessagePreview = derivedPreview
+                                summaryDidMutate = true
                             }
                             let stepSyncHostId = self.summaries[sumIdx].originInstanceUuid
                                 ?? (self.summaries[sumIdx].isCloud ? "cloud" : self.activeHost.instanceId)
@@ -6570,6 +6579,11 @@ extension AntigravitySessionStore {
             summaries[sumIdx].hasResolvedTitle = true
             hydratingCascadeIds.remove(cascadeId)
             settledEmptyTitleCascadeIds.remove(cascadeId)
+            changed = true
+        }
+        if let derivedPreview = CascadeSummaryTitleResolver.deriveLastMessagePreview(from: steps),
+           derivedPreview != summaries[sumIdx].lastMessagePreview {
+            summaries[sumIdx].lastMessagePreview = derivedPreview
             changed = true
         }
         if let waitingStep = Self.latestWaitingStepInLatestTurn(

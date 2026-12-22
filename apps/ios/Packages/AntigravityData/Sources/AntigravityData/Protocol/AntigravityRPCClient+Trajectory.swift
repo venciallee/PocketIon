@@ -7860,4 +7860,111 @@ extension AntigravityRPCClient {
         )
     }
 
+    /// Batches read/unread synchronization across multiple conversations with minimal network overhead:
+    /// - Desktop / Cloud Relay: sends a single `UpdateConversationAnnotations` RPC per host using `cascadeIds: [...]`,
+    ///   falling back to singular `cascadeId` only if an older host rejects `cascadeIds` (HTTP 400).
+    /// - Direct Cloud: bounded low-concurrency `UpsertConversationConfig` writes (<= 2 concurrent).
+    public func setCascadesUnreadBatch(
+        cascadeIds: [String],
+        isUnread: Bool,
+        updatedAtByCascadeId: [String: Date] = [:],
+        instanceUuidOverride: String? = nil
+    ) async throws {
+        var seen = Set<String>()
+        let cleanIds = cascadeIds
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !cleanIds.isEmpty else { return }
+        if cleanIds.count == 1, let single = cleanIds.first {
+            try await setCascadeUnread(
+                cascadeId: single,
+                isUnread: isUnread,
+                updatedAt: updatedAtByCascadeId[single],
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return
+        }
+
+        let cloudIds = cleanIds.filter { AntigravityCloudDetector.isCloudWorkspaceURI("", cascadeId: $0) }
+        let localIds = cleanIds.filter { !AntigravityCloudDetector.isCloudWorkspaceURI("", cascadeId: $0) }
+
+        if !cloudIds.isEmpty {
+            // Bounded small-payload writes (<= 2 concurrent) to avoid flooding Direct Cloud.
+            for chunkStart in stride(from: 0, to: cloudIds.count, by: 2) {
+                let chunk = Array(cloudIds[chunkStart..<min(chunkStart + 2, cloudIds.count)])
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    for cid in chunk {
+                        let updatedAt = updatedAtByCascadeId[cid]
+                        group.addTask {
+                            try await self.setCascadeUnread(
+                                cascadeId: cid,
+                                isUnread: isUnread,
+                                updatedAt: updatedAt,
+                                instanceUuidOverride: instanceUuidOverride
+                            )
+                        }
+                    }
+                    try await group.waitForAll()
+                }
+            }
+        }
+
+        guard !localIds.isEmpty else { return }
+
+        let now = Date()
+        let targetViewDate: Date
+        if isUnread {
+            let minUpdated = localIds
+                .compactMap { updatedAtByCascadeId[$0]?.timeIntervalSince1970 }
+                .filter { $0 > 946_745_000 }
+                .min() ?? now.timeIntervalSince1970
+            targetViewDate = Date(timeIntervalSince1970: max(946_685_000, minUpdated - 60.0))
+        } else {
+            let maxUpdated = localIds
+                .compactMap { updatedAtByCascadeId[$0]?.timeIntervalSince1970 }
+                .max() ?? 0
+            targetViewDate = Date(timeIntervalSince1970: max(now.timeIntervalSince1970, maxUpdated + 1.0))
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let timestamp = formatter.string(from: targetViewDate)
+        let annotations: [String: JSONValue] = isUnread
+            ? ["markedAsUnread": .bool(true)]
+            : ["lastUserViewTime": .string(timestamp), "markedAsUnread": .bool(false)]
+        do {
+            _ = try await callUnaryJSON(
+                method: "UpdateConversationAnnotations",
+                body: [
+                    "cascadeIds": .array(localIds.map { .string($0) }),
+                    "annotations": .object(annotations),
+                    "mergeAnnotations": .bool(true)
+                ],
+                instanceUuidOverride: instanceUuidOverride,
+                timeoutInterval: 10.0
+            )
+            return
+        } catch let err as AntigravityRPCError {
+            guard case .httpError(let code, _) = err, code == 400 else {
+                throw err
+            }
+            for chunkStart in stride(from: 0, to: localIds.count, by: 2) {
+                let chunk = Array(localIds[chunkStart..<min(chunkStart + 2, localIds.count)])
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    for cid in chunk {
+                        let updatedAt = updatedAtByCascadeId[cid]
+                        group.addTask {
+                            try await self.setCascadeUnread(
+                                cascadeId: cid,
+                                isUnread: isUnread,
+                                updatedAt: updatedAt,
+                                instanceUuidOverride: instanceUuidOverride
+                            )
+                        }
+                    }
+                    try await group.waitForAll()
+                }
+            }
+        }
+    }
+
 }

@@ -365,6 +365,70 @@ public enum SidebarTaskStatusHelper {
     }
 }
 
+/// Deterministic row-budget allocator for the three Home sections (`Needs you` -> `Unread` -> `Running`),
+/// matching KMP `HomeSectionRowBudget`.
+///
+/// - Each section defaults to showing up to `defaultSectionLimit` (3) rows.
+/// - When all three sections are non-empty, trims total rendered rows (including `"N more ..."` overflow
+///   rows) to at most `maxThreeListRows` (default 7, giving `2 · 2 · 1` on busy phones) by reducing
+///   `Running` first, then `Unread`, down to 1 row each. `Needs you` never gives up rows.
+public struct HomeSectionRowBudget: Sendable, Equatable {
+    public static let defaultSectionLimit: Int = 3
+    public static let busyThreeListMaxRenderedRows: Int = 7
+
+    public let needsYouLimit: Int
+    public let unreadLimit: Int
+    public let runningLimit: Int
+
+    public init(needsYouLimit: Int, unreadLimit: Int, runningLimit: Int) {
+        self.needsYouLimit = needsYouLimit
+        self.unreadLimit = unreadLimit
+        self.runningLimit = runningLimit
+    }
+
+    private static func renderedRowCount(total: Int, visibleCap: Int) -> Int {
+        guard total > 0 else { return 0 }
+        let shown = min(total, visibleCap)
+        return total > shown ? shown + 1 : shown
+    }
+
+    public static func allocate(
+        needsYouCount: Int,
+        unreadCount: Int,
+        runningCount: Int,
+        maxThreeListRows: Int = busyThreeListMaxRenderedRows
+    ) -> HomeSectionRowBudget {
+        guard needsYouCount > 0, unreadCount > 0, runningCount > 0 else {
+            return HomeSectionRowBudget(
+                needsYouLimit: defaultSectionLimit,
+                unreadLimit: defaultSectionLimit,
+                runningLimit: defaultSectionLimit
+            )
+        }
+        let needsCap = min(needsYouCount, defaultSectionLimit)
+        var unreadCap = min(unreadCount, defaultSectionLimit)
+        var runningCap = min(runningCount, defaultSectionLimit)
+
+        func totalRendered() -> Int {
+            renderedRowCount(total: needsYouCount, visibleCap: needsCap)
+                + renderedRowCount(total: unreadCount, visibleCap: unreadCap)
+                + renderedRowCount(total: runningCount, visibleCap: runningCap)
+        }
+
+        while totalRendered() > maxThreeListRows && runningCap > 1 {
+            runningCap -= 1
+        }
+        while totalRendered() > maxThreeListRows && unreadCap > 1 {
+            unreadCap -= 1
+        }
+        return HomeSectionRowBudget(
+            needsYouLimit: needsCap,
+            unreadLimit: unreadCap,
+            runningLimit: runningCap
+        )
+    }
+}
+
 /// Conversation sort field in `DisplayOptionsSheetView` (`UE02`).
 public enum ConversationSortField: String, ResilientStringEnum, CaseIterable, Identifiable {
     case lastUpdated = "Last Updated"

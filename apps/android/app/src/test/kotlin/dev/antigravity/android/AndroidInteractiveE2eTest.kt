@@ -10462,6 +10462,91 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeUnreadSectionRespectsRowBudgetOpensSheetAndSupportsMarkAllReadUndo() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME)
+            }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle {
+                val template = coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }
+                val waiting = (1..2).map { n ->
+                    template.copy(
+                        cascadeId = "demo-wait-$n",
+                        title = "Need $n",
+                        status = CortexStepStatus.WAITING,
+                        isUnread = true,
+                        isArchived = false,
+                        pendingInteractionTitle = "Run command $n",
+                        updatedAtEpochMs = template.updatedAtEpochMs + n,
+                    )
+                }
+                val unread = (1..6).map { n ->
+                    template.copy(
+                        cascadeId = "demo-unread-$n",
+                        title = "Unread $n",
+                        status = if (n == 5) CortexStepStatus.ERROR else CortexStepStatus.DONE,
+                        isUnread = true,
+                        isArchived = false,
+                        pendingInteractionTitle = null,
+                        pendingWaitingSteps = emptyList(),
+                        lastMessagePreview = if (n == 5) "Failed · exit 1" else "Finished task $n",
+                        updatedAtEpochMs = template.updatedAtEpochMs + 100 + n,
+                    )
+                }
+                val running = (1..9).map { n ->
+                    template.copy(
+                        cascadeId = "demo-run-$n",
+                        title = "Running $n",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        isUnread = false,
+                        isArchived = false,
+                        pendingInteractionTitle = null,
+                        pendingWaitingSteps = emptyList(),
+                        updatedAtEpochMs = template.updatedAtEpochMs + 200 + n,
+                    )
+                }
+                coordinator.conversationSyncStore.updateSummaries { waiting + unread + running }
+            }
+            composeRule.waitForIdle()
+
+            // Compact greeting shows all three active sections & busy 3-list row budget is 2 · 2 · 1.
+            composeRule.onNodeWithText("2 need you · 6 unread · 9 running").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-unread-count").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-unread-item-demo-unread-6").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-unread-item-demo-unread-5").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-unread-item-demo-unread-4").assertDoesNotExist()
+            composeRule.onNodeWithTag("home-unread-overflow").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-running-item-demo-run-9").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-running-item-demo-run-8").assertDoesNotExist()
+
+            // Overflow opens full Unread sheet and closes cleanly.
+            composeRule.onNodeWithTag("home-unread-overflow").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
+            composeRule.onNodeWithTag("sheet-unread-demo-unread-1").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()
+
+            // Mark all read collapses Unread immediately and exposes Undo toast.
+            composeRule.onNodeWithTag("btn-mark-all-read-home").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-unread-count").assertDoesNotExist()
+            composeRule.onNodeWithText("Marked 6 as read").assertIsDisplayed()
+            composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+
+            // Undo restores all 6 unread conversations immediately.
+            composeRule.onNodeWithTag("home-unread-count").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-unread-item-demo-unread-6").assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun homeOneTapApproveAllShowsProgressAndFoldsRowsWithoutSnackbar() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         val releaseGate = kotlinx.coroutines.CompletableDeferred<Unit>()

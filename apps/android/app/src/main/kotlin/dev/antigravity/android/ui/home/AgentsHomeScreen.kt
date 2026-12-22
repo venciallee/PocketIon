@@ -223,6 +223,9 @@ import androidx.compose.material3.OutlinedTextField
 import dev.antigravity.android.ui.chat.ConversationMenuDropdown
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
+import dev.antigravity.shared.model.HomeSectionRowBudget
+import dev.antigravity.shared.model.SidebarQuickStatusFilter
+import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
@@ -320,6 +323,11 @@ fun AgentsHomeScreen(
         coordinator.chatState.map { it.lastFailedSendByCascadeId.keys }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
         initialValue = remember(coordinator) { coordinator.chatState.value.lastFailedSendByCascadeId.keys },
+    )
+    val retryingSendCascadeIds by remember(coordinator) {
+        coordinator.chatState.map { it.retryingOutboxByCascadeId.keys }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) { coordinator.chatState.value.retryingOutboxByCascadeId.keys },
     )
     val unsentLocalDraftIds by remember(coordinator) {
         combine(
@@ -643,6 +651,24 @@ fun AgentsHomeScreen(
                 !it.isArchived &&
                     it.cascadeId !in waitingIds &&
                     it.isEffectivelyRunning
+            }
+            .sortedByDescending { it.updatedAtEpochMs }
+    }
+    val unreadSummaries = remember(scopedSummaries, waitingApprovalSummaries, failedSendCascadeIds, retryingSendCascadeIds) {
+        val waitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
+        scopedSummaries
+            .filter { summary ->
+                !summary.isArchived &&
+                    summary.cascadeId !in waitingIds &&
+                    SidebarTaskStatusHelper.classifyConversation(
+                        status = summary.status,
+                        pendingInteractionTitle = summary.pendingInteractionTitle,
+                        isUnread = summary.isUnread,
+                        hasFailedSend = summary.cascadeId in failedSendCascadeIds,
+                        isRetryingSend = summary.cascadeId in retryingSendCascadeIds,
+                        isBackgroundWorking = summary.isBackgroundWorking,
+                        hasRunningSubagents = summary.hasRunningSubagents,
+                    ) == SidebarQuickStatusFilter.UNREAD_DONE
             }
             .sortedByDescending { it.updatedAtEpochMs }
     }
@@ -1149,6 +1175,42 @@ fun AgentsHomeScreen(
         )
     }
 
+    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+        val isError = summary.status == CortexStepStatus.ERROR
+        val runtimePrefix = if (summary.isCloud) {
+            tr("Cloud", "云端")
+        } else {
+            summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
+        }
+        val rawPreview = summary.lastMessagePreview?.trim().orEmpty()
+        val bodyText = when {
+            rawPreview.isNotEmpty() -> rawPreview
+            isError -> tr("Failed", "执行失败")
+            summary.statusSubtitle.isNotBlank() -> summary.statusSubtitle.trim()
+            else -> tr("Completed", "已完成")
+        }
+        val unreadSubtitle = if (hostScope == AgentsHostFilterScope.AllHosts) {
+            "$runtimePrefix · $bodyText"
+        } else {
+            bodyText
+        }
+        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+        HomeUnreadSegmentedRow(
+            title = coordinator.displayTitleForSummary(summary),
+            subtitle = unreadSubtitle,
+            isError = isError,
+            trailingTime = relTime.takeIf { it.isNotBlank() },
+            segmentPosition = pos,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                openHomeRow(summary.cascadeId, inSheet)
+            },
+            modifier = Modifier.testTag(
+                if (inSheet) "sheet-unread-${summary.cascadeId}" else "home-unread-item-${summary.cascadeId}",
+            ),
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1570,7 +1632,13 @@ fun AgentsHomeScreen(
                     val homeOverlayCanvasHeight = maxHeight
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
-                        val hasBothHomeLists = showNeedsApprovalBanner && approvalCount > 0 && runningSummaries.isNotEmpty()
+                        val unreadCount = unreadSummaries.size
+                        val runningCount = runningSummaries.size
+                        val activeHomeListCount =
+                            (if (approvalCount > 0) 1 else 0) +
+                                (if (unreadCount > 0) 1 else 0) +
+                                (if (runningCount > 0) 1 else 0)
+                        val hasBothHomeLists = showNeedsApprovalBanner && activeHomeListCount >= 2
                         val disableHomeLayoutMotion = style.reducedMotion || coordinator.isVerificationMode
                         val homeSpatialSpec = remember(disableHomeLayoutMotion) {
                             AntigravityMotion.Springs.defaultSpatial<IntSize>(reducedMotion = disableHomeLayoutMotion)
@@ -1802,10 +1870,25 @@ fun AgentsHomeScreen(
                                                     val heroGreetingText = remember(greetingDisplayName, lang) {
                                                         UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
                                                     }
+                                                    val busyPartsEn = buildList {
+                                                        if (approvalCount > 0) {
+                                                            add(if (approvalCount == 1) "1 needs you" else "$approvalCount need you")
+                                                        }
+                                                        if (unreadCount > 0) {
+                                                            add("$unreadCount unread")
+                                                        }
+                                                        if (runningCount > 0) {
+                                                            add("$runningCount running")
+                                                        }
+                                                    }
+                                                    val busyPartsZh = buildList {
+                                                        if (approvalCount > 0) add("$approvalCount 项待处理")
+                                                        if (unreadCount > 0) add("$unreadCount 项未读")
+                                                        if (runningCount > 0) add("$runningCount 项运行中")
+                                                    }
                                                     val busyHeadlineText = tr(
-                                                        (if (approvalCount == 1) "1 needs you" else "$approvalCount need you") +
-                                                            " · ${runningSummaries.size} running",
-                                                        "$approvalCount 项待处理 · ${runningSummaries.size} 项运行中",
+                                                        busyPartsEn.joinToString(" · "),
+                                                        busyPartsZh.joinToString(" · "),
                                                     )
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -1915,15 +1998,21 @@ fun AgentsHomeScreen(
                                         }
                                     }
 
-                                    // Bottom slot (Boards 027 & 033): Segmented `Needs you` & `Running` stack directly above composer
+                                    // Bottom slot (Boards 027 & 033): Segmented `Needs you`, `Unread`, & `Running` stack directly above composer
                                     if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
-                            val visibleRunning = runningSummaries.take(3)
-                            val topWaiting = waitingApprovalSummaries.take(3)
+                            val rowBudget = HomeSectionRowBudget.allocate(
+                                needsYouCount = waitingApprovalSummaries.size,
+                                unreadCount = unreadSummaries.size,
+                                runningCount = runningSummaries.size,
+                            )
+                            val topWaiting = waitingApprovalSummaries.take(rowBudget.needsYouLimit)
+                            val visibleUnread = unreadSummaries.take(rowBudget.unreadLimit)
+                            val visibleRunning = runningSummaries.take(rowBudget.runningLimit)
                             val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
                             val collapsingVisibleRows = collapsingApprovedRows.values.filter {
                                 it.cascadeId !in activeWaitingIds
                             }
-                            val overflowItems = waitingApprovalSummaries.drop(3)
+                            val overflowItems = waitingApprovalSummaries.drop(topWaiting.size)
                             val overflowCount = overflowItems.size
                             val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
                             val overflowIsApproving = overflowItems.any { it.cascadeId in approvingCascadeIds }
@@ -2088,6 +2177,105 @@ fun AgentsHomeScreen(
                                     }
                                 }
                                 AnimatedVisibility(
+                                    visible = unreadSummaries.isNotEmpty(),
+                                    enter = homeSectionEnter,
+                                    exit = homeSectionExit,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = tr("Unread · ${unreadSummaries.size}", "未读 · ${unreadSummaries.size}"),
+                                                style = style.typography.titleSmall,
+                                                color = colors.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .testTag("home-unread-count"),
+                                            )
+                                            Spacer(modifier = Modifier.width(spacing.s8))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = colors.tonalButtonBackground,
+                                                contentColor = colors.tonalButtonForeground,
+                                                modifier = Modifier
+                                                    .height(36.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                        coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
+                                                    }
+                                                    .testTag("btn-mark-all-read-home"),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = tr("Mark all read", "全部标为已读"),
+                                                        style = style.typography.labelLarge.copy(
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                        ),
+                                                        color = colors.tonalButtonForeground,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        PocketIonSegmentedGroup(
+                                            modifier = Modifier.animateContentSize(
+                                                animationSpec = homeSpatialSpec,
+                                            ),
+                                        ) {
+                                            val unreadOverflow = unreadSummaries.size - visibleUnread.size
+                                            val totalUnreadRows = visibleUnread.size + if (unreadOverflow > 0) 1 else 0
+                                            visibleUnread.forEachIndexed { idx, summary ->
+                                                key(summary.cascadeId) {
+                                                    renderUnread(
+                                                        summary,
+                                                        PocketIonSegmentedPosition.forIndex(idx, totalUnreadRows),
+                                                        false,
+                                                    )
+                                                }
+                                            }
+                                            if (unreadOverflow > 0) {
+                                                PocketIonListRow(
+                                                    title = tr("$unreadOverflow more unread", "还有 $unreadOverflow 项未读"),
+                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                                    showChevron = true,
+                                                    onClick = {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                        openList = HomeList.UNREAD
+                                                    },
+                                                    modifier = Modifier.testTag("home-unread-overflow"),
+                                                    leadingContent = {
+                                                        Box(
+                                                            modifier = Modifier.size(style.metrics.androidIconBoxSize),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            StatusDot(
+                                                                color = colors.slotEmerald,
+                                                                size = style.metrics.statusDotSize,
+                                                                glow = false,
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                AnimatedVisibility(
                                     visible = runningSummaries.isNotEmpty(),
                                     enter = homeSectionEnter,
                                     exit = homeSectionExit,
@@ -2107,16 +2295,16 @@ fun AgentsHomeScreen(
                                                 animationSpec = homeSpatialSpec,
                                             ),
                                         ) {
-                                            val total = visibleRunning.size + if (runningSummaries.size > 3) 1 else 0
+                                            val runningOverflow = runningSummaries.size - visibleRunning.size
+                                            val total = visibleRunning.size + if (runningOverflow > 0) 1 else 0
                                             visibleRunning.forEachIndexed { idx, summary ->
                                                 key(summary.cascadeId) {
                                                     renderRunning(summary, PocketIonSegmentedPosition.forIndex(idx, total), false)
                                                 }
                                             }
-                                            if (runningSummaries.size > 3) {
-                                                val count = runningSummaries.size - 3
+                                            if (runningOverflow > 0) {
                                                 PocketIonListRow(
-                                                    title = tr("$count more running", "还有 $count 项运行中"),
+                                                    title = tr("$runningOverflow more running", "还有 $runningOverflow 项运行中"),
                                                     rhythm = PocketIonRowRhythm.ANDROID_M3,
                                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                                     showChevron = true,
@@ -3233,18 +3421,39 @@ fun AgentsHomeScreen(
         }
 
         openList?.let { section ->
-            val waiting = section == HomeList.WAITING
-            val source = if (waiting) waitingApprovalSummaries else runningSummaries
-            val allowBatch = waiting && isCurrentHostOnline && !isBatchApproving &&
-                source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 1
+            val source = when (section) {
+                HomeList.WAITING -> waitingApprovalSummaries
+                HomeList.UNREAD -> unreadSummaries
+                HomeList.RUNNING -> runningSummaries
+            }
+            val trailingAction: Pair<String, () -> Unit>? = when (section) {
+                HomeList.WAITING -> {
+                    val allowBatch = isCurrentHostOnline && !isBatchApproving &&
+                        source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 1
+                    if (allowBatch) tr("Approve all", "全部批准") to { launchBatchApprovals(source, false) } else null
+                }
+                HomeList.UNREAD -> {
+                    if (source.isNotEmpty()) {
+                        tr("Mark all read", "全部标为已读") to {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            coordinator.markHomeUnreadReadWithUndo(source)
+                        }
+                    } else null
+                }
+                HomeList.RUNNING -> null
+            }
             HomeSectionSheet(
                 section = section,
                 summaries = source,
-                onApprove = if (allowBatch) ({ launchBatchApprovals(source, false) }) else null,
+                trailingActionText = trailingAction?.first,
+                onTrailingAction = trailingAction?.second,
                 onDismiss = { openList = null },
             ) { summary, position, index ->
-                if (waiting) renderWaiting(summary, position, index, true)
-                else renderRunning(summary, position, true)
+                when (section) {
+                    HomeList.WAITING -> renderWaiting(summary, position, index, true)
+                    HomeList.UNREAD -> renderUnread(summary, position, true)
+                    HomeList.RUNNING -> renderRunning(summary, position, true)
+                }
             }
         }
 
@@ -3558,17 +3767,99 @@ private fun HomeNeedsYouSegmentedRow(
     }
 }
 
-private enum class HomeList { WAITING, RUNNING }
+@Composable
+private fun HomeUnreadSegmentedRow(
+    title: String,
+    subtitle: String,
+    isError: Boolean,
+    trailingTime: String?,
+    segmentPosition: PocketIonSegmentedPosition,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val shape = pocketIonSegmentedShape(segmentPosition)
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
+        shape = shape,
+        color = colors.surfaceElevated,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = spacing.androidRowLeadingInset,
+                    end = spacing.androidRowTrailingInset,
+                    top = spacing.s12,
+                    bottom = spacing.s12,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
+        ) {
+            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                StatusDot(
+                    color = if (isError) colors.slotCoral else colors.slotEmerald,
+                    size = style.metrics.statusDotSize,
+                    glow = false,
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
+            ) {
+                Text(
+                    text = title,
+                    style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = style.typography.rowSubtitle,
+                    color = if (isError) colors.slotCoralText else colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (trailingTime != null) {
+                Text(
+                    text = trailingTime,
+                    style = style.typography.bodySmall,
+                    color = colors.inkSecondary,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = tr("Open conversation", "打开会话"),
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(style.iconSizes.toolbar),
+            )
+        }
+    }
+}
+
+private enum class HomeList { WAITING, UNREAD, RUNNING }
 
 @Composable
 private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
-    onApprove: (() -> Unit)?,
+    trailingActionText: String?,
+    onTrailingAction: (() -> Unit)?,
     onDismiss: () -> Unit,
     row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
-    val waiting = section == HomeList.WAITING
     val spacing = LocalPocketIonStyle.current.spacing
     var order by remember(section) { mutableStateOf(summaries.map { it.cascadeId }) }
     val sorted = remember(order, summaries) {
@@ -3578,15 +3869,35 @@ private fun HomeSectionSheet(
     LaunchedEffect(sorted) {
         if (sorted.isEmpty()) onDismiss() else order = sorted.map { it.cascadeId }
     }
+    val sheetTitle = when (section) {
+        HomeList.WAITING -> tr("Needs you", "待你处理")
+        HomeList.UNREAD -> tr("Unread", "未读")
+        HomeList.RUNNING -> tr("Running", "运行中")
+    }
+    val closeTag = when (section) {
+        HomeList.WAITING -> "btn-close-approvals-sheet"
+        HomeList.UNREAD -> "btn-close-unread-sheet"
+        HomeList.RUNNING -> "btn-close-running-sheet"
+    }
+    val sheetTag = when (section) {
+        HomeList.WAITING -> "home-pending-approvals-sheet"
+        HomeList.UNREAD -> "home-unread-sheet"
+        HomeList.RUNNING -> "home-running-sheet"
+    }
+    val scrimTag = when (section) {
+        HomeList.WAITING -> "home-pending-approvals-scrim"
+        HomeList.UNREAD -> "home-unread-scrim"
+        HomeList.RUNNING -> "home-running-scrim"
+    }
     PocketIonModalSheet(
-        title = (if (waiting) tr("Needs you", "待你处理") else tr("Running", "运行中")) + " · ${sorted.size}",
-        trailingActionText = if (onApprove != null) tr("Approve all", "全部批准") else null,
-        onTrailingActionClick = onApprove,
+        title = "$sheetTitle · ${sorted.size}",
+        trailingActionText = trailingActionText,
+        onTrailingActionClick = onTrailingAction,
         onDismiss = onDismiss,
         showCloseButton = true,
-        closeTestTag = if (waiting) "btn-close-approvals-sheet" else "btn-close-running-sheet",
-        sheetModifier = Modifier.testTag(if (waiting) "home-pending-approvals-sheet" else "home-running-sheet"),
-        scrimTestTag = if (waiting) "home-pending-approvals-scrim" else "home-running-scrim",
+        closeTestTag = closeTag,
+        sheetModifier = Modifier.testTag(sheetTag),
+        scrimTestTag = scrimTag,
         contentPadding = PaddingValues(start = spacing.s16, end = spacing.s16, bottom = spacing.s20),
     ) {
         LazyColumn(

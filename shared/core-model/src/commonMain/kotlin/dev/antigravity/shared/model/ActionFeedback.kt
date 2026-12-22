@@ -5,6 +5,7 @@ public enum class ActionFeedbackKind {
     UNPIN,
     ARCHIVE,
     UNARCHIVE,
+    MARK_READ,
     SYNC,
     COPY_ID,
     GENERAL,
@@ -217,6 +218,23 @@ public data class ActionFeedback(
             kind = ActionFeedbackKind.COPY_ID,
             textEn = "Report body copied \u2014 paste on GitHub",
             textZh = "正文已复制，请在 GitHub 粘贴",
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun markedAllRead(
+            id: String,
+            count: Int,
+            undoActionId: String = "undo_mark_all_read",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.MARK_READ,
+            textEn = "Marked $count as read",
+            textZh = "已将 $count 项标为已读",
+            action = ActionFeedbackAction(
+                id = undoActionId,
+                labelEn = "Undo",
+                labelZh = "撤销",
+            ),
             tone = ActionFeedbackTone.SUCCESS,
         )
     }

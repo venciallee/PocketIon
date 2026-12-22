@@ -1972,6 +1972,7 @@ public class ConversationSyncStore(
                     incoming.pendingInteractionTitle ?: existing.pendingInteractionTitle
                 else -> null
             },
+            lastMessagePreview = incoming.lastMessagePreview?.takeIf { it.isNotBlank() } ?: existing.lastMessagePreview,
             trajectoryId = incoming.trajectoryId ?: existing.trajectoryId,
             pendingWaitingSteps = when {
                 incoming.pendingWaitingSteps.isNotEmpty() -> incoming.pendingWaitingSteps
@@ -2063,6 +2064,7 @@ public class ConversationSyncStore(
         } else {
             null
         }
+        val derivedPreview = CascadeSummaryTitleResolver.deriveLastMessagePreviewFromSteps(steps)
         val coveredStepCount = CascadeStep.coveredStepExtent(steps)
         val effectiveStart = coveredStartIndex ?: (steps.minOfOrNull { it.stepIndex } ?: 0)
         val effectiveEnd = maxOf(coveredEndExclusive ?: 0, coveredStepCount)
@@ -2164,6 +2166,7 @@ public class ConversationSyncStore(
                     totalSteps = maxOf(1, coveredStepCount),
                     updatedAtEpochMs = steps.lastOrNull()?.createdAtEpochMs?.takeIf { it > 0L } ?: currentTimeMillis(),
                     statusSubtitle = "$coveredStepCount steps",
+                    lastMessagePreview = derivedPreview,
                     isCloud = resolvedCloud,
                     cloudProjectId = if (resolvedCloud) sentRuntime?.cloudProjectId else null,
                     localProjectId = if (resolvedCloud) null else sentRuntime?.localProjectId,
@@ -2217,6 +2220,7 @@ public class ConversationSyncStore(
             } else {
                 current.isUnread
             }
+            val nextPreview = derivedPreview?.takeIf { it.isNotBlank() } ?: current.lastMessagePreview
             val updated = if (current != original || shouldUpdateTitle ||
                 nextStepCount != current.stepCount ||
                 canonicalId != current.cascadeId ||
@@ -2224,7 +2228,8 @@ public class ConversationSyncStore(
                 nextPendingTitle != current.pendingInteractionTitle ||
                 nextPendingWaitingSteps != current.pendingWaitingSteps ||
                 nextBlockedSubagentCount != current.blockedSubagentCount ||
-                nextUnread != current.isUnread
+                nextUnread != current.isUnread ||
+                nextPreview != current.lastMessagePreview
             ) {
                 changed = true
                 if (waitingStep != null && canonicalId != cascadeId) {
@@ -2240,6 +2245,7 @@ public class ConversationSyncStore(
                     totalSteps = maxOf(current.totalSteps, nextStepCount),
                     isUnread = nextUnread,
                     pendingInteractionTitle = nextPendingTitle,
+                    lastMessagePreview = nextPreview,
                     pendingWaitingSteps = nextPendingWaitingSteps,
                     blockedSubagentCount = nextBlockedSubagentCount,
                     statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
@@ -2758,6 +2764,57 @@ public class ConversationSyncStore(
                             isUnread = false,
                         ),
                     )
+                },
+            )
+        }
+    }
+
+    /**
+     * Atomically sets `isUnread` across a specific subset of [cascadeIds] while preserving
+     * per-conversation `pendingUnreadOverrides` so concurrent summary push frames never bounce
+     * rows back before the remote batch write settles.
+     */
+    public fun setUnreadBatch(
+        cascadeIds: Collection<String>,
+        isUnread: Boolean,
+        recordOverride: Boolean = true,
+    ) {
+        val cleanIds = cascadeIds.map { it.trim() }.filterTo(LinkedHashSet()) { it.isNotEmpty() }
+        if (cleanIds.isEmpty()) return
+        val now = currentTimeMillis()
+        if (recordOverride) {
+            for (cid in cleanIds) {
+                recordPendingUnreadOverride(cascadeId = cid, isUnread = isUnread)
+            }
+        }
+        _state.update { prev ->
+            prev.copy(
+                summaries = prev.summaries.map { summary ->
+                    val matches = summary.cascadeId in cleanIds ||
+                        cleanIds.any { AntigravityCloudDetector.matchesCascadeIdentifier(summary.cascadeId, it) }
+                    if (!matches) {
+                        summary
+                    } else {
+                        val nextViewed = if (!isUnread) {
+                            maxOf(now, summary.updatedAtEpochMs)
+                        } else {
+                            val baseMs = summary.updatedAtEpochMs.takeIf { it > 946_745_000_000L } ?: now
+                            maxOf(946_685_000_000L, baseMs - 60_000L)
+                        }
+                        summary.copy(
+                            isUnread = isUnread,
+                            lastUserViewTimeEpochMs = nextViewed,
+                            hasAuthoritativeAnnotations = true,
+                            statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+                                status = summary.status,
+                                stepCount = summary.stepCount,
+                                isUnread = isUnread,
+                                isBackgroundWorking = summary.isBackgroundWorking,
+                                backgroundTaskCount = summary.backgroundTaskCount,
+                                hasRunningSubagents = summary.hasRunningSubagents,
+                            ),
+                        )
+                    }
                 },
             )
         }

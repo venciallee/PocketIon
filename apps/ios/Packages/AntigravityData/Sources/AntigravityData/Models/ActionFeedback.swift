@@ -5,6 +5,7 @@ public enum ActionFeedbackKind: String, Sendable, Equatable, Hashable {
     case unpin
     case archive
     case unarchive
+    case markRead
     case sync
     case copyID
     case general
@@ -96,6 +97,7 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             case .unpin: return "pin.slash"
             case .archive: return "archivebox"
             case .unarchive: return "tray.and.arrow.up"
+            case .markRead: return "checkmark.circle.fill"
             case .sync: return "checkmark.circle.fill"
             case .copyID: return "doc.on.doc"
             case .general: return "checkmark.circle.fill"
@@ -271,6 +273,21 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             kind: .copyID,
             textEn: "Report body copied \u{2014} paste on GitHub",
             textZh: "正文已复制，请在 GitHub 粘贴",
+            tone: .success
+        )
+    }
+
+    public static func markedAllRead(
+        id: String = UUID().uuidString,
+        count: Int,
+        undoActionId: String = "undo_mark_all_read"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .markRead,
+            textEn: "Marked \(count) as read",
+            textZh: "已将 \(count) 项标为已读",
+            action: ActionFeedbackAction(id: undoActionId, labelEn: "Undo", labelZh: "撤销"),
             tone: .success
         )
     }

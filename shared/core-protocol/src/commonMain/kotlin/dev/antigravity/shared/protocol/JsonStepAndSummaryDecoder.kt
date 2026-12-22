@@ -577,6 +577,23 @@ public object JsonStepAndSummaryDecoder {
             obj.containsKey("isPinned") ||
             obj.containsKey("isArchived")
 
+        val summaryPreview = run {
+            val notifyObj = obj.obj("latestNotifyUserStep")?.obj("step")?.obj("notifyUser")
+                ?: obj.obj("latestNotifyUserStep")?.obj("step")?.obj("notify_user")
+            val rawPreview = nonEmpty(obj.str("lastMessagePreview"))
+                ?: nonEmpty(obj.str("last_message_preview"))
+                ?: nonEmpty(notifyObj?.str("notificationContent"))
+                ?: nonEmpty(notifyObj?.str("notification_content"))
+                ?: nonEmpty(notifyObj?.str("message"))
+                ?: nonEmpty(notifyObj?.str("reviewContent"))
+                ?: nonEmpty(notifyObj?.str("review_content"))
+            rawPreview?.lineSequence()
+                ?.map { it.trim().trimStart('#', '*', '-', '>', '`', ' ').replace("**", "").replace("`", "").trim() }
+                ?.firstOrNull { it.isNotEmpty() }
+                ?.let { CascadeSummaryTitleResolver.cleanSingleLine(it) }
+                ?.let { CascadeSummaryTitleResolver.truncateTitle(it, maxLength = 140) }
+        }
+
         val decoded = CascadeSummary(
             cascadeId = cascadeId,
             title = title,
@@ -604,6 +621,7 @@ public object JsonStepAndSummaryDecoder {
                         ?: nonEmpty(req.mcpToolName)
                         ?: nonEmpty(req.rawSummary)
                 },
+            lastMessagePreview = summaryPreview,
             totalAdditions = obj.int("diffAdditions") ?: obj.int("totalAdditions") ?: 0,
             totalDeletions = obj.int("diffDeletions") ?: obj.int("totalDeletions") ?: 0,
             isCloud = isCloud,

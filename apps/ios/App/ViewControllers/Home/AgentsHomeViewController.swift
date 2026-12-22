@@ -84,6 +84,7 @@ public struct AgentsHomeViewController: View {
 
     private struct HomeCanvasLayoutKey: Equatable {
         let hasNeedsYou: Bool
+        let hasUnread: Bool
         let hasRunning: Bool
     }
 
@@ -94,10 +95,17 @@ public struct AgentsHomeViewController: View {
         case contextMenu
         case googleSignIn
         case pendingApprovals
+        case unreadConversations
         case runningConversations
         case branchPicker
 
         var id: String { rawValue }
+    }
+
+    private enum HomeListSection {
+        case waiting
+        case unread
+        case running
     }
 
     public init(
@@ -141,6 +149,10 @@ public struct AgentsHomeViewController: View {
 
     private var waitingApprovalConversations: [CascadeSummary] {
         store.waitingApprovalSummaries(for: selectedHost, applyHostScope: usesLiveStoreData)
+    }
+
+    private var unreadHomeConversations: [CascadeSummary] {
+        store.unreadHomeSummaries(for: selectedHost, applyHostScope: usesLiveStoreData)
     }
 
     private var runningHomeConversations: [CascadeSummary] {
@@ -376,10 +388,21 @@ public struct AgentsHomeViewController: View {
         }()
         let isAutocompleteOpen = draftState.isAutocompletePopupVisible
         let pendingApprovals = waitingApprovalConversations
+        let unreadConversations = unreadHomeConversations
         let runningConversations = runningHomeConversations
-        let hasActiveHomeCards = !pendingApprovals.isEmpty || !runningConversations.isEmpty
+        let activeHomeListCount =
+            (pendingApprovals.isEmpty ? 0 : 1)
+            + (unreadConversations.isEmpty ? 0 : 1)
+            + (runningConversations.isEmpty ? 0 : 1)
+        let hasActiveHomeCards = activeHomeListCount > 0
+        let rowBudget = HomeSectionRowBudget.allocate(
+            needsYouCount: pendingApprovals.count,
+            unreadCount: unreadConversations.count,
+            runningCount: runningConversations.count
+        )
         let homeLayoutKey = HomeCanvasLayoutKey(
             hasNeedsYou: !pendingApprovals.isEmpty,
+            hasUnread: !unreadConversations.isEmpty,
             hasRunning: !runningConversations.isEmpty
         )
         let homeSectionTransition: AnyTransition = reduceMotion
@@ -408,10 +431,14 @@ public struct AgentsHomeViewController: View {
                     VStack(spacing: PocketIonSpacing.s16) {
                         homeStatusBanners
 
-                        if !pendingApprovals.isEmpty && !runningConversations.isEmpty {
-                            compactHomeGreeting(waitingCount: pendingApprovals.count, runningCount: runningConversations.count)
-                                .padding(.top, PocketIonSpacing.s6)
-                                .transition(.opacity)
+                        if activeHomeListCount >= 2 {
+                            compactHomeGreeting(
+                                waitingCount: pendingApprovals.count,
+                                unreadCount: unreadConversations.count,
+                                runningCount: runningConversations.count
+                            )
+                            .padding(.top, PocketIonSpacing.s6)
+                            .transition(.opacity)
                         } else {
                             VStack(spacing: 0) {
                                 // Follow the scroll viewport without feeding keyboard motion back into Home state.
@@ -430,12 +457,17 @@ public struct AgentsHomeViewController: View {
                         }
 
                         if !pendingApprovals.isEmpty {
-                            homeNeedsYouSection(pendingApprovals)
+                            homeNeedsYouSection(pendingApprovals, rowLimit: rowBudget.needsYouLimit)
+                                .transition(homeSectionTransition)
+                        }
+
+                        if !unreadConversations.isEmpty {
+                            homeUnreadSection(unreadConversations, rowLimit: rowBudget.unreadLimit)
                                 .transition(homeSectionTransition)
                         }
 
                         if !runningConversations.isEmpty {
-                            homeRunningSection(runningConversations)
+                            homeRunningSection(runningConversations, rowLimit: rowBudget.runningLimit)
                                 .transition(homeSectionTransition)
                         }
                     }
@@ -557,7 +589,9 @@ public struct AgentsHomeViewController: View {
             }
         }
         .onChange(of: store.selectedHostScope) { _, _ in
-            if activeHomeSheet == .pendingApprovals || activeHomeSheet == .runningConversations {
+            if activeHomeSheet == .pendingApprovals
+                || activeHomeSheet == .unreadConversations
+                || activeHomeSheet == .runningConversations {
                 activeHomeSheet = nil
             }
             // Clear transient approval UI state from the previous host scope so Host A's rows/errors
@@ -669,9 +703,11 @@ public struct AgentsHomeViewController: View {
                 )
 
             case .pendingApprovals:
-                homeListSheet(waiting: true)
+                homeListSheet(section: .waiting)
+            case .unreadConversations:
+                homeListSheet(section: .unread)
             case .runningConversations:
-                homeListSheet(waiting: false)
+                homeListSheet(section: .running)
 
             case .branchPicker:
                 if let activeProject = resolvedSelectedProject {
@@ -846,9 +882,21 @@ public struct AgentsHomeViewController: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func compactHomeGreeting(waitingCount: Int, runningCount: Int) -> some View {
-        let waiting = waitingCount == 1 ? lang.t("1 needs you", "1 项待处理")
-            : lang.t("\(waitingCount) need you", "\(waitingCount) 项待处理")
+    private func compactHomeGreeting(waitingCount: Int, unreadCount: Int, runningCount: Int) -> some View {
+        var parts: [String] = []
+        if waitingCount > 0 {
+            parts.append(
+                waitingCount == 1
+                    ? lang.t("1 needs you", "1 项待处理")
+                    : lang.t("\(waitingCount) need you", "\(waitingCount) 项待处理")
+            )
+        }
+        if unreadCount > 0 {
+            parts.append(lang.t("\(unreadCount) unread", "\(unreadCount) 项未读"))
+        }
+        if runningCount > 0 {
+            parts.append(lang.t("\(runningCount) running", "\(runningCount) 项运行中"))
+        }
         return HStack(spacing: PocketIonSpacing.s12) {
             AntigravityBrandVectorBadge(size: 40, cornerRadius: 9)
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
@@ -856,7 +904,7 @@ public struct AgentsHomeViewController: View {
                     .font(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroSubtitle)
-                Text(waiting + lang.t(" · \(runningCount) running", " · \(runningCount) 项运行中"))
+                Text(parts.joined(separator: " · "))
                     .font(.headline)
                     .minimumScaleFactor(0.8)
                     .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)
@@ -866,8 +914,8 @@ public struct AgentsHomeViewController: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func homeNeedsYouSection(_ summaries: [CascadeSummary]) -> some View {
-        let visibleItems = Array(summaries.prefix(3))
+    private func homeNeedsYouSection(_ summaries: [CascadeSummary], rowLimit: Int = 3) -> some View {
+        let visibleItems = Array(summaries.prefix(rowLimit))
         let overflowItems = Array(summaries.dropFirst(visibleItems.count))
         let overflowCount = overflowItems.count
         let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count
@@ -925,8 +973,8 @@ public struct AgentsHomeViewController: View {
                     }
                 }
 
-                if summaries.count > 3 {
-                    homeDisclosure(summaries, waiting: true)
+                if overflowCount > 0 {
+                    homeDisclosure(summaries, section: .waiting, visibleLimit: visibleItems.count)
                         .accessibilityIdentifier("btn-see-all-approvals")
                 }
             }
@@ -1140,8 +1188,119 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private func homeRunningSection(_ summaries: [CascadeSummary]) -> some View {
-        let visibleRunning = Array(summaries.prefix(3))
+    private func homeUnreadSection(_ summaries: [CascadeSummary], rowLimit: Int = 3) -> some View {
+        let visibleUnread = Array(summaries.prefix(rowLimit))
+        let overflowCount = summaries.count - visibleUnread.count
+
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
+                Text(lang.t("Unread · \(summaries.count)", "未读 · \(summaries.count)"))
+                    .pocketIonFont(.eyebrow, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("home-unread-count")
+
+                Spacer(minLength: PocketIonSpacing.s8)
+
+                Button {
+                    AntigravityHaptics.selection()
+                    dismissHomeKeyboard()
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                        store.markHomeUnreadAsReadWithUndo(summaries)
+                    }
+                } label: {
+                    Text(lang.t("Mark all read", "全部标为已读"))
+                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .padding(.horizontal, PocketIonSpacing.s12)
+                        .frame(height: 30)
+                        .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
+                }
+                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                .accessibilityIdentifier("btn-mark-all-read-home")
+            }
+            .padding(.horizontal, PocketIonSpacing.s4)
+
+            PocketIonGroupedCard {
+                ForEach(Array(visibleUnread.enumerated()), id: \.element.id) { index, summary in
+                    homeUnreadRow(summary, inSheet: false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                    if index < visibleUnread.count - 1 || overflowCount > 0 {
+                        PocketIonInsetDivider()
+                    }
+                }
+                if overflowCount > 0 {
+                    homeDisclosure(summaries, section: .unread, visibleLimit: visibleUnread.count)
+                        .accessibilityIdentifier("home-unread-overflow")
+                }
+            }
+            .clipped()
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.25),
+                value: visibleUnread.map(\.cascadeId)
+            )
+        }
+    }
+
+    private func homeUnreadRow(_ summary: CascadeSummary, inSheet: Bool) -> some View {
+        let isError = summary.status == .error
+        let isCloud = store.isSummaryCloudRuntime(summary)
+        let envLabel = isCloud
+            ? lang.t("Cloud", "云端")
+            : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
+        let previewText: String = {
+            if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !preview.isEmpty {
+                return selectedHost == .allHosts ? "\(envLabel) · \(preview)" : preview
+            }
+            let fallback: String
+            if isError {
+                fallback = lang.t("Failed", "执行失败")
+            } else {
+                let rawSub = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                fallback = rawSub.isEmpty ? lang.t("Completed", "已完成") : rawSub
+            }
+            return selectedHost == .allHosts ? "\(envLabel) · \(fallback)" : fallback
+        }()
+        let relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
+
+        return Button {
+            AntigravityHaptics.selection()
+            triggerOpenConversation(summary.cascadeId)
+        } label: {
+            PocketIonListRow(
+                leading: .statusDot(slot: isError ? .coral : .emerald),
+                title: store.displayTitle(for: summary),
+                subtitle: previewText,
+                subtitleColor: isError ? AntigravityTheme.statusError : AntigravityTheme.inkSecondary,
+                trailingValue: relTime.isEmpty ? nil : relTime,
+                showsChevron: true
+            )
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .contextMenu {
+            Button {
+                AntigravityHaptics.selection()
+                store.toggleConversationUnread(summary.cascadeId)
+            } label: {
+                Label(lang.t("Mark as read", "标为已读"), systemImage: "envelope.open")
+            }
+            Button {
+                AntigravityHaptics.selection()
+                store.togglePin(summary.cascadeId)
+            } label: {
+                Label(
+                    summary.isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
+                    systemImage: summary.isPinned ? "pin.slash" : "pin"
+                )
+            }
+        }
+        .accessibilityIdentifier(inSheet ? "sheet-unread-\(summary.cascadeId)" : "home-unread-\(summary.cascadeId)")
+    }
+
+    private func homeRunningSection(_ summaries: [CascadeSummary], rowLimit: Int = 3) -> some View {
+        let visibleRunning = Array(summaries.prefix(rowLimit))
+        let overflowCount = summaries.count - visibleRunning.count
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -1155,12 +1314,12 @@ public struct AgentsHomeViewController: View {
                 ForEach(Array(visibleRunning.enumerated()), id: \.element.id) { index, summary in
                     homeRunningRow(summary, isAnimated: isAnimated)
                         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-                    if index < summaries.count - 1 {
+                    if index < visibleRunning.count - 1 || overflowCount > 0 {
                         PocketIonInsetDivider()
                     }
                 }
-                if summaries.count > 3 {
-                    homeDisclosure(summaries, waiting: false)
+                if overflowCount > 0 {
+                    homeDisclosure(summaries, section: .running, visibleLimit: visibleRunning.count)
                         .accessibilityIdentifier("home-running-overflow")
                 }
             }
@@ -1231,19 +1390,33 @@ public struct AgentsHomeViewController: View {
 
     }
 
-    private func homeDisclosure(_ summaries: [CascadeSummary], waiting: Bool) -> some View {
-        let count = summaries.count - 3
+    private func homeDisclosure(_ summaries: [CascadeSummary], section: HomeListSection, visibleLimit: Int) -> some View {
+        let count = max(0, summaries.count - visibleLimit)
+        let leading: PocketIonRowLeading = switch section {
+        case .waiting: .statusDot(slot: .amber)
+        case .unread: .statusDot(slot: .emerald)
+        case .running: .spinner(isAnimated: !store.isVerificationMode)
+        }
+        let title: String = switch section {
+        case .waiting: lang.t("\(count) more waiting", "还有 \(count) 项待处理")
+        case .unread: lang.t("\(count) more unread", "还有 \(count) 项未读")
+        case .running: lang.t("\(count) more running", "还有 \(count) 项运行中")
+        }
+        let targetSheet: HomeModalSheet = switch section {
+        case .waiting: .pendingApprovals
+        case .unread: .unreadConversations
+        case .running: .runningConversations
+        }
         return Button {
             AntigravityHaptics.selection()
             dismissHomeKeyboard()
             listContentHeight = 0
             homeListOrder = summaries.map(\.cascadeId)
-            activeHomeSheet = waiting ? .pendingApprovals : .runningConversations
+            activeHomeSheet = targetSheet
         } label: {
             PocketIonListRow(
-                leading: waiting ? .statusDot(slot: .amber) : .spinner(isAnimated: !store.isVerificationMode),
-                title: waiting ? lang.t("\(count) more waiting", "还有 \(count) 项待处理")
-                    : lang.t("\(count) more running", "还有 \(count) 项运行中"),
+                leading: leading,
+                title: title,
                 showsChevron: true,
                 minHeight: 44
             )
@@ -1251,27 +1424,54 @@ public struct AgentsHomeViewController: View {
         .buttonStyle(.plain)
     }
 
-    private func homeListSheet(waiting: Bool) -> some View {
-        let source = waiting ? waitingApprovalConversations : runningHomeConversations
+    private func homeListSheet(section: HomeListSection) -> some View {
+        let source: [CascadeSummary] = switch section {
+        case .waiting: waitingApprovalConversations
+        case .unread: unreadHomeConversations
+        case .running: runningHomeConversations
+        }
         let ranks = Dictionary(homeListOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
-        let title = waiting ? lang.t("Needs you", "待你处理") : lang.t("Running", "运行中")
-        let canApprove = waiting && isCurrentHostOnline && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 1
+        let title: String = switch section {
+        case .waiting: lang.t("Needs you", "待你处理")
+        case .unread: lang.t("Unread", "未读")
+        case .running: lang.t("Running", "运行中")
+        }
+        let closeId: String = switch section {
+        case .waiting: "btn-close-approvals-sheet"
+        case .unread: "btn-close-unread-sheet"
+        case .running: "btn-close-running-sheet"
+        }
+        let sheetId: String = switch section {
+        case .waiting: "home-pending-approvals-sheet"
+        case .unread: "home-unread-sheet"
+        case .running: "home-running-sheet"
+        }
+        let canApprove = section == .waiting
+            && isCurrentHostOnline
+            && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 1
         return VStack(spacing: 12) {
             HStack {
                 Text("\(title) · \(rows.count)").font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer()
-                if canApprove || (waiting && isBatchApproving) {
+                if section == .waiting && (canApprove || isBatchApproving) {
                     Button(lang.t("Approve all", "全部批准")) { triggerOneTapApproveAll(rows) }
                         .buttonStyle(.bordered).buttonBorderShape(.capsule)
                         .disabled(isBatchApproving || !canApprove)
                         .accessibilityIdentifier("btn-approve-all-sheet")
+                } else if section == .unread && !rows.isEmpty {
+                    Button(lang.t("Mark all read", "全部标为已读")) {
+                        AntigravityHaptics.selection()
+                        store.markHomeUnreadAsReadWithUndo(rows)
+                    }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("btn-mark-all-read-sheet")
                 }
                 PocketIonSheetNestedIconButton(
                     systemImage: "xmark", diameter: 40, iconSize: 15, iconWeight: .bold,
                     accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: waiting ? "btn-close-approvals-sheet" : "btn-close-running-sheet",
+                    accessibilityIdentifier: closeId,
                     action: { activeHomeSheet = nil }
                 )
             }
@@ -1279,9 +1479,12 @@ public struct AgentsHomeViewController: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows, id: \.cascadeId) { summary in
                         Group {
-                            if waiting {
+                            switch section {
+                            case .waiting:
                                 homeNeedsYouRowContainer(summary: summary, isFirst: false, isAnimated: !store.isVerificationMode)
-                            } else {
+                            case .unread:
+                                homeUnreadRow(summary, inSheet: true)
+                            case .running:
                                 homeRunningRow(summary, isAnimated: !store.isVerificationMode)
                             }
                         }
@@ -1297,7 +1500,7 @@ public struct AgentsHomeViewController: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 18)
-        .accessibilityIdentifier(waiting ? "home-pending-approvals-sheet" : "home-running-sheet")
+        .accessibilityIdentifier(sheetId)
         .onChange(of: ids, initial: true) { _, new in
             if new.isEmpty { activeHomeSheet = nil }
             else if new != homeListOrder { homeListOrder = new }
@@ -1389,7 +1592,9 @@ public struct AgentsHomeViewController: View {
     }
 
     private func triggerOpenConversation(_ id: String) {
-        if activeHomeSheet == .pendingApprovals || activeHomeSheet == .runningConversations {
+        if activeHomeSheet == .pendingApprovals
+            || activeHomeSheet == .unreadConversations
+            || activeHomeSheet == .runningConversations {
             pendingOpenConversationId = id
             activeHomeSheet = nil
             return

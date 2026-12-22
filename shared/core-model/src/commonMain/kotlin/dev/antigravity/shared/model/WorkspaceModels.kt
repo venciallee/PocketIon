@@ -1189,6 +1189,66 @@ public object SidebarTaskStatusHelper {
     ).runningCount
 }
 
+/**
+ * Deterministic row-budget allocator for the three Home sections (`Needs you` -> `Unread` -> `Running`).
+ *
+ * - Each section defaults to showing up to [DEFAULT_SECTION_LIMIT] (3) rows.
+ * - When all three sections are non-empty, trims total rendered rows (including `"N more ..."` overflow
+ *   rows) to at most [maxThreeListRows] (default 7, giving `2 · 2 · 1` on busy phones) by reducing
+ *   `Running` first, then `Unread`, down to 1 row each. `Needs you` never gives up rows.
+ */
+public data class HomeSectionRowBudget(
+    public val needsYouLimit: Int,
+    public val unreadLimit: Int,
+    public val runningLimit: Int,
+) {
+    public companion object {
+        public const val DEFAULT_SECTION_LIMIT: Int = 3
+        public const val BUSY_THREE_LIST_MAX_RENDERED_ROWS: Int = 7
+
+        private fun renderedRowCount(total: Int, visibleCap: Int): Int {
+            if (total <= 0) return 0
+            val shown = minOf(total, visibleCap)
+            return if (total > shown) shown + 1 else shown
+        }
+
+        public fun allocate(
+            needsYouCount: Int,
+            unreadCount: Int,
+            runningCount: Int,
+            maxThreeListRows: Int = BUSY_THREE_LIST_MAX_RENDERED_ROWS,
+        ): HomeSectionRowBudget {
+            if (needsYouCount <= 0 || unreadCount <= 0 || runningCount <= 0) {
+                return HomeSectionRowBudget(
+                    needsYouLimit = DEFAULT_SECTION_LIMIT,
+                    unreadLimit = DEFAULT_SECTION_LIMIT,
+                    runningLimit = DEFAULT_SECTION_LIMIT,
+                )
+            }
+            val needsCap = minOf(needsYouCount, DEFAULT_SECTION_LIMIT)
+            var unreadCap = minOf(unreadCount, DEFAULT_SECTION_LIMIT)
+            var runningCap = minOf(runningCount, DEFAULT_SECTION_LIMIT)
+
+            fun totalRendered(): Int =
+                renderedRowCount(needsYouCount, needsCap) +
+                    renderedRowCount(unreadCount, unreadCap) +
+                    renderedRowCount(runningCount, runningCap)
+
+            while (totalRendered() > maxThreeListRows && runningCap > 1) {
+                runningCap -= 1
+            }
+            while (totalRendered() > maxThreeListRows && unreadCap > 1) {
+                unreadCap -= 1
+            }
+            return HomeSectionRowBudget(
+                needsYouLimit = needsCap,
+                unreadLimit = unreadCap,
+                runningLimit = runningCap,
+            )
+        }
+    }
+}
+
 @Serializable(with = RemoteConnectionChannelSerializer::class)
 public enum class RemoteConnectionChannel(public val displayName: String) {
     CLOUD_RELAY("Google Cloud Relay"),
