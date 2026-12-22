@@ -2320,7 +2320,8 @@ public actor AntigravityRPCClient {
         allowCrossHostFailover: Bool = false,
         timeoutInterval: TimeInterval? = nil,
         respectNegativeCache: Bool = true,
-        allowStripUnknownFields: Bool = true
+        allowStripUnknownFields: Bool = true,
+        bypassMetadataShedding: Bool = false
     ) async throws -> [String: JSONValue] {
         try await callUnaryJSONInternal(
             method: method,
@@ -2330,7 +2331,8 @@ public actor AntigravityRPCClient {
             timeoutInterval: timeoutInterval,
             respectNegativeCache: respectNegativeCache,
             allowStripUnknownFields: allowStripUnknownFields,
-            allowTimeoutPoolResetRetry: true
+            allowTimeoutPoolResetRetry: true,
+            bypassMetadataShedding: bypassMetadataShedding
         )
     }
 
@@ -2342,7 +2344,8 @@ public actor AntigravityRPCClient {
         timeoutInterval: TimeInterval? = nil,
         respectNegativeCache: Bool = true,
         allowStripUnknownFields: Bool = true,
-        allowTimeoutPoolResetRetry: Bool = true
+        allowTimeoutPoolResetRetry: Bool = true,
+        bypassMetadataShedding: Bool = false
     ) async throws -> [String: JSONValue] {
         // Inverse-allowlist negative cache: fast-fail any non-core RPC previously rejected as
         // unimplemented by this host (even future optional RPCs not yet assigned a HostCapability).
@@ -2366,7 +2369,8 @@ public actor AntigravityRPCClient {
                 allowCrossHostFailover: allowCrossHostFailover,
                 timeoutInterval: relayTimeout,
                 allowStripUnknownFields: allowStripUnknownFields,
-                allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
+                allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry,
+                bypassMetadataShedding: bypassMetadataShedding
             )
         }
 
@@ -2458,7 +2462,8 @@ public actor AntigravityRPCClient {
         allowCrossHostFailover: Bool = false,
         timeoutInterval: TimeInterval? = nil,
         allowStripUnknownFields: Bool = true,
-        allowTimeoutPoolResetRetry: Bool = true
+        allowTimeoutPoolResetRetry: Bool = true,
+        bypassMetadataShedding: Bool = false
     ) async throws -> [String: JSONValue] {
         if Self.localDesktopOnlyMethods.contains(method) {
             mutateCapabilityProfile(for: instanceUuidOverride) { p in
@@ -2507,7 +2512,8 @@ public actor AntigravityRPCClient {
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: effectiveCrossHostFailover,
                     timeoutInterval: timeoutInterval,
-                    allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
+                    allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry,
+                    bypassMetadataShedding: bypassMetadataShedding
                 )
                 rawRespData = res.payload
                 respHeaders = res.headers
@@ -2758,9 +2764,10 @@ public actor AntigravityRPCClient {
         allowCrossHostFailover: Bool = false,
         timeoutInterval: TimeInterval? = nil,
         ignoreCachedOfflineStatus: Bool = false,
-        allowTimeoutPoolResetRetry: Bool = true
+        allowTimeoutPoolResetRetry: Bool = true,
+        bypassMetadataShedding: Bool = false
     ) async throws -> (payload: Data, headers: [String: String], targetUuid: String) {
-        if Self.nonCriticalMetadataRpcMethods.contains(method) && isMetadataSheddingActive() {
+        if !bypassMetadataShedding && Self.nonCriticalMetadataRpcMethods.contains(method) && isMetadataSheddingActive() {
             shedMetadataRpcCount += 1
             throw AntigravityRPCError.httpError(
                 statusCode: 503,

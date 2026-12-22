@@ -3373,8 +3373,14 @@ extension AntigravitySessionStore {
         // Immediately isolate/restore per-host metadata so Host A's slash commands/permissions never flash on Host B.
         if case .localHost(let id, _) = scope {
             liveSlashCommands = cachedSlashCommandsByHostId[id]
+            lastSlashCommandsScopeKey = nil
+            lastSlashCommandsFailedScopeKey = nil
+            lastSlashCommandsFailedDate = nil
         } else if scope == .antigravityCloud {
             liveSlashCommands = cachedSlashCommandsByHostId["cloud"]
+            lastSlashCommandsScopeKey = nil
+            lastSlashCommandsFailedScopeKey = nil
+            lastSlashCommandsFailedDate = nil
         }
 
         let switchId = deviceSwitchTelemetry.startSwitch(

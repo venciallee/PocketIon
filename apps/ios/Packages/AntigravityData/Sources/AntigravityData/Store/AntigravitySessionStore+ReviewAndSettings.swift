@@ -1910,35 +1910,84 @@ extension AntigravitySessionStore {
         }
     }
 
+    private func resolvedSlashCommandsScopeKey(
+        workspaceUris: [String] = [],
+        instanceUuidOverride: String? = nil
+    ) -> (scopeKey: String, hostKey: String, cleanedUris: [String]) {
+        let cleanedUris: [String] = {
+            let explicit = Array(
+                Set(
+                    workspaceUris
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty && !AntigravityCloudDetector.isCloudWorkspaceURI($0) }
+                )
+            ).sorted()
+            if !explicit.isEmpty { return explicit }
+            return Array(
+                Set(
+                    workspaces
+                        .map { $0.workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty && !AntigravityCloudDetector.isCloudWorkspaceURI($0) }
+                        .prefix(4)
+                )
+            ).sorted()
+        }()
+        let hostKey = (instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? instanceUuidOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : activeHost.instanceId
+        return (scopeKey: "\(hostKey)|\(cleanedUris.joined(separator: ","))", hostKey: hostKey, cleanedUris: cleanedUris)
+    }
+
+    /// Returns `true` when the live `/` catalog is unhydrated/empty or was fetched for a different
+    /// host/workspace scope than the active composer selection.
+    public func needsSlashCommandsRefresh(
+        workspaceUris: [String] = [],
+        instanceUuidOverride: String? = nil
+    ) -> Bool {
+        guard !isVerificationMode else { return false }
+        guard let current = liveSlashCommands, !current.isEmpty else { return true }
+        let resolved = resolvedSlashCommandsScopeKey(
+            workspaceUris: workspaceUris,
+            instanceUuidOverride: instanceUuidOverride
+        )
+        return lastSlashCommandsScopeKey != resolved.scopeKey
+    }
+
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
     /// `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
     public func refreshSlashCommands(
         workspaceUris: [String] = [],
         cascadeId: String? = nil,
         instanceUuidOverride: String? = nil,
-        force: Bool = false
+        force: Bool = false,
+        userInitiated: Bool = false
     ) async {
         guard !isVerificationMode else { return }
-        let cleanedUris: [String] = {
-            let explicit = workspaceUris
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty && !AntigravityCloudDetector.isCloudWorkspaceURI($0) }
-            if !explicit.isEmpty { return explicit }
-            return workspaces
-                .map { $0.workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty && !AntigravityCloudDetector.isCloudWorkspaceURI($0) }
-                .prefix(4)
-                .map { $0 }
-        }()
-        let hostKey = (instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? instanceUuidOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : activeHost.instanceId
-        let scopeKey = "\(hostKey)|\(cleanedUris.joined(separator: ","))"
-        let throttleWindowSeconds: TimeInterval = (cachedSlashCommandsByHostId[hostKey] != nil) ? 60.0 : 15.0
+        let resolved = resolvedSlashCommandsScopeKey(
+            workspaceUris: workspaceUris,
+            instanceUuidOverride: instanceUuidOverride
+        )
+        let cleanedUris = resolved.cleanedUris
+        let hostKey = resolved.hostKey
+        let scopeKey = resolved.scopeKey
+
+        let hasHydratedCurrent = !(liveSlashCommands?.isEmpty ?? true)
         if !force,
+           hasHydratedCurrent,
            lastSlashCommandsScopeKey == scopeKey,
            let lastDate = lastSlashCommandsFetchDate,
-           Date().timeIntervalSince(lastDate) < throttleWindowSeconds {
+           Date().timeIntervalSince(lastDate) < 60.0 {
+            return
+        }
+        let failureCooldownSeconds: TimeInterval = userInitiated ? 1.5 : 5.0
+        if !force,
+           lastSlashCommandsFailedScopeKey == scopeKey,
+           let lastFailedDate = lastSlashCommandsFailedDate,
+           Date().timeIntervalSince(lastFailedDate) < failureCooldownSeconds {
+            return
+        }
+        let hasLiveEngine = (kmpEngine?.supportsNativeCustomizations == true && kmpEngine?.hasActiveBackendClient == true)
+        guard hasLiveEngine || rpcClient != nil else {
             return
         }
         do {
@@ -1947,37 +1996,51 @@ extension AntigravitySessionStore {
                 fetched = try await engine.fetchSlashCommands(
                     workspaceUris: cleanedUris,
                     cascadeId: cascadeId,
-                    instanceUuidOverride: instanceUuidOverride
+                    instanceUuidOverride: instanceUuidOverride,
+                    userInitiated: userInitiated
                 )
             } else if let client = rpcClient {
                 fetched = try await client.fetchSlashCommands(
                     workspaceUris: cleanedUris,
                     cascadeId: cascadeId,
-                    instanceUuidOverride: instanceUuidOverride
+                    instanceUuidOverride: instanceUuidOverride,
+                    userInitiated: userInitiated
                 )
             } else {
                 fetched = nil
             }
-            lastSlashCommandsScopeKey = scopeKey
-            lastSlashCommandsFetchDate = Date()
-            if let fetched {
+            if let fetched, !fetched.isEmpty {
+                lastSlashCommandsScopeKey = scopeKey
+                lastSlashCommandsFetchDate = Date()
+                lastSlashCommandsFailedScopeKey = nil
+                lastSlashCommandsFailedDate = nil
                 if !hostKey.isEmpty {
                     cachedSlashCommandsByHostId[hostKey] = fetched
                 }
                 let matchesActiveHost: Bool = {
                     if let override = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
                        !override.isEmpty {
-                        return activeHost.instanceId == override
+                        if activeHost.instanceId == override { return true }
+                        if case .localHost(let selectedId, _) = selectedHostScope, selectedId == override {
+                            return true
+                        }
+                        if selectedHostScope == .allHosts { return true }
+                        return false
                     }
                     return true
                 }()
                 if matchesActiveHost {
                     liveSlashCommands = fetched
                 }
+            } else {
+                lastSlashCommandsFailedScopeKey = scopeKey
+                lastSlashCommandsFailedDate = Date()
             }
         } catch is CancellationError {
             return
         } catch {
+            lastSlashCommandsFailedScopeKey = scopeKey
+            lastSlashCommandsFailedDate = Date()
             // Best-effort read; keep fallback commands cleanly.
         }
     }

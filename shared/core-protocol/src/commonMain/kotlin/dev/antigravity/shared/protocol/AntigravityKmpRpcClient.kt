@@ -5489,6 +5489,8 @@ public class AntigravityKmpRpcClient(
         respectNegativeCache: Boolean = true,
         allowStripUnknownFields: Boolean = true,
         perCallTimeoutMs: Long? = null,
+        bypassMetadataShedding: Boolean = false,
+        requestPriority: SchedulerPriority? = null,
     ): JsonObject = callUnaryJsonInternal(
         method = method,
         body = body,
@@ -5498,6 +5500,8 @@ public class AntigravityKmpRpcClient(
         allowStripUnknownFields = allowStripUnknownFields,
         perCallTimeoutMs = perCallTimeoutMs,
         allowTimeoutPoolResetRetry = true,
+        requestPriority = requestPriority,
+        bypassMetadataShedding = bypassMetadataShedding,
     )
 
     private suspend fun callUnaryJsonInternal(
@@ -5514,6 +5518,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         requestPriority: SchedulerPriority? = null,
         forceFreshRead: Boolean = false,
+        bypassMetadataShedding: Boolean = false,
     ): JsonObject {
         // Inverse-allowlist negative cache: fast-fail any non-core RPC previously rejected as
         // unimplemented by this host (including future optional RPCs not yet assigned a HostCapability).
@@ -5542,6 +5547,7 @@ public class AntigravityKmpRpcClient(
                 requestPriority = requestPriority,
                 forceFreshRead = forceFreshRead,
                 allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
+                bypassMetadataShedding = bypassMetadataShedding,
             )
         }
 
@@ -5726,6 +5732,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         requestPriority: SchedulerPriority? = null,
         forceFreshRead: Boolean = false,
+        bypassMetadataShedding: Boolean = false,
     ): JsonObject {
         if (method in localDesktopOnlyMethods) {
             mutateCapabilityProfile(instanceUuidOverride) { it.recordMethodUnsupported(method) }
@@ -5776,6 +5783,7 @@ public class AntigravityKmpRpcClient(
                     requestPriority = requestPriority,
                     forceFreshRead = forceFreshRead,
                     allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
+                    bypassMetadataShedding = bypassMetadataShedding,
                 )
             } catch (err: Throwable) {
                 if (err is AntigravityRpcError.HttpError &&
@@ -5999,6 +6007,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         requestPriority: SchedulerPriority? = null,
         forceFreshRead: Boolean = false,
+        bypassMetadataShedding: Boolean = false,
     ): Pair<DecodedProxyCommandResponse, String> {
         val observe = currentCoroutineContext()[ScopedRefreshTrace]?.read(method)
         if (deadlineBudget != null && deadlineBudget.isExhausted()) {
@@ -6018,12 +6027,14 @@ public class AntigravityKmpRpcClient(
                 "CIRCUIT_OPEN: target host circuit breaker is open [$method]",
             )
         }
-        val circuitShedsMetadata = method in NON_CRITICAL_METADATA_RPC_METHODS &&
+        val circuitShedsMetadata = !bypassMetadataShedding &&
+            method in NON_CRITICAL_METADATA_RPC_METHODS &&
             heartbeatArbiter?.shouldAdmitRequest(
                 hostId = sheddingCheckTarget,
                 isInteractiveOrEssential = false,
             ) == false
-        if (method in NON_CRITICAL_METADATA_RPC_METHODS &&
+        if (!bypassMetadataShedding &&
+            method in NON_CRITICAL_METADATA_RPC_METHODS &&
             (circuitShedsMetadata || isMetadataSheddingActive(targetUuid = sheddingCheckTarget))
         ) {
             shedMetadataRpcCount += 1
@@ -19976,7 +19987,9 @@ public class AntigravityKmpRpcClient(
                         body = pluginsBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
-                        perCallTimeoutMs = 8_000L,
+                        perCallTimeoutMs = 15_000L,
+                        bypassMetadataShedding = true,
+                        requestPriority = SchedulerPriority.P2_ESSENTIAL_SYNC,
                     )
                     V233RpcPayloadCodec.parseGetAllSkillsResponse(skillsResp).skills
                 } catch (c: CancellationException) {
@@ -20074,14 +20087,16 @@ public class AntigravityKmpRpcClient(
     /**
      * Fetches live Desktop slash commands by merging upstream `GetSlashCommands`,
      * `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts`.
-     * Returns `null` if all four RPCs fail or are unsupported on an older host so callers
-     * can retain a clean fallback.
+     * Returns `null` when all four RPCs fail, or when the merged catalog is empty while
+     * either primary discovery RPC (`GetSlashCommands` or `GetAllSkills`) failed so callers
+     * never poison the cache with an empty list and can retry cleanly.
      */
     @Throws(Throwable::class)
     public suspend fun fetchSlashCommands(
         workspaceUris: List<String> = emptyList(),
         cascadeId: String? = null,
         instanceUuidOverride: String? = null,
+        userInitiated: Boolean = false,
     ): List<SlashCommandItem>? {
         val cleanedWorkspaceUris = workspaceUris
             .map { it.trim() }
@@ -20109,6 +20124,7 @@ public class AntigravityKmpRpcClient(
                 )
             }
         }
+        val interactivePriority = if (userInitiated) SchedulerPriority.P2_ESSENTIAL_SYNC else null
 
         var slashRes: List<SlashCommandItem>? = null
         var skillsRes: List<SlashCommandItem>? = null
@@ -20122,7 +20138,9 @@ public class AntigravityKmpRpcClient(
                         body = slashReqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
-                        perCallTimeoutMs = 6_000L,
+                        perCallTimeoutMs = 10_000L,
+                        bypassMetadataShedding = userInitiated,
+                        requestPriority = interactivePriority,
                     )
                     V233RpcPayloadCodec.parseGetSlashCommandsResponse(resp)
                 } catch (c: CancellationException) {
@@ -20140,7 +20158,9 @@ public class AntigravityKmpRpcClient(
                         body = workspaceReqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
-                        perCallTimeoutMs = 6_000L,
+                        perCallTimeoutMs = 15_000L,
+                        bypassMetadataShedding = userInitiated,
+                        requestPriority = interactivePriority,
                     )
                     V233RpcPayloadCodec.parseGetAllSkillsResponse(resp).slashCommands
                 } catch (c: CancellationException) {
@@ -20158,7 +20178,9 @@ public class AntigravityKmpRpcClient(
                         body = workspaceReqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
-                        perCallTimeoutMs = 6_000L,
+                        perCallTimeoutMs = 8_000L,
+                        bypassMetadataShedding = userInitiated,
+                        requestPriority = interactivePriority,
                     )
                     V233RpcPayloadCodec.parseGetAllWorkflowsResponse(resp)
                 } catch (c: CancellationException) {
@@ -20176,7 +20198,9 @@ public class AntigravityKmpRpcClient(
                         body = JsonObject(emptyMap()),
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
-                        perCallTimeoutMs = 6_000L,
+                        perCallTimeoutMs = 8_000L,
+                        bypassMetadataShedding = userInitiated,
+                        requestPriority = interactivePriority,
                     )
                     V233RpcPayloadCodec.parseListMcpPromptsResponse(resp)
                 } catch (c: CancellationException) {
@@ -20196,12 +20220,16 @@ public class AntigravityKmpRpcClient(
         if (slashRes == null && skillsRes == null && workflowsRes == null && mcpRes == null) {
             return null
         }
-        return V233RpcPayloadCodec.mergeLiveSlashCommands(
+        val merged = V233RpcPayloadCodec.mergeLiveSlashCommands(
             slashCommands = slashRes.orEmpty(),
             skills = skillsRes.orEmpty(),
             workflows = workflowsRes.orEmpty(),
             mcpPrompts = mcpRes.orEmpty(),
         )
+        if (merged.isEmpty() && (slashRes == null || skillsRes == null)) {
+            return null
+        }
+        return merged
     }
 
     @Throws(Throwable::class)

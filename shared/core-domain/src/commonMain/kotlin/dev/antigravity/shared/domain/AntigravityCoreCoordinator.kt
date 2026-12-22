@@ -1635,6 +1635,46 @@ public class AntigravityCoreCoordinator(
         liveCommands = if (isRemoteAgent || isVerificationMode) null else settingsStore.state.value.liveSlashCommands,
     )
 
+    private fun resolvedSlashCommandsScopeKey(
+        workspaceUris: List<String> = emptyList(),
+        instanceUuidOverride: String? = null,
+    ): Pair<String, List<String>> {
+        val cleanedUris = workspaceUris
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !AntigravityCloudDetector.isCloudWorkspaceUri(it) }
+            .distinct()
+            .sorted()
+            .ifEmpty {
+                conversationSyncStore.state.value.workspaces
+                    .map { it.workspaceUri.trim() }
+                    .filter { it.isNotEmpty() && !AntigravityCloudDetector.isCloudWorkspaceUri(it) }
+                    .distinct()
+                    .take(4)
+                    .sorted()
+            }
+        val targetHostKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: connectionStore.state.value.activeHost?.instanceId.orEmpty()
+        return "$targetHostKey|${cleanedUris.joinToString(",")}" to cleanedUris
+    }
+
+    /**
+     * Returns `true` when the active `/` catalog is missing/empty or was fetched for a different
+     * host/workspace scope than the caller's current selection.
+     */
+    public fun needsSlashCommandsRefresh(
+        workspaceUris: List<String> = emptyList(),
+        instanceUuidOverride: String? = null,
+    ): Boolean {
+        if (isVerificationMode) return false
+        val current = settingsStore.state.value.liveSlashCommands
+        if (current.isNullOrEmpty()) return true
+        val (scopeKey, _) = resolvedSlashCommandsScopeKey(
+            workspaceUris = workspaceUris,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        return lastSlashCommandsScopeKey != scopeKey
+    }
+
     /**
      * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
      * `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless [force] is `true`).
@@ -1645,34 +1685,32 @@ public class AntigravityCoreCoordinator(
         cascadeId: String? = null,
         instanceUuidOverride: String? = null,
         force: Boolean = false,
+        userInitiated: Boolean = false,
     ): List<SlashCommandItem>? {
         if (isVerificationMode) return null
         val client = connectionStore.activeClient() ?: return settingsStore.state.value.liveSlashCommands
-        val cleanedUris = workspaceUris
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !AntigravityCloudDetector.isCloudWorkspaceUri(it) }
-            .ifEmpty {
-                conversationSyncStore.state.value.workspaces
-                    .map { it.workspaceUri.trim() }
-                    .filter { it.isNotEmpty() && !AntigravityCloudDetector.isCloudWorkspaceUri(it) }
-                    .take(4)
-            }
+        val (scopeKey, cleanedUris) = resolvedSlashCommandsScopeKey(
+            workspaceUris = workspaceUris,
+            instanceUuidOverride = instanceUuidOverride,
+        )
         val capturedGen = hostSwitchGeneration
-        val targetHostKey = instanceUuidOverride?.takeIf { it.isNotBlank() }
+        val targetHostKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
             ?: connectionStore.state.value.activeHost?.instanceId.orEmpty()
-        val scopeKey = "$targetHostKey|${cleanedUris.joinToString(",")}"
         val nowMs = currentTimeMillis()
+        val hasHydratedCurrent = !settingsStore.state.value.liveSlashCommands.isNullOrEmpty()
         if (!force &&
+            hasHydratedCurrent &&
             lastSlashCommandsScopeKey == scopeKey &&
             lastSlashCommandsSyncMs > 0L &&
             (nowMs - lastSlashCommandsSyncMs) < 60_000L
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
+        val failureCooldownMs = if (userInitiated) 1_500L else 5_000L
         if (!force &&
             lastSlashCommandsFailedScopeKey == scopeKey &&
             lastSlashCommandsFailedSyncMs > 0L &&
-            (nowMs - lastSlashCommandsFailedSyncMs) < 5_000L
+            (nowMs - lastSlashCommandsFailedSyncMs) < failureCooldownMs
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
@@ -1681,24 +1719,26 @@ public class AntigravityCoreCoordinator(
                 workspaceUris = cleanedUris,
                 cascadeId = cascadeId,
                 instanceUuidOverride = instanceUuidOverride,
+                userInitiated = userInitiated,
             )
-            if (fetched != null && targetHostKey.isNotBlank()) {
-                cachedSlashCommandsByHostId.update { it + (targetHostKey to fetched) }
+            val usable = fetched?.takeIf { it.isNotEmpty() }
+            if (usable != null && targetHostKey.isNotBlank()) {
+                cachedSlashCommandsByHostId.update { it + (targetHostKey to usable) }
             }
             if (hostSwitchGeneration == capturedGen) {
                 val completedAt = currentTimeMillis()
-                if (fetched != null) {
+                if (usable != null) {
                     lastSlashCommandsScopeKey = scopeKey
                     lastSlashCommandsSyncMs = completedAt
                     lastSlashCommandsFailedScopeKey = null
                     lastSlashCommandsFailedSyncMs = 0L
-                    settingsStore.setLiveSlashCommands(fetched)
+                    settingsStore.setLiveSlashCommands(usable)
                 } else {
                     lastSlashCommandsFailedScopeKey = scopeKey
                     lastSlashCommandsFailedSyncMs = completedAt
                 }
             }
-            fetched
+            usable
         }
     }
 
@@ -1728,7 +1768,7 @@ public class AntigravityCoreCoordinator(
         }
 
         if (allowHydration &&
-            liveCommands == null &&
+            liveCommands.isNullOrEmpty() &&
             !isCloud &&
             !isVerificationMode &&
             connectionStore.activeClient() != null
@@ -1742,6 +1782,7 @@ public class AntigravityCoreCoordinator(
                         },
                         instanceUuidOverride = instanceUuidOverride,
                         force = false,
+                        userInitiated = true,
                     )
                 } catch (c: CancellationException) {
                     throw c
@@ -14606,6 +14647,15 @@ public class AntigravityCoreCoordinator(
                                     throw e
                                 } catch (_: Throwable) {
                                     // Best-effort post-recovery refresh.
+                                }
+                                if (settingsStore.state.value.liveSlashCommands.isNullOrEmpty()) {
+                                    try {
+                                        refreshSlashCommands(force = false, userInitiated = false)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        // Best-effort post-recovery slash catalog refresh.
+                                    }
                                 }
                                 try {
                                     replayPendingOutbox()

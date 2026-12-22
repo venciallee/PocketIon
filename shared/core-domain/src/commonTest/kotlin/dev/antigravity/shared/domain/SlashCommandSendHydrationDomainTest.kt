@@ -24,7 +24,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SlashCommandSendHydrationDomainTest {
@@ -183,6 +185,116 @@ class SlashCommandSendHydrationDomainTest {
                 isRemoteAgent = false,
             )
             assertTrue(midMatches.any { it.command == "/gemini-app" })
+        }
+    }
+
+    @Test
+    fun primarySkillRpcFailureDoesNotPoisonLiveCatalogAndWorkspaceChangeMarksRefreshNeeded() = runTest {
+        withContext(Dispatchers.Default) {
+            var failPrimary = true
+            var skillCalls = 0
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/repo-a"},{"workspaceUri":"file:///Users/dev/repo-b"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetSlashCommands") -> {
+                        if (failPrimary) {
+                            respond("timeout", HttpStatusCode.GatewayTimeout)
+                        } else {
+                            respond("""{"commands":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                        }
+                    }
+                    path.endsWith("/GetAllSkills") -> {
+                        skillCalls += 1
+                        if (failPrimary) {
+                            respond("shed", HttpStatusCode.ServiceUnavailable)
+                        } else {
+                            val reqBody = req.body.toByteArray().decodeToString()
+                            val skillName = if (reqBody.contains("repo-b")) "repo-b-skill" else "codex-computer-use"
+                            respond(
+                                content = """{"skills":[{"name":"$skillName","description":"Desktop skill","path":"/Users/dev/.gemini/config/skills/$skillName/SKILL.md"}]}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+                    }
+                    path.endsWith("/GetAllWorkflows") -> respond("""{"workflows":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/ListMcpPrompts") -> respond("""{"prompts":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    else -> respond("""{}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val secrets = InMemorySecretStore()
+            secrets.saveCredentials(
+                SavedBackendCredentials(
+                    endpointUrlString = "https://127.0.0.1:42100",
+                    channel = RemoteConnectionChannel.DIRECT_HOST,
+                    hostname = "demo-mac",
+                    csrfToken = "test-csrf",
+                ),
+            )
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = secrets,
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            coordinator.restoreSavedSession(startSummaryStream = false)
+
+            // 1. Primary skill RPCs fail while auxiliary RPCs return empty -> must NOT poison liveSlashCommands with [].
+            val failedAttempt = coordinator.refreshSlashCommands(
+                workspaceUris = listOf("file:///Users/dev/repo-a"),
+                force = true,
+                userInitiated = false,
+            )
+            assertNull(failedAttempt)
+            assertNull(coordinator.settingsStore.state.value.liveSlashCommands)
+            assertTrue(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-a")))
+
+            // 2. Retry succeeds for repo-a -> liveSlashCommands hydrated; repo-a no longer needs refresh, repo-b does.
+            failPrimary = false
+            val recovered = coordinator.refreshSlashCommands(
+                workspaceUris = listOf("file:///Users/dev/repo-a"),
+                force = true,
+                userInitiated = true,
+            )
+            assertNotNull(recovered)
+            assertTrue(recovered.any { it.command == "/codex-computer-use" })
+            assertFalse(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-a")))
+            assertTrue(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-b")))
+
+            // 3. Lazy refresh on workspace switch to repo-b fetches repo-b's skills cleanly.
+            val repoB = coordinator.refreshSlashCommands(
+                workspaceUris = listOf("file:///Users/dev/repo-b"),
+                force = false,
+                userInitiated = true,
+            )
+            assertNotNull(repoB)
+            assertTrue(repoB.any { it.command == "/repo-b-skill" })
+            assertFalse(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-b")))
+            assertEquals(3, skillCalls)
         }
     }
 }

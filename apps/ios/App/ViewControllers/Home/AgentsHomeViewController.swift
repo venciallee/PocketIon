@@ -5772,22 +5772,27 @@ private struct HomeAutocompleteOverlay: View {
                 draftState.isAutocompletePopupVisible = visible
             }
         }
-        .onChange(of: !slashMatches.isEmpty, initial: true) { _, slashVisible in
+        .onChange(
+            of: "\(!slashMatches.isEmpty)|\(store.isLiveBackendConnected)|\(mentionWorkspaceUri)|\(instanceUuidOverride ?? "")",
+            initial: true
+        ) { _, _ in
+            let slashVisible = !slashMatches.isEmpty
+            let wsUris = mentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [mentionWorkspaceUri]
+            let hostOverride = instanceUuidOverride
             guard slashVisible,
                   !isSelectedProjectCloud,
                   !store.isVerificationMode,
                   store.hasPairedBackend || store.isLiveBackendConnected,
-                  store.liveSlashCommands == nil else {
+                  store.needsSlashCommandsRefresh(workspaceUris: wsUris, instanceUuidOverride: hostOverride) else {
                 return
             }
-            let wsUris = mentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [mentionWorkspaceUri]
-            let hostOverride = instanceUuidOverride
             Task { @MainActor in
                 await store.refreshSlashCommands(
                     workspaceUris: wsUris,
                     cascadeId: nil,
                     instanceUuidOverride: hostOverride,
-                    force: false
+                    force: false,
+                    userInitiated: true
                 )
             }
         }
@@ -5837,8 +5842,7 @@ private struct HomeComposerDockSection: View {
                 }
                 if !isSelectedProjectCloud,
                    !store.isVerificationMode,
-                   store.hasPairedBackend || store.isLiveBackendConnected,
-                   store.liveSlashCommands == nil {
+                   store.hasPairedBackend || store.isLiveBackendConnected {
                     let wsUri = store.selectedWorkspaceUri
                     let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
                     let hostOverride: String? = {
@@ -5847,13 +5851,16 @@ private struct HomeComposerDockSection: View {
                         }
                         return store.activeHost.instanceId.isEmpty ? nil : store.activeHost.instanceId
                     }()
-                    Task { @MainActor in
-                        await store.refreshSlashCommands(
-                            workspaceUris: wsUris,
-                            cascadeId: nil,
-                            instanceUuidOverride: hostOverride,
-                            force: false
-                        )
+                    if store.needsSlashCommandsRefresh(workspaceUris: wsUris, instanceUuidOverride: hostOverride) {
+                        Task { @MainActor in
+                            await store.refreshSlashCommands(
+                                workspaceUris: wsUris,
+                                cascadeId: nil,
+                                instanceUuidOverride: hostOverride,
+                                force: false,
+                                userInitiated: true
+                            )
+                        }
                     }
                 }
             },

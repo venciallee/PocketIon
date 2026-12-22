@@ -1923,6 +1923,11 @@ extension AntigravitySessionStore {
         isHydratingSelectedHostMetadata = false
         targetVerificationState = nil
         cachedSlashCommandsByHostId.removeAll()
+        liveSlashCommands = nil
+        lastSlashCommandsFetchDate = nil
+        lastSlashCommandsScopeKey = nil
+        lastSlashCommandsFailedDate = nil
+        lastSlashCommandsFailedScopeKey = nil
         lastConfirmedOnlineAtByHostId.removeAll()
         summaryRevisionByHostKey.removeAll()
         confirmedSyncedAtByHostKey.removeAll()
@@ -3469,7 +3474,7 @@ extension AntigravitySessionStore {
                 if self?.userDisplayName == nil {
                     await self?.refreshUserProfile()
                 }
-                if self?.liveSlashCommands == nil {
+                if self?.liveSlashCommands?.isEmpty != false {
                     await self?.refreshSlashCommands()
                 }
             }

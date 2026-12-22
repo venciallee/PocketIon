@@ -710,17 +710,23 @@ fun AgentsHomeScreen(
         selectedProject?.workspaceUri,
         selectedProject?.originInstanceUuid,
     ) {
+        val wsUris = selectedProject?.workspaceUri?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
+        val hostOverride = selectedProject?.originInstanceUuid
         if (isHomeSlashPopupOpen &&
             !coordinator.isVerificationMode &&
             !isSelectedProjectCloud &&
             connectionState.isConnected &&
-            coordinator.settingsStore.state.value.liveSlashCommands == null
+            coordinator.needsSlashCommandsRefresh(
+                workspaceUris = wsUris,
+                instanceUuidOverride = hostOverride,
+            )
         ) {
             try {
                 coordinator.refreshSlashCommands(
-                    workspaceUris = selectedProject?.workspaceUri?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty(),
-                    instanceUuidOverride = selectedProject?.originInstanceUuid,
+                    workspaceUris = wsUris,
+                    instanceUuidOverride = hostOverride,
                     force = false,
+                    userInitiated = true,
                 )
             } catch (e: CancellationException) {
                 throw e

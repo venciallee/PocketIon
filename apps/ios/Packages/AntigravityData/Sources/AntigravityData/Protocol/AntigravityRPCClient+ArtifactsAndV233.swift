@@ -1861,7 +1861,8 @@ extension AntigravityRPCClient {
                     body: pluginsBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 8.0
+                    timeoutInterval: 15.0,
+                    bypassMetadataShedding: true
                 )
                 return Self.parseGetAllSkillsResponse(resp).skills
             } catch is CancellationError {
@@ -3153,11 +3154,14 @@ extension AntigravityRPCClient {
 
     /// Fetches live Desktop slash commands by merging upstream `GetSlashCommands`,
     /// `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts` (matching Antigravity Desktop).
-    /// Returns `nil` when all four RPCs fail or are unsupported on an older host.
+    /// Returns `nil` when all four RPCs fail, or when the merged catalog is empty while either
+    /// primary discovery RPC (`GetSlashCommands` or `GetAllSkills`) failed so callers never
+    /// poison their cache with an empty array and can retry cleanly.
     public func fetchSlashCommands(
         workspaceUris: [String] = [],
         cascadeId: String? = nil,
-        instanceUuidOverride: String? = nil
+        instanceUuidOverride: String? = nil,
+        userInitiated: Bool = false
     ) async throws -> [SlashCommandItem]? {
         let cleanedWorkspaceUris = Array(
             Set(
@@ -3186,7 +3190,8 @@ extension AntigravityRPCClient {
                     body: slashReqBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 6.0
+                    timeoutInterval: 10.0,
+                    bypassMetadataShedding: userInitiated
                 )
                 return Self.parseGetSlashCommandsResponse(resp)
             } catch is CancellationError {
@@ -3206,7 +3211,8 @@ extension AntigravityRPCClient {
                     body: workspaceOnlyReqBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 6.0
+                    timeoutInterval: 15.0,
+                    bypassMetadataShedding: userInitiated
                 )
                 return Self.parseGetAllSkillsResponse(resp).slashCommands
             } catch is CancellationError {
@@ -3226,7 +3232,8 @@ extension AntigravityRPCClient {
                     body: workspaceOnlyReqBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 6.0
+                    timeoutInterval: 8.0,
+                    bypassMetadataShedding: userInitiated
                 )
                 return Self.parseGetAllWorkflowsResponse(resp)
             } catch is CancellationError {
@@ -3246,7 +3253,8 @@ extension AntigravityRPCClient {
                     body: [:],
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 6.0
+                    timeoutInterval: 8.0,
+                    bypassMetadataShedding: userInitiated
                 )
                 return Self.parseListMcpPromptsResponse(resp)
             } catch is CancellationError {
@@ -3263,12 +3271,16 @@ extension AntigravityRPCClient {
         if slash == nil && skills == nil && workflows == nil && mcp == nil {
             return nil
         }
-        return Self.mergeLiveSlashCommands(
+        let merged = Self.mergeLiveSlashCommands(
             slashCommands: slash ?? [],
             skills: skills ?? [],
             workflows: workflows ?? [],
             mcpPrompts: mcp ?? []
         )
+        if merged.isEmpty && (slash == nil || skills == nil) {
+            return nil
+        }
+        return merged
     }
 
     public static func parseGetSlashCommandsResponse(_ res: [String: JSONValue]) -> [SlashCommandItem] {

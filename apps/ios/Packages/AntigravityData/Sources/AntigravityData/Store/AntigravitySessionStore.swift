@@ -866,6 +866,8 @@ public final class AntigravitySessionStore {
     public var liveSlashCommands: [SlashCommandItem]? = nil
     internal var lastSlashCommandsFetchDate: Date? = nil
     internal var lastSlashCommandsScopeKey: String? = nil
+    internal var lastSlashCommandsFailedDate: Date? = nil
+    internal var lastSlashCommandsFailedScopeKey: String? = nil
     public var appearancePreferences: AppAppearancePreferences = AppAppearancePreferences()
     public var diffCompareMode: DiffCompareMode = .turn
     public var gitCommitDraft: GitCommitDraft = GitCommitDraft()

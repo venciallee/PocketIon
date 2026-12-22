@@ -208,17 +208,22 @@ fun AddContextSheetScreen(
         activeCascadeId,
         resolvedInstanceUuid,
     ) {
+        val wsUris = activeWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
         if (!coordinator.isVerificationMode &&
             !isCloudSession &&
             connectionState.isConnected &&
-            coordinator.settingsStore.state.value.liveSlashCommands == null
+            coordinator.needsSlashCommandsRefresh(
+                workspaceUris = wsUris,
+                instanceUuidOverride = resolvedInstanceUuid,
+            )
         ) {
             try {
                 coordinator.refreshSlashCommands(
-                    workspaceUris = activeWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty(),
+                    workspaceUris = wsUris,
                     cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
                     instanceUuidOverride = resolvedInstanceUuid,
                     force = false,
+                    userInitiated = true,
                 )
             } catch (e: CancellationException) {
                 throw e

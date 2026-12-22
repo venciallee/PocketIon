@@ -5905,18 +5905,23 @@ fun CascadeChatScreen(
                 effectiveMentionWorkspaceUri,
                 effectiveMentionOriginUuid,
             ) {
+                val wsUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
                 if (isChatSlashPopupOpen &&
                     !coordinator.isVerificationMode &&
                     !resolvedIsCloud &&
                     connectionState.isConnected &&
-                    coordinator.settingsStore.state.value.liveSlashCommands == null
+                    coordinator.needsSlashCommandsRefresh(
+                        workspaceUris = wsUris,
+                        instanceUuidOverride = effectiveMentionOriginUuid,
+                    )
                 ) {
                     try {
                         coordinator.refreshSlashCommands(
-                            workspaceUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty(),
+                            workspaceUris = wsUris,
                             cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
                             instanceUuidOverride = effectiveMentionOriginUuid,
                             force = false,
+                            userInitiated = true,
                         )
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e

@@ -942,4 +942,181 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         let fetchedHostsAfterCacheHit = await kmpDouble.recordedFetchHostIds()
         XCTAssertEqual(fetchedHostsAfterCacheHit, ["host-b"])
     }
+
+    @MainActor
+    func testEmptyAuxiliaryResponsesNeverPoisonLiveSlashCommandsAndWorkspaceSwitchMarksRefreshNeeded() async throws {
+        let client = makeDirectClient(hostId: "host-retry", hostname: "DevMac-Retry")
+        let lock = NSLock()
+        nonisolated(unsafe) var failPrimary = true
+        nonisolated(unsafe) var skillCalls = 0
+
+        DesktopSkillsMockURLProtocol.setHandler { request in
+            let path = request.url?.path ?? ""
+            lock.lock()
+            let shouldFail = failPrimary
+            lock.unlock()
+
+            if path.hasSuffix("/GetSlashCommands") {
+                if shouldFail {
+                    let resp = HTTPURLResponse(url: request.url!, statusCode: 504, httpVersion: nil, headerFields: nil)!
+                    return (resp, Data("timeout".utf8))
+                }
+                return try self.jsonResponse(["commands": []], for: request)
+            }
+            if path.hasSuffix("/GetAllSkills") {
+                lock.lock()
+                skillCalls += 1
+                lock.unlock()
+                if shouldFail {
+                    let resp = HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!
+                    return (resp, Data("shed".utf8))
+                }
+                let bodyText = String(data: DesktopSkillsMockURLProtocol.readBody(from: request), encoding: .utf8) ?? ""
+                let skillName = bodyText.contains("repo-b") ? "repo-b-skill" : "codex-computer-use"
+                return try self.jsonResponse([
+                    "skills": [
+                        [
+                            "name": skillName,
+                            "description": "Manual PC skill",
+                            "path": "/Users/dev/.gemini/config/skills/\(skillName)/SKILL.md"
+                        ]
+                    ]
+                ], for: request)
+            }
+            if path.hasSuffix("/GetAllWorkflows") {
+                return try self.jsonResponse(["workflows": []], for: request)
+            }
+            if path.hasSuffix("/ListMcpPrompts") {
+                return try self.jsonResponse(["prompts": []], for: request)
+            }
+            return try self.jsonResponse([:], for: request)
+        }
+
+        // 1. Direct RPC returns nil (not []) when primary RPCs fail and auxiliary RPCs return empty.
+        let directNil = try await client.fetchSlashCommands(workspaceUris: ["file:///Users/dev/repo-a"])
+        XCTAssertNil(directNil)
+
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = RemoteHostInstance(
+            instanceId: "host-retry",
+            hostname: "DevMac-Retry",
+            channel: .directHost,
+            endpointURL: URL(string: "https://127.0.0.1:4242")!,
+            isOnline: true
+        )
+        store.rpcClient = client
+        store.liveSlashCommands = nil
+        store.cachedSlashCommandsByHostId.removeAll()
+
+        // 2. Store refresh on failed primary must NOT cache [] or lock out needsSlashCommandsRefresh.
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo-a"], force: false, userInitiated: false)
+        XCTAssertNil(store.liveSlashCommands)
+        XCTAssertNil(store.cachedSlashCommandsByHostId["host-retry"])
+        XCTAssertTrue(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo-a"]))
+
+        // 3. Recovery retry hydrates repo-a; repo-a no longer needs refresh, repo-b does.
+        lock.withLock { failPrimary = false }
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo-a"], force: true, userInitiated: true)
+        XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/codex-computer-use"])
+        XCTAssertFalse(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo-a"]))
+        XCTAssertTrue(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo-b"]))
+
+        // 4. Switching workspace triggers lazy refresh for repo-b without force.
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo-b"], force: false, userInitiated: true)
+        XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/repo-b-skill"])
+        XCTAssertFalse(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo-b"]))
+    }
+
+    func testUserInitiatedSlashFetchBypassesMetadataSheddingWhileBackgroundRespectsIt() async throws {
+        let hostUuid = "inst-swift-shed-1"
+        let relayHost = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "DevMac-Relay",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com")!,
+            isOnline: true
+        )
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DesktopSkillsMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let client = AntigravityRPCClient(
+            host: relayHost,
+            sessionCookie: "SAPISID=test-sapisid",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: "test-api-key",
+            urlSession: session
+        )
+        let lock = NSLock()
+        nonisolated(unsafe) var proxyCalls = 0
+        DesktopSkillsMockURLProtocol.setHandler { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/ListInstances") {
+                let body = """
+                [[["\(hostUuid)",["DevMac-Relay","2.38.0",true],1,[1740000000,0]]],5]
+                """
+                let resp = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json+protobuf"]
+                )!
+                return (resp, Data(body.utf8))
+            }
+            if path.hasSuffix("/ProxyCommand") {
+                lock.lock()
+                proxyCalls += 1
+                lock.unlock()
+                let bodyData = DesktopSkillsMockURLProtocol.readBody(from: request)
+                let bodyText = String(data: bodyData, encoding: .utf8) ?? ""
+                let innerJson: String
+                if bodyText.contains("/GetAllSkills") {
+                    innerJson = #"{"skills":[{"name":"codex-computer-use","description":"Manual PC skill","path":"/Users/dev/.gemini/config/skills/codex-computer-use/SKILL.md"}]}"#
+                } else if bodyText.contains("/GetSlashCommands") {
+                    innerJson = #"{"commands":[]}"#
+                } else if bodyText.contains("/GetAllWorkflows") {
+                    innerJson = #"{"workflows":[]}"#
+                } else {
+                    innerJson = #"{"prompts":[]}"#
+                }
+                let b64 = Data(innerJson.utf8).base64EncodedString()
+                let jspb = #"["\#(b64)",[["content-type","application/json"]]]"#
+                let resp = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json+protobuf"]
+                )!
+                return (resp, Data(jspb.utf8))
+            }
+            return try self.jsonResponse([:], for: request)
+        }
+
+        // Trip weak-network metadata shedding gate.
+        await client.recordRateLimitOrOverloadHint(retryAfterSeconds: 30.0)
+        let isShedding = await client.isMetadataSheddingActive()
+        XCTAssertTrue(isShedding)
+
+        // Background fetch is shed cleanly with 0 ProxyCommand calls.
+        let bg = try await client.fetchSlashCommands(
+            workspaceUris: ["file:///Users/dev/repo"],
+            instanceUuidOverride: hostUuid,
+            userInitiated: false
+        )
+        XCTAssertNil(bg)
+        let callsAfterBg = lock.withLock { proxyCalls }
+        XCTAssertEqual(callsAfterBg, 0)
+
+        // Interactive `/` fetch bypasses shedding and hydrates PC skills.
+        let interactive = try await client.fetchSlashCommands(
+            workspaceUris: ["file:///Users/dev/repo"],
+            instanceUuidOverride: hostUuid,
+            userInitiated: true
+        )
+        XCTAssertEqual(interactive?.map(\.command), ["/codex-computer-use"])
+        let callsAfterInteractive = lock.withLock { proxyCalls }
+        XCTAssertGreaterThanOrEqual(callsAfterInteractive, 1)
+    }
 }

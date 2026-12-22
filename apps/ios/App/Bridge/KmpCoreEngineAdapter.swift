@@ -1343,12 +1343,27 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         cascadeId: String?,
         instanceUuidOverride: String?
     ) async throws -> [AntigravityData.SlashCommandItem]? {
+        try await fetchSlashCommands(
+            workspaceUris: workspaceUris,
+            cascadeId: cascadeId,
+            instanceUuidOverride: instanceUuidOverride,
+            userInitiated: false
+        )
+    }
+
+    public func fetchSlashCommands(
+        workspaceUris: [String],
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        userInitiated: Bool
+    ) async throws -> [AntigravityData.SlashCommandItem]? {
         do {
             let items = try await coordinator.refreshSlashCommands(
                 workspaceUris: workspaceUris,
                 cascadeId: cascadeId,
                 instanceUuidOverride: instanceUuidOverride,
-                force: true
+                force: true,
+                userInitiated: userInitiated
             )
             guard let items else { return nil }
             let knownByLower = Dictionary(
