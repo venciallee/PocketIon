@@ -115,6 +115,8 @@ IOS_STRING_DESCRIBING_RE = re.compile(r"\bString\s*\(\s*describing:")
 IOS_SYNC_THUMBNAIL_DECODE_RE = re.compile(r"\bAntigravityImageCache\.thumbnail\s*\(")
 IOS_WITH_ANIMATION_START_RE = re.compile(r"\bwithAnimation\s*\(")
 IOS_REPEAT_FOREVER_RE = re.compile(r"\.repeatForever\s*\(")
+IOS_MULTIDETENT_RE = re.compile(r"\.presentationDetents\s*\(\s*\[[^\]]*,[^\]]*\]")
+IOS_SCROLL_BOUNCE_BASED_ON_SIZE_RE = re.compile(r"\.scrollBounceBehavior\s*\(\s*\.basedOnSize\b")
 ANDROID_REMEMBER_START_RE = re.compile(r"\bremember\s*(?:\([^)]*\))?\s*\{")
 ANDROID_SYNC_IMAGE_DECODE_RE = re.compile(r"\b(?:decodeBase64Sync|decodeBytesSync)\s*\(")
 
@@ -579,6 +581,26 @@ def check_ios_source(rel_path: str, text: str) -> list[Violation]:
                             )
                         )
 
+    # Rule 17: Avoid vertical .scrollBounceBehavior(.basedOnSize) in multi-detent resizable sheets.
+    has_multidetent = bool(IOS_MULTIDETENT_RE.search(text))
+    if has_multidetent:
+        for idx, line in enumerate(lines):
+            code = _strip_line_comment(line)
+            if IOS_SCROLL_BOUNCE_BASED_ON_SIZE_RE.search(code) and "axes: .horizontal" not in code:
+                rule_id = "ios-multidetent-scroll-bounce-based-on-size"
+                if not _is_allowed(lines, idx, rule_id):
+                    violations.append(
+                        Violation(
+                            rule_id=rule_id,
+                            file=rel_path,
+                            line=idx + 1,
+                            message=(
+                                "Avoid vertical `.scrollBounceBehavior(.basedOnSize)` inside multi-detent sheets; "
+                                "it resists scroll-to-detent handoff near the partial detent."
+                            ),
+                        )
+                    )
+
     return violations
 
 
@@ -859,7 +881,20 @@ def run_self_test() -> int:
     )
     assert len(v16_ok) == 0, v16_ok
 
-    print("[PASS] verify_ui_perf_guardrails.py self-test (32 assertions)")
+    # 17. iOS multi-detent sheet vertical .scrollBounceBehavior(.basedOnSize) resists detent handoff.
+    v17 = check_ios_source(
+        "apps/ios/App/Views/Composer/ResizableSheet.swift",
+        "ScrollView {\n    content\n}\n.scrollBounceBehavior(.basedOnSize)\n.presentationDetents([.medium, .large])\n",
+    )
+    assert len(v17) == 1 and v17[0].rule_id == "ios-multidetent-scroll-bounce-based-on-size", v17
+
+    v17_horiz = check_ios_source(
+        "apps/ios/App/Views/Composer/ResizableSheet.swift",
+        "ScrollView(.horizontal) {\n    content\n}\n.scrollBounceBehavior(.basedOnSize, axes: .horizontal)\n.presentationDetents([.medium, .large])\n",
+    )
+    assert len(v17_horiz) == 0, v17_horiz
+
+    print("[PASS] verify_ui_perf_guardrails.py self-test (34 assertions)")
     return 0
 
 

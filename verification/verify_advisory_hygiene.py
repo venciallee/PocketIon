@@ -344,8 +344,219 @@ def _check_cloud_relay_cookie_isolation(repo_root: Path) -> tuple[list[str], lis
                 )
             )
 
+    jvm_ktor = (
+        repo_root
+        / "shared"
+        / "core-protocol"
+        / "src"
+        / "jvmMain"
+        / "kotlin"
+        / "dev"
+        / "antigravity"
+        / "shared"
+        / "protocol"
+        / "PlatformHttpClient.jvm.kt"
+    )
+    if jvm_ktor.exists():
+        text = jvm_ktor.read_text(encoding="utf-8")
+        if "CookieJar.NO_COOKIES" not in text:
+            warnings.append(
+                AdvisoryWarning(
+                    check_id="cloud-relay-cookie-isolation",
+                    file=str(jvm_ktor.relative_to(repo_root)),
+                    line=1,
+                    message=(
+                        "OkHttp client should disable automatic cookies (`cookieJar(CookieJar.NO_COOKIES)`) "
+                        "so system cookies cannot conflict with explicit Cloud Relay `Cookie` + `SAPISIDHASH` headers."
+                    ),
+                )
+            )
+
     if not warnings:
-        checks.append("Cloud Relay explicit cookie isolation clean (Ktor Darwin & Swift URLSession automatic cookie storage disabled)")
+        checks.append("Cloud Relay explicit cookie isolation clean (Ktor Darwin, OkHttp & Swift URLSession automatic cookie storage disabled)")
+    return checks, warnings
+
+
+def _check_extension_memory_boundary(repo_root: Path) -> tuple[list[str], list[AdvisoryWarning]]:
+    checks: list[str] = []
+    warnings: list[AdvisoryWarning] = []
+
+    forbidden_imports = {
+        "import UIKit",
+        "import WebKit",
+        "import AVFoundation",
+        "import SwiftUI",
+        "import AntigravityShared",
+    }
+    pkg_sources = repo_root / "apps" / "ios" / "Packages" / "AntigravityData" / "Sources"
+    if pkg_sources.exists():
+        for sf in sorted(pkg_sources.rglob("*.swift")):
+            rel = str(sf.relative_to(repo_root))
+            for idx, line in enumerate(sf.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                stripped = line.strip()
+                if stripped in forbidden_imports and "advisory-ignore" not in line:
+                    warnings.append(
+                        AdvisoryWarning(
+                            check_id="extension-memory-boundary",
+                            file=rel,
+                            line=idx,
+                            message=(
+                                f"`AntigravityData` must remain pure Swift 6 for the 30 MB iOS extension memory limit; "
+                                f"remove `{stripped}`."
+                            ),
+                        )
+                    )
+
+    ds_dir = repo_root / "apps" / "ios" / "SharedUI" / "DesignSystem"
+    if ds_dir.exists():
+        ext_guard_re = re.compile(
+            r"^\s*#if\s+.*ANTIGRAVITY_SHARE_EXTENSION.*ANTIGRAVITY_LIVE_ACTIVITY_EXTENSION"
+        )
+        for sf in sorted(ds_dir.rglob("*.swift")):
+            rel = str(sf.relative_to(repo_root))
+            lines = sf.read_text(encoding="utf-8", errors="ignore").splitlines()
+            in_ext_else_depth = 0
+            ext_if_stack: list[bool] = []
+            for idx, line in enumerate(lines, 1):
+                stripped = line.strip()
+                if stripped.startswith("#if "):
+                    ext_if_stack.append(bool(ext_guard_re.match(stripped)))
+                    continue
+                if stripped == "#else" and ext_if_stack:
+                    if ext_if_stack[-1]:
+                        in_ext_else_depth += 1
+                    continue
+                if stripped == "#endif" and ext_if_stack:
+                    if ext_if_stack.pop() and in_ext_else_depth > 0:
+                        in_ext_else_depth -= 1
+                    continue
+                code = line.split("//", 1)[0]
+                if "UIApplication.shared" in code and in_ext_else_depth == 0 and "advisory-ignore" not in line:
+                    warnings.append(
+                        AdvisoryWarning(
+                            check_id="extension-memory-boundary",
+                            file=rel,
+                            line=idx,
+                            message=(
+                                "`apps/ios/SharedUI/DesignSystem/` is compiled into iOS extensions; "
+                                "do not call `UIApplication.shared` without an extension `#if ... #else` guard."
+                            ),
+                        )
+                    )
+
+    if not warnings:
+        checks.append("iOS extension memory & API boundary clean (AntigravityData pure Swift 6; DesignSystem extension-safe)")
+    return checks, warnings
+
+
+def _check_ios26_compiler_guard(repo_root: Path) -> tuple[list[str], list[AdvisoryWarning]]:
+    checks: list[str] = []
+    warnings: list[AdvisoryWarning] = []
+
+    ios_dir = repo_root / "apps" / "ios"
+    if ios_dir.exists():
+        for sf in sorted(ios_dir.rglob("*.swift")):
+            rel = str(sf.relative_to(repo_root))
+            lines = sf.read_text(encoding="utf-8", errors="ignore").splitlines()
+            compiler_guard_depth = 0
+            if_stack: list[bool] = []
+            for idx, line in enumerate(lines, 1):
+                stripped = line.strip()
+                if stripped.startswith("#if "):
+                    is_c62 = "compiler(>=6.2)" in stripped
+                    if_stack.append(is_c62)
+                    if is_c62:
+                        compiler_guard_depth += 1
+                    continue
+                if stripped == "#else" and if_stack:
+                    if if_stack[-1]:
+                        compiler_guard_depth = max(0, compiler_guard_depth - 1)
+                        if_stack[-1] = False
+                    continue
+                if stripped == "#endif" and if_stack:
+                    if if_stack.pop():
+                        compiler_guard_depth = max(0, compiler_guard_depth - 1)
+                    continue
+                code = line.split("//", 1)[0]
+                if ("#available(iOS 26" in code or "@available(iOS 26" in code) and compiler_guard_depth == 0 and "advisory-ignore" not in line:
+                    warnings.append(
+                        AdvisoryWarning(
+                            check_id="ios26-availability-compiler-guard",
+                            file=rel,
+                            line=idx,
+                            message=(
+                                "Guard iOS 26 availability checks with `#if compiler(>=6.2)` so Xcode 16.x continues compiling."
+                            ),
+                        )
+                    )
+
+    if not warnings:
+        checks.append("iOS 26 `#if compiler(>=6.2)` availability guards clean across apps/ios/")
+    return checks, warnings
+
+
+ALLOWED_SYNTHETIC_MAC_USERS = {
+    "dev",
+    "user",
+    "runner",
+    "ci",
+    "example",
+    "test",
+    "alice",
+    "bob",
+    "alex",
+    "mini",
+    "sandbox",
+    "demo",
+    "pocketion",
+    "vscode",
+    "admin",
+    "shared",
+    "guest",
+    "you",
+    "mbp",
+    "...",
+}
+
+
+def _check_personal_oss_path_hygiene(repo_root: Path) -> tuple[list[str], list[AdvisoryWarning]]:
+    checks: list[str] = []
+    warnings: list[AdvisoryWarning] = []
+    user_path_re = re.compile(r"/Users/([A-Za-z0-9._-]+)")
+    scan_roots = ("apps", "shared", "tests", "scripts", "verification", ".github", ".agents")
+    scan_exts = {".swift", ".kt", ".kts", ".py", ".sh", ".yml", ".yaml", ".md", ".json", ".toml"}
+
+    for root_name in scan_roots:
+        base = repo_root / root_name
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in scan_exts:
+                continue
+            parts = set(p.parts)
+            if parts & {"node_modules", ".build", "build", "output", ".git"}:
+                continue
+            rel = str(p.relative_to(repo_root))
+            for idx, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if "advisory-ignore" in line:
+                    continue
+                for m in user_path_re.finditer(line):
+                    uname = m.group(1)
+                    if uname.lower() not in ALLOWED_SYNTHETIC_MAC_USERS and not uname.startswith("<"):
+                        warnings.append(
+                            AdvisoryWarning(
+                                check_id="personal-oss-path-hygiene",
+                                file=rel,
+                                line=idx,
+                                message=(
+                                    f"Non-generic local macOS user path `/Users/{uname}` detected; "
+                                    "use a generic synthetic placeholder such as `/Users/dev/...`."
+                                ),
+                            )
+                        )
+
+    if not warnings:
+        checks.append("Personal open-source path hygiene clean (zero non-generic `/Users/<name>` paths)")
     return checks, warnings
 
 
@@ -414,6 +625,9 @@ def inspect_advisory_hygiene(repo_root: Path = ROOT) -> dict:
         _check_launch_frame0_hygiene,
         _check_cloud_relay_cookie_isolation,
         _check_composer_ui_and_esdd_parity,
+        _check_extension_memory_boundary,
+        _check_ios26_compiler_guard,
+        _check_personal_oss_path_hygiene,
     ):
         c, w = fn(repo_root)
         checks.extend(c)
@@ -469,12 +683,21 @@ def _run_self_test() -> int:
         ios_ktor = root / "shared/core-protocol/src/iosMain/kotlin/dev/antigravity/shared/protocol/PlatformHttpClient.ios.kt"
         ios_ktor.parent.mkdir(parents=True, exist_ok=True)
         ios_ktor.write_text("configureSession { timeoutIntervalForRequest = 15.0 }\n", encoding="utf-8")
+        jvm_ktor = root / "shared/core-protocol/src/jvmMain/kotlin/dev/antigravity/shared/protocol/PlatformHttpClient.jvm.kt"
+        jvm_ktor.parent.mkdir(parents=True, exist_ok=True)
+        jvm_ktor.write_text("OkHttp.create { config { retryOnConnectionFailure(true) } }\n", encoding="utf-8")
         composer = root / "apps/ios/App/Views/Composer/ChatComposerView.swift"
         composer.parent.mkdir(parents=True, exist_ok=True)
         composer.write_text("if !store.isVerificationMode {\n    HStack {}\n}\n", encoding="utf-8")
         ws_model = root / "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Models/WorkspaceModels.swift"
         ws_model.parent.mkdir(parents=True, exist_ok=True)
-        ws_model.write_text('let cmd = "/btw"\n', encoding="utf-8")
+        ws_model.write_text('import AntigravityShared\nlet cmd = "/btw"\n', encoding="utf-8")
+        ds_file = root / "apps/ios/SharedUI/DesignSystem/BadHelper.swift"
+        ds_file.parent.mkdir(parents=True, exist_ok=True)
+        ds_file.write_text("func bad() {\n    _ = UIApplication.shared\n    if #available(iOS 26.0, *) {}\n}\n", encoding="utf-8")
+        leak_file = root / "scripts/leak_sample.py"
+        leak_file.parent.mkdir(parents=True, exist_ok=True)
+        leak_file.write_text('PATH = "/Users/' + 'corpemployee/work/repo"\n', encoding="utf-8")
 
         res = inspect_advisory_hygiene(root)
         ids = {w["check_id"] for w in res["warnings"]}
@@ -483,9 +706,12 @@ def _run_self_test() -> int:
             "launch-frame0-hygiene",
             "cloud-relay-cookie-isolation",
             "composer-ui-and-esdd-parity",
+            "extension-memory-boundary",
+            "ios26-availability-compiler-guard",
+            "personal-oss-path-hygiene",
         }
         assert expected.issubset(ids), f"Missing expected advisory IDs: {expected - ids}"
-        assert res["warning_count"] >= 7, f"Expected >= 7 synthetic warnings, got {res['warning_count']}"
+        assert res["warning_count"] >= 12, f"Expected >= 12 synthetic warnings, got {res['warning_count']}"
 
     print("verify_advisory_hygiene.py --self-test PASSED")
     return 0

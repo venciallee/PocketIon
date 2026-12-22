@@ -450,16 +450,35 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
     advisory_warnings: list[str] = []
     advisory_path = VERIFICATION_DIR / "verify_advisory_hygiene.py"
     if advisory_path.exists():
-        adv_rc, adv_out = run_subprocess([sys.executable, str(advisory_path), "--json"])
-        if adv_rc == 0 and adv_out.strip():
+        adv_st_rc, adv_st_out = run_subprocess([sys.executable, str(advisory_path), "--self-test"])
+        if adv_st_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 verification/verify_advisory_hygiene.py --self-test",
+                summary="verify_advisory_hygiene.py --self-test failed",
+                tail_log=filter_noise_lines(adv_st_out)[-args.tail_lines :],
+            )
+        adv_rc, adv_out = run_subprocess([sys.executable, str(advisory_path), "--strict", "--json"])
+        if adv_out.strip():
             try:
                 adv_payload = json.loads(adv_out)
                 for w in adv_payload.get("warnings", []):
                     advisory_warnings.append(
-                        f"[WARN] [{w.get('check_id', 'advisory')}] {w.get('file', '?')}:{w.get('line', 1)} — {w.get('message', '')}"
+                        f"[FAIL] [{w.get('check_id', 'hygiene')}] {w.get('file', '?')}:{w.get('line', 1)} — {w.get('message', '')}"
                     )
             except Exception:
                 pass
+        if adv_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 verification/verify_advisory_hygiene.py --strict",
+                summary=f"Runtime & cross-boundary hygiene gate failed ({len(advisory_warnings)} violation(s))",
+                tail_log=(advisory_warnings or filter_noise_lines(adv_out))[-args.tail_lines :],
+            )
 
     duration_ms = int((time.monotonic() - t0) * 1000)
     adv_suffix = f", {len(advisory_warnings)} advisory warning(s)" if advisory_warnings else ", 0 advisory warnings"
