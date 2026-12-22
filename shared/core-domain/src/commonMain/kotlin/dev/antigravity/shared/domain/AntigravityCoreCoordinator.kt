@@ -12754,6 +12754,8 @@ public class AntigravityCoreCoordinator(
                 }
                 val trailing = when (itemPhase) {
                     LiveProgressPhase.WAITING_APPROVAL -> "Approve"
+                    LiveProgressPhase.UNREAD -> "New reply"
+                    LiveProgressPhase.FAILED -> "Failed"
                     LiveProgressPhase.COMPLETED ->
                         if (summary.totalAdditions == 0 && summary.totalDeletions == 0) {
                             "Done"
