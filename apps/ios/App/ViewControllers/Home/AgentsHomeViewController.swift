@@ -1239,6 +1239,17 @@ public struct AgentsHomeViewController: View {
                 reduceMotion ? nil : .easeInOut(duration: 0.25),
                 value: visibleUnread.map(\.cascadeId)
             )
+            .task(id: visibleUnread.map(\.cascadeId)) {
+                let visibleIds = visibleUnread.map(\.cascadeId)
+                guard !store.isVerificationMode,
+                      !visibleIds.isEmpty,
+                      store.hasPairedBackend || store.isLiveBackendConnected else {
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                store.requestPreloadForVisibleConversations(visibleIds)
+            }
         }
     }
 

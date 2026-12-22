@@ -2175,6 +2175,14 @@ fun AgentsHomeScreen(
                                         }
                                     }
                                 }
+                                val visibleUnreadIds = remember(visibleUnread) { visibleUnread.map { it.cascadeId } }
+                                LaunchedEffect(visibleUnreadIds, connectionState.isConnected, coordinator.isVerificationMode) {
+                                    if (coordinator.isVerificationMode || !connectionState.isConnected || visibleUnreadIds.isEmpty()) {
+                                        return@LaunchedEffect
+                                    }
+                                    delay(150L)
+                                    coordinator.prioritizeConversationPreloads(visibleUnreadIds)
+                                }
                                 AnimatedVisibility(
                                     visible = unreadSummaries.isNotEmpty(),
                                     enter = homeSectionEnter,

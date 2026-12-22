@@ -5230,33 +5230,65 @@ private struct CascadeFloatingSyncPillHost: View {
     let isVerificationMode: Bool
     let isAnimated: Bool
 
-    @State private var displayedPill: CascadeFloatingSyncPillModel? = nil
-    @State private var shownAtUptime: TimeInterval? = nil
+    @State private var displayedPill: CascadeFloatingSyncPillModel?
+    @State private var shownAtUptime: TimeInterval?
+
+    init(
+        pill: CascadeFloatingSyncPillModel?,
+        hasVisibleContent: Bool,
+        isVerificationMode: Bool,
+        isAnimated: Bool
+    ) {
+        self.pill = pill
+        self.hasVisibleContent = hasVisibleContent
+        self.isVerificationMode = isVerificationMode
+        self.isAnimated = isAnimated
+        let shouldShowImmediately = pill != nil && !ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+            hasVisibleContent: hasVisibleContent,
+            isVerificationMode: isVerificationMode
+        )
+        self._displayedPill = State(initialValue: shouldShowImmediately ? pill : nil)
+        self._shownAtUptime = State(initialValue: shouldShowImmediately ? ProcessInfo.processInfo.systemUptime : nil)
+    }
 
     private var taskKey: String {
         let pillKey = pill.map { "\($0.accessibilityId)|\($0.title)" } ?? "none"
         return "\(pillKey)|\(hasVisibleContent)|\(isVerificationMode)"
     }
 
+    private var effectiveDisplayedPill: CascadeFloatingSyncPillModel? {
+        if !ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+            hasVisibleContent: hasVisibleContent,
+            isVerificationMode: isVerificationMode
+        ) {
+            return pill
+        }
+        return displayedPill
+    }
+
     var body: some View {
         let transition: AnyTransition = reduceMotion
             ? .opacity
             : .move(edge: .top).combined(with: .opacity)
+        let activePill = effectiveDisplayedPill
 
-        Group {
-            if let displayedPill {
+        // Concrete `ZStack` (never an empty `Group`, which drops `.task(id:)` when its child
+        // `if let` evaluates to nil) so hysteresis tasks always attach and execute reliably.
+        ZStack {
+            if let activePill {
                 AntigravityFloatingLoadingPill(
-                    title: displayedPill.title,
+                    title: activePill.title,
                     isAnimated: isAnimated
                 )
                 .allowsHitTesting(false)
                 .transition(transition)
-                .accessibilityIdentifier(displayedPill.accessibilityId)
+                .accessibilityIdentifier(activePill.accessibilityId)
             }
         }
+        .allowsHitTesting(false)
         .animation(
             isAnimated ? AntigravityMotion.disclosure(reduceMotion: reduceMotion) : nil,
-            value: displayedPill
+            value: activePill
         )
         .task(id: taskKey) {
             if let target = pill {
