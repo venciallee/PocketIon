@@ -1,6 +1,6 @@
 """Home lists (v3): Needs you, then Running — one pattern for both. Each shows 3 rows; past 3, the last row of
 the same card says "N more waiting ›" / "N more running ›" and opens a sheet with that whole section. The sheet
-is where the list grows and scrolls (it fits its content up to the large detent); Home never grows or scrolls.
+is where the list grows and scrolls (it fits its content up to the large detent); Home never grows.
 A running row says what it is doing now (its live line) and for how long — not the host, "Running" or a step
 number. A waiting row says what it asks in words — not the raw command."""
 import io, contextlib
@@ -107,17 +107,18 @@ def _ios_sheet(kind):
     """The whole section in a sheet: title with the count (and Approve all for Needs you), the same rows, scrolling
     inside the sheet. It opens at the height of its content, up to the large detent. Tap a row: the sheet closes and
     the chat opens."""
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True)
+    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=40, nested=True)
     if kind == 'run':
         title, right, rows = f'Running · {len(RUN)}', '', [i_run(*r) for r in RUN]
     else:
         title, right, rows = f'Needs you · {len(NEED)}', capsule_(wide=True), [i_need(*n) for n in NEED]
     head_ = f'<div style="display: flex; align-items: center; height: 44px; position: relative; flex: none"><span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">{title}</span><span style="position: absolute; right: 0">{close}</span></div>'
-    card = f'<div style="border-radius: 18px; {lg_card(th)}; overflow: hidden; flex: none">{DIV.join(rows)}</div>'
+    card = f'<div style="border-radius: 22px; {lg_card(th)}; overflow: hidden; flex: none">{DIV.join(rows)}</div>'
     fade = f'<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(180deg, rgba(28,29,32,0), rgba(28,29,32,0.95))"></div>'
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column">{card}{fade if kind == "run" else ""}</div>'
-    top = 150 if kind == 'run' else 384
-    return ios_home() + SB.scrim(0.35) + SB.ios_sheet_shell(top, head_ + lst + right, title)
+    top = 150 if kind == 'run' else 389
+    # Home's sheets keep Home's margin: 16 at the sides, and 16 under the button.
+    return ios_home() + SB.scrim(0.35) + SB.ios_sheet_shell(top, head_ + lst + right, title).replace('padding: 8px 18px 22px', 'padding: 8px 16px 16px', 1)
 
 
 # ---------------------------------------------------------------- Android
@@ -177,7 +178,7 @@ def and_sheet(kind):
         rows = ''.join(a_need(i, n, 'first' if i == 0 else ('last' if i == len(NEED) - 1 else 'mid')) for i, n in enumerate(NEED))
     head_ = f'<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 22px">{title}</span>{right}{close}</div>'
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px">{rows}</div>'
-    top = 150 if kind == 'run' else 360
+    top = 150 if kind == 'run' else 453
     return and_home() + SB.scrim(0.4) + SB.and_sheet_shell(top, head_ + lst, title)
 
 
@@ -220,10 +221,10 @@ row = ''.join([mini('✕', 'Today', '“Running · 9” but three rows and no wa
                mini('②', '“6 more running” → sheet', 'The whole section, the same rows, scrolling inside the sheet. Tap a row: the sheet closes, the chat opens.', ios_sheet('run')),
                mini('③', '“2 more waiting” → sheet', 'Same sheet for Needs you, with its button under the list. One of the five needs an answer, so it says Approve 4.', ios_sheet('need'))])
 rules = [('One pattern', 'Needs you and Running work the same: three rows, then “N more waiting ›” / “N more running ›” as the last row of the same card, then a sheet. No “See all”, no inline growing.'),
-         ('The sheet', 'Title with the count, and for Needs you the Approve button at full width under the list. The same rows as Home. It opens at the height of its content, up to the large detent, and the list scrolls inside it — Home itself never grows or scrolls.'),
+         ('The sheet', 'Title with the count, and for Needs you the Approve button at full width under the list. The same rows as Home. It opens at the height of its content, up to the large detent, and the list scrolls inside it. Home itself never grows; it scrolls only when it is too tall for the screen.'),
          ('Rows', 'Running: title, then what it is doing now; on the right, how long the turn has run (only when known). No host — the pill already says it, so “Cloud ·” / “MacBook Pro ·” appears only in All hosts. Never “Running” or “Step 386”. Waiting: what it asks in words (“Run a command · 12m”, “Merge PR #42 into main · risky”), never the raw command.'),
          ('Order', 'Needs you: oldest first. Running: most recent activity first. Rows keep their order while the sheet is open; a finished one fades out.'),
-         ('Greeting', 'With lists on screen the big greeting is one line: “5 need you · 9 running”.')]
+         ('Greeting', 'With two or more lists on screen the big greeting is one line: “5 need you · 9 running”.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {HAIR}; font-size: 13px; line-height: 1.45"><span style="width: 120px; flex: none; font-weight: 600">{a}</span><span style="color: {BODY}">{b}</span></div>' for a, b in rules)
 body = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px; color: {INK}">

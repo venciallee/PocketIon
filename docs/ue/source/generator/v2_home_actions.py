@@ -137,7 +137,7 @@ def spec():
              ('A tap answers at once', 'Press: 0.96, a light haptic. Approve all: the check becomes a ring, “1 of 4”, each row’s mark becomes a check. Mark all read: the dots go out one after the other, 100 ms apart.'),
              ('Then it leaves', 'The list folds in 300 ms, the one below moves up, Running counts up and gets the room. Mark all read keeps its toast with Undo. A row that failed stays, with Retry, as today.'),
              ('Reduce Motion', 'No folding and no wave: a 200 ms fade.'),
-             ('In the sheets', 'On iPhone the same two buttons sit under the list at full width, 44 high. On Android they stay beside the title.')]
+             ('In the sheets', 'Only Needs you has its button there too: on iPhone under the list at full width, 44 high, on Android beside the title. The Unread sheet only lists them; Mark all read stays on Home.')]
     lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 11px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.5"><span style="width: 150px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
     hd = lambda s_: f'<div style="font-size: 16px; font-weight: 700; padding-bottom: 12px">{s_}</div>'
     return f'''

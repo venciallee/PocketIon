@@ -3,8 +3,8 @@
 Order by what you do next: Needs you (it waits for you) → Unread (it finished and you haven't looked) → Running
 (nothing to do yet). Each section: a header with its count, up to 3 rows in one card, and past what fits, the
 card's last row "N more unread ›" opens a sheet with the whole section. Unread's header action is Mark all read, as
-Needs you's is Approve all. Unread = SidebarTaskStatusHelper's unreadDone (isUnread, not waiting or running):
-emerald dot when the turn finished, coral when it ended in an error.
+Needs you's is Approve all; it is on Home only, the sheet just lists them. Unread = SidebarTaskStatusHelper's
+unreadDone (isUnread, not waiting or running): emerald dot when the turn finished, coral when it ended in an error.
 Rows fit above the composer: past what fits, Running gives up rows first, then Unread; Needs you never does. All values are synthetic placeholders (AGENTS.md)."""
 from v2common import *
 import io, contextlib
@@ -134,16 +134,17 @@ def ios_home(th, unread=True, n=(2, 2, 1), toast=None):
 
 
 def ios_sheet(th):
-    """The whole Unread section: title with the count, Mark all read, the same rows, scrolling inside the sheet."""
+    """The whole Unread section: title with the count, the same rows, scrolling inside the sheet. No button: Mark all
+    read is on Home. The same shell as the other two lists' sheets (v2_home_lists), as high as its content."""
     t = T[th]
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True)
+    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=40, nested=True)
     hd = (f'<div style="display: flex; align-items: center; height: 44px; position: relative"><span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">Unread · {len(UNREAD)}</span>'
           f'<span style="position: absolute; right: 0">{close}</span></div>')
-    rows = f'<div style="border-radius: 18px; {lg_card(th)}; overflow: hidden">{div(th).join(r_unread(th, u) for u in UNREAD)}</div>'
+    rows = f'<div style="border-radius: 22px; {lg_card(th)}; overflow: hidden; flex: none">{div(th).join(r_unread(th, u) for u in UNREAD)}</div>'
     scrim = f'<div aria-hidden="true" style="position: absolute; inset: 0; background: {t["scrim"]}; z-index: 4"></div>'
-    sheet = (f'<section role="dialog" aria-label="Unread" style="position: absolute; left: 8px; right: 8px; top: 334px; bottom: 8px; z-index: 5; border-radius: 34px; padding: 10px 16px 16px; '
+    sheet = (f'<section role="dialog" aria-label="Unread" style="position: absolute; left: 8px; right: 8px; top: 386px; bottom: 8px; z-index: 5; border-radius: 44px; padding: 8px 16px 20px; '
              f'box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; {lg_sheet(th)}">'
-             f'<div style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: {t["hair2"]}"></div>{hd}{rows}{list_action(th, "read", wide=True)}</section>')
+             f'<div style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: {t["hair2"]}"></div>{hd}{rows}</section>')
     return margins(ios_home(th) + scrim + sheet)
 
 
@@ -213,11 +214,12 @@ def _and_home():
 
 
 def and_sheet():
+    # as high as its content: 20 under the last row, then 24 for the gesture bar
     rows = ''.join(a_unread(u, 'first' if i == 0 else ('last' if i == len(UNREAD) - 1 else 'mid')) for i, u in enumerate(UNREAD))
-    hd = (f'<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 22px">Unread · {len(UNREAD)}</span>{list_action("dark", "read", plat="and")}'
+    hd = (f'<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 22px">Unread · {len(UNREAD)}</span>'
           f'<span style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic("close", 22, sw=2)}</span></div>')
     return (and_home() + f'<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.5); z-index: 4"></div>'
-            f'<section role="dialog" aria-label="Unread" style="position: absolute; left: 0; right: 0; top: 330px; bottom: 0; z-index: 5; border-radius: 28px 28px 0 0; background: {CONT}; padding: 8px 16px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">'
+            f'<section role="dialog" aria-label="Unread" style="position: absolute; left: 0; right: 0; top: 373px; bottom: 0; z-index: 5; border-radius: 28px 28px 0 0; background: {CONT}; padding: 8px 16px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">'
             f'<div style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: {AT["muted"]}; margin: 14px 0 6px"></div>{hd}'
             f'<div style="display: flex; flex-direction: column; gap: 2px">{rows.replace(f"background: {CONT}", "background: #222326").replace("background: #222326; display: flex; align-items: center; justify-content: center; flex: none", "background: #2B2C2F; display: flex; align-items: center; justify-content: center; flex: none")}</div></section>')
 
@@ -249,7 +251,7 @@ GAP = '<div style="width: 22px; flex: none"></div>'
 AM_ = dict(S=0.475, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)
 row1 = (mini('1', 'Three lists, one pattern', 'Needs you → Unread → Running. Each: header, up to 3 rows, “N more … ›”.', ios_home('dark'))
         + GAP + mini('1', 'Light', '', ios_home('light'), 'light')
-        + GAP + mini('2', 'N more unread ›', 'The whole section in a sheet, Mark all read in its title row.', ios_sheet('dark'))
+        + GAP + mini('2', 'N more unread ›', 'The whole list in a sheet. It only lists them: Mark all read stays on Home.', ios_sheet('dark'))
         + GAP + mini('3', 'Mark all read', 'The section leaves; one toast with Undo; Running gets the room.', ios_home('dark', unread=False, n=(2, 0, 3), toast='Marked 6 as read'))
         + GAP + mini('A', 'Android', 'M3 segmented list, same order.', and_home(), **AM_)
         + GAP + mini('A', 'Android sheet', '', and_sheet(), **AM_))
@@ -261,26 +263,26 @@ rows_t = [('Header', 'Needs you 2, the count in amber', 'Unread 6, the count in 
           ('Row text', 'What it asks, in words · how long', 'The first line of the reply (failure reason in coral)', 'What it is doing now'),
           ('Right side', '—', 'When it finished', 'How long it has run'),
           ('Header action', 'Approve all, solid. “Approve 4” when one of five needs an answer', 'Mark all read, tonal', '—'),
-          ('More', '“N more waiting ›” → sheet', '“N more unread ›” → sheet', '“N more running ›” → sheet'),
+          ('More', '“N more waiting ›” → sheet', '“N more unread ›” → sheet, the list only', '“N more running ›” → sheet'),
           ('Leaves when', 'Answered', 'Opened, or marked read', 'Finished (→ Unread) or asks (→ Needs you)')]
 th_ = lambda s: f'<th style="text-align: left; padding: 8px 12px; font-size: 12px; font-weight: 600; color: {D["sec"]}; border-bottom: 1px solid {D["hair2"]}">{s}</th>'
 td_ = lambda s, b=False: f'<td style="padding: 8px 12px; font-size: 13px; line-height: 1.4; vertical-align: top; border-bottom: 1px solid {D["hair"]}; {"font-weight: 600;" if b else "color: " + D["body"] + ";"}">{s}</td>'
 table = (f'<table style="border-collapse: collapse; width: 100%"><tr>{"".join(th_(c) for c in cols)}</tr>'
          + ''.join('<tr>' + td_(r[0], True) + ''.join(td_(x) for x in r[1:]) + '</tr>' for r in rows_t) + '</table>')
 
-rules = [('Order', 'Needs you → Unread → Running: first what waits for you, then what finished and you haven’t looked at, then what needs nothing yet. Empty lists are hidden, as today. The short greeting shows when two or more lists are there (today: both) and counts those (“2 need you · 6 unread · 9 running”).'),
+rules = [('Order', 'Needs you → Unread → Running: first what waits for you, then what finished and you haven’t looked at, then what needs nothing yet. Empty lists are hidden, as today. The short greeting shows when two or more lists are there, as today, and counts those (“2 need you · 6 unread · 9 running”).'),
          ('What is unread', 'What the sidebar already calls unreadDone: isUnread and neither waiting nor running (SidebarTaskStatusHelper.classifyConversation). Emerald dot when the turn finished, coral when it ended in an error — the sidebar’s own colours. A failed send stays where it is today.'),
          ('Rows fit above the composer', 'Each list shows up to 3 rows, as today. If the three don’t fit between the greeting and the project chips, Running gives up rows first, then Unread, down to 1 row each; Needs you never does. What’s left out is behind that list’s “N more … ›” row. Still too tall (small phone, large text): Home scrolls, as today. 390 × 844 with all three busy: 2 · 2 · 1; Android 412 × 915 the same.'),
          ('Moves', 'A running turn that finishes while you’re elsewhere slides from Running into Unread (250 ms); one that asks slides into Needs you. Opening an unread conversation marks it read: when you come back its row is gone.'),
          ('Mark all read', 'Runs at once, no confirmation; the section collapses; one toast “Marked 6 as read · Undo” (the menus’ toast host). Per row: Mark as read in the conversation menu (v4 menus: long-press a row).'),
-         ('Sheet', 'Same as the other two: the title with the count, close, the same rows, and the list’s button at full width under them; tap a row → the sheet closes and the chat opens; rows keep their order while the sheet is open, a read one fades out; the sheet closes itself when it empties.'),
+         ('Sheet', 'Same as the other two: the title with the count, close, the same rows. It only lists them: Mark all read is on Home and not repeated here. Tap a row → the sheet closes and the chat opens; rows keep their order while the sheet is open, a read one fades out; the sheet closes itself when it empties.'),
          ('Words', 'Unread / 未读 · “4 more unread” / 还有 4 项未读 · Mark all read / 全部标为已读 · “Marked 6 as read” / 已将 6 项标为已读.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
 
 body = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px; color: {D["ink"]}">
   <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Home · Needs you, Unread, Running</h1>
-  <span style="font-size: 15px; color: {D["sec"]}">A third list with the same pattern: what finished while you were away, waiting to be read. Same header, same rows, same “N more ›” sheet, Mark all read like Approve all.</span></div>
+  <span style="font-size: 15px; color: {D["sec"]}">A third list with the same pattern: what finished while you were away, waiting to be read. Same header, with Mark all read where Needs you has Approve all; same rows, same “N more ›” sheet.</span></div>
   <div style="display: flex; align-items: flex-start">{row1}</div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">One pattern, three lists</div>{table}</div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
