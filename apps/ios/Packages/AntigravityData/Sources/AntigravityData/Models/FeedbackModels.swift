@@ -171,6 +171,33 @@ public struct FeedbackPostedIssue: Codable, Sendable, Equatable {
     }
 }
 
+/// Completed outcome of the `/feedback` sheet once the user submits (either directly via GitHub API
+/// or via the pre-filled browser fallback). Callers clear the composer draft and dismiss the sheet.
+public enum FeedbackSubmissionOutcome: Sendable, Equatable {
+    case posted(FeedbackPostedIssue)
+    case openedInBrowser(bodyCopiedSeparately: Bool)
+}
+
+/// OAuth token bundle returned by GitHub Device Flow or single-use `refresh_token` rotation.
+public struct FeedbackOAuthTokenBundle: Codable, Sendable, Equatable {
+    public let accessToken: String
+    public let refreshToken: String?
+
+    public init(accessToken: String, refreshToken: String? = nil) {
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+    }
+}
+
+/// Normalized outcome of `POST https://github.com/login/oauth/access_token` during Device Flow
+/// polling or `refresh_token` rotation.
+public enum FeedbackTokenExchangeOutcome: Sendable, Equatable {
+    case authorized(FeedbackOAuthTokenBundle)
+    case authorizationPending
+    case slowDown
+    case failed(FeedbackGitHubError)
+}
+
 /// Honest error taxonomy for `/feedback` GitHub Device Flow & issue posting (`v2-ds-feedback`).
 public enum FeedbackGitHubError: Error, Sendable, Equatable {
     case clientNotConfigured
@@ -359,6 +386,39 @@ public enum FeedbackMarkdownBuilder {
             return .timedOut
         default:
             return .offlineOrServer(statusCode: statusCode)
+        }
+    }
+
+    /// Parses a GitHub `POST /login/oauth/access_token` response (Device Flow or `refresh_token` rotation).
+    /// GitHub returns HTTP 200 even for OAuth error payloads (`{"error": "..."}`).
+    public static func parseTokenExchange(
+        accessToken: String?,
+        refreshToken: String?,
+        errorCode: String?,
+        isRefreshGrant: Bool = false
+    ) -> FeedbackTokenExchangeOutcome {
+        let cleanAccess = accessToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !cleanAccess.isEmpty {
+            let trimmedRefresh = refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanRefresh = (trimmedRefresh?.isEmpty == false) ? trimmedRefresh : nil
+            return .authorized(FeedbackOAuthTokenBundle(accessToken: cleanAccess, refreshToken: cleanRefresh))
+        }
+        let err = errorCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch err {
+        case "authorization_pending":
+            return .authorizationPending
+        case "slow_down":
+            return .slowDown
+        case "expired_token":
+            return .failed(isRefreshGrant ? .unauthorized : .deviceCodeExpired)
+        case "access_denied":
+            return .failed(.accessDenied)
+        case "bad_refresh_token", "invalid_grant", "incorrect_client_credentials":
+            return .failed(.unauthorized)
+        case "":
+            return .failed(isRefreshGrant ? .unauthorized : .unknown("Authorization failed"))
+        default:
+            return .failed(isRefreshGrant ? .unauthorized : .unknown(err))
         }
     }
 }

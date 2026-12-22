@@ -19,12 +19,16 @@ public final class GitHubFeedbackService {
 
     private static let keychainService = "com.thousandtimes.pocketion.github-feedback"
     private static let keychainTokenAccount = "oauth_access_token"
+    private static let keychainRefreshTokenAccount = "oauth_refresh_token"
     private static let handleDefaultsKey = "pocketion.feedback.github_handle.v1"
 
     public private(set) var connectedHandle: String? = nil
+    @ObservationIgnored private var inFlightRefreshTask: Task<String?, Never>? = nil
 
     public var isConnected: Bool {
-        !(connectedHandle?.isEmpty ?? true) && readAccessToken() != nil
+        guard !(connectedHandle?.isEmpty ?? true) else { return false }
+        if readAccessToken() != nil { return true }
+        return isDeviceFlowConfigured && readRefreshToken() != nil
     }
 
     /// Reads the configured GitHub App Client ID from `Info.plist` (`POCKETION_GITHUB_FEEDBACK_CLIENT_ID`).
@@ -84,7 +88,8 @@ public final class GitHubFeedbackService {
     public func refreshConnectionState() {
         let savedHandle = UserDefaults.standard.string(forKey: Self.handleDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let savedHandle, !savedHandle.isEmpty, readAccessToken() != nil {
+        let hasValidToken = readAccessToken() != nil || (isDeviceFlowConfigured && readRefreshToken() != nil)
+        if let savedHandle, !savedHandle.isEmpty, hasValidToken {
             connectedHandle = savedHandle
         } else {
             connectedHandle = nil
@@ -92,7 +97,10 @@ public final class GitHubFeedbackService {
     }
 
     public func disconnect() {
+        inFlightRefreshTask?.cancel()
+        inFlightRefreshTask = nil
         deleteAccessToken()
+        deleteRefreshToken()
         UserDefaults.standard.removeObject(forKey: Self.handleDefaultsKey)
         connectedHandle = nil
     }
@@ -164,44 +172,76 @@ public final class GitHubFeedbackService {
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 continue
             }
-            if let token = json["access_token"] as? String, !token.isEmpty {
-                saveAccessToken(token)
-                let handle = (try? await fetchAuthenticatedHandle(token: token)) ?? "github-user"
+            let outcome = FeedbackMarkdownBuilder.parseTokenExchange(
+                accessToken: json["access_token"] as? String,
+                refreshToken: json["refresh_token"] as? String,
+                errorCode: json["error"] as? String,
+                isRefreshGrant: false
+            )
+            switch outcome {
+            case .authorized(let bundle):
+                saveAccessToken(bundle.accessToken)
+                if let refreshToken = bundle.refreshToken {
+                    saveRefreshToken(refreshToken)
+                } else {
+                    deleteRefreshToken()
+                }
+                let handle = (try? await fetchAuthenticatedHandle(token: bundle.accessToken)) ?? "github-user"
                 UserDefaults.standard.set(handle, forKey: Self.handleDefaultsKey)
                 connectedHandle = handle
                 return handle
-            }
-            if let errorCode = json["error"] as? String {
-                switch errorCode {
-                case "authorization_pending":
-                    continue
-                case "slow_down":
-                    pollInterval += 5
-                    continue
-                case "expired_token":
-                    throw FeedbackGitHubError.deviceCodeExpired
-                case "access_denied":
-                    throw FeedbackGitHubError.accessDenied
-                default:
-                    throw FeedbackGitHubError.unknown(errorCode)
-                }
+            case .authorizationPending:
+                continue
+            case .slowDown:
+                pollInterval += 5
+                continue
+            case .failed(let error):
+                throw error
             }
         }
         throw FeedbackGitHubError.deviceCodeExpired
     }
 
     /// Posts a public issue to `venciallee/PocketIon` (`title` + `body` only; no labels).
+    /// Transparently rotates expiring GitHub App Device Flow user tokens (`ghu_` / `ghr_`) once on `401`.
     public func postIssue(
         draft: FeedbackDraft,
         environment: FeedbackEnvironmentSnapshot
     ) async throws -> FeedbackPostedIssue {
-        guard let token = readAccessToken(), !token.isEmpty else {
+        var activeToken: String
+        if let stored = readAccessToken(), !stored.isEmpty {
+            activeToken = stored
+        } else if let refreshed = try await refreshAccessTokenIfPossible(failedAccessToken: nil) {
+            activeToken = refreshed
+        } else {
+            disconnect()
             throw FeedbackGitHubError.unauthorized
         }
 
         let title = FeedbackMarkdownBuilder.issueTitle(for: draft)
         let body = FeedbackMarkdownBuilder.issueBody(for: draft, environment: environment)
 
+        do {
+            return try await performPostIssueRequest(token: activeToken, title: title, body: body)
+        } catch FeedbackGitHubError.unauthorized {
+            if let refreshed = try await refreshAccessTokenIfPossible(failedAccessToken: activeToken) {
+                do {
+                    return try await performPostIssueRequest(token: refreshed, title: title, body: body)
+                } catch FeedbackGitHubError.unauthorized {
+                    disconnect()
+                    throw FeedbackGitHubError.unauthorized
+                }
+            }
+            disconnect()
+            throw FeedbackGitHubError.unauthorized
+        }
+    }
+
+    private func performPostIssueRequest(
+        token: String,
+        title: String,
+        body: String
+    ) async throws -> FeedbackPostedIssue {
         let url = URL(string: "https://api.github.com/repos/\(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)/issues")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -220,7 +260,6 @@ public final class GitHubFeedbackService {
             throw FeedbackGitHubError.offlineOrServer(statusCode: nil)
         }
         if http.statusCode == 401 {
-            disconnect()
             throw FeedbackGitHubError.unauthorized
         }
         guard (200...299).contains(http.statusCode) else {
@@ -234,6 +273,55 @@ public final class GitHubFeedbackService {
         }
         let postedTitle = (json["title"] as? String) ?? title
         return FeedbackPostedIssue(number: number, htmlURL: htmlURL, title: postedTitle)
+    }
+
+    /// Serialized single-use refresh token rotation for GitHub App Device Flow tokens (no `client_secret`).
+    private func refreshAccessTokenIfPossible(failedAccessToken: String?) async throws -> String? {
+        if let existingTask = inFlightRefreshTask {
+            return await existingTask.value
+        }
+        if let current = readAccessToken(), !current.isEmpty,
+           let failedAccessToken, current != failedAccessToken {
+            return current
+        }
+        let clientId = configuredClientId
+        guard !clientId.isEmpty, let storedRefresh = readRefreshToken(), !storedRefresh.isEmpty else {
+            return nil
+        }
+
+        let task = Task<String?, Never> { @MainActor in
+            defer { self.inFlightRefreshTask = nil }
+            var request = URLRequest(url: URL(string: "https://github.com/login/oauth/access_token")!)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 20
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = "client_id=\(self.percentEncode(clientId))&grant_type=refresh_token&refresh_token=\(self.percentEncode(storedRefresh))"
+                .data(using: .utf8)
+
+            guard let (data, response) = try? await self.performRequest(request),
+                  let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return nil
+            }
+            let outcome = FeedbackMarkdownBuilder.parseTokenExchange(
+                accessToken: json["access_token"] as? String,
+                refreshToken: json["refresh_token"] as? String,
+                errorCode: json["error"] as? String,
+                isRefreshGrant: true
+            )
+            if case .authorized(let bundle) = outcome {
+                self.saveAccessToken(bundle.accessToken)
+                if let newRefresh = bundle.refreshToken {
+                    self.saveRefreshToken(newRefresh)
+                }
+                return bundle.accessToken
+            }
+            return nil
+        }
+        inFlightRefreshTask = task
+        return await task.value
     }
 
     private func fetchAuthenticatedHandle(token: String) async throws -> String {
@@ -274,23 +362,47 @@ public final class GitHubFeedbackService {
     // MARK: - Keychain Storage
 
     private func saveAccessToken(_ token: String) {
-        guard let data = token.data(using: .utf8) else { return }
-        deleteAccessToken()
+        saveKeychainSecret(token, account: Self.keychainTokenAccount)
+    }
+
+    private func readAccessToken() -> String? {
+        readKeychainSecret(account: Self.keychainTokenAccount)
+    }
+
+    private func deleteAccessToken() {
+        deleteKeychainSecret(account: Self.keychainTokenAccount)
+    }
+
+    private func saveRefreshToken(_ token: String) {
+        saveKeychainSecret(token, account: Self.keychainRefreshTokenAccount)
+    }
+
+    private func readRefreshToken() -> String? {
+        readKeychainSecret(account: Self.keychainRefreshTokenAccount)
+    }
+
+    private func deleteRefreshToken() {
+        deleteKeychainSecret(account: Self.keychainRefreshTokenAccount)
+    }
+
+    private func saveKeychainSecret(_ value: String, account: String) {
+        guard let data = value.data(using: .utf8) else { return }
+        deleteKeychainSecret(account: account)
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: Self.keychainService,
-            kSecAttrAccount: Self.keychainTokenAccount,
+            kSecAttrAccount: account,
             kSecValueData: data,
             kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         SecItemAdd(query as CFDictionary, nil)
     }
 
-    private func readAccessToken() -> String? {
+    private func readKeychainSecret(account: String) -> String? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: Self.keychainService,
-            kSecAttrAccount: Self.keychainTokenAccount,
+            kSecAttrAccount: account,
             kSecReturnData: true,
             kSecMatchLimit: kSecMatchLimitOne
         ]
@@ -300,11 +412,11 @@ public final class GitHubFeedbackService {
         return String(data: data, encoding: .utf8)
     }
 
-    private func deleteAccessToken() {
+    private func deleteKeychainSecret(account: String) {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: Self.keychainService,
-            kSecAttrAccount: Self.keychainTokenAccount
+            kSecAttrAccount: account
         ]
         SecItemDelete(query as CFDictionary)
     }

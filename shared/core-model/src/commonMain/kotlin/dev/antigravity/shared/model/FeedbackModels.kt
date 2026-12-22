@@ -116,6 +116,35 @@ public data class FeedbackPostedIssue(
 )
 
 /**
+ * Completed outcome of the `/feedback` sheet once the user submits (either directly via GitHub API
+ * or via the pre-filled browser fallback). Callers clear the composer draft and dismiss the sheet.
+ */
+public sealed interface FeedbackSubmissionOutcome {
+    public data class Posted(public val issue: FeedbackPostedIssue) : FeedbackSubmissionOutcome
+    public data class OpenedInBrowser(public val bodyCopiedSeparately: Boolean) : FeedbackSubmissionOutcome
+}
+
+/**
+ * OAuth token bundle returned by GitHub Device Flow or single-use `refresh_token` rotation.
+ */
+@Serializable
+public data class FeedbackOAuthTokenBundle(
+    public val accessToken: String,
+    public val refreshToken: String? = null,
+)
+
+/**
+ * Normalized outcome of `POST https://github.com/login/oauth/access_token` during Device Flow
+ * polling or `refresh_token` rotation.
+ */
+public sealed interface FeedbackTokenExchangeOutcome {
+    public data class Authorized(public val bundle: FeedbackOAuthTokenBundle) : FeedbackTokenExchangeOutcome
+    public data object AuthorizationPending : FeedbackTokenExchangeOutcome
+    public data object SlowDown : FeedbackTokenExchangeOutcome
+    public data class Failed(public val error: FeedbackGitHubError) : FeedbackTokenExchangeOutcome
+}
+
+/**
  * Honest error taxonomy for `/feedback` GitHub Device Flow & issue posting (`v2-ds-feedback`).
  */
 public sealed interface FeedbackGitHubError {
@@ -276,6 +305,41 @@ public object FeedbackMarkdownBuilder {
         410 -> FeedbackGitHubError.IssuesDisabled
         408, 504 -> FeedbackGitHubError.TimedOut
         else -> FeedbackGitHubError.OfflineOrServer(statusCode)
+    }
+
+    /**
+     * Parses a GitHub `POST /login/oauth/access_token` response (Device Flow or `refresh_token` rotation).
+     * GitHub returns HTTP 200 even for OAuth error payloads (`{"error": "..."}`).
+     */
+    public fun parseTokenExchange(
+        accessToken: String?,
+        refreshToken: String?,
+        errorCode: String?,
+        isRefreshGrant: Boolean = false,
+    ): FeedbackTokenExchangeOutcome {
+        val cleanAccess = accessToken?.trim().orEmpty()
+        if (cleanAccess.isNotEmpty()) {
+            val cleanRefresh = refreshToken?.trim()?.takeIf { it.isNotEmpty() }
+            return FeedbackTokenExchangeOutcome.Authorized(
+                FeedbackOAuthTokenBundle(accessToken = cleanAccess, refreshToken = cleanRefresh),
+            )
+        }
+        return when (val err = errorCode?.trim().orEmpty()) {
+            "authorization_pending" -> FeedbackTokenExchangeOutcome.AuthorizationPending
+            "slow_down" -> FeedbackTokenExchangeOutcome.SlowDown
+            "expired_token" -> FeedbackTokenExchangeOutcome.Failed(
+                if (isRefreshGrant) FeedbackGitHubError.Unauthorized else FeedbackGitHubError.DeviceCodeExpired,
+            )
+            "access_denied" -> FeedbackTokenExchangeOutcome.Failed(FeedbackGitHubError.AccessDenied)
+            "bad_refresh_token", "invalid_grant", "incorrect_client_credentials" ->
+                FeedbackTokenExchangeOutcome.Failed(FeedbackGitHubError.Unauthorized)
+            "" -> FeedbackTokenExchangeOutcome.Failed(
+                if (isRefreshGrant) FeedbackGitHubError.Unauthorized else FeedbackGitHubError.Unknown("Authorization failed"),
+            )
+            else -> FeedbackTokenExchangeOutcome.Failed(
+                if (isRefreshGrant) FeedbackGitHubError.Unauthorized else FeedbackGitHubError.Unknown(err),
+            )
+        }
     }
 
     private fun encodeQueryComponent(value: String): String {

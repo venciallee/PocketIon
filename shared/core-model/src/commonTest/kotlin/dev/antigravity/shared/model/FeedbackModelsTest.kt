@@ -84,4 +84,62 @@ class FeedbackModelsTest {
         )
         assertEquals("", host.version)
     }
+
+    @Test
+    fun parseTokenExchangeHandlesDeviceFlowAndRefreshRotation() {
+        val authorized = FeedbackMarkdownBuilder.parseTokenExchange(
+            accessToken = "ghu_sample_access",
+            refreshToken = "ghr_sample_refresh",
+            errorCode = null,
+            isRefreshGrant = false,
+        )
+        assertEquals(
+            FeedbackTokenExchangeOutcome.Authorized(
+                FeedbackOAuthTokenBundle(
+                    accessToken = "ghu_sample_access",
+                    refreshToken = "ghr_sample_refresh",
+                ),
+            ),
+            authorized,
+        )
+
+        assertEquals(
+            FeedbackTokenExchangeOutcome.AuthorizationPending,
+            FeedbackMarkdownBuilder.parseTokenExchange(null, null, "authorization_pending"),
+        )
+        assertEquals(
+            FeedbackTokenExchangeOutcome.SlowDown,
+            FeedbackMarkdownBuilder.parseTokenExchange(null, null, "slow_down"),
+        )
+        assertEquals(
+            FeedbackTokenExchangeOutcome.Failed(FeedbackGitHubError.DeviceCodeExpired),
+            FeedbackMarkdownBuilder.parseTokenExchange(null, null, "expired_token", isRefreshGrant = false),
+        )
+        assertEquals(
+            FeedbackTokenExchangeOutcome.Failed(FeedbackGitHubError.Unauthorized),
+            FeedbackMarkdownBuilder.parseTokenExchange(null, null, "expired_token", isRefreshGrant = true),
+        )
+        assertEquals(
+            FeedbackTokenExchangeOutcome.Failed(FeedbackGitHubError.Unauthorized),
+            FeedbackMarkdownBuilder.parseTokenExchange(null, null, "bad_refresh_token", isRefreshGrant = true),
+        )
+        assertEquals(
+            FeedbackTokenExchangeOutcome.Failed(FeedbackGitHubError.AccessDenied),
+            FeedbackMarkdownBuilder.parseTokenExchange(null, null, "access_denied"),
+        )
+    }
+
+    @Test
+    fun feedbackToastFactoriesProduceExpectedCopyAndActions() {
+        val posted = ActionFeedback.feedbackPosted(id = "fb-1", issueNumber = 142)
+        assertEquals("Issue #142 posted", posted.localizedText(isChinese = false))
+        assertEquals("Issue #142 已提交", posted.localizedText(isChinese = true))
+        assertEquals("Open", posted.action?.localizedLabel(isChinese = false))
+        assertEquals("查看", posted.action?.localizedLabel(isChinese = true))
+        assertEquals(ActionFeedback.AUTO_DISMISS_WITH_ACTION_MS, posted.autoDismissMs)
+
+        val copied = ActionFeedback.feedbackBodyCopied(id = "fb-2")
+        assertEquals(ActionFeedbackTone.SUCCESS, copied.tone)
+        assertEquals(ActionFeedback.AUTO_DISMISS_NO_ACTION_MS, copied.autoDismissMs)
+    }
 }

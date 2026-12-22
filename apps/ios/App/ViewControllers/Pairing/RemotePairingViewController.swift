@@ -526,7 +526,20 @@ public struct RemotePairingViewController: View {
                     initialTitle: nil,
                     environment: settingsFeedbackEnvironment,
                     language: lang,
-                    onPosted: {},
+                    onCompleted: { outcome in
+                        switch outcome {
+                        case .posted(let issue):
+                            store.postActionFeedback(.feedbackPosted(issueNumber: issue.number)) {
+                                if let url = URL(string: issue.htmlURL) {
+                                    openURL(url)
+                                }
+                            }
+                        case .openedInBrowser(let bodyCopiedSeparately):
+                            if bodyCopiedSeparately {
+                                store.postActionFeedback(.feedbackBodyCopied())
+                            }
+                        }
+                    },
                     onClose: { activeModalSheet = nil }
                 )
                 .pocketIonModalSheetPresentation(preset: .largeOnly)

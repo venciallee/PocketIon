@@ -1525,7 +1525,29 @@ fun SettingsAndCustomizationsScreen(
                     lastErrorRelativeTime = relTime,
                 ),
                 initialTitle = null,
-                onPosted = {},
+                onCompleted = { outcome ->
+                    when (outcome) {
+                        is dev.antigravity.shared.model.FeedbackSubmissionOutcome.Posted -> {
+                            coordinator.postActionFeedback(
+                                dev.antigravity.shared.model.ActionFeedback.feedbackPosted(
+                                    id = "feedback-posted-${outcome.issue.number}",
+                                    issueNumber = outcome.issue.number,
+                                ),
+                            ) {
+                                runCatching { uriHandler.openUri(outcome.issue.htmlUrl) }
+                            }
+                        }
+                        is dev.antigravity.shared.model.FeedbackSubmissionOutcome.OpenedInBrowser -> {
+                            if (outcome.bodyCopiedSeparately) {
+                                coordinator.postActionFeedback(
+                                    dev.antigravity.shared.model.ActionFeedback.feedbackBodyCopied(
+                                        id = "feedback-body-copied",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                },
                 onDismiss = { showFeedbackSheet = false },
             )
         }

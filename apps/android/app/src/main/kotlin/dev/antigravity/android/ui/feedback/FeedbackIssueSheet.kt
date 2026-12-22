@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.feedback
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,14 +11,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Send
@@ -69,7 +65,7 @@ import dev.antigravity.shared.model.FeedbackEnvironmentSnapshot
 import dev.antigravity.shared.model.FeedbackGitHubError
 import dev.antigravity.shared.model.FeedbackKind
 import dev.antigravity.shared.model.FeedbackMarkdownBuilder
-import dev.antigravity.shared.model.FeedbackPostedIssue
+import dev.antigravity.shared.model.FeedbackSubmissionOutcome
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -80,7 +76,6 @@ private sealed interface FeedbackSheetStep {
     data object Compose : FeedbackSheetStep
     data object Preview : FeedbackSheetStep
     data object ConnectGitHub : FeedbackSheetStep
-    data class Posted(val issue: FeedbackPostedIssue) : FeedbackSheetStep
 }
 
 /**
@@ -91,7 +86,7 @@ private sealed interface FeedbackSheetStep {
 fun FeedbackIssueSheet(
     environment: FeedbackEnvironmentSnapshot,
     initialTitle: String? = null,
-    onPosted: () -> Unit = {},
+    onCompleted: (FeedbackSubmissionOutcome) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -144,8 +139,9 @@ fun FeedbackIssueSheet(
             isSubmitting = false
             result.onSuccess { posted ->
                 activeError = null
-                step = FeedbackSheetStep.Posted(posted)
-                onPosted()
+                countdownJob?.cancel()
+                onCompleted(FeedbackSubmissionOutcome.Posted(posted))
+                onDismiss()
             }.onFailure { throwable ->
                 val mapped = (throwable as? FeedbackErrorException)?.error
                     ?: FeedbackGitHubError.Unknown(throwable.message.orEmpty())
@@ -200,9 +196,12 @@ fun FeedbackIssueSheet(
         val fallback = FeedbackMarkdownBuilder.browserFallbackUrl(draft, environment)
         if (fallback.bodyCopiedSeparately) {
             clipboard.setText(AnnotatedString(fallback.fullBodyMarkdown))
-            copiedNotice = lang.t("Report body copied — paste it into GitHub", "正文已复制，请在浏览器粘贴提交")
         }
         runCatching { uriHandler.openUri(fallback.urlString) }
+        authJob?.cancel()
+        countdownJob?.cancel()
+        onCompleted(FeedbackSubmissionOutcome.OpenedInBrowser(bodyCopiedSeparately = fallback.bodyCopiedSeparately))
+        onDismiss()
     }
 
     fun handlePrimarySubmit() {
@@ -222,7 +221,6 @@ fun FeedbackIssueSheet(
         FeedbackSheetStep.Compose -> lang.t("Report on GitHub", "在 GitHub 反馈问题")
         FeedbackSheetStep.Preview -> lang.t("Issue preview", "Issue 预览")
         FeedbackSheetStep.ConnectGitHub -> lang.t("Connect GitHub", "连接 GitHub")
-        is FeedbackSheetStep.Posted -> lang.t("Issue posted", "Issue 已提交")
     }
 
     PocketIonModalSheet(
@@ -240,7 +238,7 @@ fun FeedbackIssueSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            when (val current = step) {
+            when (step) {
                 FeedbackSheetStep.Compose -> {
                     Text(
                         text = lang.t(
@@ -760,76 +758,6 @@ fun FeedbackIssueSheet(
                             .fillMaxWidth()
                             .testTag("btn-feedback-back"),
                     )
-                }
-
-                is FeedbackSheetStep.Posted -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp)
-                            .testTag("view-feedback-posted"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = colors.slotEmerald,
-                                modifier = Modifier.size(48.dp),
-                            )
-                        }
-                        Text(
-                            text = lang.t("Issue #${current.issue.number} posted", "Issue #${current.issue.number} 已提交"),
-                            style = style.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = current.issue.title,
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        copiedNotice?.let { notice ->
-                            Text(
-                                text = notice,
-                                style = style.typography.labelSmall,
-                                color = colors.slotEmerald,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        PocketIonPrimaryButton(
-                            text = lang.t("Open on GitHub", "在 GitHub 打开"),
-                            onClick = { runCatching { uriHandler.openUri(current.issue.htmlUrl) } },
-                            leadingIcon = Icons.Rounded.NorthEast,
-                            size = PocketIonButtonSize.REGULAR_48,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn-feedback-posted-open"),
-                        )
-                        PocketIonSecondaryButton(
-                            text = lang.t("Copy link", "复制链接"),
-                            onClick = {
-                                clipboard.setText(AnnotatedString(current.issue.htmlUrl))
-                                copiedNotice = lang.t("Link copied", "已复制链接")
-                            },
-                            leadingIcon = Icons.Rounded.Link,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn-feedback-posted-copy"),
-                        )
-                        PocketIonSecondaryButton(
-                            text = lang.t("Done", "完成"),
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn-feedback-posted-done"),
-                        )
-                    }
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))

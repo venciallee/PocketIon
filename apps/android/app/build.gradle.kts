@@ -57,9 +57,17 @@ val resolvedVersionName = (
         ?: System.getenv("POCKETAGY_VERSION_NAME")
     )?.takeIf { it.isNotBlank() } ?: repoDefaultVersionName
 
+val localPropertiesFile = rootProject.file("local.properties")
+val localProperties = Properties().apply {
+    if (localPropertiesFile.isFile) {
+        localPropertiesFile.inputStream().use { load(it) }
+    }
+}
+
 val resolvedGitHubFeedbackClientId = (
     providers.gradleProperty("POCKETION_GITHUB_FEEDBACK_CLIENT_ID").orNull
         ?: System.getenv("POCKETION_GITHUB_FEEDBACK_CLIENT_ID")
+        ?: localProperties.getProperty("POCKETION_GITHUB_FEEDBACK_CLIENT_ID")
     )?.trim().orEmpty()
 
 android {

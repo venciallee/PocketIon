@@ -245,4 +245,33 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
             tone: .success
         )
     }
+
+    public static func feedbackPosted(
+        id: String = UUID().uuidString,
+        issueNumber: Int,
+        openActionId: String = "open_feedback_issue"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .general,
+            textEn: "Issue #\(issueNumber) posted",
+            textZh: "Issue #\(issueNumber) 已提交",
+            action: ActionFeedbackAction(
+                id: openActionId,
+                labelEn: "Open",
+                labelZh: "查看"
+            ),
+            tone: .success
+        )
+    }
+
+    public static func feedbackBodyCopied(id: String = UUID().uuidString) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .copyID,
+            textEn: "Report body copied \u{2014} paste on GitHub",
+            textZh: "正文已复制，请在 GitHub 粘贴",
+            tone: .success
+        )
+    }
 }

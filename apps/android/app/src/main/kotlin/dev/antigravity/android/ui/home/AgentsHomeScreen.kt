@@ -3188,6 +3188,7 @@ fun AgentsHomeScreen(
                     else -> "${sec / 3600L}h ago"
                 }
             }
+            val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
             dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
                 environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
                     deviceModel = android.os.Build.MODEL ?: "Android",
@@ -3200,8 +3201,29 @@ fun AgentsHomeScreen(
                     lastErrorRelativeTime = relTime,
                 ),
                 initialTitle = feedbackInitialTitle,
-                onPosted = {
+                onCompleted = { outcome ->
                     updateHomeDraft("")
+                    when (outcome) {
+                        is dev.antigravity.shared.model.FeedbackSubmissionOutcome.Posted -> {
+                            coordinator.postActionFeedback(
+                                dev.antigravity.shared.model.ActionFeedback.feedbackPosted(
+                                    id = "feedback-posted-${outcome.issue.number}",
+                                    issueNumber = outcome.issue.number,
+                                ),
+                            ) {
+                                runCatching { feedbackUriHandler.openUri(outcome.issue.htmlUrl) }
+                            }
+                        }
+                        is dev.antigravity.shared.model.FeedbackSubmissionOutcome.OpenedInBrowser -> {
+                            if (outcome.bodyCopiedSeparately) {
+                                coordinator.postActionFeedback(
+                                    dev.antigravity.shared.model.ActionFeedback.feedbackBodyCopied(
+                                        id = "feedback-body-copied",
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 },
                 onDismiss = {
                     isFeedbackSheetOpen = false

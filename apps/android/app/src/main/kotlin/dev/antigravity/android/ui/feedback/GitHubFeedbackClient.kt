@@ -8,6 +8,7 @@ import dev.antigravity.shared.model.FeedbackEnvironmentSnapshot
 import dev.antigravity.shared.model.FeedbackGitHubError
 import dev.antigravity.shared.model.FeedbackMarkdownBuilder
 import dev.antigravity.shared.model.FeedbackPostedIssue
+import dev.antigravity.shared.model.FeedbackTokenExchangeOutcome
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -21,6 +22,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -41,10 +44,12 @@ import kotlinx.serialization.json.put
 object GitHubFeedbackClient {
     private const val PREFS_NAME = "pocketion_github_feedback_v1"
     private const val KEY_TOKEN = "oauth_access_token"
+    private const val KEY_REFRESH_TOKEN = "oauth_refresh_token"
     private const val KEY_HANDLE = "github_handle"
     private const val METADATA_CLIENT_ID = "POCKETION_GITHUB_FEEDBACK_CLIENT_ID"
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val refreshMutex = Mutex()
 
     private val _connectedHandle = MutableStateFlow<String?>(null)
     val connectedHandle: StateFlow<String?> = _connectedHandle.asStateFlow()
@@ -52,15 +57,19 @@ object GitHubFeedbackClient {
     fun refreshConnectionState(context: Context) {
         val prefs = prefs(context)
         val token = prefs.getString(KEY_TOKEN, null)?.trim()
+        val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null)?.trim()
         val handle = prefs.getString(KEY_HANDLE, null)?.trim()
-        _connectedHandle.value = if (!token.isNullOrEmpty() && !handle.isNullOrEmpty()) handle else null
+        val hasValidToken = !token.isNullOrEmpty() || (isDeviceFlowConfigured(context) && !refreshToken.isNullOrEmpty())
+        _connectedHandle.value = if (hasValidToken && !handle.isNullOrEmpty()) handle else null
     }
 
     fun isConnected(context: Context): Boolean {
         val prefs = prefs(context)
         val token = prefs.getString(KEY_TOKEN, null)?.trim()
+        val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null)?.trim()
         val handle = prefs.getString(KEY_HANDLE, null)?.trim()
-        val connected = !token.isNullOrEmpty() && !handle.isNullOrEmpty()
+        val hasValidToken = !token.isNullOrEmpty() || (isDeviceFlowConfigured(context) && !refreshToken.isNullOrEmpty())
+        val connected = hasValidToken && !handle.isNullOrEmpty()
         _connectedHandle.value = if (connected) handle else null
         return connected
     }
@@ -68,6 +77,7 @@ object GitHubFeedbackClient {
     fun disconnect(context: Context) {
         prefs(context).edit()
             .remove(KEY_TOKEN)
+            .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_HANDLE)
             .apply()
         _connectedHandle.value = null
@@ -174,22 +184,32 @@ object GitHubFeedbackClient {
                         return@withContext PollOutcome.Fail(FeedbackGitHubError.OfflineOrServer(status))
                     }
                     val obj = json.parseToJsonElement(body).jsonObject
-                    val token = obj["access_token"]?.jsonPrimitive?.contentOrNull?.trim()
-                    if (!token.isNullOrEmpty()) {
-                        val handle = fetchAuthenticatedHandle(token) ?: "github-user"
-                        prefs(context).edit()
-                            .putString(KEY_TOKEN, token)
-                            .putString(KEY_HANDLE, handle)
-                            .apply()
-                        _connectedHandle.value = handle
-                        return@withContext PollOutcome.Approved(handle)
-                    }
-                    when (val err = obj["error"]?.jsonPrimitive?.contentOrNull) {
-                        "authorization_pending" -> PollOutcome.Pending
-                        "slow_down" -> PollOutcome.SlowDown
-                        "expired_token" -> PollOutcome.Fail(FeedbackGitHubError.DeviceCodeExpired)
-                        "access_denied" -> PollOutcome.Fail(FeedbackGitHubError.AccessDenied)
-                        else -> PollOutcome.Fail(FeedbackGitHubError.Unknown(err ?: "Authorization failed"))
+                    when (
+                        val outcome = FeedbackMarkdownBuilder.parseTokenExchange(
+                            accessToken = obj["access_token"]?.jsonPrimitive?.contentOrNull,
+                            refreshToken = obj["refresh_token"]?.jsonPrimitive?.contentOrNull,
+                            errorCode = obj["error"]?.jsonPrimitive?.contentOrNull,
+                            isRefreshGrant = false,
+                        )
+                    ) {
+                        is FeedbackTokenExchangeOutcome.Authorized -> {
+                            val bundle = outcome.bundle
+                            val handle = fetchAuthenticatedHandle(bundle.accessToken) ?: "github-user"
+                            prefs(context).edit().apply {
+                                putString(KEY_TOKEN, bundle.accessToken)
+                                if (bundle.refreshToken != null) {
+                                    putString(KEY_REFRESH_TOKEN, bundle.refreshToken)
+                                } else {
+                                    remove(KEY_REFRESH_TOKEN)
+                                }
+                                putString(KEY_HANDLE, handle)
+                            }.apply()
+                            _connectedHandle.value = handle
+                            PollOutcome.Approved(handle)
+                        }
+                        FeedbackTokenExchangeOutcome.AuthorizationPending -> PollOutcome.Pending
+                        FeedbackTokenExchangeOutcome.SlowDown -> PollOutcome.SlowDown
+                        is FeedbackTokenExchangeOutcome.Failed -> PollOutcome.Fail(outcome.error)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -212,10 +232,38 @@ object GitHubFeedbackClient {
         draft: FeedbackDraft,
         environment: FeedbackEnvironmentSnapshot,
     ): Result<FeedbackPostedIssue> {
-        val token = prefs(context).getString(KEY_TOKEN, null)?.trim()
-        if (token.isNullOrEmpty()) {
-            return Result.failure(FeedbackErrorException(FeedbackGitHubError.Unauthorized))
+        val storedToken = prefs(context).getString(KEY_TOKEN, null)?.trim()
+        val activeToken = if (!storedToken.isNullOrEmpty()) {
+            storedToken
+        } else {
+            refreshAccessTokenIfPossible(context, failedAccessToken = null)
+                ?: run {
+                    disconnect(context)
+                    return Result.failure(FeedbackErrorException(FeedbackGitHubError.Unauthorized))
+                }
         }
+        val firstAttempt = performPostIssueRequest(activeToken, draft, environment)
+        val firstFailure = firstAttempt.exceptionOrNull()
+        if (firstFailure is FeedbackErrorException && firstFailure.error is FeedbackGitHubError.Unauthorized) {
+            val refreshed = refreshAccessTokenIfPossible(context, failedAccessToken = activeToken)
+            if (refreshed != null) {
+                val retryAttempt = performPostIssueRequest(refreshed, draft, environment)
+                val retryFailure = retryAttempt.exceptionOrNull()
+                if (retryFailure is FeedbackErrorException && retryFailure.error is FeedbackGitHubError.Unauthorized) {
+                    disconnect(context)
+                }
+                return retryAttempt
+            }
+            disconnect(context)
+        }
+        return firstAttempt
+    }
+
+    private suspend fun performPostIssueRequest(
+        token: String,
+        draft: FeedbackDraft,
+        environment: FeedbackEnvironmentSnapshot,
+    ): Result<FeedbackPostedIssue> {
         return withContext(Dispatchers.IO) {
             try {
                 val title = FeedbackMarkdownBuilder.issueTitle(draft)
@@ -240,7 +288,6 @@ object GitHubFeedbackClient {
                     timeoutMs = 25_000,
                 )
                 if (status == 401) {
-                    disconnect(context)
                     return@withContext Result.failure(FeedbackErrorException(FeedbackGitHubError.Unauthorized))
                 }
                 if (status !in 200..299) {
@@ -262,6 +309,67 @@ object GitHubFeedbackClient {
                 throw e
             } catch (e: Throwable) {
                 Result.failure(FeedbackErrorException(mapThrowable(e)))
+            }
+        }
+    }
+
+    /**
+     * Serialized single-use refresh token rotation for GitHub App Device Flow tokens (no `client_secret`).
+     */
+    private suspend fun refreshAccessTokenIfPossible(
+        context: Context,
+        failedAccessToken: String?,
+    ): String? = refreshMutex.withLock {
+        val currentToken = prefs(context).getString(KEY_TOKEN, null)?.trim()
+        if (!currentToken.isNullOrEmpty() && failedAccessToken != null && currentToken != failedAccessToken) {
+            return@withLock currentToken
+        }
+        val clientId = configuredClientId(context)
+        val storedRefresh = prefs(context).getString(KEY_REFRESH_TOKEN, null)?.trim()
+        if (clientId.isEmpty() || storedRefresh.isNullOrEmpty()) return@withLock null
+
+        withContext(Dispatchers.IO) {
+            try {
+                val formBody = buildString {
+                    append("client_id=").append(URLEncoder.encode(clientId, "UTF-8"))
+                    append("&grant_type=refresh_token")
+                    append("&refresh_token=").append(URLEncoder.encode(storedRefresh, "UTF-8"))
+                }
+                val (status, body, _) = executeHttp(
+                    urlString = "https://github.com/login/oauth/access_token",
+                    method = "POST",
+                    headers = mapOf(
+                        "Accept" to "application/json",
+                        "Content-Type" to "application/x-www-form-urlencoded",
+                        "User-Agent" to "PocketIon-Android",
+                    ),
+                    body = formBody,
+                    timeoutMs = 20_000,
+                )
+                if (status !in 200..299) return@withContext null
+                val obj = json.parseToJsonElement(body).jsonObject
+                val outcome = FeedbackMarkdownBuilder.parseTokenExchange(
+                    accessToken = obj["access_token"]?.jsonPrimitive?.contentOrNull,
+                    refreshToken = obj["refresh_token"]?.jsonPrimitive?.contentOrNull,
+                    errorCode = obj["error"]?.jsonPrimitive?.contentOrNull,
+                    isRefreshGrant = true,
+                )
+                if (outcome is FeedbackTokenExchangeOutcome.Authorized) {
+                    val bundle = outcome.bundle
+                    prefs(context).edit().apply {
+                        putString(KEY_TOKEN, bundle.accessToken)
+                        if (bundle.refreshToken != null) {
+                            putString(KEY_REFRESH_TOKEN, bundle.refreshToken)
+                        }
+                    }.apply()
+                    bundle.accessToken
+                } else {
+                    null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
             }
         }
     }

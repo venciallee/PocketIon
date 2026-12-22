@@ -8,19 +8,18 @@ import UIKit
 /// - Composer (Bug|Idea segmented, Title, Details, Also included switches + Preview, Never included lock row)
 /// - Preview subview (exact title + Markdown body)
 /// - Connect GitHub one-time Device Flow subview (auto-posts on approval)
-/// - Issue #N posted confirmation sheet
-/// - Honest failure banner + `Open in browser instead` fallback (works offline from the Antigravity host).
+/// - Auto-dismisses and notifies caller on completion (direct API post or browser fallback) so
+///   the composer draft clears immediately and an app-level toast confirms submission.
 public struct FeedbackIssueSheetView: View {
     private enum SheetStep: Equatable {
         case compose
         case preview
         case connectGitHub
-        case posted(FeedbackPostedIssue)
     }
 
     public let environment: FeedbackEnvironmentSnapshot
     public let language: AppLanguage
-    public var onPosted: () -> Void
+    public var onCompleted: (FeedbackSubmissionOutcome) -> Void
     public var onClose: () -> Void
 
     @Environment(\.openURL) private var openURL
@@ -40,12 +39,12 @@ public struct FeedbackIssueSheetView: View {
         initialTitle: String? = nil,
         environment: FeedbackEnvironmentSnapshot,
         language: AppLanguage,
-        onPosted: @escaping () -> Void = {},
+        onCompleted: @escaping (FeedbackSubmissionOutcome) -> Void = { _ in },
         onClose: @escaping () -> Void
     ) {
         self.environment = environment
         self.language = language
-        self.onPosted = onPosted
+        self.onCompleted = onCompleted
         self.onClose = onClose
         self._draft = State(initialValue: FeedbackDraft(
             kind: .bug,
@@ -56,8 +55,56 @@ public struct FeedbackIssueSheetView: View {
         ))
     }
 
+    private var headerTitle: String {
+        switch step {
+        case .compose:
+            return language.t("Report on GitHub", "在 GitHub 反馈问题")
+        case .preview:
+            return language.t("Issue preview", "Issue 预览")
+        case .connectGitHub:
+            return language.t("Connect GitHub", "连接 GitHub")
+        }
+    }
+
+    private var headerBar: some View {
+        PocketIonSheetHeaderBar(
+            title: headerTitle,
+            horizontalPadding: PocketIonSpacing.s16,
+            leading: {
+                if step == .preview || step == .connectGitHub {
+                    PocketIonSheetNestedPillButton(
+                        language.t("Back", "返回"),
+                        foregroundColor: AntigravityTheme.inkSecondary,
+                        height: 40,
+                        accessibilityIdentifier: "btn-feedback-back"
+                    ) {
+                        cancelAuthTasks()
+                        step = .compose
+                    }
+                } else {
+                    PocketIonSheetNestedPillButton(
+                        language.t("Close", "关闭"),
+                        foregroundColor: AntigravityTheme.inkSecondary,
+                        height: 40,
+                        accessibilityIdentifier: "btn-feedback-close"
+                    ) {
+                        cancelAuthTasks()
+                        onClose()
+                    }
+                }
+            },
+            trailing: {
+                EmptyView()
+            }
+        )
+    }
+
     public var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            headerBar
+                .padding(.top, PocketIonSpacing.s14)
+                .padding(.bottom, PocketIonSpacing.s8)
+
             Group {
                 switch step {
                 case .compose:
@@ -66,32 +113,11 @@ public struct FeedbackIssueSheetView: View {
                     previewView
                 case .connectGitHub:
                     connectGitHubView
-                case .posted(let issue):
-                    postedView(issue: issue)
-                }
-            }
-            .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if step == .preview || step == .connectGitHub {
-                        Button(language.t("Back", "返回")) {
-                            cancelAuthTasks()
-                            step = .compose
-                        }
-                        .accessibilityIdentifier("btn-feedback-back")
-                    } else if case .posted = step {
-                        EmptyView()
-                    } else {
-                        Button(language.t("Close", "关闭")) {
-                            cancelAuthTasks()
-                            onClose()
-                        }
-                        .accessibilityIdentifier("btn-feedback-close")
-                    }
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .onDisappear {
             cancelAuthTasks()
         }
@@ -104,18 +130,12 @@ public struct FeedbackIssueSheetView: View {
     private var composeView: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(language.t("Report on GitHub", "在 GitHub 反馈问题"))
-                        .pocketIonFont(.title3, maxPointSize: 22)
-                        .fontWeight(.bold)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    Text(language.t(
-                        "Public issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)",
-                        "公开 Issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)"
-                    ))
-                    .pocketIonFont(.caption1, maxPointSize: 13)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
+                Text(language.t(
+                    "Public issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)",
+                    "公开 Issue · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)"
+                ))
+                .pocketIonFont(.caption1, maxPointSize: 13)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 // Kind segmented control (Bug | Idea)
                 Picker(language.t("Kind", "类型"), selection: $draft.kind) {
@@ -336,9 +356,10 @@ public struct FeedbackIssueSheetView: View {
                 .padding(.top, PocketIonSpacing.s4)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s8)
+            .padding(.top, PocketIonSpacing.s4)
             .padding(.bottom, PocketIonSpacing.s28)
         }
+        .antigravitySoftVerticalScrollEdges()
     }
 
     private var usesDirectBrowserSubmit: Bool {
@@ -416,11 +437,6 @@ public struct FeedbackIssueSheetView: View {
 
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                Text(language.t("Issue preview", "Issue 预览"))
-                    .pocketIonFont(.title3, maxPointSize: 22)
-                    .fontWeight(.bold)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-
                 PocketIonGroupedCard {
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
                         Text(renderedTitle)
@@ -460,9 +476,10 @@ public struct FeedbackIssueSheetView: View {
                 .disabled(!draft.canSubmit || isSubmitting)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, PocketIonSpacing.s4)
             .padding(.bottom, PocketIonSpacing.s28)
         }
+        .antigravitySoftVerticalScrollEdges()
         .accessibilityIdentifier("view-feedback-preview")
     }
 
@@ -471,11 +488,6 @@ public struct FeedbackIssueSheetView: View {
     private var connectGitHubView: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
-                Text(language.t("Connect GitHub", "连接 GitHub"))
-                    .pocketIonFont(.title3, maxPointSize: 22)
-                    .fontWeight(.bold)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-
                 if let code = deviceFlowCode {
                     // One-time code box
                     HStack {
@@ -585,80 +597,11 @@ public struct FeedbackIssueSheetView: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, PocketIonSpacing.s4)
             .padding(.bottom, PocketIonSpacing.s28)
         }
+        .antigravitySoftVerticalScrollEdges()
         .accessibilityIdentifier("view-feedback-connect-github")
-    }
-
-    // MARK: - 4. Posted Confirmation Sheet
-
-    private func postedView(issue: FeedbackPostedIssue) -> some View {
-        VStack(spacing: PocketIonSpacing.s16) {
-            Spacer()
-
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 52, weight: .semibold))
-                .foregroundStyle(PocketIonAccentSlot.emerald.glyphColor)
-
-            Text(language.t("Issue #\(issue.number) posted", "Issue #\(issue.number) 已提交"))
-                .pocketIonFont(.title2, maxPointSize: 24)
-                .fontWeight(.bold)
-                .foregroundStyle(AntigravityTheme.inkReading)
-
-            Text(issue.title)
-                .pocketIonFont(.subhead, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, PocketIonSpacing.s20)
-
-            if let copiedNotice {
-                Text(copiedNotice)
-                    .pocketIonFont(.caption1, maxPointSize: 13)
-                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-            }
-
-            VStack(spacing: PocketIonSpacing.s10) {
-                PocketIonCapsuleButton(
-                    language.t("Open on GitHub", "在 GitHub 打开"),
-                    systemImage: "arrow.up.right",
-                    role: .prominent,
-                    size: .large,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-feedback-posted-open"
-                ) {
-                    if let url = URL(string: issue.htmlURL) {
-                        openURL(url)
-                    }
-                }
-
-                PocketIonCapsuleButton(
-                    language.t("Copy link", "复制链接"),
-                    systemImage: "link",
-                    role: .secondary,
-                    size: .regular,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-feedback-posted-copy"
-                ) {
-                    copyText(issue.htmlURL, notice: language.t("Link copied", "已复制链接"))
-                }
-
-                PocketIonCapsuleButton(
-                    language.t("Done", "完成"),
-                    role: .secondary,
-                    size: .regular,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-feedback-posted-done"
-                ) {
-                    onClose()
-                }
-            }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s8)
-
-            Spacer()
-        }
-        .accessibilityIdentifier("view-feedback-posted")
     }
 
     // MARK: - Actions
@@ -684,8 +627,10 @@ public struct FeedbackIssueSheetView: View {
                 let posted = try await githubService.postIssue(draft: draft, environment: environment)
                 isSubmitting = false
                 activeError = nil
-                step = .posted(posted)
-                onPosted()
+                cancelAuthTasks()
+                AntigravityHaptics.successNotification()
+                onCompleted(.posted(posted))
+                onClose()
             } catch let err as FeedbackGitHubError {
                 isSubmitting = false
                 activeError = err
@@ -757,6 +702,9 @@ public struct FeedbackIssueSheetView: View {
         if let url = URL(string: fallback.urlString) {
             openURL(url)
         }
+        cancelAuthTasks()
+        onCompleted(.openedInBrowser(bodyCopiedSeparately: fallback.bodyCopiedSeparately))
+        onClose()
     }
 
     private func copyFullReport() {

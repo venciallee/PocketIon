@@ -202,6 +202,7 @@ public struct AntigravityRootContainerView: View {
     @Environment(\.antigravityDesignProfile) private var designProfile
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openURL) private var openURL
     @State private var selectedTab: ShellTab
     @State private var activeModalSheet: ModalSheetDestination?
     @State private var isOnboardingModalPresented: Bool = false
@@ -660,11 +661,23 @@ public struct AntigravityRootContainerView: View {
                             initialTitle: initialTitle,
                             environment: GitHubFeedbackService.currentEnvironmentSnapshot(for: store),
                             language: store.appearancePreferences.language,
-                            onPosted: {
+                            onCompleted: { outcome in
                                 if store.activeRoute == .tabRoot {
                                     store.homeDraftText = ""
                                 } else {
                                     store.composerDraftText = ""
+                                }
+                                switch outcome {
+                                case .posted(let issue):
+                                    store.postActionFeedback(.feedbackPosted(issueNumber: issue.number)) {
+                                        if let url = URL(string: issue.htmlURL) {
+                                            openURL(url)
+                                        }
+                                    }
+                                case .openedInBrowser(let bodyCopiedSeparately):
+                                    if bodyCopiedSeparately {
+                                        store.postActionFeedback(.feedbackBodyCopied())
+                                    }
                                 }
                             },
                             onClose: { store.presentedSheet = nil }

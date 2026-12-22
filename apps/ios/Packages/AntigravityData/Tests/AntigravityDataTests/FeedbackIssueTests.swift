@@ -148,4 +148,60 @@ final class FeedbackIssueTests: XCTestCase {
         )
         XCTAssertEqual(relay.version, "")
     }
+
+    func testParseTokenExchangeHandlesDeviceFlowAndRefreshRotation() {
+        let authorized = FeedbackMarkdownBuilder.parseTokenExchange(
+            accessToken: "ghu_sample_access",
+            refreshToken: "ghr_sample_refresh",
+            errorCode: nil,
+            isRefreshGrant: false
+        )
+        XCTAssertEqual(
+            authorized,
+            .authorized(
+                FeedbackOAuthTokenBundle(
+                    accessToken: "ghu_sample_access",
+                    refreshToken: "ghr_sample_refresh"
+                )
+            )
+        )
+
+        XCTAssertEqual(
+            FeedbackMarkdownBuilder.parseTokenExchange(accessToken: nil, refreshToken: nil, errorCode: "authorization_pending"),
+            .authorizationPending
+        )
+        XCTAssertEqual(
+            FeedbackMarkdownBuilder.parseTokenExchange(accessToken: nil, refreshToken: nil, errorCode: "slow_down"),
+            .slowDown
+        )
+        XCTAssertEqual(
+            FeedbackMarkdownBuilder.parseTokenExchange(accessToken: nil, refreshToken: nil, errorCode: "expired_token", isRefreshGrant: false),
+            .failed(.deviceCodeExpired)
+        )
+        XCTAssertEqual(
+            FeedbackMarkdownBuilder.parseTokenExchange(accessToken: nil, refreshToken: nil, errorCode: "expired_token", isRefreshGrant: true),
+            .failed(.unauthorized)
+        )
+        XCTAssertEqual(
+            FeedbackMarkdownBuilder.parseTokenExchange(accessToken: nil, refreshToken: nil, errorCode: "bad_refresh_token", isRefreshGrant: true),
+            .failed(.unauthorized)
+        )
+        XCTAssertEqual(
+            FeedbackMarkdownBuilder.parseTokenExchange(accessToken: nil, refreshToken: nil, errorCode: "access_denied"),
+            .failed(.accessDenied)
+        )
+    }
+
+    func testFeedbackToastFactoriesProduceExpectedCopyAndActions() {
+        let posted = ActionFeedback.feedbackPosted(id: "fb-1", issueNumber: 142)
+        XCTAssertEqual(posted.localizedText(isChinese: false), "Issue #142 posted")
+        XCTAssertEqual(posted.localizedText(isChinese: true), "Issue #142 已提交")
+        XCTAssertEqual(posted.action?.localizedLabel(isChinese: false), "Open")
+        XCTAssertEqual(posted.action?.localizedLabel(isChinese: true), "查看")
+        XCTAssertEqual(posted.autoDismissMilliseconds, ActionFeedback.autoDismissWithActionMilliseconds)
+
+        let copied = ActionFeedback.feedbackBodyCopied(id: "fb-2")
+        XCTAssertEqual(copied.tone, .success)
+        XCTAssertEqual(copied.autoDismissMilliseconds, ActionFeedback.autoDismissNoActionMilliseconds)
+    }
 }

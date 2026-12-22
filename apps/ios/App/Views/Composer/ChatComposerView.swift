@@ -96,6 +96,7 @@ public struct ChatComposerView: View {
     @State private var voiceEditHandoffTask: Task<Void, Never>? = nil
     @State private var isExpandedToolbarVisible: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
 
     public init(
         store: AntigravitySessionStore,
@@ -1105,13 +1106,23 @@ public struct ChatComposerView: View {
                     initialTitle: initialTitle,
                     environment: GitHubFeedbackService.currentEnvironmentSnapshot(for: store),
                     language: lang,
-                    onPosted: {
+                    onCompleted: { outcome in
                         setCurrentDraftText("")
-                        if externalDraftText == nil {
-                            if isHomeComposer {
-                                store.homeDraftText = ""
-                            } else {
-                                store.composerDraftText = ""
+                        if isHomeComposer {
+                            store.homeDraftText = ""
+                        } else {
+                            store.composerDraftText = ""
+                        }
+                        switch outcome {
+                        case .posted(let issue):
+                            store.postActionFeedback(.feedbackPosted(issueNumber: issue.number)) {
+                                if let url = URL(string: issue.htmlURL) {
+                                    openURL(url)
+                                }
+                            }
+                        case .openedInBrowser(let bodyCopiedSeparately):
+                            if bodyCopiedSeparately {
+                                store.postActionFeedback(.feedbackBodyCopied())
                             }
                         }
                     },

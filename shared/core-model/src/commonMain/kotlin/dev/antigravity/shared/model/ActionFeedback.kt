@@ -194,5 +194,30 @@ public data class ActionFeedback(
             textZh = "已复制 ID",
             tone = ActionFeedbackTone.SUCCESS,
         )
+
+        public fun feedbackPosted(
+            id: String,
+            issueNumber: Int,
+            openActionId: String = "open_feedback_issue",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.GENERAL,
+            textEn = "Issue #$issueNumber posted",
+            textZh = "Issue #$issueNumber 已提交",
+            action = ActionFeedbackAction(
+                id = openActionId,
+                labelEn = "Open",
+                labelZh = "查看",
+            ),
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun feedbackBodyCopied(id: String): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.COPY_ID,
+            textEn = "Report body copied \u2014 paste on GitHub",
+            textZh = "正文已复制，请在 GitHub 粘贴",
+            tone = ActionFeedbackTone.SUCCESS,
+        )
     }
 }
