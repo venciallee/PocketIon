@@ -14,6 +14,9 @@ public struct SlashCommandAutocompletePopupView: View {
     public var workspaceName: String?
     public var language: AppLanguage
     public var maxHeight: CGFloat
+    public var hasActiveQuery: Bool
+    public var isLoading: Bool
+    public var onRetry: (() -> Void)?
     public var onSelect: (SlashCommandItem) -> Void
     public var onTopCommandChanged: ((SlashCommandItem?) -> Void)?
     public var onDismiss: () -> Void
@@ -28,6 +31,9 @@ public struct SlashCommandAutocompletePopupView: View {
         workspaceName: String? = nil,
         language: AppLanguage,
         maxHeight: CGFloat = 480,
+        hasActiveQuery: Bool = false,
+        isLoading: Bool = false,
+        onRetry: (() -> Void)? = nil,
         onSelect: @escaping (SlashCommandItem) -> Void,
         onTopCommandChanged: ((SlashCommandItem?) -> Void)? = nil,
         onDismiss: @escaping () -> Void
@@ -36,12 +42,21 @@ public struct SlashCommandAutocompletePopupView: View {
         self.workspaceName = workspaceName
         self.language = language
         self.maxHeight = maxHeight
+        self.hasActiveQuery = hasActiveQuery
+        self.isLoading = isLoading
+        self.onRetry = onRetry
         self.onSelect = onSelect
         self.onTopCommandChanged = onTopCommandChanged
         self.onDismiss = onDismiss
     }
 
     private var orderedCommands: [SlashCommandItem] {
+        // When the user is actively filtering (`/mo`), preserve `SlashCommandItem.filterForDraft`'s
+        // relevance ranking so exact/prefix skill matches (`/mobile-use`) stay ahead of weak
+        // summary-substring matches on system commands (`/goal`, `/teamwork`).
+        if hasActiveQuery {
+            return commands
+        }
         let actionCommands = commands.filter { !$0.isSkillSection && !$0.isPocketIonSection }
         let skillCommands = commands.filter { $0.isSkillSection }
         let pocketIonCommands = commands.filter { $0.isPocketIonSection }
@@ -88,6 +103,18 @@ public struct SlashCommandAutocompletePopupView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: PocketIonSpacing.s4)
+                if isLoading {
+                    PocketIonRingSpinner(size: 13)
+                        .accessibilityIdentifier("composer-slash-loading")
+                } else if let onRetry {
+                    Button(action: onRetry) {
+                        Text(language.t("Retry", "重试"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("composer-slash-retry")
+                }
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)

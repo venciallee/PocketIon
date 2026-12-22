@@ -509,11 +509,15 @@ public struct ChatComposerView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             // Contextual Slash Command Popup (fallback when embedded standalone without a parent floating host)
             if !activeSlashCommands.isEmpty {
+                let hasActiveSlashQuery = !isStandaloneSlashPopupForced
+                    && !(SlashCommandItem.activeSlashContext(in: currentDraftText)?.query.isEmpty ?? true)
                 SlashCommandAutocompletePopupView(
                     commands: activeSlashCommands,
                     workspaceName: activeWorkspaceShortName,
                     language: lang,
                     maxHeight: 360,
+                    hasActiveQuery: hasActiveSlashQuery,
+                    isLoading: !resolvedIsRemoteSession && store.isRefreshingSlashCommands,
                     onSelect: { cmd in
                         handleSlashCommandSelection(cmd)
                     },

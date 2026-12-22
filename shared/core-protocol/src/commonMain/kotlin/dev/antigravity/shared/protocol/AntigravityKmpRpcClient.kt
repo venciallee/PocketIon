@@ -20327,11 +20327,23 @@ public class AntigravityKmpRpcClient(
     }
 
     /**
+     * Structured outcome for live Desktop slash-command & skill discovery.
+     * [hasPartialPrimaryFailure] is `true` when at least one result arrived (e.g. system commands
+     * or plugin fallback skills) while either `GetSlashCommands` or `GetAllSkills` failed, so
+     * callers can display what arrived immediately without permanently caching an incomplete catalog.
+     */
+    public data class SlashCommandDiscoveryResult(
+        public val commands: List<SlashCommandItem>?,
+        public val hasPartialPrimaryFailure: Boolean = false,
+    )
+
+    /**
      * Fetches live Desktop slash commands by merging upstream `GetSlashCommands`,
-     * `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts`.
-     * Returns `null` when all four RPCs fail, or when the merged catalog is empty while
-     * either primary discovery RPC (`GetSlashCommands` or `GetAllSkills`) failed so callers
-     * never poison the cache with an empty list and can retry cleanly.
+     * `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts` (with `GetAllPlugins` skill fallback
+     * if `GetAllSkills` fails).
+     * Returns `null` when all RPCs fail, or when the merged catalog is empty while either
+     * primary discovery RPC (`GetSlashCommands` or `GetAllSkills`) failed so callers never
+     * poison the cache with an empty list and can retry cleanly.
      */
     @Throws(Throwable::class)
     public suspend fun fetchSlashCommands(
@@ -20339,15 +20351,58 @@ public class AntigravityKmpRpcClient(
         cascadeId: String? = null,
         instanceUuidOverride: String? = null,
         userInitiated: Boolean = false,
-    ): List<SlashCommandItem>? {
+    ): List<SlashCommandItem>? = fetchSlashCommandsDetailed(
+        workspaceUris = workspaceUris,
+        cascadeId = cascadeId,
+        instanceUuidOverride = instanceUuidOverride,
+        userInitiated = userInitiated,
+        onPartialCommands = null,
+    ).commands
+
+    /**
+     * Progressive & diagnostic variant of [fetchSlashCommands] that streams merged results via
+     * [onPartialCommands] as each parallel discovery RPC resolves (so fast `GetSlashCommands`
+     * results appear immediately without waiting for large `GetAllSkills` payloads or slow MCP
+     * servers) and reports [SlashCommandDiscoveryResult.hasPartialPrimaryFailure].
+     */
+    @Throws(Throwable::class)
+    public suspend fun fetchSlashCommandsDetailed(
+        workspaceUris: List<String> = emptyList(),
+        cascadeId: String? = null,
+        instanceUuidOverride: String? = null,
+        userInitiated: Boolean = false,
+        onPartialCommands: ((List<SlashCommandItem>) -> Unit)? = null,
+    ): SlashCommandDiscoveryResult {
+        val startedAtMs = currentTimeMillis()
         val cleanedWorkspaceUris = workspaceUris
             .map { it.trim() }
             .filter { it.isNotEmpty() && !AntigravityCloudDetector.isCloudWorkspaceUri(it) }
             .distinct()
             .sorted()
-        val cleanCascadeId = cascadeId?.trim()?.takeIf { it.isNotEmpty() }
+        // Never forward local optimistic temp cascade IDs (`cas-...` / `cascade-new-...`) to
+        // `GetSlashCommands`; the server has no trajectory for them and may fail with `not_found`.
+        val cleanCascadeId = cascadeId?.trim()?.takeIf {
+            it.isNotEmpty() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+        }
 
         val slashReqBody = buildJsonObject {
+            put(
+                "cascadeConfig",
+                buildJsonObject {
+                    put(
+                        "plannerConfig",
+                        buildJsonObject {
+                            put(
+                                "conversational",
+                                buildJsonObject {
+                                    put("plannerMode", "CONVERSATIONAL_PLANNER_MODE_DEFAULT")
+                                    put("agenticMode", true)
+                                },
+                            )
+                        },
+                    )
+                },
+            )
             if (cleanCascadeId != null) put("cascadeId", cleanCascadeId)
             if (cleanedWorkspaceUris.isNotEmpty()) {
                 put(
@@ -20368,10 +20423,45 @@ public class AntigravityKmpRpcClient(
         }
         val interactivePriority = if (userInitiated) SchedulerPriority.P2_ESSENTIAL_SYNC else null
 
+        val partialMutex = Mutex()
         var slashRes: List<SlashCommandItem>? = null
         var skillsRes: List<SlashCommandItem>? = null
         var workflowsRes: List<SlashCommandItem>? = null
         var mcpRes: List<SlashCommandItem>? = null
+        var pluginFallbackSkillsRes: List<SlashCommandItem>? = null
+        var slashDiag = "pending"
+        var skillsDiag = "pending"
+        var workflowsDiag = "pending"
+        var mcpDiag = "pending"
+        var pluginDiag = "skip"
+        var lastEmittedSignature = ""
+
+        fun formatErrTag(err: Throwable): String = when (err) {
+            is AntigravityRpcError.HttpError -> "http${err.statusCode}"
+            is AntigravityRpcError.DecodingError -> "decode"
+            else -> err::class.simpleName ?: "err"
+        }
+
+        suspend fun emitPartialIfNonEmpty() {
+            val callback = onPartialCommands ?: return
+            val snapshot = partialMutex.withLock {
+                val mergedNow = V233RpcPayloadCodec.mergeLiveSlashCommands(
+                    slashCommands = slashRes.orEmpty(),
+                    skills = skillsRes.orEmpty() + pluginFallbackSkillsRes.orEmpty(),
+                    workflows = workflowsRes.orEmpty(),
+                    mcpPrompts = mcpRes.orEmpty(),
+                )
+                if (mergedNow.isEmpty()) return@withLock null
+                val sig = "${mergedNow.size}:${mergedNow.first().command}:${mergedNow.last().command}"
+                if (sig == lastEmittedSignature) return@withLock null
+                lastEmittedSignature = sig
+                mergedNow
+            }
+            if (snapshot != null) {
+                callback(snapshot)
+            }
+        }
+
         coroutineScope {
             val slashDeferred = async {
                 try {
@@ -20384,12 +20474,19 @@ public class AntigravityKmpRpcClient(
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
-                    V233RpcPayloadCodec.parseGetSlashCommandsResponse(resp)
+                    val parsed = V233RpcPayloadCodec.parseGetSlashCommandsResponse(resp)
+                    partialMutex.withLock {
+                        slashRes = parsed
+                        slashDiag = "ok(${parsed.size})"
+                    }
+                    emitPartialIfNonEmpty()
+                    parsed
                 } catch (c: CancellationException) {
                     throw c
                 } catch (u: AntigravityRpcError.Unauthorized) {
                     throw u
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    partialMutex.withLock { slashDiag = formatErrTag(e) }
                     null
                 }
             }
@@ -20400,16 +20497,25 @@ public class AntigravityKmpRpcClient(
                         body = workspaceReqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
-                        perCallTimeoutMs = 15_000L,
+                        // `GetAllSkillsResponse` embeds full `SKILL.md` `content` per skill and can reach
+                        // several MB on hosts with hundreds of installed skills; give it extra budget.
+                        perCallTimeoutMs = 25_000L,
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
-                    V233RpcPayloadCodec.parseGetAllSkillsResponse(resp).slashCommands
+                    val parsed = V233RpcPayloadCodec.parseGetAllSkillsResponse(resp).slashCommands
+                    partialMutex.withLock {
+                        skillsRes = parsed
+                        skillsDiag = "ok(${parsed.size})"
+                    }
+                    emitPartialIfNonEmpty()
+                    parsed
                 } catch (c: CancellationException) {
                     throw c
                 } catch (u: AntigravityRpcError.Unauthorized) {
                     throw u
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    partialMutex.withLock { skillsDiag = formatErrTag(e) }
                     null
                 }
             }
@@ -20424,12 +20530,19 @@ public class AntigravityKmpRpcClient(
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
-                    V233RpcPayloadCodec.parseGetAllWorkflowsResponse(resp)
+                    val parsed = V233RpcPayloadCodec.parseGetAllWorkflowsResponse(resp)
+                    partialMutex.withLock {
+                        workflowsRes = parsed
+                        workflowsDiag = "ok(${parsed.size})"
+                    }
+                    emitPartialIfNonEmpty()
+                    parsed
                 } catch (c: CancellationException) {
                     throw c
                 } catch (u: AntigravityRpcError.Unauthorized) {
                     throw u
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    partialMutex.withLock { workflowsDiag = formatErrTag(e) }
                     null
                 }
             }
@@ -20444,12 +20557,19 @@ public class AntigravityKmpRpcClient(
                         bypassMetadataShedding = userInitiated,
                         requestPriority = interactivePriority,
                     )
-                    V233RpcPayloadCodec.parseListMcpPromptsResponse(resp)
+                    val parsed = V233RpcPayloadCodec.parseListMcpPromptsResponse(resp)
+                    partialMutex.withLock {
+                        mcpRes = parsed
+                        mcpDiag = "ok(${parsed.size})"
+                    }
+                    emitPartialIfNonEmpty()
+                    parsed
                 } catch (c: CancellationException) {
                     throw c
                 } catch (u: AntigravityRpcError.Unauthorized) {
                     throw u
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    partialMutex.withLock { mcpDiag = formatErrTag(e) }
                     null
                 }
             }
@@ -20459,19 +20579,63 @@ public class AntigravityKmpRpcClient(
             mcpRes = mcpDeferred.await()
         }
 
-        if (slashRes == null && skillsRes == null && workflowsRes == null && mcpRes == null) {
-            return null
+        // If `GetAllSkills` failed (e.g., oversized multi-MB response over Cloud Relay) while
+        // `GetSlashCommands` also yielded no skills, fall back to `GetAllPlugins` so installed
+        // plugin skills (such as `mobile-use`) still surface cleanly in `/`.
+        // Respect weak-network metadata shedding on background (`!userInitiated`) refreshes.
+        val hasSkillFromPrimary = (slashRes.orEmpty() + skillsRes.orEmpty()).any { it.isSkillSection }
+        val targetForShedCheck = instanceUuidOverride?.takeIf { it.isNotBlank() } ?: currentResolvedInstanceUuid()
+        val allowPluginFallback = userInitiated || !isMetadataSheddingActive(targetUuid = targetForShedCheck)
+        if (skillsRes == null && !hasSkillFromPrimary && allowPluginFallback) {
+            pluginFallbackSkillsRes = try {
+                val pluginsResp = callUnaryJson(
+                    method = "GetAllPlugins",
+                    body = workspaceReqBody,
+                    instanceUuidOverride = instanceUuidOverride,
+                    allowCrossHostFailover = false,
+                    perCallTimeoutMs = 10_000L,
+                    bypassMetadataShedding = userInitiated,
+                    requestPriority = interactivePriority,
+                )
+                val pluginCatalog = V233RpcPayloadCodec.parseGetAllPluginsResponse(pluginsResp)
+                val parsed = V233RpcPayloadCodec.skillSummariesToSlashCommands(pluginCatalog.skills)
+                pluginDiag = "ok(${parsed.size})"
+                parsed
+            } catch (c: CancellationException) {
+                throw c
+            } catch (u: AntigravityRpcError.Unauthorized) {
+                throw u
+            } catch (e: Throwable) {
+                pluginDiag = formatErrTag(e)
+                null
+            }
+        }
+
+        val elapsedMs = (currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+        val targetTag = (instanceUuidOverride ?: currentResolvedInstanceUuid() ?: host.instanceId).take(8)
+        if (slashRes == null && skillsRes == null && workflowsRes == null && mcpRes == null && pluginFallbackSkillsRes == null) {
+            logStepSyncDiag(
+                "SlashDiscovery target=$targetTag interactive=$userInitiated slash=$slashDiag skills=$skillsDiag workflows=$workflowsDiag mcp=$mcpDiag plugins=$pluginDiag merged=0 t=${elapsedMs}ms"
+            )
+            return SlashCommandDiscoveryResult(commands = null, hasPartialPrimaryFailure = true)
         }
         val merged = V233RpcPayloadCodec.mergeLiveSlashCommands(
             slashCommands = slashRes.orEmpty(),
-            skills = skillsRes.orEmpty(),
+            skills = skillsRes.orEmpty() + pluginFallbackSkillsRes.orEmpty(),
             workflows = workflowsRes.orEmpty(),
             mcpPrompts = mcpRes.orEmpty(),
         )
-        if (merged.isEmpty() && (slashRes == null || skillsRes == null)) {
-            return null
+        val hasPartialPrimaryFailure = (slashRes == null || skillsRes == null)
+        logStepSyncDiag(
+            "SlashDiscovery target=$targetTag interactive=$userInitiated slash=$slashDiag skills=$skillsDiag workflows=$workflowsDiag mcp=$mcpDiag plugins=$pluginDiag merged=${merged.size} partial=$hasPartialPrimaryFailure t=${elapsedMs}ms"
+        )
+        if (merged.isEmpty() && hasPartialPrimaryFailure) {
+            return SlashCommandDiscoveryResult(commands = null, hasPartialPrimaryFailure = true)
         }
-        return merged
+        return SlashCommandDiscoveryResult(
+            commands = merged,
+            hasPartialPrimaryFailure = hasPartialPrimaryFailure,
+        )
     }
 
     @Throws(Throwable::class)
