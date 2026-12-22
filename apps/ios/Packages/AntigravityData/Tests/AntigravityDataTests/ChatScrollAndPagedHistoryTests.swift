@@ -1866,6 +1866,99 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(liveMerged.last?.stepIndex == 20)
     }
 
+    @Test("Disjoint tailPage / contiguous liveDelta with isSnapshotComplete=false adopts clean tail and self-heals poisoned disk cache")
+    func disjointTailPageAndContiguousLiveDeltaAdoptCleanTailAndSelfHealPoisonedDiskCache() async throws {
+        let cid = "cas-disjoint-tail-self-heal-1"
+        let stalePrefix = (0..<16).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: idx == 0 ? .userInput : .plannerResponse,
+                status: .done,
+                userInput: idx == 0 ? "initial prompt" : nil,
+                plannerResponse: idx == 0 ? nil : PlannerResponsePayload(response: "old reply \(idx)")
+            )
+        }
+        let freshTail = (272..<320).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .runCommand,
+                status: idx == 319 ? .inProgress : .done,
+                runCommand: RunCommandPayload(commandId: "cmd-\(idx)", commandLine: "echo \(idx)", cwd: "/Users/dev/demo")
+            )
+        }
+
+        // 1. syncStepsForCascade passes source: .tailPage, isSnapshotComplete: false — must NOT stitch a [16, 272) hole!
+        let syncMerged = AntigravitySessionStore.mergeConfirmedServerPrefix(
+            existingConfirmed: stalePrefix,
+            incoming: freshTail,
+            source: .tailPage,
+            isSnapshotComplete: false
+        )
+        #expect(syncMerged.first?.stepIndex == 272)
+        #expect(syncMerged.last?.stepIndex == 319)
+        #expect(syncMerged.count == freshTail.count)
+        #expect(StepWindowMetrics.needsProcessOnlyInitialBackfill(syncMerged))
+
+        // 2. Preload path (MessageEchoReconciler.mergeServerSteps) with .tailPage / contiguous .streamDelta & isSnapshotComplete: false
+        let preloadMerged = MessageEchoReconciler.mergeServerSteps(
+            existingConfirmed: stalePrefix,
+            incomingSteps: freshTail,
+            source: .tailPage,
+            isSnapshotComplete: false
+        ).steps
+        #expect(preloadMerged.first?.stepIndex == 272)
+        #expect(preloadMerged.count == freshTail.count)
+
+        let streamMerged = MessageEchoReconciler.mergeServerSteps(
+            existingConfirmed: stalePrefix,
+            incomingSteps: freshTail,
+            source: .streamDelta,
+            isSnapshotComplete: false
+        ).steps
+        #expect(streamMerged.first?.stepIndex == 272)
+        #expect(streamMerged.count == freshTail.count)
+
+        // 3. applyKmpLiveChatUpdate (.liveDelta, isSnapshotComplete: false) with contiguous disjoint tail adopts clean tail
+        let livePolicyMerged = StepHistoryMergePolicy.merge(
+            existing: stalePrefix,
+            incoming: freshTail,
+            semantics: .liveDelta(totalLengthHint: 320, isSnapshotComplete: false)
+        )
+        #expect(livePolicyMerged.steps.first?.stepIndex == 272)
+        #expect(livePolicyMerged.steps.count == freshTail.count)
+        #expect(livePolicyMerged.missingGaps.isEmpty)
+
+        // 4. Legacy poisoned disk JSON ([0..15, 272..319, queued 320]) self-heals on loadProjectedSteps
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pocketion-self-heal-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let queued = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 320,
+            type: .userInput,
+            status: .pending,
+            userInput: "Queued follow-up",
+            isQueuedInOutbox: true
+        )
+        let poisoned = stalePrefix + freshTail + [queued]
+        let projectionsDir = tmpDir.appendingPathComponent("AntigravityProjections", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectionsDir, withIntermediateDirectories: true)
+        let fileURL = projectionsDir.appendingPathComponent("steps_\(cid).json")
+        let encoded = try JSONEncoder().encode(poisoned)
+        try encoded.write(to: fileURL, options: .atomic)
+
+        let diskStore = LocalProjectionStore(storageDirectory: tmpDir)
+        let loaded = await diskStore.loadProjectedSteps(cascadeId: cid)
+        #expect(loaded.first?.stepIndex == 272)
+        #expect(loaded.last?.stepIndex == 320)
+        #expect(loaded.count == freshTail.count + 1)
+        #expect(loaded.last?.isQueuedInOutbox == true)
+    }
+
     @Test("Settled idle large local Cloud Relay chat defers 18MB StreamAgentStateUpdates until active")
     @MainActor
     func idleLargeRelayLiveStreamDeferralRespectsActivityAndSummaryStreamHealth() {

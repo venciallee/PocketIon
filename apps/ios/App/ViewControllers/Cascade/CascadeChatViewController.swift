@@ -1817,6 +1817,8 @@ public struct CascadeChatViewController: View {
         hasher.combine(store.expandedStepPlanGroupIds.count)
         hasher.combine(backgroundCount)
         hasher.combine(store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0)
+        hasher.combine(store.activeSummary?.hasRunningSubagents == true)
+        hasher.combine(store.activeSummary?.isBackgroundWorking == true)
         hasher.combine(store.expandedTerminalStepIds.count)
         hasher.combine(store.collapsedFailedTerminalStepIds.count)
         hasher.combine(store.stepFeedbackByStepId.count)
@@ -2462,7 +2464,9 @@ public struct CascadeChatViewController: View {
             hasPendingWaitingStep: store.pendingWaitingStep != nil,
             trailingEvidenceHeaderRendersLiveLine: trailingEvidenceHeaderRendersLiveLine,
             hasFailedSend: store.activeFailedSend != nil,
-            hasQueuedOutbox: hasQueuedOutbox
+            hasQueuedOutbox: hasQueuedOutbox,
+            hasRunningSubagents: store.activeSummary?.hasRunningSubagents == true,
+            isBackgroundWorking: store.activeSummary?.isBackgroundWorking == true
         ) else {
             return nil
         }
@@ -2488,6 +2492,10 @@ public struct CascadeChatViewController: View {
                     }
                 }
                 return lang.t("Working…", "处理中…")
+            case .subagentsRunning:
+                return lang.t("Subagents running…", "子代理运行中…")
+            case .backgroundWorking:
+                return lang.t("Background tasks running…", "后台任务运行中…")
             }
         }()
         return .trailingLiveRunning(

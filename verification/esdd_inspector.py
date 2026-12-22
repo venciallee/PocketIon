@@ -181,20 +181,26 @@ def inspect_esdd_spec_and_swift_contracts(repo_root: Path, run_compat_guardrails
             f"Swift source scan completed ({len(swift_files)} Swift files; {len(matched_controllers)}/{len(all_screen_entries)} v2.1 controllers present)"
         )
 
-    # Enforce AGENTS.md Rule 1: apps/ios/Packages/AntigravityData never imports UIKit, WebKit, or AVFoundation
+    # Enforce AGENTS.md extension memory boundary: AntigravityData is pure Swift 6 (zero UI/KMP framework imports)
     pkg_dir = repo_root / "apps" / "ios" / "Packages" / "AntigravityData"
     forbidden_pkg_imports = []
     for pf in pkg_dir.rglob("*.swift"):
         txt = pf.read_text(encoding="utf-8", errors="ignore")
         for line in txt.splitlines():
             stripped = line.strip()
-            if stripped in ("import UIKit", "import WebKit", "import AVFoundation"):
+            if stripped in (
+                "import UIKit",
+                "import WebKit",
+                "import AVFoundation",
+                "import SwiftUI",
+                "import AntigravityShared",
+            ):
                 forbidden_pkg_imports.append(f"{pf.relative_to(repo_root)}:{stripped}")
     if forbidden_pkg_imports:
         errors.append(f"apps/ios/Packages/AntigravityData violated pure-Swift rule: {forbidden_pkg_imports}")
     else:
         checks.append(
-            "Pure Swift 6 AntigravityData isolation verified (zero UIKit/WebKit/AVFoundation imports; Official Cloud Relay + QR Scanner grounded)"
+            "Pure Swift 6 AntigravityData isolation verified (zero UIKit/WebKit/AVFoundation/SwiftUI/AntigravityShared imports; Official Cloud Relay + QR Scanner grounded)"
         )
 
     # Guardrail: WatchConnectivity `WCSession.sendMessage` / `sendMessageData` ObjC callbacks are non-@Sendable

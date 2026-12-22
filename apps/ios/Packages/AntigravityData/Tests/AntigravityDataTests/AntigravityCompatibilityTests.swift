@@ -839,6 +839,22 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertEqual(try decodeUnknown(AppAppearanceMode.self), .system)
     }
 
+    func testResilientStringEnumNormalizesCrossCasingAndHandlesNonStringTokens() throws {
+        struct Box<T: Decodable>: Decodable { let v: T }
+        func decode<T: ResilientStringEnum>(_ json: String, as type: T.Type) throws -> T {
+            try JSONDecoder().decode(Box<T>.self, from: Data(json.utf8)).v
+        }
+
+        // Cross-casing parity with KMP ResilientEnumSerializer (camelCase <-> UPPER_SNAKE_CASE / snake_case / kebab-case)
+        XCTAssertEqual(try decode("{\"v\":\"ALERT_WARNING\"}", as: SemanticIcon.self), .alertWarning)
+        XCTAssertEqual(try decode("{\"v\":\"alert_warning\"}", as: SemanticIcon.self), .alertWarning)
+        XCTAssertEqual(try decode("{\"v\":\"alert-warning\"}", as: SemanticIcon.self), .alertWarning)
+        XCTAssertEqual(try decode("{\"v\":\"  AlertWarning  \"}", as: SemanticIcon.self), .alertWarning)
+        // Non-string / null / blank tokens safely fall back instead of throwing
+        XCTAssertEqual(try decode("{\"v\":42}", as: SemanticIcon.self), .embedArtifact)
+        XCTAssertEqual(try decode("{\"v\":\"   \"}", as: SemanticIcon.self), .embedArtifact)
+    }
+
     func testUnknownFutureEnumTriggersSecondaryKeyStripFallbackAndCaches() async throws {
         let counter = CompatRequestCounter()
         let session = makeMockSession { req in
@@ -8569,6 +8585,44 @@ final class AntigravityCompatibilityTests: XCTestCase {
             )
         )
 
+        // Subagents / background tasks running while parent conversation is IDLE show a dedicated
+        // trailing row (`showsClock == false`) without locking the main composer.
+        let subagentsRunning = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: userOnlyItems,
+            steps: userOnlySteps,
+            isSending: false,
+            isCascadeStreaming: false,
+            isOfflineReconnecting: false,
+            hasRunningSubagents: true,
+            isBackgroundWorking: true
+        )
+        XCTAssertEqual(subagentsRunning?.kind, .subagentsRunning)
+        XCTAssertEqual(subagentsRunning?.showsClock, false)
+
+        let backgroundWorking = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: userOnlyItems,
+            steps: userOnlySteps,
+            isSending: false,
+            isCascadeStreaming: false,
+            isOfflineReconnecting: false,
+            hasRunningSubagents: false,
+            isBackgroundWorking: true
+        )
+        XCTAssertEqual(backgroundWorking?.kind, .backgroundWorking)
+        XCTAssertEqual(backgroundWorking?.showsClock, false)
+
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: userOnlyItems,
+                steps: userOnlySteps,
+                isSending: false,
+                isCascadeStreaming: false,
+                isOfflineReconnecting: false,
+                hasQueuedOutbox: true,
+                hasRunningSubagents: true
+            )
+        )
+
         // 6. Store observed inFlightSendCascadeIds stays in sync across draft->server alias and completion
         let store = AntigravitySessionStore.makeESDDVerificationStore()
         store.activeCascadeId = "cas-draft-1"
@@ -8588,6 +8642,43 @@ final class AntigravityCompatibilityTests: XCTestCase {
         store.syncObservedInFlightSendCascadeIds()
         XCTAssertFalse(store.isSendingActiveMessage)
         XCTAssertTrue(store.inFlightSendCascadeIds.isEmpty)
+    }
+
+    func testDecodeInvokeSubagentJsonPayloadPopulatesSubagentStepAndEvidenceCount() throws {
+        let invokeSubagentJSON = try JSONDecoder().decode(
+            JSONValue.self,
+            from: Data(
+                """
+                {
+                  "type": "CORTEX_STEP_TYPE_INVOKE_SUBAGENT",
+                  "status": "CORTEX_STEP_STATUS_DONE",
+                  "invokeSubagent": {
+                    "conversationId": "sub-conv-42",
+                    "typeName": "research",
+                    "role": "Codebase Auditor",
+                    "model": "pro",
+                    "prompt": "Audit synchronization merge invariants across shared modules."
+                  }
+                }
+                """.utf8
+            )
+        )
+        let decodedSub = try XCTUnwrap(
+            AntigravityRPCClient.decodeJSONStep(invokeSubagentJSON, cascadeId: "cas-parent-sub", fallbackIndex: 12)
+        )
+        XCTAssertEqual(decodedSub.type, .subagentInvocation)
+        XCTAssertTrue(decodedSub.hasRenderableChatContent)
+        XCTAssertEqual(decodedSub.subagent?.subagentId, "sub-conv-42")
+        XCTAssertEqual(decodedSub.subagent?.role, "Codebase Auditor")
+        XCTAssertEqual(decodedSub.subagent?.typeName, "research")
+        XCTAssertEqual(decodedSub.subagent?.modelLabel, "pro")
+        XCTAssertEqual(decodedSub.subagent?.summary, "Audit synchronization merge invariants across shared modules.")
+        let subDisplayItems = CascadeDisplayItem.buildDisplayItems(from: [decodedSub])
+        if case .evidenceGroup(_, _, let meta) = subDisplayItems.first {
+            XCTAssertEqual(meta.subagentsCount, 1)
+        } else {
+            XCTFail("Expected EvidenceGroup containing decoded invokeSubagent step")
+        }
     }
 
     func testSwiftInteractiveWriteMetadataGuardsAndPlain504Formatting() {

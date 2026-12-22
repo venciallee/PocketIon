@@ -1,0 +1,22 @@
+---
+name: pocketion-reliability-perf
+description: Domain invariants for PocketIon networking, host/session state scoping, retries, message/approval delivery, bounded history paging, and cross-scroll caching.
+---
+
+# PocketIon Reliability & Runtime Performance Invariants
+
+## 1. Scoping, Connection & Retries
+- **Generation & Identity Scoping**: Scope every async state commit and cache entry by `(account, host, cascadeId, generation)`. Stale late responses from an older generation or another host/account must never overwrite newer state, clear active loading indicators, or drift the selected write target.
+- **Rolling Credentials vs. Isolation**: Rolling credential refreshes for the same `(account, host, cascadeId)` must preserve validated cached pages/entries; account, host, or session changes must isolate them.
+- **Reachability Evidence**: Discovery timeouts must never mark an actively streaming target offline, and another host succeeding must never vouch for the selected host. Never reset the connection pool on ordinary request timeouts or foreground transitions; rebuild only the broken transport channel with rate limits.
+- **Single Retry Owner**: Each logical operation has one retry owner sharing one total deadline across queuing, retries, page shrinking, and fallback. Interactive requests (send/approve/open) take priority over background preloads and probes.
+
+## 2. Messages, Approvals & Bounded History
+- **Send-Intent Identity**: Bind each user send intent to one stable client ID across optimistic bubble, outbox, retry, and server echo — never deduplicate solely by text (two deliberate identical sends must remain two messages).
+- **Ambiguous Write Timeouts**: When a send or approval times out after dispatch, mark it pending reconciliation and verify with the origin host first; never auto-replay without idempotency and never cross-host submit approvals.
+- **Bounded Gap-Only Paging**: Never fall back to full-history fetch or auto-scan to step 0. Merge history pages into gaps only (newer overlapping versions win without rewinding latest cursor). Keep adaptive page-size floors monotonic (`EXCELLENT_WIFI >= NORMAL_WIFI >= CELLULAR_5G`) and deduplicate speculative prefetches against the range cache boundary. Preserve scroll anchor and pixel offset on prepend.
+
+## 3. Caching, Rendering & Concurrency Tests
+- **Cross-Scroll Bounded Caches**: Bound caches by both entry count and total bytes, key by `(scope, contentVersion, theme, fontScale)`, skip oversized multi-MB entries, and wire into memory-pressure trim hooks evicting `preload` entries before `active`/`running`/`unread` entries. On Android/KMP, prefer synchronized `LinkedHashMap(accessOrder = true)` over `android.util.LruCache` so pure JVM/common tests work without Android stubs.
+- **Zero Per-Row Linear Scans & Warm WebView Pools**: Precompute `O(1)` lookup maps outside list item builders; pool inline WebViews with a bounded warm cache (`maxIdle = 4–6`) and defer cold loads while flinging.
+- **Flake-Free Async Tests**: Serialize concurrent per-key writes with monotonic generation checks, guard shared test recorders with `Mutex` / `actor`, and await explicit completion handles rather than fixed sleeps.

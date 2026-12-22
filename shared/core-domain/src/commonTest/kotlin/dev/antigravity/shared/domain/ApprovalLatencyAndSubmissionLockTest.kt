@@ -25,6 +25,7 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -983,6 +984,10 @@ class ApprovalLatencyAndSubmissionLockTest {
                         val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
                         if (method == "StreamAgentStateUpdates") {
                             counterMutex.withLock { preflightReadCount += 1 }
+                        } else {
+                            // Keep the background summary stream open and quiet. If it fails, the host is
+                            // correctly marked for re-verification, at a moment this test cannot control.
+                            awaitCancellation()
                         }
                         respond("", HttpStatusCode.GatewayTimeout)
                     }

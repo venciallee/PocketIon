@@ -101,6 +101,13 @@ class AndroidEmulatorE2eTest {
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("composer-mention-popup").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("composer-mention-hint").assertIsDisplayed()
+
+            // The flat list puts files and conversations first, so rules start below the fold: type to narrow to one.
+            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@AGENTS")
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("mention-row-rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()

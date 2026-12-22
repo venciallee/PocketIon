@@ -2586,10 +2586,15 @@ public data class CascadeStep(
             val firstExisting = canonicalExisting.first().stepIndex
             val lastExisting = canonicalExisting.last().stepIndex
 
-            // Stale-cache large-gap clean-tail adoption: e.g. stale [0, 16) + fresh authoritative tail [272, 320).
-            if (writeSemantics == StepWriteSemantics.AUTHORITATIVE_SNAPSHOT &&
-                firstIncoming > lastExisting + 1
-            ) {
+            // Stale-cache large-gap clean-tail adoption: e.g. stale [0, 16) + fresh tail [272, 320).
+            // Applies to authoritative snapshots, tail refreshes, and contiguous live-stream tail windows
+            // (>= 2 consecutive steps) while preserving single-step sparse live frames.
+            val adoptDisjointFreshTail = firstIncoming > lastExisting + 1 && (
+                writeSemantics == StepWriteSemantics.AUTHORITATIVE_SNAPSHOT ||
+                    writeSemantics == StepWriteSemantics.TAIL_REFRESH ||
+                    (writeSemantics == StepWriteSemantics.LIVE_DELTA && hasContiguousStepRange(canonicalIncoming))
+                )
+            if (adoptDisjointFreshTail) {
                 val mediaPreserved = StepMediaAttachment.preserveLocalMediaAcrossSync(canonicalExisting, canonicalIncoming)
                 val changed = mediaPreserved.mapTo(linkedSetOf()) { it.stepIndex }
                 return buildResult(mediaPreserved, changed)
@@ -3057,6 +3062,8 @@ public sealed interface CascadeDisplayItem {
         WORKING,
         THINKING,
         FOCUS,
+        SUBAGENTS_RUNNING,
+        BACKGROUND_WORKING,
     }
 
     public data class TrailingLiveStatus(
@@ -3064,7 +3071,9 @@ public sealed interface CascadeDisplayItem {
         public val focusText: String? = null,
     ) {
         public val showsClock: Boolean
-            get() = kind != TrailingLiveStatusKind.SENDING
+            get() = kind != TrailingLiveStatusKind.SENDING &&
+                kind != TrailingLiveStatusKind.SUBAGENTS_RUNNING &&
+                kind != TrailingLiveStatusKind.BACKGROUND_WORKING
     }
 
     public data class EvidenceGroup(
@@ -3596,6 +3605,8 @@ public sealed interface CascadeDisplayItem {
             trailingEvidenceHeaderRendersLiveLine: Boolean = false,
             hasFailedSend: Boolean = false,
             hasQueuedOutbox: Boolean = false,
+            hasRunningSubagents: Boolean = false,
+            isBackgroundWorking: Boolean = false,
         ): TrailingLiveStatus? {
             if (isOfflineReconnecting ||
                 isTurnStopped ||
@@ -3643,6 +3654,12 @@ public sealed interface CascadeDisplayItem {
                 } else {
                     TrailingLiveStatus(kind = TrailingLiveStatusKind.WORKING)
                 }
+            }
+            if (!hasQueuedOutbox && hasRunningSubagents) {
+                return TrailingLiveStatus(kind = TrailingLiveStatusKind.SUBAGENTS_RUNNING)
+            }
+            if (!hasQueuedOutbox && isBackgroundWorking) {
+                return TrailingLiveStatus(kind = TrailingLiveStatusKind.BACKGROUND_WORKING)
             }
             return null
         }

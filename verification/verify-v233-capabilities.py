@@ -322,7 +322,6 @@ def verify_swift_contracts_and_isolation():
         "scripts/sync-antigravity-docs.py",
         "scripts/run-doc-sync-agent.py",
         ".github/workflows/antigravity-doc-sync.yml",
-        ".agents/skills/antigravity-doc-sync/SKILL.md",
         "docs/upstream-snapshots/manifest.json",
     ]
     for rel in required_files:

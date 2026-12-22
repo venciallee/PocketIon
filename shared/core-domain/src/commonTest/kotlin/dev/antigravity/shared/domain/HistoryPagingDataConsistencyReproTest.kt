@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.PlannerResponsePayload
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.StepInterval
+import dev.antigravity.shared.model.StepMergeSource
 import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
@@ -315,6 +316,106 @@ class HistoryPagingDataConsistencyReproTest {
         assertEquals(272, merged.steps.first().stepIndex)
         assertEquals(319, merged.steps.last().stepIndex)
         assertEquals(48, merged.steps.size, "clean tail slice must not keep a [16, 272) middle hole")
+    }
+
+    @Test
+    fun disjointTailRefreshContiguousLiveDeltaAndDiskLoadPreventAndHealMiddleHoles() = runTest {
+        val stalePrefix = rangeSteps(0, 16, "Stale")
+        val freshTail = rangeSteps(272, 320, "FreshTail")
+
+        // 1. TAIL_REFRESH and contiguous LIVE_DELTA adopt clean tail [272..319] without middle hole
+        val tailRefreshMerged = CascadeStep.mergeStepSlicesWithSemantics(
+            existing = stalePrefix,
+            incoming = freshTail,
+            writeSemantics = StepWriteSemantics.TAIL_REFRESH,
+        )
+        assertEquals(272, tailRefreshMerged.steps.first().stepIndex)
+        assertEquals(48, tailRefreshMerged.steps.size)
+
+        val liveDeltaMerged = CascadeStep.mergeStepSlicesWithSemantics(
+            existing = stalePrefix,
+            incoming = freshTail,
+            writeSemantics = StepWriteSemantics.LIVE_DELTA,
+        )
+        assertEquals(272, liveDeltaMerged.steps.first().stepIndex)
+        assertEquals(48, liveDeltaMerged.steps.size)
+
+        // Single-step sparse live frame still preserves cached prefix
+        val singleSparse = listOf(plannerStep(20, "SparseStreaming", CortexStepStatus.IN_PROGRESS))
+        val sparseMerged = CascadeStep.mergeStepSlicesWithSemantics(
+            existing = stalePrefix,
+            incoming = singleSparse,
+            writeSemantics = StepWriteSemantics.LIVE_DELTA,
+        )
+        assertEquals(0, sparseMerged.steps.first().stepIndex)
+        assertEquals(20, sparseMerged.steps.last().stepIndex)
+
+        // 2. MessageEchoReconciler.mergeServerSteps adopts clean tail for TAIL_PAGE & contiguous STREAM_DELTA even with isSnapshotComplete = false
+        val (reconciledTailPage, _) = MessageEchoReconciler.mergeServerSteps(
+            existingConfirmed = stalePrefix,
+            incomingSteps = freshTail,
+            source = StepMergeSource.TAIL_PAGE,
+            isSnapshotComplete = false,
+        )
+        assertEquals(272, reconciledTailPage.first().stepIndex)
+        assertEquals(48, reconciledTailPage.size)
+
+        val (reconciledStreamDelta, _) = MessageEchoReconciler.mergeServerSteps(
+            existingConfirmed = stalePrefix,
+            incomingSteps = freshTail,
+            source = StepMergeSource.STREAM_DELTA,
+            isSnapshotComplete = false,
+        )
+        assertEquals(272, reconciledStreamDelta.first().stepIndex)
+        assertEquals(48, reconciledStreamDelta.size)
+
+        // 3. Domain store applyLiveSteps & persistLiveStepsSnapshot never re-stitch stale disk prefix across a gap
+        val storage = InMemoryProjectionStorage()
+        storage.saveSteps(cid, stalePrefix)
+        val store = CascadeChatDomainStore(
+            projectionStorage = storage,
+            preferencesStore = InMemoryPreferencesStore(),
+        )
+        store.loadCachedSteps(cid)
+        store.applyLiveSteps(
+            cascadeId = cid,
+            steps = freshTail,
+            totalLengthHint = 320,
+            isSnapshotComplete = false,
+            writeSemantics = StepWriteSemantics.LIVE_DELTA,
+        )
+        val visibleAfterLive = store.state.value.stepsByCascadeId[cid].orEmpty()
+        assertEquals(272, visibleAfterLive.first().stepIndex)
+        assertEquals(48, visibleAfterLive.size)
+
+        store.persistLiveStepsSnapshot(
+            cascadeId = cid,
+            steps = visibleAfterLive,
+            writeSemantics = StepWriteSemantics.TAIL_REFRESH,
+        )
+        val persistedAfterLive = storage.loadSteps(cid)
+        assertEquals(272, persistedAfterLive.first().stepIndex)
+        assertEquals(48, persistedAfterLive.size)
+
+        // 4. Legacy poisoned disk cache [0..15, 272..319, queued 320] self-heals on loadCachedSteps while keeping queued outbox
+        val queuedStep = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 320,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.PENDING,
+            userInput = "Queued follow-up",
+            isQueuedInOutbox = true,
+        )
+        storage.saveSteps(cid, stalePrefix + freshTail + queuedStep)
+        val coldStore = CascadeChatDomainStore(
+            projectionStorage = storage,
+            preferencesStore = InMemoryPreferencesStore(),
+        )
+        val healed = coldStore.loadCachedSteps(cid)
+        assertEquals(272, healed.first().stepIndex)
+        assertEquals(320, healed.last().stepIndex)
+        assertEquals(49, healed.size)
+        assertTrue(healed.last().isQueuedInOutbox)
     }
 
     // MARK: - P0-3 Task & Loading Isolation

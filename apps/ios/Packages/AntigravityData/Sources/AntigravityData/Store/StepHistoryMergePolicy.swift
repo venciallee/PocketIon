@@ -882,7 +882,15 @@ public enum StepHistoryMergePolicy {
 
         // Case A: Disjoint fresh tail snapshot strictly ahead of stale cache (e.g. stale [0,16) + fresh [272,320)).
         // Adopt clean tail slice without creating a fake middle hole (`staleCacheLargeGapAdoptsCleanTailSliceWithoutMiddleHole`).
-        if allowDisjointFreshTailAdoption && isSnapshotComplete && firstIncomingIdx > lastExistingIdx + 1 {
+        // Also applies to contiguous tail pages and contiguous live-stream tail windows (>= 2 consecutive steps)
+        // even when `isSnapshotComplete == false`, while preserving single-step sparse live frames.
+        let isContiguousDisjointTail = firstIncomingIdx > lastExistingIdx + 1
+            && CascadeStep.hasContiguousStepRange(in: canonicalIncoming)
+        let shouldAdoptDisjointFreshTail = firstIncomingIdx > lastExistingIdx + 1 && (
+            (allowDisjointFreshTailAdoption && (isSnapshotComplete || isContiguousDisjointTail))
+                || (semantics.wireName == StepWriteSemantics.liveDelta().wireName && isContiguousDisjointTail)
+        )
+        if shouldAdoptDisjointFreshTail {
             let intervals = CascadeStep.coveredStepIntervals(in: canonicalIncoming)
             return StepSliceMergeResult(
                 steps: canonicalIncoming,

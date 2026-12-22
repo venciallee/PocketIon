@@ -3325,6 +3325,8 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         case working
         case thinking
         case focus
+        case subagentsRunning
+        case backgroundWorking
     }
 
     public struct TrailingLiveStatus: Sendable, Equatable, Hashable {
@@ -3337,7 +3339,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         }
 
         public var showsClock: Bool {
-            kind != .sending
+            kind != .sending && kind != .subagentsRunning && kind != .backgroundWorking
         }
     }
 
@@ -3360,7 +3362,9 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         hasPendingWaitingStep: Bool = false,
         trailingEvidenceHeaderRendersLiveLine: Bool = false,
         hasFailedSend: Bool = false,
-        hasQueuedOutbox: Bool = false
+        hasQueuedOutbox: Bool = false,
+        hasRunningSubagents: Bool = false,
+        isBackgroundWorking: Bool = false
     ) -> TrailingLiveStatus? {
         if isOfflineReconnecting
             || isTurnStopped
@@ -3404,6 +3408,12 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             return hasThinkingInTrailingTurn
                 ? TrailingLiveStatus(kind: .thinking)
                 : TrailingLiveStatus(kind: .working)
+        }
+        if !hasQueuedOutbox && hasRunningSubagents {
+            return TrailingLiveStatus(kind: .subagentsRunning)
+        }
+        if !hasQueuedOutbox && isBackgroundWorking {
+            return TrailingLiveStatus(kind: .backgroundWorking)
         }
         return nil
     }

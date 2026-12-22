@@ -1787,15 +1787,47 @@ public object JsonStepAndSummaryDecoder {
         }
 
         var subagentPayload: SubagentPayload? = null
-        (obj.obj("subagentInvocation") ?: obj.obj("subagent"))?.let { sub ->
+        (obj.obj("subagentInvocation")
+            ?: obj.obj("subagent")
+            ?: obj.obj("invokeSubagent")
+            ?: obj.obj("invoke_subagent"))?.let { sub ->
+            val subSpec = sub.obj("subagentSpec") ?: sub.obj("subagent_spec")
+            val subTypeName = nonEmpty(sub.str("typeName"))
+                ?: nonEmpty(sub.str("type_name"))
+                ?: nonEmpty(subSpec?.str("typeName"))
+                ?: nonEmpty(subSpec?.str("type_name"))
+                ?: "self"
+            val subRole = nonEmpty(sub.str("role"))
+                ?: nonEmpty(subSpec?.str("role"))
+                ?: nonEmpty(sub.str("typeName"))
+                ?: nonEmpty(sub.str("type_name"))
+                ?: "Subagent"
+            val subId = nonEmpty(sub.str("subagentId"))
+                ?: nonEmpty(sub.str("subagent_id"))
+                ?: nonEmpty(sub.str("conversationId"))
+                ?: nonEmpty(sub.str("conversation_id"))
+                ?: nonEmpty(sub.str("trajectoryId"))
+                ?: nonEmpty(sub.str("trajectory_id"))
+                ?: nonEmpty(sub.str("cascadeId"))
+                ?: nonEmpty(sub.str("cascade_id"))
+                ?: "sub-$stepIndex"
+            val subSummary = nonEmpty(sub.str("summary"))
+                ?: nonEmpty(sub.str("prompt"))?.take(240)
+                ?: nonEmpty(sub.str("task"))?.take(240)
+                ?: nonEmpty(sub.str("description"))?.take(240)
+                ?: ""
             subagentPayload = SubagentPayload(
-                subagentId = nonEmpty(sub.str("subagentId")) ?: "sub-$stepIndex",
-                role = nonEmpty(sub.str("role")) ?: "Subagent",
-                typeName = nonEmpty(sub.str("typeName")) ?: "self",
-                modelLabel = nonEmpty(sub.str("modelLabel")) ?: "Gemini 4 Hydrogen",
+                subagentId = subId,
+                role = subRole,
+                typeName = subTypeName,
+                modelLabel = nonEmpty(sub.str("modelLabel"))
+                    ?: nonEmpty(sub.str("model_label"))
+                    ?: nonEmpty(sub.str("model"))
+                    ?: "Gemini 4 Hydrogen",
                 status = stepStatus,
-                summary = nonEmpty(sub.str("summary")) ?: "",
-                waitingApprovalTitle = nonEmpty(sub.str("waitingApprovalTitle")),
+                summary = subSummary,
+                waitingApprovalTitle = nonEmpty(sub.str("waitingApprovalTitle"))
+                    ?: nonEmpty(sub.str("waiting_approval_title")),
             )
             if (stepType == CortexStepType.UNSPECIFIED) stepType = CortexStepType.SUBAGENT_INVOCATION
         }

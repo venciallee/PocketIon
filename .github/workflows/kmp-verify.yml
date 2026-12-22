@@ -39,6 +39,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Run KMP/SKIE & Cross-Boundary Static Hygiene Gate
+        run: |
+          python3 verification/verify_advisory_hygiene.py --self-test
+          python3 verification/verify_advisory_hygiene.py --strict
+
       - name: Run KMP JVM & Mock LanguageServer E2E Tests
         run: |
           chmod +x ./gradlew

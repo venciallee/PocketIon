@@ -316,9 +316,12 @@ public final class LiveActivityCoordinator {
                 return summary.status.jsonName
             }
             if isRunning {
-                // Background-working summaries carry `status == .unspecified` with `notFullyIdle == true`.
-                // Emit `.inProgress` so ActivityKit renders the running phase instead of `.completed`.
-                return summary.isBackgroundWorking ? CortexStepStatus.inProgress.jsonName : summary.status.jsonName
+                // Background-working and running-subagent summaries can carry `status == .unspecified`/`.done`
+                // while `isEffectivelyRunning == true`. Emit `.inProgress` so ActivityKit renders the
+                // running phase instead of `.completed`.
+                return (summary.isBackgroundWorking || summary.hasRunningSubagents)
+                    ? CortexStepStatus.inProgress.jsonName
+                    : summary.status.jsonName
             }
             if isFailed {
                 return CortexStepStatus.error.jsonName
@@ -365,6 +368,11 @@ public final class LiveActivityCoordinator {
                             return isZh
                                 ? "\(itemHost) · \(bgCount) 个后台任务运行中"
                                 : "\(itemHost) · \(bgCount == 1 ? "1 task running" : "\(bgCount) tasks running")"
+                        }
+                        if item.hasRunningSubagents {
+                            return isZh
+                                ? "\(itemHost) · 子代理运行中"
+                                : "\(itemHost) · subagents running"
                         }
                         if itemProgress.total > 0 {
                             return isZh

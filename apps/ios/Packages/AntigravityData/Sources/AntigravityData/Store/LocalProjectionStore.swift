@@ -918,10 +918,29 @@ public actor LocalProjectionStore {
               let decoded = try? JSONDecoder().decode([CascadeStep].self, from: data) else {
             return []
         }
-        let sanitized = CascadeStep.canonicalizeSteps(decoded.map { $0.sanitizingLegacyCorruptedMcpStep() })
+        let canonical = CascadeStep.canonicalizeSteps(decoded.map { $0.sanitizingLegacyCorruptedMcpStep() })
+        let sanitized = Self.healDisjointTailGapIfNeeded(canonical)
         recordInMemoryStepCache(sanitized, for: cascadeId)
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         return sanitized
+    }
+
+    /// Self-heals legacy persisted caches that stitched a stale cached prefix `[0..K]` across an
+    /// interior gap to a newer tail window `[Y..Z]` (`Y > K + 1`) by keeping the contiguous tail
+    /// segment (and any unsent optimistic/outbox items) so history pagination and incremental delta
+    /// recover immediately.
+    internal static func healDisjointTailGapIfNeeded(_ steps: [CascadeStep]) -> [CascadeStep] {
+        guard steps.count >= 2 else { return steps }
+        let confirmed = MessageEchoReconciler.extractConfirmedServerSteps(steps)
+        guard confirmed.count >= 2, !CascadeStep.hasContiguousStepRange(in: confirmed) else {
+            return steps
+        }
+        let tail = StepHistoryMergePolicy.contiguousTailSegment(in: confirmed)
+        guard tail.count >= 2, tail.count < confirmed.count else {
+            return steps
+        }
+        let localExtras = steps.filter { $0.isOptimisticLocal || $0.isQueuedInOutbox }
+        return localExtras.isEmpty ? tail : CascadeStep.canonicalizeSteps(tail + localExtras)
     }
 
     public func saveProjectedSteps(

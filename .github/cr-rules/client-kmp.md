@@ -1,64 +1,27 @@
 # Client Code Review Rules — KMP / Kotlin / Android / Swift Bridge
 
-You are reviewing Kotlin Multiplatform (`shared/`), Swift-KMP bridge (`apps/ios/App/Bridge/`), or Android (`apps/android/`) changes. Report ONLY concrete, reachable defects introduced by this PR.
+Review only concrete, reachable defects introduced by this PR. Mechanical checks (`semgrep`, `verify_compat_guardrails.py`, `verify_ui_perf_guardrails.py`, `verify_advisory_hygiene.py`) already run in Layer 1 — do not duplicate them.
 
-## KMP & Cross-Platform Bridge Rules (`CLI-KMP-*`)
+## KMP & Bridge (`CLI-KMP-*`)
+- **`CLI-KMP-001` Flow / Coroutine Cancellation (`P1`)**: Flag Kotlin `Flow`/`StateFlow`/`suspend` bridged to Swift without cancellation binding, or mismatched Ktor/JVM/`@MainActor` threading assumptions.
+- **`CLI-KMP-002` Contract Parity (`P1`)**: Flag protocol DTO or wire-schema changes made on one side (`shared/`, `AntigravityData`, `mac-companion-bridge.py`) without updating its mirror counterpart.
+- **`CLI-KMP-003` `commonMain` Purity (`P1`)**: Flag platform-specific or blocking calls leaking into `commonMain`.
+- **`CLI-KMP-004` Umbrella Bloat (`P2`)**: Flag unnecessary `export(...)` additions in `shared/umbrella/build.gradle.kts`.
 
-### `CLI-KMP-001` — Cross-Platform Flow / Coroutine Cancellation & Threading (`P1`)
-- Flag Kotlin `StateFlow` / `Flow` / `suspend` functions bridged to Swift (via SKIE / ObjC) without proper cancellation lifecycle binding (`Task` cancellation or closeable subscription handle).
-- Flag mismatched threading assumptions across Ktor Darwin / JVM / Swift `@MainActor`.
-
-### `CLI-KMP-002` — Swift <-> Kotlin <-> Companion Bridge Contract Parity (`P1`)
-- Flag protocol DTO, enum raw value, RPC method name, or enum-downgrade map changes made on one side (`shared/core-model`, `shared/core-protocol`, `apps/ios/Packages/AntigravityData`, `scripts/mac-companion-bridge.py`) without updating its mirror counterpart.
-- Flag any new RPC method name not verified in `specs/upstream-rpc-catalog.json` for its target service (`LanguageServerService` for Desktop vs `JetskiRemoteAgentProxyService` for Cloud Direct), or any addition to `legacyUnverifiedQuarantine`.
-
-### `CLI-KMP-003` — Exception Boundary & `commonMain` Purity (`P1`)
-- Flag Kotlin `suspend` or throwing functions exposed to Swift without `@Throws` where Swift expects structured errors (uncaught Kotlin exceptions terminate the iOS process).
-- Flag platform-specific types or blocking calls leaking into `commonMain`.
-
-### `CLI-KMP-004` — Umbrella Export & Binary Size Bloat (`P2`)
-- Flag unnecessary `export(...)` additions in `shared/umbrella/build.gradle.kts` that expose internal transitive dependencies into `AntigravityShared.xcframework`.
-
-## Android / Kotlin Rules (`CLI-AND-*`)
-
-### `CLI-AND-001` — Coroutine Scope Leaks & Swallowed `CancellationException` (`P0`/`P1`)
-- Flag `GlobalScope.launch` / `GlobalScope.async` in production code.
-- Flag broad `catch (e: Exception)` or `catch (t: Throwable)` inside `suspend` blocks that fail to rethrow `CancellationException`.
-
-### `CLI-AND-002` — Main Thread Blocking & ANR Hazards (`P0`/`P1`)
-- Flag `runBlocking` on UI/main threads, synchronous `SharedPreferences.commit()`, synchronous `AppGraph.init` / uncached `SharedPreferences` reads during `Application.onCreate` / Frame 0, `CookieManager` reads in Compose click/submit callbacks, synchronous `BitmapFactory`/Base64 decoding in composition, or disk/network I/O on `Dispatchers.Main`.
-
-### `CLI-AND-003` — Context Leaks & Flow Lifecycle Collection (`P1`)
-- Flag static/singleton references to `Activity` or `View` `Context`.
-- Flag UI `Flow` collection without `repeatOnLifecycle` / `collectAsStateWithLifecycle`.
-
-### `CLI-AND-004` — Jetpack Compose Side Effects, Route Overlays & Recomposition (`P1`/`P2`)
-- Flag side effects (network/storage writes) executed directly inside Composable body instead of `LaunchedEffect` / `SideEffect`.
-- Flag `LaunchedEffect` or callback route transitions (e.g., onboarding/pairing to home) that fail to dismiss sibling overlay/dialog states, leaving stale touch-blocking modals over the destination screen.
-- Flag layout-phase `.offset { ... }` animations for continuous drag/scroll gestures (use `graphicsLayer`), heterogeneous `LazyColumn` `items(...)` missing `contentType`, per-frame `Regex(...)` / `Brush` / unmemoized collection allocations inside parsers or Composable hot paths.
-
-### `CLI-AND-005` — Process Death & Binder Limits (`P1`)
-- Flag large lists/payloads put into `Bundle` / `Intent` (`TransactionTooLargeException`) or critical flow state missing `SavedStateHandle`.
-
-### `CLI-AND-006` — Background Restrictions & Resource Leaks (`P1`)
-- Flag Android 12+ background foreground-service launches without exception handling, or unclosed `Cursor` / `WakeLock` / streams outside `use {}` / `finally`.
-
-### `CLI-AND-007` — R8 / ProGuard Obfuscation Safety (`P1`)
-- Flag new reflection/JNI/`kotlinx-serialization` models missing `@Keep` or consumer ProGuard keep rules when needed for R8 release builds.
+## Android / Kotlin (`CLI-AND-*`)
+- **`CLI-AND-001` Swallowed `CancellationException` (`P0`/`P1`)**: Flag broad `catch (e: Exception)` / `catch (t: Throwable)` in `suspend` blocks that fail to rethrow `CancellationException`.
+- **`CLI-AND-002` Main Thread & ANR Hazards (`P0`/`P1`)**: Flag `runBlocking` on UI threads, `SharedPreferences.commit()`, uncached `SharedPreferences`/`AppGraph.init` reads on Frame 0, `CookieManager` reads in click callbacks, synchronous `BitmapFactory`/Base64 decoding in composition, or disk/network I/O on `Dispatchers.Main`.
+- **`CLI-AND-003` Context Leaks (`P1`)**: Flag static/singleton references to `Activity` or `View` `Context`.
+- **`CLI-AND-004` Compose Side Effects & Overlays (`P1`/`P2`)**: Flag I/O directly in Composable bodies, route transitions that leave sibling overlay/dialog flags set, layout-phase `.offset` for continuous drags (use `graphicsLayer`), heterogeneous `LazyColumn` items missing `contentType`, or unmemoized hot-path `Regex`/`Brush` allocations.
+- **`CLI-AND-005` Process Death & Binder Limits (`P1`)**: Flag large payloads in `Bundle`/`Intent` or critical flow state missing `SavedStateHandle`.
+- **`CLI-AND-006` Background & Resource Leaks (`P1`)**: Flag unguarded Android 12+ foreground-service launches or unclosed `Cursor`/`WakeLock`/streams outside `use {}`/`finally`.
+- **`CLI-AND-007` R8 Safety (`P1`)**: Flag reflection/JNI/`kotlinx-serialization` types missing `@Keep` or ProGuard keep rules.
 
 ## Test Gap Review (`TEST-GAP-*`)
+Report in the summary's **Test Gap Review** section (never inline):
+- **`TEST-GAP-101` (`P1`)**: For `kmp-core`/`rpc-relay`/`sync-store`/`auth` signals, name the changed transition and the `commonTest` (preferred over `jvmTest` so `iosSimulatorArm64Test` also runs) or `AntigravityDataTests` case needed.
+- **`TEST-GAP-102` (`P2`)**: Flag timing-sensitive real-time assertions not tied to policy constants.
+- **`TEST-GAP-103` (`P2`)**: Flag missing sibling-platform tests when `cross-platform` signals fire.
 
-Input: `test_gap_audit` in `context.json` (deterministic, from `scripts/test-gap-guard.py`; the `Test Gap Guard` PR check enforces it). Report these in the review summary's **Test Gap Review** section, not as inline defect comments.
-
-### `TEST-GAP-101` — Shared core / protocol / sync logic without tests (`P1`)
-- For `kmp-core`, `rpc-relay`, `sync-store`, or `auth` signals, name the changed function or state transition and the `shared/<module>/src/commonTest/` (or `AntigravityData/Tests/`) case that should lock it: inputs, expected state, and the failure it guards against (stale response, retry, eviction, timeout, ordering).
-- Prefer `commonTest` over `jvmTest` so the case also runs as `iosSimulatorArm64Test`; Kotlin/Native behaves differently from the JVM (e.g. mutating a `HashMap` while iterating its live `entries` throws on iOS only).
-
-### `TEST-GAP-102` — Timing-sensitive assertions (`P2`)
-- Flag new tests that assert exact call counts or durations across real time (TTLs, debounce, backoff) without tying the bound to the policy constant; these pass on fast Linux runners and flake on macOS/iOS runners.
-
-### `TEST-GAP-103` — Cross-platform parity (`P2`)
-- When a `cross-platform` signal or a dual-platform classifier item is present, name the platform whose tests did not change and the test that should.
-
-## Do-Not-Report List
-Omit pure style/naming nitpicks, pre-existing untouched code, speculative issues without concrete failure paths, and praise/summaries.
+## Do-Not-Report
+Omit style/naming nitpicks, untouched code, speculative risks without a failure path, praise, and Layer 1 findings.

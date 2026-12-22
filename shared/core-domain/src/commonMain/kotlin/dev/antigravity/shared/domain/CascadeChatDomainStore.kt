@@ -2597,9 +2597,23 @@ public class CascadeChatDomainStore(
         }
     }
 
+    internal fun healDisjointCachedSteps(steps: List<CascadeStep>): List<CascadeStep> {
+        if (steps.size < 2) return steps
+        val confirmed = MessageEchoReconciler.extractConfirmedServerSteps(steps)
+        if (confirmed.size < 2 || CascadeStep.hasContiguousStepRange(confirmed)) {
+            return steps
+        }
+        val tail = CascadeStep.contiguousTailSegment(confirmed)
+        if (tail.size < 2 || tail.size >= confirmed.size) {
+            return steps
+        }
+        val localExtras = steps.filter { it.isOptimisticLocal || it.isQueuedInOutbox }
+        return if (localExtras.isEmpty()) tail else CascadeStep.canonicalizeSteps(tail + localExtras)
+    }
+
     @Throws(Throwable::class)
     public suspend fun loadCachedSteps(cascadeId: String): List<CascadeStep> {
-        val cached = projectionStorage.loadSteps(cascadeId)
+        val cached = healDisjointCachedSteps(projectionStorage.loadSteps(cascadeId))
         if (cached.isNotEmpty()) {
             OperationDiagnosticTrace.shared.recordCacheLookup(CacheLookupTier.L2_DISK)
             seedCachedSteps(cascadeId, cached)
@@ -2622,7 +2636,7 @@ public class CascadeChatDomainStore(
                 loaded[cid] = existing
                 continue
             }
-            val diskSteps = projectionStorage.loadSteps(cid)
+            val diskSteps = healDisjointCachedSteps(projectionStorage.loadSteps(cid))
             if (diskSteps.isNotEmpty()) {
                 seedCachedSteps(cid, diskSteps)
                 loaded[cid] = _state.value.stepsByCascadeId[cid].orEmpty().ifEmpty { diskSteps }
@@ -3141,7 +3155,13 @@ public class CascadeChatDomainStore(
         val firstExistingIdx = canonicalExisting.first().stepIndex
         val lastExistingIdx = canonicalExisting.last().stepIndex
         // Large stale-cache gap: disjoint newer tail slice adopts clean tail without middle hole.
-        if (isSnapshotComplete && firstIncomingIdx > lastExistingIdx + 1) {
+        if (firstIncomingIdx > lastExistingIdx + 1 && (
+                isSnapshotComplete ||
+                    source == StepMergeSource.TAIL_PAGE ||
+                    source == StepMergeSource.RECONNECT_CATCHUP ||
+                    CascadeStep.hasContiguousStepRange(canonicalIncoming)
+                )
+        ) {
             return canonicalIncoming
         }
         // Disjoint older slice: NEVER wipe the newer existing tail!
@@ -3325,7 +3345,8 @@ public class CascadeChatDomainStore(
                 canonicalIncoming.first().stepIndex < confirmedBase.first().stepIndex ->
                 StepWriteSemantics.EARLIER_PAGE
             isAuthoritativeTailShrink -> StepWriteSemantics.ROLLBACK
-            isSnapshotComplete && confirmedBase.isNotEmpty() && canonicalIncoming.isNotEmpty() &&
+            (isSnapshotComplete || CascadeStep.hasContiguousStepRange(canonicalIncoming)) &&
+                confirmedBase.isNotEmpty() && canonicalIncoming.isNotEmpty() &&
                 canonicalIncoming.first().stepIndex > confirmedBase.last().stepIndex + 1 ->
                 StepWriteSemantics.AUTHORITATIVE_SNAPSHOT
             isSnapshotComplete -> StepWriteSemantics.TAIL_REFRESH
@@ -3847,12 +3868,15 @@ public class CascadeChatDomainStore(
                 }
                 val liveConfirmed = confirmedServerSteps(cascadeId)
                 if (liveConfirmed.isNotEmpty()) {
-                    // Ensure commit-time newer confirmed RAM steps (e.g. step 218) are never dropped by an older write.
-                    CascadeStep.mergeStepSlicesWithSemantics(
-                        existing = liveConfirmed,
-                        incoming = mergedWithDisk,
-                        writeSemantics = StepWriteSemantics.EARLIER_PAGE,
-                    ).steps
+                    // Ensure commit-time newer confirmed RAM steps (e.g. step 218) are never dropped by an older write,
+                    // while keeping the persisted timeline strictly contiguous at the tail (never re-stitching a middle hole).
+                    CascadeStep.contiguousTailSegment(
+                        CascadeStep.mergeStepSlicesWithSemantics(
+                            existing = liveConfirmed,
+                            incoming = mergedWithDisk,
+                            writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                        ).steps,
+                    )
                 } else {
                     mergedWithDisk
                 }
@@ -6627,7 +6651,9 @@ public class CascadeChatDomainStore(
             val lastExistingIdx = canonicalExisting.last().stepIndex
             when {
                 lastIncomingIdx + 1 < firstExistingIdx -> StepWriteSemantics.EARLIER_PAGE
-                firstIncomingIdx > lastExistingIdx + 1 && isSnapshotComplete -> StepWriteSemantics.AUTHORITATIVE_SNAPSHOT
+                firstIncomingIdx > lastExistingIdx + 1 &&
+                    (isSnapshotComplete || CascadeStep.hasContiguousStepRange(canonicalIncoming)) ->
+                    StepWriteSemantics.AUTHORITATIVE_SNAPSHOT
                 firstIncomingIdx < firstExistingIdx && lastIncomingIdx < lastExistingIdx -> StepWriteSemantics.EARLIER_PAGE
                 isSnapshotComplete -> StepWriteSemantics.TAIL_REFRESH
                 else -> StepWriteSemantics.LIVE_DELTA

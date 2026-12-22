@@ -194,11 +194,12 @@ public object MessageEchoReconciler {
                     val tailPreserved = effectiveUpperBound != null || lastIncomingIdx >= lastExistingIdx
                     cleanIncoming to tailPreserved
                 } else if (
-                    isSnapshotComplete &&
-                        (source == StepMergeSource.TAIL_PAGE ||
+                    firstIncomingIdx > lastExistingIdx + 1 && (
+                        source == StepMergeSource.TAIL_PAGE ||
                             source == StepMergeSource.RECONNECT_CATCHUP ||
-                            source == StepMergeSource.FULL_SNAPSHOT) &&
-                        firstIncomingIdx > lastExistingIdx + 1
+                            (isSnapshotComplete && source == StepMergeSource.FULL_SNAPSHOT) ||
+                            (source == StepMergeSource.STREAM_DELTA && CascadeStep.hasContiguousStepRange(cleanIncoming))
+                        )
                 ) {
                     // Disjoint fresh tail slice leaping past a stale cached prefix (e.g. cached 0..<16,
                     // fresh tail 272..<320): adopt the clean tail slice without introducing a middle hole.

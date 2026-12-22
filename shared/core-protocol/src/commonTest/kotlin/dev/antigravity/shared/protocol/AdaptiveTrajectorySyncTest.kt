@@ -7170,6 +7170,68 @@ class AdaptiveTrajectorySyncTest {
     }
 
     @Test
+    fun testStreamAgentStateUpdatesDropsDisjointStalePrefixOnNegativeTailSnapshot() = runTest {
+        val cid = "cas-disjoint-neg-tail-1"
+        val tailFrame = ConnectEnvelope.encode(
+            """{"update":{"status":"CASCADE_RUN_STATUS_RUNNING","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[270,271,272,273,274],"totalLength":275,"steps":[{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_DONE","runCommand":{"commandLine":"echo 270"}},{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_DONE","runCommand":{"commandLine":"echo 271"}},{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_DONE","runCommand":{"commandLine":"echo 272"}},{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_DONE","runCommand":{"commandLine":"echo 273"}},{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_IN_PROGRESS","runCommand":{"commandLine":"echo 274"}}]}}}}""".encodeToByteArray(),
+        )
+        val endFrame = ConnectEnvelope.encode("{}".encodeToByteArray(), flags = ConnectEnvelopeFlags.END_STREAM)
+        val combined = tailFrame + endFrame
+
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/StreamAgentStateUpdates")) {
+                respond(
+                    content = combined,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                )
+            } else {
+                respond("", HttpStatusCode.NotFound)
+            }
+        }
+        val client = AntigravityKmpRpcClient(
+            host = testHost("mac-disjoint-tail"),
+            csrfToken = "test-csrf",
+            httpClientOverride = HttpClient(engine),
+        )
+
+        // 1. Disjoint stale cached prefix [0..15] must be dropped when negative tail snapshot lands at [270..274].
+        val stalePrefix = (0 until 16).map { idx ->
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = idx,
+                type = if (idx == 0) CortexStepType.USER_INPUT else CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                userInput = if (idx == 0) "old prompt" else null,
+                plannerResponse = if (idx == 0) null else PlannerResponsePayload(response = "old reply $idx"),
+            )
+        }
+        val disjointUpdates = mutableListOf<AgentStateLiveUpdate>()
+        client.streamAgentStateUpdates(cascadeId = cid, initialSteps = stalePrefix).collect { disjointUpdates.add(it) }
+        assertEquals(1, disjointUpdates.size)
+        assertEquals(
+            listOf(270, 271, 272, 273, 274),
+            disjointUpdates[0].steps.map { it.stepIndex },
+            "Negative tail snapshot must adopt clean [270..274] without stitching stale [0..15] across a middle hole",
+        )
+
+        // 2. Contiguous/overlapping prefix [268..271] still stitches seamlessly with [270..274].
+        val overlappingPrefix = (268..271).map { idx ->
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = idx,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "reply $idx"),
+            )
+        }
+        val stitchedUpdates = mutableListOf<AgentStateLiveUpdate>()
+        client.streamAgentStateUpdates(cascadeId = cid, initialSteps = overlappingPrefix).collect { stitchedUpdates.add(it) }
+        assertEquals(1, stitchedUpdates.size)
+        assertEquals(listOf(268, 269, 270, 271, 272, 273, 274), stitchedUpdates[0].steps.map { it.stepIndex })
+    }
+
+    @Test
     fun testCloudRelayHeavyWriteDoesNotFailoverOn504TimeoutButStillFailsOverUnregistered() = runTest {
         withContext(Dispatchers.Default) {
             val winA = "inst-win-a-uuid"

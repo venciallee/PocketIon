@@ -127,7 +127,7 @@ jobs:
           python3 verification/verify_ui_perf_guardrails.py --self-test
           python3 verification/verify_ui_perf_guardrails.py
           python3 verification/verify_advisory_hygiene.py --self-test
-          python3 verification/verify_advisory_hygiene.py || true
+          python3 verification/verify_advisory_hygiene.py --strict
           python3 scripts/prepare-cr-context.py --validate-config --self-test
           python3 verification/e2e_impact_planner.py --self-test
           python3 verification/adaptive_batch_gatekeeper.py --self-test

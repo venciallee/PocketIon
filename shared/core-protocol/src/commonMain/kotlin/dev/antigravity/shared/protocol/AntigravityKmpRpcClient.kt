@@ -15004,6 +15004,16 @@ public class AntigravityKmpRpcClient(
                             val minDecodedIdx = decoded.steps.minOf { it.stepIndex }
                             val maxDecodedIdx = decoded.steps.maxOf { it.stepIndex }
                             val effectivePruneStart = if (liveTailStartIndex != null && liveTailStartIndex < 0) {
+                                // Bounded negative tail snapshot leaping past a stale cached prefix
+                                // (e.g. cached [0..K], fresh tail [Y..Z] with Y > K + 1): drop the
+                                // disjoint stale prefix so we never emit a silent middle hole.
+                                val maxSeedBeforeMin = stepsByIndex.keys
+                                    .asSequence()
+                                    .filter { it < minDecodedIdx }
+                                    .maxOrNull()
+                                if (maxSeedBeforeMin != null && minDecodedIdx > maxSeedBeforeMin + 1) {
+                                    stepsByIndex.keys.removeAll { it < minDecodedIdx }
+                                }
                                 minDecodedIdx
                             } else {
                                 streamWindowStart
