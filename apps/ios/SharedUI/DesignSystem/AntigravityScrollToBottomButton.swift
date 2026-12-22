@@ -50,7 +50,11 @@ public enum AntigravityScrollOcclusionMetrics {
         isContentOccludedBelow(
             contentOffsetY: geometry.contentOffset.y,
             contentHeight: geometry.contentSize.height,
-            containerHeight: geometry.containerSize.height,
+            // SwiftUI's `containerSize` leaves out the safe-area insets (UIKit's `bounds` keeps them).
+            // Add them back, or a chat already at its end reads as one top inset short of it.
+            containerHeight: geometry.containerSize.height
+                + geometry.contentInsets.top
+                + geometry.contentInsets.bottom,
             topInset: geometry.contentInsets.top,
             bottomInset: geometry.contentInsets.bottom,
             threshold: threshold

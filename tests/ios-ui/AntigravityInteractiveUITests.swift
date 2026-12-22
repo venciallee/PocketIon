@@ -4496,6 +4496,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let allow = app.buttons["btn-command-allow-faceid"].firstMatch
         XCTAssertTrue(allow.waitForExistence(timeout: 10), "Demo chat must show the inline Allow button")
         XCTAssertTrue(waitUntilCondition(timeout: 4.0) { allow.isHittable }, "Allow must be uncovered on open")
+        print("[DBG-SCROLL] \(app.staticTexts["dbg-scroll-geometry"].firstMatch.label)")
         XCTAssertFalse(
             app.buttons["btn-scroll-to-bottom"].exists,
             "Demo chat opens at the bottom, so the scroll arrow must not cover Deny / Allow"
