@@ -28,12 +28,24 @@ internal fun CascadeStep.samePendingAction(other: CascadeStep): Boolean {
     val command = expected.runCommand?.proposedCommandLine ?: runCommand?.commandLine
     val live = actual.runCommand?.proposedCommandLine ?: other.runCommand?.commandLine
     return if (command != null || live != null) {
-        !command.isNullOrBlank() && command == live &&
-            (expected.runCommand?.cwd ?: runCommand?.cwd) == (actual.runCommand?.cwd ?: other.runCommand?.cwd)
+        val folder = knownWorkingDirectory()
+        val liveFolder = other.knownWorkingDirectory()
+        !command.isNullOrBlank() && command == live && (folder == null || liveFolder == null || folder == liveFolder)
     } else {
         expected == actual
     }
 }
+
+/** What the decoders fill in when a host does not name the folder, as in a conversation list. */
+private val FOLDERS_FOR_UNKNOWN = setOf("~", "/workspace")
+
+/** The folder the command runs in, or null where the host did not say. */
+internal fun CascadeStep.knownWorkingDirectory(): String? =
+    listOf(effectiveRequestedInteraction?.runCommand?.cwd, runCommand?.cwd)
+        .firstOrNull { !it.isNullOrBlank() && it.trim() !in FOLDERS_FOR_UNKNOWN }?.trim()
+
+internal fun CascadeStep.hasProposedCommand(): Boolean =
+    !effectiveRequestedInteraction?.runCommand?.proposedCommandLine.isNullOrBlank() || !runCommand?.commandLine.isNullOrBlank()
 
 internal fun CascadeStep.hasDefinitiveApprovalState(): Boolean =
     isWaitingForUser || status == CortexStepStatus.DONE ||

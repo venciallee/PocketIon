@@ -1333,6 +1333,8 @@ extension AntigravitySessionStore {
         summaryPollingToken &+= 1
         let pollingToken = summaryPollingToken
         summaryPollingTask = Task { [weak self] in
+            var incompleteSyncAttempt = 0
+            var lastFullSyncAttemptAt = Date.distantPast
             defer {
                 if let self, self.summaryPollingToken == pollingToken {
                     self.summaryPollingTask = nil
@@ -1365,7 +1367,7 @@ extension AntigravitySessionStore {
                             && self.isCloudOnline
                             && !self.isCloudReauthRequired
                             && self.hasActiveCloudLiveTasks
-                        let needsFastActivePoll = needsFastLocalSync || needsFastCloudSync || hasIncompleteSync
+                        let needsFastActivePoll = needsFastLocalSync || needsFastCloudSync
                         let baseHeartbeat = isRelay
                             ? ConnectionPowerPolicy.relayTopologyHeartbeatInterval(
                                 isLowPowerMode: isLowPower,
@@ -1381,9 +1383,19 @@ extension AntigravitySessionStore {
                             channel: self.activeHost.channel,
                             isLowPowerMode: isLowPower
                         )
-                        let heartbeatInterval = needsFastActivePoll ? min(baseHeartbeat, activeSync) : baseHeartbeat
+                        let heartbeatInterval: TimeInterval = {
+                            if needsFastActivePoll { return min(baseHeartbeat, activeSync) }
+                            guard hasIncompleteSync else { return baseHeartbeat }
+                            return min(
+                                baseHeartbeat,
+                                ConnectionPowerPolicy.incompleteSyncRetryInterval(attempt: incompleteSyncAttempt)
+                            )
+                        }()
                         let referenceActivity: Date = {
-                            if needsFastLocalSync || hasIncompleteSync { return self.lastFullSyncAt }
+                            // An incomplete sync never moves `lastFullSyncAt`, so count from the last try as well.
+                            if needsFastLocalSync || hasIncompleteSync {
+                                return max(self.lastFullSyncAt, lastFullSyncAttemptAt)
+                            }
                             if needsFastCloudSync { return max(self.lastFullSyncAt, self.lastCloudActiveSyncAt) }
                             return isRelay ? self.lastRelayTopologyProbeAt : self.lastBackendActivityAt
                         }()
@@ -1471,9 +1483,16 @@ extension AntigravitySessionStore {
                     )
                     let heartbeatInterval = nowNeedsFastPoll ? min(baseHeartbeat, activeSyncInterval) : baseHeartbeat
                     let localFullSyncInterval = nowNeedsFastLocalSync ? activeSyncInterval : onlineFullSyncInterval
-                    let needsFullSync = Date().timeIntervalSince(self.lastFullSyncAt) >= localFullSyncInterval
-                        || !streamHealthy
-                        || self.hasIncompleteSummarySync
+                    let incompleteRetryInterval = ConnectionPowerPolicy.incompleteSyncRetryInterval(
+                        attempt: incompleteSyncAttempt
+                    )
+                    // Running tasks keep their own pace while another host has not answered.
+                    let isIncompleteRetryDue = Date().timeIntervalSince(lastFullSyncAttemptAt)
+                        >= (nowNeedsFastLocalSync ? min(incompleteRetryInterval, activeSyncInterval) : incompleteRetryInterval)
+                    let needsFullSync = !streamHealthy
+                        || (self.hasIncompleteSummarySync
+                            ? isIncompleteRetryDue
+                            : Date().timeIntervalSince(self.lastFullSyncAt) >= localFullSyncInterval)
                     let needsCloudOnlySync = !needsFullSync
                         && nowNeedsFastCloudSync
                         && Date().timeIntervalSince(max(self.lastFullSyncAt, self.lastCloudActiveSyncAt)) >= activeSyncInterval
@@ -1531,6 +1550,10 @@ extension AntigravitySessionStore {
                         cloudOnlyReconciliation: needsCloudOnlySync,
                         smartDecision: smartDecision
                     )
+                    if needsFullSync {
+                        lastFullSyncAttemptAt = Date()
+                        incompleteSyncAttempt = self.hasIncompleteSummarySync ? incompleteSyncAttempt + 1 : 0
+                    }
                 } else {
                     self.isInsideSummaryPollingTick = true
                     defer { self.isInsideSummaryPollingTick = false }

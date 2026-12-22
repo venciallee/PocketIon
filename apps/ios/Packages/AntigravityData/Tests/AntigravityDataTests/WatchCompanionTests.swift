@@ -1958,31 +1958,353 @@ final class WatchCompanionTests: XCTestCase {
     }
 
     @MainActor
-    func testResolveNotificationApprovalActionWithUnloadedStepsIgnoresOneBasedStepIndexFallback() async {
+    func testNotificationApprovalResolvesTheShownRequestWhenStepsAreUnloaded() async {
+        let (sent, decidedSteps) = await runUnloadedNotificationApproval(shown: Self.shownStep(index: 3))
+        XCTAssertTrue(sent)
+        XCTAssertEqual(decidedSteps, [3])
+    }
+
+    /// `git status` waits at step 3 now. Deciding anything else the notification showed would act on a
+    /// request the user never saw.
+    @MainActor
+    func testNotificationApprovalIsRefusedWhenAnotherRequestIsWaiting() async {
+        let shownRequests: [CascadeStep?] = [
+            Self.shownStep(index: 4),
+            Self.shownStep(index: 3, command: "git clean -fdx"),
+            nil
+        ]
+        for shown in shownRequests {
+            for allow in [true, false] {
+                let (sent, decidedSteps) = await runUnloadedNotificationApproval(shown: shown, allow: allow)
+                XCTAssertFalse(sent)
+                XCTAssertEqual(decidedSteps, [])
+            }
+        }
+    }
+
+    @MainActor
+    func testNotificationTellsTheUserWhenTheHostAlreadySettledTheRequest() async {
+        let (sent, decidedSteps) = await runUnloadedNotificationApproval(
+            shown: Self.shownStep(index: 3),
+            hostAnswer: AntigravityRPCError.httpError(statusCode: 500, body: "input not registered for step 3")
+        )
+        XCTAssertFalse(sent)
+        XCTAssertEqual(decidedSteps, [3])
+    }
+
+    /// The open chat still holds the request the notification showed, while the newer list names another
+    /// one at that step. Only the host knows which copy is old, so its answer decides.
+    @MainActor
+    func testAStaleCopyOfTheShownRequestIsNotTrustedOverTheHost() async {
+        let shown = Self.shownStep(index: 3)
+        let other = Self.shownStep(index: 3, command: "git clean -fdx")
+        for (live, decided) in [(other, []), (shown, [3])] {
+            for allow in [true, false] {
+                let engine = WatchSyncTestKmpEngineDouble()
+                await engine.configure(summaries: [], stepsByCascadeId: [Self.notificationCascadeId: [live]])
+                let store = AntigravitySessionStore.makeLiveStore()
+                store.kmpEngine = engine
+                store.hasPairedBackend = true
+                store.isLiveBackendConnected = true
+                store.stepsByCascadeId = [Self.notificationCascadeId: [shown]]
+                store.summaries = [
+                    CascadeSummary(
+                        cascadeId: Self.notificationCascadeId,
+                        title: "Rewound conversation",
+                        workspaceUri: "file:///workspace/app",
+                        status: .waiting,
+                        stepCount: 4,
+                        currentStepIndex: 4,
+                        totalSteps: 4,
+                        pendingWaitingSteps: [other]
+                    )
+                ]
+
+                let sent = await store.resolveShownApproval(
+                    Self.notificationCascadeId,
+                    requestId: ApprovalRequestReference(step: shown).encoded,
+                    allow: allow
+                )
+
+                XCTAssertEqual(sent, !decided.isEmpty)
+                let steps = await engine.resolvedInteractions.map(\.stepIndex)
+                XCTAssertEqual(steps, decided)
+            }
+        }
+    }
+
+    func testRequestReferenceTellsRequestsApart() throws {
+        let main = Self.shownStep(index: 5)
+        let subagent = Self.shownStep(index: 5, sourceCascadeId: "subagent-1")
+        let shown = try XCTUnwrap(ApprovalRequestReference(encoded: ApprovalRequestReference(step: subagent).encoded))
+
+        XCTAssertTrue(shown.matches(subagent))
+        XCTAssertFalse(shown.matches(main))
+        XCTAssertFalse(shown.matches(Self.shownStep(index: 5, command: "make clean", sourceCascadeId: "subagent-1")))
+        var settled = subagent
+        settled.status = .done
+        XCTAssertFalse(shown.matches(settled))
+        XCTAssertNil(ApprovalRequestReference(encoded: "not a reference"))
+        XCTAssertNil(ApprovalRequestReference(encoded: nil))
+    }
+
+    func testRequestReferenceCoversWhatThePreviewLeavesOut() throws {
+        func tool(_ arguments: String) -> CascadeStep {
+            CascadeStep(
+                cascadeId: Self.notificationCascadeId,
+                stepIndex: 5,
+                type: .mcpToolCall,
+                status: .waiting,
+                mcpToolCall: McpToolCallPayload(serverName: "demo-db", toolName: "drop_table", argumentsPreview: arguments)
+            )
+        }
+        let pairs = [
+            (Self.shownStep(index: 5), Self.shownStep(index: 5, cwd: "/production")),
+            (tool(#"{"table":"drafts"}"#), tool(#"{"table":"orders"}"#))
+        ]
+        for (shownStep, other) in pairs {
+            let shown = try XCTUnwrap(ApprovalRequestReference(encoded: ApprovalRequestReference(step: shownStep).encoded))
+            XCTAssertTrue(shown.matches(shownStep))
+            XCTAssertFalse(shown.matches(other))
+        }
+        // A summary may not name the folder; that does not make it another request.
+        XCTAssertTrue(ApprovalRequestReference(step: Self.shownStep(index: 5, cwd: "")).matches(Self.shownStep(index: 5)))
+    }
+
+    func testOnlyAMessageThatWaitsForAGoAheadCountsAsAReview() {
+        var step = CascadeStep(cascadeId: Self.notificationCascadeId, stepIndex: 5, type: .notifyUser, status: .waiting)
+        XCTAssertTrue(step.asksOnlyForReview)
+        step.requestedInteraction = RequestedInteraction(kind: .executeUrl)
+        XCTAssertFalse(step.asksOnlyForReview)
+        XCTAssertFalse(Self.shownStep(index: 5).asksOnlyForReview)
+    }
+
+    @MainActor
+    func testApprovingAPlanNeverApprovesAWaitingAction() async throws {
         let engine = WatchSyncTestKmpEngineDouble()
-        let liveWaitingStep = CascadeStep(
-            cascadeId: "cas-notif-unloaded",
-            stepIndex: 3,
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeCascadeId = Self.notificationCascadeId
+        store.stepsByCascadeId = [Self.notificationCascadeId: [Self.shownStep(index: 3)]]
+        store.composerDraftText = "half-written reply"
+
+        store.approveArtifactPlan(artifactPath: "/brain/implementation_plan.md")
+
+        let queued = store.activeSteps.contains { ($0.userInput ?? "").contains("proceed with the implementation plan") }
+        XCTAssertTrue(queued, "The go-ahead is sent as a message instead")
+        XCTAssertEqual(store.composerDraftText, "half-written reply")
+        try await Task.sleep(for: .milliseconds(100))
+        let decided = await engine.resolvedInteractions.map(\.stepIndex)
+        XCTAssertEqual(decided, [])
+    }
+
+    @MainActor
+    func testAnExpiredSignInDuringANotificationDecisionAsksForANewOne() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        await engine.setInteractionError(AntigravityRPCError.unauthorized("Unauthenticated"))
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost.channel = .cloudRelay
+        store.stepsByCascadeId = [Self.notificationCascadeId: [Self.shownStep(index: 3)]]
+
+        let sent = await store.resolveShownApproval(
+            Self.notificationCascadeId,
+            requestId: ApprovalRequestReference(step: Self.shownStep(index: 3)).encoded,
+            allow: true
+        )
+
+        XCTAssertFalse(sent)
+        XCTAssertTrue(store.isCloudReauthRequired)
+    }
+
+    @MainActor
+    func testShownSubagentRequestIsDecidedWhenTheMainAgentWaitsAtTheSameNumber() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        let subagent = Self.shownStep(index: 5, sourceCascadeId: "subagent-1")
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: Self.notificationCascadeId,
+                title: "Two requests",
+                workspaceUri: "file:///workspace/app",
+                status: .waiting,
+                stepCount: 6,
+                currentStepIndex: 6,
+                totalSteps: 6,
+                pendingWaitingSteps: [Self.shownStep(index: 5), subagent]
+            )
+        ]
+
+        let sent = await store.resolveShownApproval(
+            Self.notificationCascadeId,
+            requestId: ApprovalRequestReference(step: subagent).encoded,
+            allow: true
+        )
+
+        XCTAssertTrue(sent)
+        let targets = await engine.resolvedTargets
+        XCTAssertEqual(targets, ["subagent-1"])
+    }
+
+    /// The text of a notification and its Allow must be about the same request.
+    @MainActor
+    func testNotificationTextAndItsAllowAreAboutTheSameRequest() throws {
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: Self.notificationCascadeId,
+                title: "Two requests",
+                workspaceUri: "file:///workspace/app",
+                status: .waiting,
+                stepCount: 6,
+                currentStepIndex: 6,
+                totalSteps: 6,
+                pendingInteractionTitle: "make first",
+                pendingWaitingSteps: [
+                    Self.shownStep(index: 3, command: "make first"),
+                    Self.shownStep(index: 5, command: "make second")
+                ]
+            )
+        ]
+        var delivered: LocalNotificationEvent?
+        store.onLocalNotificationEvent = { delivered = $0 }
+
+        store.evaluateNotificationTransition(
+            cascadeId: Self.notificationCascadeId,
+            title: "Two requests",
+            previousStatus: .inProgress,
+            newStatus: .waiting,
+            stepCount: 6,
+            pendingActionPreview: "make first"
+        )
+
+        let event = try XCTUnwrap(delivered)
+        XCTAssertEqual(event.approvalStep?.stepIndex, 5)
+        XCTAssertTrue(event.body.contains("make second"), event.body)
+    }
+
+    /// The summary title can describe a subagent's request while the Watch's Allow names the main one.
+    @MainActor
+    func testWatchTextAndItsAllowAreAboutTheSameRequest() throws {
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost.isOnline = true
+        store.activeCascadeId = Self.notificationCascadeId
+        var shown = Self.shownStep(index: 5, command: "make main")
+        shown.runCommand = nil
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: Self.notificationCascadeId,
+                title: "Two requests",
+                workspaceUri: "file:///workspace/app",
+                status: .waiting,
+                stepCount: 6,
+                currentStepIndex: 6,
+                totalSteps: 6,
+                pendingInteractionTitle: "make subagent",
+                pendingWaitingSteps: [shown]
+            )
+        ]
+
+        let approval = try XCTUnwrap(WatchCompanionProjector.project(from: store).activeApproval)
+
+        XCTAssertEqual(approval.commandLine, "make main")
+        XCTAssertNotEqual(approval.detailSummary, "make subagent")
+        XCTAssertEqual(approval.requestId, ApprovalRequestReference(step: shown).encoded)
+    }
+
+    private static let notificationCascadeId = "cas-notif-unloaded"
+
+    private static func shownStep(
+        index: Int,
+        command: String = "git status",
+        cwd: String = "/workspace/app",
+        sourceCascadeId: String? = nil
+    ) -> CascadeStep {
+        CascadeStep(
+            cascadeId: notificationCascadeId,
+            stepIndex: index,
             type: .runCommand,
             status: .waiting,
             runCommand: RunCommandPayload(
-                commandId: "cmd-3",
-                commandLine: "git status",
-                proposedCommandLine: "git status",
-                cwd: "/workspace/app"
+                commandId: "cmd-\(index)",
+                commandLine: command,
+                proposedCommandLine: command,
+                cwd: cwd
             ),
             requestedInteraction: RequestedInteraction(
                 kind: .runCommand,
-                runCommand: RunCommandInteractionSpec(
-                    proposedCommandLine: "git status",
-                    cwd: "/workspace/app"
-                )
-            )
+                runCommand: RunCommandInteractionSpec(proposedCommandLine: command, cwd: cwd)
+            ),
+            sourceStepIndex: sourceCascadeId == nil ? nil : index,
+            sourceCascadeId: sourceCascadeId
         )
+    }
+
+    @MainActor
+    func testApprovalIsRefusedWhenMainAgentAndSubagentWaitAtTheSameNumber() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        let cid = "cas-same-number"
+        func waiting(sourceCascadeId: String?) -> CascadeStep {
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 5,
+                type: .runCommand,
+                status: .waiting,
+                requestedInteraction: RequestedInteraction(
+                    kind: .runCommand,
+                    runCommand: RunCommandInteractionSpec(proposedCommandLine: "make demo", cwd: "/workspace/app")
+                ),
+                sourceStepIndex: sourceCascadeId == nil ? nil : 5,
+                sourceCascadeId: sourceCascadeId
+            )
+        }
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Two requests",
+                workspaceUri: "file:///workspace/app",
+                status: .waiting,
+                stepCount: 6,
+                currentStepIndex: 6,
+                totalSteps: 6,
+                pendingWaitingSteps: [waiting(sourceCascadeId: nil), waiting(sourceCascadeId: "subagent-1")]
+            )
+        ]
+
+        let sent = await store.resolveWaitingApprovalForConversation(cid, allow: true, preferredStepIndex: 5)
+
+        XCTAssertFalse(sent)
+        let decided = await engine.resolvedInteractions.map(\.stepIndex)
+        XCTAssertEqual(decided, [])
+    }
+
+    /// Taps a notification action while step 3 waits on the host and no steps are in memory.
+    @MainActor
+    private func runUnloadedNotificationApproval(
+        shown: CascadeStep?,
+        allow: Bool = true,
+        hostAnswer: Error? = nil
+    ) async -> (sent: Bool, decidedSteps: [Int]) {
+        let engine = WatchSyncTestKmpEngineDouble()
         await engine.configure(
             summaries: [],
-            stepsByCascadeId: ["cas-notif-unloaded": [liveWaitingStep]]
+            stepsByCascadeId: [Self.notificationCascadeId: [Self.shownStep(index: 3)]]
         )
+        await engine.setInteractionError(hostAnswer)
 
         let store = AntigravitySessionStore.makeLiveStore()
         store.kmpEngine = engine
@@ -2005,16 +2327,15 @@ final class WatchCompanionTests: XCTestCase {
         ]
         store.stepsByCascadeId = [:]
 
-        await store.resolveNotificationApprovalAction(
+        let sent = await store.resolveNotificationApprovalAction(
             cascadeId: "cas-notif-unloaded",
-            stepIndex: 4,
-            allow: true
+            requestId: shown.map { ApprovalRequestReference(step: $0).encoded },
+            allow: allow
         )
-
-        let resolvedCalls = await engine.resolvedInteractions
-        XCTAssertEqual(resolvedCalls.count, 1)
-        XCTAssertEqual(resolvedCalls.first?.stepIndex, 3)
-        XCTAssertEqual(store.summaries.first(where: { $0.cascadeId == "cas-notif-unloaded" })?.status, .inProgress)
+        if !sent {
+            XCTAssertEqual(store.activeRoute, .cascadeChat("cas-notif-unloaded"))
+        }
+        return (sent, await engine.resolvedInteractions.map(\.stepIndex))
     }
 
     @MainActor
@@ -2123,6 +2444,12 @@ private actor WatchSyncTestKmpEngineDouble: AntigravityKmpEnginePort {
     var refreshLatestStepsCalls: [String] = []
     var checkApprovalStepCount: Int = 0
     var resolvedInteractions: [(stepIndex: Int, decision: InteractionDecision)] = []
+    var resolvedTargets: [String] = []
+    private var interactionError: Error?
+
+    func setInteractionError(_ error: Error?) {
+        interactionError = error
+    }
 
     func configure(
         summaries: [CascadeSummary],
@@ -2258,6 +2585,8 @@ private actor WatchSyncTestKmpEngineDouble: AntigravityKmpEnginePort {
         instanceUuidOverride: String?
     ) async throws -> CascadeUserInteractionPayload {
         resolvedInteractions.append((step.stepIndex, decision))
+        resolvedTargets.append(step.effectiveApprovalTargetCascadeId)
+        if let interactionError { throw interactionError }
         return CascadeUserInteractionPayload(
             cascadeId: step.cascadeId,
             stepIndex: step.stepIndex,

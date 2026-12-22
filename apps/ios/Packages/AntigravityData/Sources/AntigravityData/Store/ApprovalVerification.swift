@@ -211,8 +211,13 @@ extension AntigravitySessionStore {
     }
 
     func readApprovalStep(_ cid: String, step: CascadeStep, owner: String?, cloud: Bool) async throws -> CascadeStep? {
-        let source = step.effectiveApprovalTargetCascadeId
-        let index = step.sourceStepIndex ?? step.stepIndex
+        try await readApprovalStep(cid, source: step.effectiveApprovalTargetCascadeId,
+            index: step.sourceStepIndex ?? step.stepIndex, owner: owner, cloud: cloud)
+    }
+
+    func readApprovalStep(
+        _ cid: String, source: String, index: Int, owner: String?, cloud: Bool
+    ) async throws -> CascadeStep? {
         guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return nil }
         if let engine = kmpEngine {
             return try await engine.checkApprovalStep(cascadeId: cid, sourceCascadeId: source,

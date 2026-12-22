@@ -20,9 +20,12 @@ import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemotePathStat
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
+import dev.antigravity.shared.model.UnavailableAutomationHost
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
@@ -70,6 +74,14 @@ public data class WorkspaceAndAutomationState(
     public val selectedProjectId: String = "",
     public val newProjectDraft: NewProjectDraft = NewProjectDraft(),
     public val isLoadingAutomations: Boolean = false,
+    /** False until the list has been read once, so an empty list is not mistaken for "no automations". */
+    public val hasLoadedAutomations: Boolean = false,
+    /** Hosts whose automations could not be read last time; their last known automations stay listed. */
+    public val unavailableAutomationHosts: List<UnavailableAutomationHost> = emptyList(),
+    /** Why the last read of the whole list failed. */
+    public val automationsLoadError: String? = null,
+    /** Changes with the set of hosts to read, so that an answer about the previous set is dropped. */
+    internal val automationsReadGeneration: Int = 0,
     public val cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState(),
     public val isAuthorizingCloudTriggers: Boolean = false,
     public val isAwaitingCloudTriggerOAuthReturn: Boolean = false,
@@ -78,12 +90,33 @@ public data class WorkspaceAndAutomationState(
     public val cloudTriggerAuthNotice: String? = null,
     public val cloudTriggerAuthNoticeIsError: Boolean = false,
     public val lastCapabilityError: String? = null,
+    /** The automation [lastCapabilityError] is about, if it is about one. */
+    public val capabilityErrorAutomationId: String? = null,
     public val repoBranchesByKey: Map<String, RepoBranchesSnapshot> = emptyMap(),
     public val loadingRepoBranchKeys: Set<String> = emptySet(),
     public val refreshingRepoBranchKeys: Set<String> = emptySet(),
     public val repoBranchErrorByKey: Map<String, String> = emptyMap(),
     public val homeBranchSelectionByProjectId: Map<String, HomeBranchSelection> = emptyMap(),
-)
+) {
+    /** Hosts that failed to answer, as opposed to [offlineAutomationHostNames]. */
+    public val unavailableAutomationHostNames: List<String>
+        get() = unavailableAutomationHosts.filterNot { it.isOffline || it.needsSignIn }.map { it.name }
+
+    /** Hosts whose automations are missing until the user signs in again. */
+    public val signInRequiredAutomationHostNames: List<String>
+        get() = unavailableAutomationHosts.filter { it.needsSignIn }.map { it.name }
+
+    public val offlineAutomationHostNames: List<String>
+        get() = unavailableAutomationHosts.filter { it.isOffline }.map { it.name }
+
+    /** True when every host answered, so an empty list really means that there are no automations. */
+    public val hasCompleteAutomationList: Boolean
+        get() = hasLoadedAutomations && automationsLoadError == null && unavailableAutomationHosts.isEmpty()
+
+    /** Why the last action on this automation failed. */
+    public fun automationActionError(automationId: String): String? =
+        lastCapabilityError.takeIf { capabilityErrorAutomationId == automationId }
+}
 
 /**
  * Shared KMP domain store managing Projects (`UE05`), Display Options (`UE02`),
@@ -322,7 +355,10 @@ public class WorkspaceAndAutomationStore(
     public companion object {
         public const val PINNED_SECTION_COLLAPSE_ID: String = "__pinned__"
         public val DEFAULT_OAUTH_POLL_BACKOFF_MS: List<Long> = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
-        public val DEFAULT_RUN_NOW_POLL_DELAYS_MS: List<Long> = listOf(350L, 650L, 1_200L, 2_000L)
+        public val DEFAULT_RUN_NOW_POLL_DELAYS_MS: List<Long> = listOf(350L, 650L, 1_200L, 2_000L, 4_000L, 8_000L)
+        private const val STARTING_RUN_TEXT: String = "Starting..."
+        private const val RETRYING_RUN_TEXT: String = "Retrying now..."
+        private val OPTIMISTIC_RUN_TEXTS: Set<String> = setOf(STARTING_RUN_TEXT, RETRYING_RUN_TEXT)
         internal const val KEY_COLLAPSED_PROJECT_IDS: String = "antigravity.kmp.collapsedProjectIds.v1"
         internal const val KEY_PINNED_PROJECT_IDS: String = "antigravity.kmp.pinnedProjectIds.v1"
         internal const val KEY_DISPLAY_OPTIONS: String = "antigravity.kmp.displayOptions.v1"
@@ -442,13 +478,13 @@ public class WorkspaceAndAutomationStore(
         ) {
             return _state.value.automations
         }
-        if (!silent) {
-            _state.update { it.copy(isLoadingAutomations = true) }
-        }
+        val readGeneration = _state.updateAndGet {
+            if (silent) it else it.copy(isLoadingAutomations = true)
+        }.automationsReadGeneration
         return try {
             coroutineScope {
                 val automationsDeferred = async {
-                    client.listAutomations(
+                    client.loadAutomations(
                         includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
                         targetInstanceUuid = targetInstanceUuid,
                     )
@@ -462,16 +498,21 @@ public class WorkspaceAndAutomationStore(
                         null
                     }
                 }
-                val remote = automationsDeferred.await()
+                val result = automationsDeferred.await()
                 // Commit automations immediately once fetched so slow `ListTriggerOptions`
                 // never holds the Automations list or loading indicator hostage.
-                _state.update { prev ->
+                val committed = _state.updateAndGet { prev ->
+                    if (prev.automationsReadGeneration != readGeneration) return@updateAndGet prev
+                    val remote = result.itemsKeepingUnavailable(prev.automations)
                     prev.copy(
                         automations = remote,
                         selectedAutomationId = prev.selectedAutomationId.takeIf { id ->
                             remote.any { it.id == id }
                         } ?: remote.firstOrNull()?.id.orEmpty(),
                         isLoadingAutomations = false,
+                        hasLoadedAutomations = true,
+                        unavailableAutomationHosts = result.unavailableHosts,
+                        automationsLoadError = null,
                         lastCapabilityError = null,
                     )
                 }
@@ -486,19 +527,48 @@ public class WorkspaceAndAutomationStore(
                         prev.copy(cloudTriggerAuthState = nextAuth)
                     }
                 }
-                remote
+                committed.automations
             }
         } catch (e: CancellationException) {
-            if (!silent) {
-                _state.update { it.copy(isLoadingAutomations = false) }
-            }
+            if (!silent) endLoadingAutomations(readGeneration)
             throw e
         } catch (e: Throwable) {
-            if (!silent) {
-                _state.update { it.copy(isLoadingAutomations = false) }
-                recordCapabilityError(ProtocolCompatibilityEngine.formatUserFacingRpcError(e))
+            if (!silent) endLoadingAutomations(readGeneration)
+            // An expired sign-in stays until the user acts on it, so even a quiet refresh has to say so.
+            val isAboutCurrentHosts = _state.value.automationsReadGeneration == readGeneration
+            if (isAboutCurrentHosts && (!silent || e is AntigravityRpcError.Unauthorized)) {
+                val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                _state.update { it.copy(automationsLoadError = message) }
+                recordCapabilityError(message)
             }
             _state.value.automations
+        }
+    }
+
+    private fun endLoadingAutomations(readGeneration: Int) {
+        _state.update {
+            if (it.automationsReadGeneration == readGeneration) it.copy(isLoadingAutomations = false) else it
+        }
+    }
+
+    public fun forgetUnavailableAutomationHosts(instanceUuids: Set<String>) {
+        _state.update { prev ->
+            prev.copy(
+                unavailableAutomationHosts = prev.unavailableAutomationHosts.filterNot { it.instanceUuid in instanceUuids },
+            )
+        }
+    }
+
+    /** Forgets what the last read covered. The listed automations stay until the next read. */
+    public fun resetAutomationReadStatus() {
+        _state.update {
+            it.copy(
+                automationsReadGeneration = it.automationsReadGeneration + 1,
+                isLoadingAutomations = false,
+                hasLoadedAutomations = false,
+                unavailableAutomationHosts = emptyList(),
+                automationsLoadError = null,
+            )
         }
     }
 
@@ -996,7 +1066,7 @@ public class WorkspaceAndAutomationStore(
         val remote = performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
+            onUnsupported = { recordCapabilityError(it, automationId = optimistic.id) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
             rpc.createAutomation(prompt = trimmed, projectSlug = projectSlug)
@@ -1050,7 +1120,7 @@ public class WorkspaceAndAutomationStore(
                         }
                         item.copy(
                             isRunningNow = true,
-                            lastRunText = "Starting...",
+                            lastRunText = STARTING_RUN_TEXT,
                             recentRuns = listOf(startingRun) + withoutStaleStarting,
                         )
                     } else {
@@ -1067,7 +1137,7 @@ public class WorkspaceAndAutomationStore(
             capability = HostCapability.SIDECAR_AUTOMATIONS,
             onUnsupported = { msg ->
                 writeFailed = true
-                recordCapabilityError(msg)
+                recordCapabilityError(msg, automationId)
             },
             rollback = {
                 writeFailed = true
@@ -1093,7 +1163,7 @@ public class WorkspaceAndAutomationStore(
      * Targeted, low-latency post-run refresh:
      * - For local Desktop sidecars, polls ONLY `GetSidecarEvents(sidecarId)` (1 tiny RPC) with
      *   short adaptive backoff and exits immediately as soon as the new run record appears.
-     * - For Cloud triggers, refreshes quietly and exits as soon as `recentRuns`/`lastRunCascadeId` advances.
+     * - For Cloud triggers, reads only the Cloud automations and exits as soon as `recentRuns`/`lastRunCascadeId` advances.
      */
     private suspend fun pollTriggeredAutomationRun(
         client: AntigravityKmpRpcClient,
@@ -1106,11 +1176,41 @@ public class WorkspaceAndAutomationStore(
         onRunDetected: (suspend () -> Unit)?,
     ) {
         if (pollDelaysMs.isEmpty()) return
-        val isCloudTrigger = dev.antigravity.shared.protocol.DirectOnePlatformCodec.isCloudTriggerAutomationId(
+        val detected = try {
+            waitForTriggeredRun(
+                client, automationId, targetOrigin, baselineTopRunId, baselineCascadeId, baselineCount, pollDelaysMs,
+            )
+        } catch (e: CancellationException) {
+            showAwaitingRunReport(automationId)
+            throw e
+        }
+        if (!detected) {
+            showAwaitingRunReport(automationId)
+            return
+        }
+        try {
+            onRunDetected?.invoke()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Best-effort post-run summary refresh
+        }
+    }
+
+    /** Polls until the host reports the triggered run; `false` when it did not within [pollDelaysMs]. */
+    private suspend fun waitForTriggeredRun(
+        client: AntigravityKmpRpcClient,
+        automationId: String,
+        targetOrigin: String?,
+        baselineTopRunId: String?,
+        baselineCascadeId: String?,
+        baselineCount: Int,
+        pollDelaysMs: List<Long>,
+    ): Boolean {
+        val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(
             automationId = automationId,
             originInstanceUuid = targetOrigin,
         )
-        var detected = false
         for (waitMs in pollDelaysMs) {
             if (waitMs > 0L) delay(waitMs)
             if (!isCloudTrigger) {
@@ -1121,6 +1221,9 @@ public class WorkspaceAndAutomationStore(
                     )
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AntigravityRpcError.Unauthorized) {
+                    recordCapabilityError(ProtocolCompatibilityEngine.formatUserFacingRpcError(e), automationId)
+                    return false
                 } catch (_: Throwable) {
                     continue
                 }
@@ -1132,65 +1235,58 @@ public class WorkspaceAndAutomationStore(
                     )
                 if (hasNewRun) {
                     applyTargetedAutomationRuns(automationId = automationId, runs = runs)
-                    detected = true
-                    break
+                    return true
                 }
             } else {
-                val refreshed = try {
-                    refreshAutomations(
-                        client = client,
-                        silent = true,
-                        includeAllOnlineLocalHosts = false,
-                        targetInstanceUuid = targetOrigin,
-                    )
+                val updated = try {
+                    client.listAutomations(targetInstanceUuid = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AntigravityRpcError.Unauthorized) {
+                    recordCapabilityError(ProtocolCompatibilityEngine.formatUserFacingRpcError(e), automationId)
+                    return false
                 } catch (_: Throwable) {
                     continue
-                }
-                val updated = refreshed.firstOrNull { it.id == automationId }
-                val top = updated?.recentRuns?.firstOrNull {
-                    it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
-                }
+                }.firstOrNull { it.id == automationId } ?: continue
+                val top = updated.recentRuns.firstOrNull()
                 val hasNewRun = top != null && (
                     top.id != baselineTopRunId ||
-                        (updated?.lastRunCascadeId != null && updated.lastRunCascadeId != baselineCascadeId) ||
-                        (updated?.recentRuns?.size ?: 0) > baselineCount
+                        (updated.lastRunCascadeId != null && updated.lastRunCascadeId != baselineCascadeId) ||
+                        updated.recentRuns.size > baselineCount
                     )
                 if (hasNewRun) {
-                    detected = true
-                    break
+                    replaceAutomation(updated)
+                    return true
                 }
             }
         }
-        if (detected) {
-            try {
-                onRunDetected?.invoke()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Best-effort post-run summary refresh
-            }
-        } else {
-            // Ensure optimistic "Starting…" placeholder never stays stuck indefinitely if the host
-            // did not emit a new sidecar event within the fast poll window.
-            _state.update { prev ->
-                prev.copy(
-                    automations = prev.automations.map { item ->
-                        if (item.id == automationId && item.isRunningNow) {
-                            item.copy(
-                                isRunningNow = false,
-                                lastRunText = if (item.lastRunText == "Starting...") "Triggered · just now" else item.lastRunText,
-                                recentRuns = item.recentRuns.filterNot {
-                                    it.status == dev.antigravity.shared.model.AutomationRunStatus.STARTING
-                                },
-                            )
-                        } else {
-                            item
-                        }
-                    },
-                )
-            }
+        return false
+    }
+
+    private fun replaceAutomation(updated: AutomationItem) {
+        _state.update { prev ->
+            prev.copy(automations = prev.automations.map { if (it.id == updated.id) updated else it })
+        }
+    }
+
+    /** Ends the "Starting…" state without hiding that the host accepted the run. */
+    private fun showAwaitingRunReport(automationId: String) {
+        _state.update { prev ->
+            prev.copy(
+                automations = prev.automations.map { item ->
+                    if (item.id == automationId && item.lastRunText in OPTIMISTIC_RUN_TEXTS) {
+                        item.copy(
+                            isRunningNow = false,
+                            lastRunText = AutomationItem.AWAITING_RUN_REPORT_TEXT,
+                            recentRuns = item.recentRuns.filterNot {
+                                it.status == dev.antigravity.shared.model.AutomationRunStatus.STARTING
+                            },
+                        )
+                    } else {
+                        item
+                    }
+                },
+            )
         }
     }
 
@@ -1260,7 +1356,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
+            onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
             rpc.setAutomationPaused(
@@ -1299,7 +1395,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
+            onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
             rpc.setAutomationPaused(
@@ -1335,7 +1431,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
+            onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
             rpc.restartAutomation(
@@ -1397,7 +1493,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
+            onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
             rpc.updateAutomation(
@@ -1435,7 +1531,7 @@ public class WorkspaceAndAutomationStore(
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
+            onUnsupported = { recordCapabilityError(it, automationId) },
             rollback = { _state.update { it.copy(automations = previous) } },
         ) { rpc ->
             rpc.deleteAutomation(automationId = automationId, instanceUuidOverride = targetOrigin)
@@ -1467,7 +1563,7 @@ public class WorkspaceAndAutomationStore(
                     if (item.id == automationId) {
                         item.copy(
                             isRunningNow = true,
-                            lastRunText = "Retrying now...",
+                            lastRunText = RETRYING_RUN_TEXT,
                             recentRuns = item.recentRuns.map { run ->
                                 if (run.id == runId) {
                                     run.copy(
@@ -1494,7 +1590,7 @@ public class WorkspaceAndAutomationStore(
             capability = HostCapability.SIDECAR_AUTOMATIONS,
             onUnsupported = { msg ->
                 writeFailed = true
-                recordCapabilityError(msg)
+                recordCapabilityError(msg, automationId)
             },
             rollback = {
                 writeFailed = true
@@ -1586,11 +1682,17 @@ public class WorkspaceAndAutomationStore(
     /** Clears stale auxiliary capability and repo-branch errors automatically upon host recovery. */
     public fun clearStaleErrorsOnRecovery() {
         _state.update { prev ->
-            if (prev.lastCapabilityError == null && prev.repoBranchErrorByKey.isEmpty()) {
+            if (prev.lastCapabilityError == null &&
+                prev.automationsLoadError == null &&
+                prev.repoBranchErrorByKey.isEmpty()
+            ) {
                 prev
             } else {
                 prev.copy(
                     lastCapabilityError = null,
+                    // The host is back, but the list has still not been read.
+                    hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
+                    automationsLoadError = null,
                     repoBranchErrorByKey = emptyMap(),
                 )
             }
@@ -1944,8 +2046,10 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
-    private fun recordCapabilityError(message: String) {
-        _state.update { it.copy(lastCapabilityError = message) }
+    private fun recordCapabilityError(message: String) = recordCapabilityError(message, automationId = null)
+
+    private fun recordCapabilityError(message: String, automationId: String?) {
+        _state.update { it.copy(lastCapabilityError = message, capabilityErrorAutomationId = automationId) }
         onCapabilityError(message)
     }
 

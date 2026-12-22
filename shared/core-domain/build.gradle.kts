@@ -22,6 +22,7 @@ kotlin {
             api(project(":shared:core-protocol"))
             api(project(":shared:core-markdown"))
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.okio)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

@@ -61,9 +61,7 @@ object AndroidNotificationDispatcher {
         if (!hasNotificationPermission(context)) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val notificationId = AndroidLiveUpdateBuilder.alertNotificationId(event.cascadeId)
-        val isChinese = runCatching {
-            AppGraph.coordinator(context).settingsStore.state.value.appearance.language.isChinese
-        }.getOrNull() ?: Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
+        val isChinese = prefersChinese(context)
 
         val contentIntent = buildOpenCascadeIntent(context, event.cascadeId, requestCode = notificationId)
         val approveIntent = if (event.isApproval) {
@@ -71,10 +69,8 @@ object AndroidNotificationDispatcher {
         } else {
             null
         }
-        val denyIntent = if (event.isApproval) {
-            buildDenyIntent(context, event, requestCode = notificationId + 2)
-        } else {
-            null
+        val denyIntent = event.approvalRequestId?.takeIf { event.isApproval }?.let { approvalRequestId ->
+            buildDenyIntent(context, event.cascadeId, approvalRequestId, requestCode = notificationId + 2)
         }
 
         val notification = AndroidLiveUpdateBuilder.buildStatusAlertNotification(
@@ -89,6 +85,24 @@ object AndroidNotificationDispatcher {
             manager.notify(notificationId, notification)
         }
     }
+
+    /** Replaces the conversation's alert with a notice that the tapped decision was not sent. */
+    fun postDecisionNotSent(context: Context, cascadeId: String, needsSignIn: Boolean) {
+        if (cascadeId.isBlank() || !hasNotificationPermission(context)) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val notificationId = AndroidLiveUpdateBuilder.alertNotificationId(cascadeId)
+        val notification = AndroidLiveUpdateBuilder.buildDecisionNotSentNotification(
+            context = context,
+            contentIntent = buildOpenCascadeIntent(context, cascadeId, requestCode = notificationId),
+            isChinese = prefersChinese(context),
+            needsSignIn = needsSignIn,
+        )
+        runCatching { manager.notify(notificationId, notification) }
+    }
+
+    private fun prefersChinese(context: Context): Boolean = runCatching {
+        AppGraph.coordinator(context).settingsStore.state.value.appearance.language.isChinese
+    }.getOrNull() ?: Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
 
     fun clearAlertNotification(context: Context, cascadeId: String) {
         val trimmed = cascadeId.trim()
@@ -129,13 +143,14 @@ object AndroidNotificationDispatcher {
 
     private fun buildDenyIntent(
         context: Context,
-        event: ConversationNotificationEvent,
+        cascadeId: String,
+        approvalRequestId: String,
         requestCode: Int,
     ): PendingIntent {
         val intent = Intent(context, LiveProgressActionReceiver::class.java).apply {
             action = AndroidLiveUpdateBuilder.ACTION_DENY
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, event.cascadeId)
-            putExtra(AndroidLiveUpdateBuilder.EXTRA_STEP_INDEX, event.stepIndex)
+            putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, cascadeId)
+            putExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID, approvalRequestId)
         }
         return PendingIntent.getBroadcast(
             context,

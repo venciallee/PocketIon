@@ -8,6 +8,7 @@ import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AgentsQuickFilter
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.RequestedInteraction
@@ -396,6 +397,7 @@ public class AntigravityCoreCoordinator(
     private val inFlightEarlierPageRequests = linkedMapOf<String, CompletableDeferred<List<CascadeStep>>>()
     private val activeEarlierPageJobsByCascadeId = MutableStateFlow<Map<String, Set<Job>>>(emptyMap())
     private val activePeerSyncJobsByKey = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val failedPeerSyncKeys = MutableStateFlow<Set<String>>(emptySet())
     private val consecutiveLightTimeoutsByHostKey = MutableStateFlow<Map<String, Int>>(emptyMap())
     private val _lastHistoryPageDeadlineTelemetry = MutableStateFlow<OperationDeadlineTelemetrySnapshot?>(null)
     public val lastHistoryPageDeadlineTelemetry: StateFlow<OperationDeadlineTelemetrySnapshot?> =
@@ -3509,6 +3511,7 @@ public class AntigravityCoreCoordinator(
     ) {
         val cleanUuids = instanceUuids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         if (cleanUuids.isEmpty() && hostnames.isEmpty()) return
+        workspaceStore.forgetUnavailableAutomationHosts(cleanUuids)
         val postConn = connectionStore.state.value
         val remainingHostnames = linkedSetOf<String>()
         for (h in postConn.knownHosts) {
@@ -3899,6 +3902,7 @@ public class AntigravityCoreCoordinator(
                     activeHost = effectiveHost,
                     effectiveScope = effectiveScope,
                     skipRelayListRefresh = skipRelayListRefresh,
+                    includeJetboxSnapshot = includeJetboxSnapshot,
                 )
             } else {
                 conversationSyncStore.refreshWorkspacesAndSummaries(
@@ -4952,7 +4956,11 @@ public class AntigravityCoreCoordinator(
         activeHost: RemoteHostInstance,
         effectiveScope: AgentsHostFilterScope,
         skipRelayListRefresh: Boolean,
+        includeJetboxSnapshot: Boolean?,
     ): FederatedWorkspaceSyncResult {
+        // A healthy push stream already carries the snapshot; asking again only repeats the download.
+        fun needsSnapshot(uuid: String): Boolean =
+            includeJetboxSnapshot ?: !conversationSyncStore.hasHealthySummaryStreamForTarget(uuid)
         val knownReachable = client.currentCachedRelayInstances()
             .ifEmpty { connState.availableRelayInstances }
             .filter { it.status.isReachable }
@@ -4973,6 +4981,7 @@ public class AntigravityCoreCoordinator(
             host = activeTargetHost,
             hostScope = AgentsHostFilterScope.LocalHost(id = activeTarget.uuid, name = activeTarget.name),
             skipRelayListRefresh = skipRelayListRefresh,
+            includeJetboxSnapshot = needsSnapshot(activeTarget.uuid),
         )
         val latestInstances = activeLocalResult.availableRelayInstances.ifEmpty { knownReachable }
         val liveReachable = latestInstances.filter { it.status.isReachable }
@@ -4990,6 +4999,7 @@ public class AntigravityCoreCoordinator(
                 host = promotedHost,
                 hostScope = AgentsHostFilterScope.LocalHost(id = promoted.uuid, name = promoted.name),
                 skipRelayListRefresh = true,
+                includeJetboxSnapshot = needsSnapshot(promoted.uuid),
             )
             primaryResult = promotedRes.copy(availableRelayInstances = latestInstances)
             primaryUuid = promoted.uuid
@@ -4998,23 +5008,39 @@ public class AntigravityCoreCoordinator(
             primaryUuid = activeTarget.uuid
         }
         val peerTargets = liveReachable.filter { it.uuid != primaryUuid }
-        launchNonBlockingPeerAndCloudSummaryPublishes(
+        val cloudSyncsInBackground = launchNonBlockingPeerAndCloudSummaryPublishes(
             client = client,
             fallbackHost = activeHost,
             peerTargets = peerTargets,
             effectiveScope = effectiveScope,
             capturedHostGen = hostSwitchGeneration,
+            // Only a user-driven refresh restarts work that is still running for a slow peer.
+            replaceRunning = !skipRelayListRefresh,
+            needsSnapshot = ::needsSnapshot,
         )
-        return primaryResult
+        // A host that failed last time counts as not synced until it answers, so the caller keeps trying.
+        val failedKeys = failedPeerSyncKeys.value
+        return primaryResult.copy(
+            backgroundSyncInstanceUuids = peerTargets.map { it.uuid }.filterNot { peerSyncKey(it) in failedKeys },
+            cloudSyncsInBackground = cloudSyncsInBackground && CLOUD_PEER_SYNC_KEY !in failedKeys,
+        )
     }
 
+    private fun peerSyncKey(instanceUuid: String): String = "peer:$instanceUuid"
+
+    /** Returns whether Cloud is being refreshed in the background too. */
     private fun launchNonBlockingPeerAndCloudSummaryPublishes(
         client: AntigravityKmpRpcClient,
         fallbackHost: RemoteHostInstance,
         peerTargets: List<RelayInstanceInfo>,
         effectiveScope: AgentsHostFilterScope,
         capturedHostGen: Long,
-    ) {
+        replaceRunning: Boolean,
+        needsSnapshot: (String) -> Boolean,
+    ): Boolean {
+        fun isAlreadyRunning(key: String): Boolean =
+            !replaceRunning && activePeerSyncJobsByKey.value[key]?.isActive == true
+
         fun registerPeerJob(key: String, job: Job) {
             var replaced: Job? = null
             activePeerSyncJobsByKey.update { current ->
@@ -5029,11 +5055,34 @@ public class AntigravityCoreCoordinator(
             }
         }
 
-        for (peer in peerTargets) {
-            val key = "peer:${peer.uuid}"
-            val peerJob = scope.launch(workDispatcher) {
+        /** Runs [publish] and tries once more when it fails, because the caller treats this host as handled. */
+        fun launchPublish(key: String, publish: suspend () -> Boolean) {
+            if (isAlreadyRunning(key)) return
+            val job = scope.launch(workDispatcher) {
                 try {
                     if (hostSwitchGeneration != capturedHostGen) return@launch
+                    var succeeded = publish()
+                    if (!succeeded) {
+                        delay(PEER_SYNC_RETRY_DELAY_MS)
+                        if (hostSwitchGeneration != capturedHostGen) return@launch
+                        succeeded = publish()
+                    }
+                    if (hostSwitchGeneration != capturedHostGen) return@launch
+                    failedPeerSyncKeys.update { if (succeeded) it - key else it + key }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // A slow or offline host must never block the active host or mark it offline.
+                    failedPeerSyncKeys.update { it + key }
+                    if (e is AntigravityRpcError.Unauthorized) handleSummaryStreamError(e)
+                }
+            }
+            registerPeerJob(key, job)
+        }
+
+        for (peer in peerTargets) {
+            suspend fun publishPeer(): Boolean {
+                try {
                     val peerHost = connectionStore.state.value.knownHosts.firstOrNull { it.instanceId == peer.uuid }
                         ?: fallbackHost.copy(instanceId = peer.uuid, hostname = peer.name)
                     val peerResult = conversationSyncStore.refreshWorkspacesAndSummaries(
@@ -5041,48 +5090,50 @@ public class AntigravityCoreCoordinator(
                         host = peerHost,
                         hostScope = AgentsHostFilterScope.LocalHost(id = peer.uuid, name = peer.name),
                         skipRelayListRefresh = true,
+                        includeJetboxSnapshot = needsSnapshot(peer.uuid),
                     )
-                    if (hostSwitchGeneration != capturedHostGen) return@launch
-                    if (peerResult.succeededInstanceUuids.isNotEmpty()) {
-                        lastBackendActivityAtMs = currentTimeMillis()
-                        reconcileSelectedProjectForScope(effectiveScope)
-                        settingsStore.syncConversationPermissionPresetsFromSummaries(
-                            conversationSyncStore.state.value.summaries,
-                        )
-                    }
+                    if (hostSwitchGeneration != capturedHostGen) return true
+                    if (peerResult.succeededInstanceUuids.isEmpty()) return false
+                    lastBackendActivityAtMs = currentTimeMillis()
+                    reconcileSelectedProjectForScope(effectiveScope)
+                    settingsStore.syncConversationPermissionPresetsFromSummaries(
+                        conversationSyncStore.state.value.summaries,
+                    )
+                    return true
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AntigravityRpcError.Unauthorized) {
+                    throw e
                 } catch (_: Throwable) {
-                    // Slow or offline peer host MUST NEVER block or mark the healthy active host offline.
+                    return false
                 }
             }
-            registerPeerJob(key, peerJob)
+            launchPublish(peerSyncKey(peer.uuid)) { publishPeer() }
         }
 
-        val connNow = connectionStore.state.value
-        if (!connNow.requiresCloudSignIn) {
-            val cloudJob = scope.launch(workDispatcher) {
-                try {
-                    if (hostSwitchGeneration != capturedHostGen) return@launch
-                    val cloudResult = conversationSyncStore.refreshWorkspacesAndSummaries(
-                        client = client,
-                        host = fallbackHost,
-                        hostScope = AgentsHostFilterScope.AntigravityCloud,
-                        skipRelayListRefresh = true,
-                    )
-                    if (hostSwitchGeneration != capturedHostGen) return@launch
-                    if (cloudResult.cloudSucceeded) {
-                        lastBackendActivityAtMs = currentTimeMillis()
-                        reconcileSelectedProjectForScope(effectiveScope)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort non-blocking Cloud summary publication alongside active local host.
+        if (connectionStore.state.value.requiresCloudSignIn) return false
+        launchPublish(CLOUD_PEER_SYNC_KEY) {
+            try {
+                val cloudResult = conversationSyncStore.refreshWorkspacesAndSummaries(
+                    client = client,
+                    host = fallbackHost,
+                    hostScope = AgentsHostFilterScope.AntigravityCloud,
+                    skipRelayListRefresh = true,
+                )
+                if (cloudResult.cloudSucceeded && hostSwitchGeneration == capturedHostGen) {
+                    lastBackendActivityAtMs = currentTimeMillis()
+                    reconcileSelectedProjectForScope(effectiveScope)
                 }
+                cloudResult.cloudSucceeded || cloudResult.cloudWarmingUp
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AntigravityRpcError.Unauthorized) {
+                throw e
+            } catch (_: Throwable) {
+                false
             }
-            registerPeerJob("cloud", cloudJob)
         }
+        return true
     }
 
     internal fun activePeerSyncJobKeysForTesting(): Set<String> = activePeerSyncJobsByKey.value.keys
@@ -5090,6 +5141,7 @@ public class AntigravityCoreCoordinator(
     private fun cancelPeerSummaryRefreshJobs() {
         val jobs = activePeerSyncJobsByKey.value.values.toList()
         activePeerSyncJobsByKey.value = emptyMap()
+        failedPeerSyncKeys.value = emptySet()
         for (job in jobs) {
             job.cancel()
         }
@@ -9123,6 +9175,75 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    /**
+     * Applies a decision taken on a notification or Live Update. [requestId] names the request that was
+     * shown there (see [ApprovalRequestReference]). When that exact request is no longer waiting,
+     * nothing else is touched and this throws, so the caller can tell the user.
+     */
+    @Throws(Throwable::class)
+    public suspend fun resolveShownApproval(
+        cascadeId: String,
+        requestId: String?,
+        decision: InteractionDecision,
+    ): CascadeUserInteractionPayload {
+        val summary = syncState.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val resolvedCid = summary?.cascadeId ?: cascadeId
+        try {
+            val step = ApprovalRequestReference.decode(requestId)?.let { findShownApproval(resolvedCid, it, summary) }
+                ?: throw AntigravityRpcError.InteractionRejected(REQUEST_NO_LONGER_WAITING)
+            return resolveWaitingInteraction(
+                cascadeId = resolvedCid,
+                stepIndex = step.stepIndex,
+                decision = decision,
+                workspaceUri = summary?.workspaceUri,
+                instanceUuidOverride = summary?.originInstanceUuid,
+                stepOverride = step,
+                failIfAlreadySettled = true,
+            )
+        } catch (e: AntigravityRpcError.Unauthorized) {
+            // No screen is open to show this, so the app has to know that it must ask for a new sign-in.
+            handleSummaryStreamError(e)
+            throw e
+        }
+    }
+
+    private suspend fun findShownApproval(
+        cascadeId: String,
+        reference: ApprovalRequestReference,
+        summary: CascadeSummary?,
+    ): CascadeStep? {
+        val chat = chatStore.state.value
+        val known = chat.stepsByCascadeId[cascadeId].orEmpty() +
+            chat.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty() +
+            summary?.pendingWaitingSteps.orEmpty()
+        // One copy that says otherwise means that some copy is old, and only the host knows which.
+        known.firstOrNull(reference::matches)?.takeIf { known.none(reference::isContradictedBy) }?.let { return it }
+        val live = checkApprovalStep(
+            cascadeId = cascadeId,
+            sourceCascadeId = reference.targetCascadeId,
+            index = reference.stepIndex,
+            origin = summary?.originInstanceUuid,
+            isCloud = isSummaryCloudRuntime(cascadeId, summary),
+        ) ?: return null
+        return reference.asListedBy(cascadeId, live).takeIf(reference::matches)
+    }
+
+    /** Whether anything already read from the host shows something else at the step of [expected]. */
+    private fun knowsAnotherRequest(hostId: String, cascadeId: String, expected: CascadeStep): Boolean {
+        val reference = ApprovalRequestReference.of(expected)
+        return chatState.value.stepsByCascadeId[cascadeId].orEmpty().any(reference::isContradictedBy) ||
+            approvalSyncCoordinator.contradicts(reference, hostId, cascadeId)
+    }
+
+    /** Answer of the pre-check; [step] is null when the host replied without a usable step. */
+    private class ApprovalPrecheck(val step: CascadeStep?)
+
+    /**
+     * [failIfAlreadySettled] reports a request the host has already settled as an error instead of
+     * treating it as done: the decision was not applied, and only the caller can say so.
+     */
     @Throws(Throwable::class)
     public suspend fun resolveWaitingInteraction(
         cascadeId: String,
@@ -9131,6 +9252,7 @@ public class AntigravityCoreCoordinator(
         workspaceUri: String? = null,
         instanceUuidOverride: String? = null,
         stepOverride: CascadeStep? = null,
+        failIfAlreadySettled: Boolean = false,
     ): CascadeUserInteractionPayload {
         val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         if (pendingChecks.value.containsKey(targetCid)) {
@@ -9156,6 +9278,8 @@ public class AntigravityCoreCoordinator(
             cascadeId = targetCid.takeIf { it.isNotBlank() },
             requestPurpose = RequestPurpose.APPROVAL_VERIFY,
         )
+        // A caller that names a step may act on that step only, never on whatever else is waiting.
+        val requiresExactStep = stepOverride == null && stepIndex >= 0 && targetCid.isNotBlank()
         if (resolvedStepOverride == null && targetCid.isNotBlank()) {
             val subagentWaitings = chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[targetCid].orEmpty()
             val summaryWaitings = summary?.pendingWaitingSteps.orEmpty()
@@ -9166,10 +9290,8 @@ public class AntigravityCoreCoordinator(
                 it.stepIndex == resolvedStepIndex && it.effectiveRequestedInteraction != null
             } ?: summaryWaitings.firstOrNull {
                 it.stepIndex == resolvedStepIndex && it.effectiveRequestedInteraction != null
-            } ?: subagentWaitings.lastOrNull {
-                it.isWaitingForUser && it.effectiveRequestedInteraction != null
-            } ?: summaryWaitings.lastOrNull {
-                it.isWaitingForUser && it.effectiveRequestedInteraction != null
+            } ?: (subagentWaitings.asReversed() + summaryWaitings.asReversed()).firstOrNull {
+                !requiresExactStep && it.isWaitingForUser && it.effectiveRequestedInteraction != null
             }
             if (exactCached != null && exactCached.isSubagentWaitingStep) {
                 resolvedStepIndex = exactCached.stepIndex
@@ -9212,10 +9334,12 @@ public class AntigravityCoreCoordinator(
                     }
                     val matched = refreshed.firstOrNull {
                         it.stepIndex == resolvedStepIndex && it.requestedInteraction != null
-                    } ?: refreshed.lastOrNull {
-                        (it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED) &&
-                            it.requestedInteraction != null
-                    } ?: refreshed.lastOrNull { it.requestedInteraction != null }
+                    } ?: refreshed.takeUnless { requiresExactStep }?.let { steps ->
+                        steps.lastOrNull {
+                            (it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED) &&
+                                it.requestedInteraction != null
+                        } ?: steps.lastOrNull { it.requestedInteraction != null }
+                    }
                     if (matched != null) {
                         resolvedStepIndex = matched.stepIndex
                         resolvedStepOverride = matched
@@ -9226,6 +9350,11 @@ public class AntigravityCoreCoordinator(
         val client = connectionStore.activeClient()
         if (client == null && !isVerificationMode && connectionStore.state.value.hasPairedBackend) {
             throw AntigravityRpcError.InteractionRejected("Reconnect to check the pending action")
+        }
+        if (requiresExactStep) {
+            resolvedStepOverride = requireOnlyWaitingStepAt(targetCid, stepIndex)
+                ?: resolvedStepOverride?.takeIf { it.isWaitingForUser }
+                ?: throw AntigravityRpcError.InteractionRejected(REQUEST_NO_LONGER_WAITING)
         }
         val initialStepForLock = resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex)
         val preClaimedApprovalKey = initialStepForLock?.let { step ->
@@ -9247,6 +9376,9 @@ public class AntigravityCoreCoordinator(
                 // - On healthy links, unverified steps run a fast 1-step `checkApprovalStep` (~1 KB)
                 //   on the dedicated `APPROVAL` fast-lane so already-resolved gates are caught before
                 //   writing without ever touching heavy 48-step `forceSyncSteps`.
+                // - That check may hold the decision for `APPROVAL_PRECHECK_MAX_WAIT_MS` at most. With no
+                //   answer by then, the link is treated like a weak one: a complete command is sent and
+                //   Desktop has the final say. An answer that disagrees still refuses the decision.
                 if (!isVerificationMode && client != null && targetCid.isNotBlank()) {
                     if (!resolvedCloud && !resolvedOrigin.isNullOrBlank()) {
                         val connSnapshot = connectionStore.state.value
@@ -9262,6 +9394,10 @@ public class AntigravityCoreCoordinator(
                     }
                     val isRejectDecision = decision is InteractionDecision.Reject
                     val expectedStepBeforeRefresh = resolvedStepOverride
+                    // Then nothing excuses the decision from the check: not a recent read, a weak link or a slow host.
+                    val mayHaveChanged = expectedStepBeforeRefresh != null &&
+                        knowsAnotherRequest(approvalHostId, targetCid, expectedStepBeforeRefresh)
+                    val precheckMaxWaitMs = if (mayHaveChanged) Long.MAX_VALUE else APPROVAL_PRECHECK_MAX_WAIT_MS
                     val expectedKind = expectedStepBeforeRefresh?.effectiveRequestedInteraction?.kind
                     val isQuestionOrElicitation = expectedKind == RequestedInteraction.MemberKind.ASK_QUESTION ||
                         expectedKind == RequestedInteraction.MemberKind.ELICITATION
@@ -9281,7 +9417,7 @@ public class AntigravityCoreCoordinator(
                         val proposedCommandLine = expectedStepBeforeRefresh.effectiveRequestedInteraction
                             ?.runCommand?.proposedCommandLine?.trim()?.takeIf { it.isNotEmpty() }
                             ?: expectedStepBeforeRefresh.runCommand?.commandLine?.trim()?.takeIf { it.isNotEmpty() }
-                        val isCommandFreshlyLiveVerified = (
+                        val isCommandFreshlyLiveVerified = !mayHaveChanged && ((
                             !expectedStepBeforeRefresh.isSubagentWaitingStep && (
                                 (isLiveStreamFresh && chatState.value.stepsByCascadeId[targetCid]?.firstOrNull {
                                     it.stepIndex == resolvedStepIndex
@@ -9294,26 +9430,36 @@ public class AntigravityCoreCoordinator(
                                         maxAgeMs = freshLiveWindowMs,
                                     )
                                 )
-                            ) || (isWeakLink && proposedCommandLine != null)
-                        if (!isCommandFreshlyLiveVerified) {
-                            var preflightFailure: Throwable? = null
-                            val live = try {
-                                withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
-                                    checkApprovalStep(
-                                        targetCid, expectedStepBeforeRefresh.effectiveApprovalTargetCascadeId,
-                                        expectedStepBeforeRefresh.sourceStepIndex ?: resolvedStepIndex, resolvedOrigin, false,
-                                    )
+                            ) || (isWeakLink && proposedCommandLine != null))
+                        var preflightFailure: Throwable? = null
+                        val precheck = if (isCommandFreshlyLiveVerified) {
+                            null
+                        } else {
+                            withTimeoutOrNull(precheckMaxWaitMs) {
+                                val step = try {
+                                    withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
+                                        checkApprovalStep(
+                                            targetCid, expectedStepBeforeRefresh.effectiveApprovalTargetCascadeId,
+                                            expectedStepBeforeRefresh.sourceStepIndex ?: resolvedStepIndex, resolvedOrigin, false,
+                                        )
+                                    }
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (auth: AntigravityRpcError.Unauthorized) {
+                                    throw auth
+                                } catch (err: Throwable) {
+                                    preflightFailure = err
+                                    null
                                 }
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (auth: AntigravityRpcError.Unauthorized) {
-                                throw auth
-                            } catch (err: Throwable) {
-                                preflightFailure = err
-                                null
-                            } ?: run {
+                                ApprovalPrecheck(step)
+                            }
+                        }
+                        val sendsWithoutPrecheck = isCommandFreshlyLiveVerified ||
+                            (precheck == null && proposedCommandLine != null)
+                        if (!sendsWithoutPrecheck) {
+                            val live = precheck?.step ?: run {
                                 val preflightHttp = preflightFailure as? AntigravityRpcError.HttpError
-                                val isTimeout = preflightHttp?.statusCode == 504 ||
+                                val isTimeout = precheck == null || preflightHttp?.statusCode == 504 ||
                                     (preflightFailure?.message?.contains("timed out", ignoreCase = true) == true)
                                 val detail = if (isTimeout) {
                                     "Could not verify the pending command (host timed out). Tap Allow to retry."
@@ -9351,29 +9497,44 @@ public class AntigravityCoreCoordinator(
                     } else if (!isRejectDecision && !isQuestionOrElicitation &&
                         expectedStepBeforeRefresh != null && !expectedStepBeforeRefresh.isSubagentWaitingStep
                     ) {
-                        val isFreshlyVerified = isLiveStreamFresh ||
-                            (isWeakLink && expectedStepBeforeRefresh.effectiveRequestedInteraction != null) ||
-                            approvalSyncCoordinator.isStepFreshlyVerified(
-                                hostId = approvalHostId,
-                                cascadeId = targetCid,
-                                stepIndex = resolvedStepIndex,
-                                maxAgeMs = freshLiveWindowMs,
+                        val isFreshlyVerified = !mayHaveChanged && (
+                            isLiveStreamFresh ||
+                                (isWeakLink && expectedStepBeforeRefresh.effectiveRequestedInteraction != null) ||
+                                approvalSyncCoordinator.isStepFreshlyVerified(
+                                    hostId = approvalHostId,
+                                    cascadeId = targetCid,
+                                    stepIndex = resolvedStepIndex,
+                                    maxAgeMs = freshLiveWindowMs,
+                                )
                             )
                         if (!isFreshlyVerified) {
+                            // The host compares the command it is sent, so only a decision that carries the
+                            // exact command may go out without an answer. Anything else waits for one.
+                            val maySendUnconfirmed = expectedKind == RequestedInteraction.MemberKind.RUN_COMMAND &&
+                                expectedStepBeforeRefresh.hasProposedCommand() && !mayHaveChanged
                             val liveStep = try {
-                                withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
-                                    checkApprovalStep(
-                                        cascadeId = targetCid,
-                                        sourceCascadeId = expectedStepBeforeRefresh.effectiveApprovalTargetCascadeId,
-                                        index = expectedStepBeforeRefresh.sourceStepIndex ?: resolvedStepIndex,
-                                        origin = resolvedOrigin,
-                                        isCloud = resolvedCloud,
-                                    )
+                                withTimeoutOrNull(if (maySendUnconfirmed) APPROVAL_PRECHECK_MAX_WAIT_MS else Long.MAX_VALUE) {
+                                    withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
+                                        checkApprovalStep(
+                                            cascadeId = targetCid,
+                                            sourceCascadeId = expectedStepBeforeRefresh.effectiveApprovalTargetCascadeId,
+                                            index = expectedStepBeforeRefresh.sourceStepIndex ?: resolvedStepIndex,
+                                            origin = resolvedOrigin,
+                                            isCloud = resolvedCloud,
+                                        )
+                                    }
                                 }
                             } catch (ce: CancellationException) {
                                 throw ce
+                            } catch (auth: AntigravityRpcError.Unauthorized) {
+                                throw auth
                             } catch (_: Throwable) {
                                 null
+                            }
+                            if (liveStep == null && !maySendUnconfirmed) {
+                                throw AntigravityRpcError.InteractionRejected(
+                                    "Could not verify the pending request. Tap Allow to retry.",
+                                )
                             }
                             if (liveStep != null && !liveStep.isWaitingForUser) {
                                 val staleKey = expectedStepBeforeRefresh.waitingInteractionKey
@@ -9399,11 +9560,7 @@ public class AntigravityCoreCoordinator(
                                 )
                             }
                             if (liveStep != null && liveStep.isWaitingForUser) {
-                                val expectedCmd = expectedStepBeforeRefresh.requestedInteraction?.runCommand?.proposedCommandLine
-                                    ?: expectedStepBeforeRefresh.runCommand?.commandLine
-                                val liveCmd = liveStep.requestedInteraction?.runCommand?.proposedCommandLine
-                                    ?: liveStep.runCommand?.commandLine
-                                if (!expectedCmd.isNullOrBlank() && !liveCmd.isNullOrBlank() && expectedCmd.trim() != liveCmd.trim()) {
+                                if (ApprovalRequestReference.isAnotherRequest(expectedStepBeforeRefresh, liveStep)) {
                                     throw AntigravityRpcError.HttpError(
                                         409,
                                         "The pending approval changed on Desktop; please review the updated request.",
@@ -9443,6 +9600,7 @@ public class AntigravityCoreCoordinator(
                 val resolvedClaimed = preClaimedApprovalKey != null &&
                     expected != null &&
                     CascadeChatState.approvalStateKey(targetCid, expected) == preClaimedApprovalKey
+                var alreadySettled: Throwable? = null
                 val dispatched = try {
                     withContext(RequestPurposeContext(RequestPurpose.INTERACTIVE_WRITE, writeContext)) {
                         chatStore.resolveWaitingInteraction(
@@ -9456,6 +9614,7 @@ public class AntigravityCoreCoordinator(
                             summaryTrajectoryId = summaryTrajectoryId,
                             isCloud = resolvedCloud,
                             submissionAlreadyClaimed = resolvedClaimed,
+                            onAlreadySettled = { alreadySettled = it },
                         )
                     }
                 } catch (error: Throwable) {
@@ -9496,6 +9655,7 @@ public class AntigravityCoreCoordinator(
                         approved = decision !is InteractionDecision.Reject,
                     )
                 }
+                alreadySettled?.takeIf { failIfAlreadySettled }?.let { throw it }
                 dispatched
             }
         } finally {
@@ -9566,6 +9726,27 @@ public class AntigravityCoreCoordinator(
             deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
             preserveDraftInput = preserveDraftInput,
         )
+    }
+
+    /** The main agent and a subagent can both wait at the same number; then the number identifies neither. */
+    private fun requireOnlyWaitingStepAt(cascadeId: String, stepIndex: Int): CascadeStep? {
+        val summaryWaitings = syncState.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }?.pendingWaitingSteps.orEmpty()
+        val chat = chatStore.state.value
+        val waiting = (
+            chat.stepsByCascadeId[cascadeId].orEmpty() +
+                chat.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty() +
+                summaryWaitings
+            )
+            .filter { it.stepIndex == stepIndex && it.isWaitingForUser && it.effectiveRequestedInteraction != null }
+            .distinctBy { it.waitingInteractionKey }
+        if (waiting.size > 1) {
+            throw AntigravityRpcError.InteractionRejected(
+                "Several requests are waiting. Open the conversation to review them.",
+            )
+        }
+        return waiting.firstOrNull()
     }
 
     public fun waitingStepForConversation(
@@ -9686,7 +9867,9 @@ public class AntigravityCoreCoordinator(
             it.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, targetCid)
         }
         val resolvedCid = summary?.cascadeId ?: targetCid
+        if (preferredStepIndex != null && preferredStepIndex >= 0) requireOnlyWaitingStepAt(resolvedCid, preferredStepIndex)
         val existingStep = waitingStepForConversation(resolvedCid, preferredStepIndex = preferredStepIndex)
+            ?.takeIf { preferredStepIndex == null || preferredStepIndex < 0 || it.stepIndex == preferredStepIndex }
         val existingKind = existingStep?.effectiveRequestedInteraction?.kind
         if (existingKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ASK_QUESTION ||
             existingKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ELICITATION
@@ -9745,8 +9928,6 @@ public class AntigravityCoreCoordinator(
                 }
                 if (preferredStepIndex != null && preferredStepIndex >= 0) {
                     refreshed.lastOrNull { it.stepIndex == preferredStepIndex && it.isWaitingForUser }
-                        ?: refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
-                        ?: refreshed.lastOrNull { it.isWaitingForUser }
                 } else {
                     refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
                         ?: refreshed.lastOrNull { it.isWaitingForUser }
@@ -10059,6 +10240,7 @@ public class AntigravityCoreCoordinator(
                 totalSteps = resolvedTotalSteps,
                 pendingActionPreview = pendingPreview,
                 isApproval = updated.status == CortexStepStatus.WAITING || updated.status == CortexStepStatus.BLOCKED,
+                approvalRequestId = waitingStep?.takeIf { it.isWaitingForUser }?.let { ApprovalRequestReference.of(it).encoded },
             )
             _notificationEvents.tryEmit(event)
         }
@@ -10530,6 +10712,20 @@ public class AntigravityCoreCoordinator(
             )
         }
 
+    /** Like [listAutomations], but also names the hosts whose automations could not be read. */
+    @Throws(Throwable::class)
+    public suspend fun loadAutomations(
+        includeAllOnlineLocalHosts: Boolean = true,
+        targetInstanceUuid: String? = null,
+    ): AutomationListResult? =
+        withContext(workDispatcher) {
+            val client = awaitActiveClientIfConnecting() ?: return@withContext null
+            client.loadAutomations(
+                includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
+                targetInstanceUuid = targetInstanceUuid,
+            )
+        }
+
     @Throws(Throwable::class)
     public suspend fun createAutomationRemote(
         displayName: String,
@@ -10891,6 +11087,7 @@ public class AntigravityCoreCoordinator(
         val (cacheLayer, cacheAgeMs) = conversationSyncStore.cacheStateForScope(targetScope)
         val selectionGen = connectionStore.selectHostScope(targetScope, persistSynchronously = false)
         val hostKey = DeviceSwitchTelemetryRecorder.scopeHostKey(targetScope)
+        if (previousScope != targetScope) workspaceStore.resetAutomationReadStatus()
 
         // Immediately isolate/restore per-host metadata so Host A's permissions or slash commands never flash on Host B.
         restoreOrIsolatePerHostMetadata(targetScope)
@@ -12705,10 +12902,9 @@ public class AntigravityCoreCoordinator(
                 LiveProgressPhase.COMPLETED
         }
 
-        val pendingCommand = waitingStep?.runCommand?.proposedCommandLine
-            ?: waitingStep?.runCommand?.commandLine
-            ?: waitingStep?.requestedInteraction?.runCommand?.proposedCommandLine
-            ?: target.pendingInteractionTitle
+        // The card's text and its Deny must be about the same request.
+        val shownRequest = waitingStep ?: target.pendingWaitingSteps.lastOrNull { it.isWaitingForUser }
+        val shownRequestText = shownRequest?.let { WaitingInteractionPreviewFormatter.formatPreview(it) }
 
         val hasTaskBoundaryTotal = (taskBoundary?.totalCount ?: 0) > 0
         val hasSummaryDeterminateTotal = target.totalSteps > target.currentStepIndex && target.totalSteps > 0
@@ -12789,7 +12985,9 @@ public class AntigravityCoreCoordinator(
             currentStepIndex = currentStep,
             totalSteps = totalSteps,
             activeToolAction = target.statusSubtitle.ifBlank { taskBoundary?.taskStatus ?: target.status.displayBadgeText },
-            pendingApprovalCommand = pendingCommand,
+            pendingApprovalCommand = shownRequestText ?: target.pendingInteractionTitle,
+            pendingApprovalRequestId = shownRequest?.takeIf { shownRequestText != null }
+                ?.let { ApprovalRequestReference.of(it).encoded },
             elapsedSeconds = elapsedSeconds,
             additions = target.totalAdditions,
             deletions = target.totalDeletions,
@@ -13738,6 +13936,7 @@ public class AntigravityCoreCoordinator(
         settingsStore.resetModelCatalogForSignOut()
         settingsStore.resetCustomizations()
         workspaceStore.resetCloudTriggerAuthState()
+        workspaceStore.resetAutomationReadStatus()
         stopPeriodicRepoBranchRefresh()
         workspaceStore.resetRepoBranchesCache()
         connectionStore.disconnectAndClearCredentials()
@@ -15935,6 +16134,11 @@ public class AntigravityCoreCoordinator(
         private const val CLOUD_RELAY_IDLE_STREAM_DEFER_MIN_STEPS: Int = 200
         private const val PRELOAD_RETRY_COOLDOWN_MS: Long = 30_000L
         private const val OFFLINE_HOST_RECHECK_MIN_INTERVAL_MS: Long = 5_000L
+        private const val PEER_SYNC_RETRY_DELAY_MS: Long = 10_000L
+        private const val CLOUD_PEER_SYNC_KEY: String = "cloud"
+        private const val APPROVAL_PRECHECK_MAX_WAIT_MS: Long = 2_500L
+        private const val REQUEST_NO_LONGER_WAITING: String =
+            "This request is no longer waiting. Open the conversation to review it."
         public const val DEFAULT_PROACTIVE_COOKIE_RENEWAL_INTERVAL_MS: Long = 12L * 60L * 1_000L
         public const val DEFAULT_COOKIE_EXPIRY_LEAD_TIME_MS: Long = 60L * 60L * 1_000L
         public const val DEFAULT_EXPIRY_RETRY_COOLDOWN_MS: Long = 5L * 60L * 1_000L

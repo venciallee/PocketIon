@@ -7,6 +7,7 @@ import android.content.Intent
 import dev.antigravity.android.AppGraph
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.protocol.AntigravityRpcError
 import kotlinx.coroutines.launch
 
 /**
@@ -31,24 +32,28 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
 
             AndroidLiveUpdateBuilder.ACTION_DENY -> {
                 if (cascadeId.isEmpty()) return
+                val approvalRequestId = intent.getStringExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID)
                 val pendingResult = goAsync()
                 val coordinator = AppGraph.coordinator(context)
                 AppGraph.appScope.launch {
                     try {
-                        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
                         val resolvedResult = runCatching {
-                            coordinator.resolveWaitingInteraction(
+                            coordinator.resolveShownApproval(
                                 cascadeId = cascadeId,
-                                stepIndex = stepIndex,
+                                requestId = approvalRequestId,
                                 decision = InteractionDecision.Reject,
-                                workspaceUri = summary?.workspaceUri,
-                                instanceUuidOverride = summary?.originInstanceUuid,
                             )
                         }
                         if (resolvedResult.isSuccess) {
                             val manager = context.getSystemService(NotificationManager::class.java)
                             manager?.cancel(AgentProgressForegroundService.NOTIFICATION_ID)
                             manager?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
+                        } else {
+                            AndroidNotificationDispatcher.postDecisionNotSent(
+                                context = context,
+                                cascadeId = cascadeId,
+                                needsSignIn = resolvedResult.exceptionOrNull() is AntigravityRpcError.Unauthorized,
+                            )
                         }
                         runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(context.applicationContext) }
                     } finally {

@@ -5747,6 +5747,7 @@ public class CascadeChatDomainStore(
         summaryTrajectoryId: String? = null,
         isCloud: Boolean = false,
         submissionAlreadyClaimed: Boolean = false,
+        onAlreadySettled: (Throwable) -> Unit = {},
     ): CascadeUserInteractionPayload {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         invalidateFreshness(targetCascadeId)
@@ -5867,6 +5868,7 @@ public class CascadeChatDomainStore(
                         },
                     )
                 }
+                onAlreadySettled(e)
                 return payload
             }
             // A missing reply does not establish failure. Never resurrect a gate advanced by a stream.

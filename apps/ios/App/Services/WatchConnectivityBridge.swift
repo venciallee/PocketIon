@@ -320,14 +320,11 @@ public final class WatchConnectivityBridge: NSObject {
             if !targetCid.isEmpty {
                 NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: targetCid)
             }
-            let waitingStep = store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex)
-            let fallbackWaitingStep = waitingStep ?? store.pendingWaitingStep
-            let summaryTitle = store.summaries.first(where: { $0.cascadeId == targetCid })?.pendingInteractionTitle
-            let pendingCmdText = fallbackWaitingStep?.runCommand?.proposedCommandLine
-                ?? fallbackWaitingStep?.runCommand?.commandLine
-                ?? summaryTitle
-                ?? ""
-            let riskLevel = WatchApprovalRiskClassifier.classify(commandLine: pendingCmdText).level
+            // Risk is judged on the request the Watch showed; an unknown one counts as high.
+            let shownStep = store.waitingStep(forCascadeId: targetCid, requestId: command.approvalRequestId)
+            let riskLevel = shownStep
+                .flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0, includeSubagentRole: false) }
+                .map { WatchApprovalRiskClassifier.classify(commandLine: $0).level } ?? .high
 
             // Defense-in-depth: spoken auto-approval is strictly restricted to low-risk commands.
             if command.confirmedByVoice && !riskLevel.allowsVoiceConfirmation {
@@ -345,13 +342,10 @@ public final class WatchConnectivityBridge: NSObject {
                 }
             }()
 
-            let resolvedPreferredStepIndex: Int? = (waitingStep != nil)
-                ? (command.stepIndex ?? waitingStep?.stepIndex)
-                : nil
-            let resolved = await store.resolveWaitingApprovalForConversation(
+            let resolved = await store.resolveShownApproval(
                 targetCid,
+                requestId: command.approvalRequestId,
                 allow: true,
-                preferredStepIndex: resolvedPreferredStepIndex,
                 biometricVerified: true,
                 decisionOverride: decision
             )
@@ -378,15 +372,10 @@ public final class WatchConnectivityBridge: NSObject {
             if !targetCid.isEmpty {
                 NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: targetCid)
             }
-            let waitingStep = store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex)
-            let resolvedPreferredStepIndex: Int? = (waitingStep != nil)
-                ? (command.stepIndex ?? waitingStep?.stepIndex)
-                : nil
-            let resolved = await store.resolveWaitingApprovalForConversation(
+            let resolved = await store.resolveShownApproval(
                 targetCid,
+                requestId: command.approvalRequestId,
                 allow: false,
-                preferredStepIndex: resolvedPreferredStepIndex,
-                biometricVerified: false,
                 decisionOverride: .reject
             )
             let projected = projectSnapshot(from: store)
@@ -410,7 +399,11 @@ public final class WatchConnectivityBridge: NSObject {
         case .proceedPlan:
             let targetCid = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
             if !targetCid.isEmpty,
-               store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex) != nil {
+               let waitingStep = store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex) {
+                // The Watch showed the plan, not this action, so the plan's Proceed must not run it.
+                guard waitingStep.asksOnlyForReview else {
+                    return WatchCommandAck(accepted: false, reason: "An action is waiting · Review it first")
+                }
                 let resolved = await store.resolveWaitingApprovalForConversation(
                     targetCid,
                     allow: true,
@@ -545,45 +538,9 @@ public final class WatchConnectivityBridge: NSObject {
         case .selectDevice:
             applyDeviceSelection(command.deviceId, in: store)
 
-        case .approveCommand:
-            if let cascadeId = command.cascadeId, !cascadeId.isEmpty {
-                NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
-                if store.activeCascadeId != cascadeId {
-                    store.selectCascade(cascadeId)
-                }
-            }
-            let targetStepIdx = command.stepIndex ?? store.pendingWaitingStep?.stepIndex
-            let pendingCmdText = store.pendingWaitingStep?.runCommand?.proposedCommandLine
-                ?? store.pendingWaitingStep?.runCommand?.commandLine
-                ?? ""
-            let riskLevel = WatchApprovalRiskClassifier.classify(commandLine: pendingCmdText).level
-
-            // Defense-in-depth: spoken auto-approval is strictly restricted to low-risk commands.
-            if command.confirmedByVoice && !riskLevel.allowsVoiceConfirmation {
-                return WatchCommandAck(accepted: false, reason: "Tap or Hold to approve")
-            }
-
-            if let resolvedIdx = targetStepIdx {
-                switch command.approvalScope ?? .once {
-                case .always where riskLevel.allowsAlwaysAllow:
-                    store.resolveWaitingStep(stepIndex: resolvedIdx, decision: .alwaysAllow)
-                case .session where riskLevel != .high:
-                    store.resolveWaitingStep(stepIndex: resolvedIdx, decision: .allowInConversation)
-                case .once, .session, .always:
-                    store.approveWaitingCommandWithFaceID(stepIndex: resolvedIdx)
-                }
-            } else {
-                store.approveWaitingCommandWithFaceID(stepIndex: command.stepIndex)
-            }
-
-        case .denyCommand:
-            if let cascadeId = command.cascadeId, !cascadeId.isEmpty {
-                NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
-                if store.activeCascadeId != cascadeId {
-                    store.selectCascade(cascadeId)
-                }
-            }
-            store.denyWaitingCommand(stepIndex: command.stepIndex)
+        case .approveCommand, .denyCommand:
+            // Decisions wait for the host's answer; only `handleIncomingCommandAsync` can report it.
+            return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
 
         case .sendVoiceReply:
             let trimmed = command.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

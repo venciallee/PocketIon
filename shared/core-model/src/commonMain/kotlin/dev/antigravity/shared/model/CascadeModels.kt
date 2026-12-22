@@ -1125,6 +1125,20 @@ public data class CascadeStep(
             )
         }
 
+    /** Waits for a go-ahead on something written and names no action, so approving it runs nothing else. */
+    public val asksOnlyForReview: Boolean
+        get() {
+            val request = effectiveRequestedInteraction ?: return false
+            val isMessageStep = type == CortexStepType.PLANNER_RESPONSE ||
+                type == CortexStepType.NOTIFY_USER ||
+                type == CortexStepType.TASK_BOUNDARY
+            return isWaitingForUser && isMessageStep && runCommand == null && mcpToolCall == null &&
+                request.kind == RequestedInteraction.MemberKind.APPROVAL_INTERACTION &&
+                !request.isUnrecognizedWireMember &&
+                (request.rawMemberKey.isNullOrEmpty() || request.rawMemberKey == request.kind.wireKey) &&
+                request.permission == null
+        }
+
     public val isErrorMessageStep: Boolean
         get() = type == CortexStepType.ERROR_MESSAGE ||
             errorMessage != null ||

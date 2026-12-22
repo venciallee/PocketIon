@@ -297,7 +297,9 @@ enum KmpModelConverters {
             latencyMs: Int(kmp.latencyMs),
             hasMoreCloudPages: kmp.hasMoreCloudPages,
             authoritativeSummaryInstanceUuids: kmp.authoritativeSummaryInstanceUuids,
-            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids
+            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids,
+            backgroundSyncInstanceUuids: kmp.backgroundSyncInstanceUuids,
+            cloudSyncsInBackground: kmp.cloudSyncsInBackground
         )
     }
 
