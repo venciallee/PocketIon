@@ -153,15 +153,26 @@ extension AntigravitySessionStore {
     public func hydratePersistedHostProjectionsIfNeeded(
         savedCredentials: SavedBackendCredentials? = nil,
         deferStepWarmup: Bool = false,
-        isBackgroundRecovery: Bool = false
+        isBackgroundRecovery: Bool = false,
+        preloadedShards: [HostProjectionSnapshot]? = nil,
+        preloadedKnownHosts: [RemoteHostInstance]? = nil
     ) async {
         guard !isVerificationMode else { return }
         if isBackgroundRecovery && hasPairedBackend {
             return
         }
 
-        let shards = await projectionStore.loadAllHostProjections()
-        let savedKnownHosts = await projectionStore.loadKnownHosts()
+        let shards: [HostProjectionSnapshot]
+        let savedKnownHosts: [RemoteHostInstance]
+        if let preloadedShards, let preloadedKnownHosts {
+            shards = preloadedShards
+            savedKnownHosts = preloadedKnownHosts
+        } else {
+            async let loadedShards = projectionStore.loadAllHostProjections()
+            async let loadedHosts = projectionStore.loadKnownHosts()
+            shards = await loadedShards
+            savedKnownHosts = await loadedHosts
+        }
 
         var hydratedHosts: [RemoteHostInstance] = []
         var seenHostIds = Set<String>()
@@ -244,11 +255,17 @@ extension AntigravitySessionStore {
             for rawSummary in shard.summaries where !Self.esddFixtureCascadeIds.contains(rawSummary.cascadeId)
                 && !Self.isUnsentPersistedLocalDraft(rawSummary) {
                 var s = rawSummary
-                // Disk-cached projections capture whatever transient running/pending status existed at
-                // last persist time. Demote to idle until an online host confirms a live run on handshake,
-                // preventing offline hosts or rotated legacy shards from resurrecting phantom running tasks.
-                if s.status == .inProgress || s.status == .pending {
-                    s.status = .unspecified
+                // Disk-cached projections capture whatever transient running/pending/background status
+                // existed at last persist time. Demote to idle until an online host confirms a live run
+                // on handshake, preventing offline hosts or rotated legacy shards from resurrecting phantom runs.
+                if s.isEffectivelyRunning {
+                    if s.status == .inProgress || s.status == .pending {
+                        s.status = .unspecified
+                    }
+                    s.notFullyIdle = false
+                    s.hasActivity = false
+                    s.hasRunningSubagents = false
+                    s.backgroundTaskCount = 0
                     s.statusSubtitle = Self.formatStaleRunningStatusSubtitle(
                         for: rawSummary,
                         isHostOnline: false
@@ -769,7 +786,12 @@ extension AntigravitySessionStore {
         isBackgroundRecovery: Bool = false
     ) async -> SavedBackendCredentials? {
         guard !isVerificationMode else { return nil }
+        // Read disk projections concurrently with Keychain XPC so cold launch hydrates cached
+        // summaries and projects without serializing behind Keychain latency.
+        async let preloadedShardsTask = projectionStore.loadAllHostProjections()
+        async let preloadedHostsTask = projectionStore.loadKnownHosts()
         guard var saved = await secretStore.loadCredentials() else {
+            _ = await (preloadedShardsTask, preloadedHostsTask)
             if !isBackgroundRecovery {
                 clearPairedHostLaunchHint()
                 if hasPairedBackend && !isLiveBackendConnected && !isOptimisticInitialPairing && rpcClient == nil {
@@ -791,10 +813,13 @@ extension AntigravitySessionStore {
             saved = sanitized
         }
         persistPairedHostLaunchHint(from: saved)
+        let (preloadedShards, preloadedHosts) = await (preloadedShardsTask, preloadedHostsTask)
         await hydratePersistedHostProjectionsIfNeeded(
             savedCredentials: saved,
             deferStepWarmup: deferStepWarmup,
-            isBackgroundRecovery: isBackgroundRecovery
+            isBackgroundRecovery: isBackgroundRecovery,
+            preloadedShards: preloadedShards,
+            preloadedKnownHosts: preloadedHosts
         )
         return saved
     }
@@ -3061,13 +3086,25 @@ extension AntigravitySessionStore {
                 let untaggedMatch = (s.originInstanceUuid?.isEmpty ?? true) && (cleanId == activeHost.instanceId || cleanName == activeHost.hostname)
                 guard idMatch || nameMatch || untaggedMatch else { continue }
             }
-            if s.status == .inProgress {
-                updated[idx].status = .unspecified
-                updated[idx].statusSubtitle = Self.formatStaleRunningStatusSubtitle(
-                    for: s,
-                    isHostOnline: false,
-                    preferChinese: preferChinese
-                )
+            if s.status == .inProgress
+                || s.isBackgroundWorking
+                || s.hasRunningSubagents
+                || s.notFullyIdle
+                || s.backgroundTaskCount > 0 {
+                if s.status == .inProgress {
+                    updated[idx].status = .unspecified
+                }
+                updated[idx].notFullyIdle = false
+                updated[idx].hasActivity = false
+                updated[idx].hasRunningSubagents = false
+                updated[idx].backgroundTaskCount = 0
+                if s.status != .pending {
+                    updated[idx].statusSubtitle = Self.formatStaleRunningStatusSubtitle(
+                        for: s,
+                        isHostOnline: false,
+                        preferChinese: preferChinese
+                    )
+                }
                 changed = true
             }
         }
@@ -4681,6 +4718,40 @@ extension AntigravitySessionStore {
                     copy.originInstanceUuid = existing.originInstanceUuid
                     copy.originHostName = copy.originHostName ?? existing.originHostName
                 }
+                applyApprovalPreservingSummaryMerge(
+                    existing: existing,
+                    merged: &copy,
+                    incoming: remote,
+                    stepCountAdvanced: remote.stepCount > existing.stepCount,
+                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    fromAuthoritativeKmp: kmpEngine != nil
+                )
+                applyActivityStatePreservingMerge(
+                    existing: existing,
+                    merged: &copy,
+                    incoming: remote
+                )
+                if kmpEngine == nil {
+                    copy = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
+                        copy,
+                        hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : updatedHost.instanceId)
+                    )
+                }
+                if copy.isUnread != remote.isUnread
+                    || copy.status != remote.status
+                    || copy.stepCount != remote.stepCount
+                    || copy.isBackgroundWorking != remote.isBackgroundWorking
+                    || copy.backgroundTaskCount != remote.backgroundTaskCount
+                    || copy.hasRunningSubagents != remote.hasRunningSubagents {
+                    copy.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                        status: copy.status,
+                        stepCount: copy.stepCount,
+                        isUnread: copy.isUnread,
+                        isBackgroundWorking: copy.isBackgroundWorking,
+                        backgroundTaskCount: copy.backgroundTaskCount,
+                        hasRunningSubagents: copy.hasRunningSubagents
+                    )
+                }
             }
             return copy
         }
@@ -4766,7 +4837,9 @@ extension AntigravitySessionStore {
             return copy
         }
         let mergedWorkspaces = enrichedHandshakeWorkspaces + preservedOfflineWorkspaces
-        workspaces = mergedWorkspaces
+        if mergedWorkspaces != workspaces {
+            workspaces = mergedWorkspaces
+        }
 
         var sortedSummaries = (mergedIncomingSummaries + preservedOfflineSummaries).sorted { lhs, rhs in
             if lhs.updatedAt != rhs.updatedAt {
@@ -4782,8 +4855,12 @@ extension AntigravitySessionStore {
             hostName: updatedHost.hostname,
             cloudProjects: handshake.cloudProjects.isEmpty ? preservedCloudProjects : handshake.cloudProjects
         )
-        summaries = sortedSummaries
-        projects = nextProjects
+        if sortedSummaries != summaries {
+            summaries = sortedSummaries
+        }
+        if nextProjects != projects {
+            projects = nextProjects
+        }
         if !wasAlreadyPaired && Self.esddFixtureProjectIds.contains(selectedProjectId) {
             selectedProjectId = ""
             selectedWorkspaceUri = ""

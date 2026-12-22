@@ -181,18 +181,18 @@ object AppGraph {
                 )
                 onCoordinatorReady?.invoke(coordinator)
                 try {
-                    AndroidLiveUpdateBuilder.ensureChannels(ctx)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    // Best-effort notification channel setup off the main startup thread.
-                }
-                try {
                     coordinator.hydrateOfflineCache()
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
                     // Best-effort offline cache hydration.
+                }
+                try {
+                    AndroidLiveUpdateBuilder.ensureChannels(ctx)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Best-effort notification channel setup off the main startup thread.
                 }
                 if (!coordinator.isVerificationMode) {
                     val hasCachedContent = coordinator.syncState.value.summaries.isNotEmpty() ||

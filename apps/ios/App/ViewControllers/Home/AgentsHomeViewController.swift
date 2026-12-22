@@ -82,6 +82,11 @@ public struct AgentsHomeViewController: View {
     @State private var failedApprovalReasonsByCascadeId: [String: String] = [:]
     @State private var batchApprovalTask: Task<Void, Never>? = nil
 
+    private struct HomeCanvasLayoutKey: Equatable {
+        let hasNeedsYou: Bool
+        let hasRunning: Bool
+    }
+
     private enum HomeModalSheet: String, Identifiable {
         case globalSearch
         case displayOptions
@@ -373,6 +378,13 @@ public struct AgentsHomeViewController: View {
         let pendingApprovals = waitingApprovalConversations
         let runningConversations = runningHomeConversations
         let hasActiveHomeCards = !pendingApprovals.isEmpty || !runningConversations.isEmpty
+        let homeLayoutKey = HomeCanvasLayoutKey(
+            hasNeedsYou: !pendingApprovals.isEmpty,
+            hasRunning: !runningConversations.isEmpty
+        )
+        let homeSectionTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
 
         VStack(spacing: 0) {
             topNavigationBar
@@ -399,27 +411,38 @@ public struct AgentsHomeViewController: View {
                         if !pendingApprovals.isEmpty && !runningConversations.isEmpty {
                             compactHomeGreeting(waitingCount: pendingApprovals.count, runningCount: runningConversations.count)
                                 .padding(.top, PocketIonSpacing.s6)
+                                .transition(.opacity)
                         } else {
                             VStack(spacing: 0) {
                                 // Follow the scroll viewport without feeding keyboard motion back into Home state.
-                                Color.clear
-                                    .containerRelativeFrame(.vertical) { height, _ in
-                                        hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (height - 200) * 0.42)
-                                    }
-                                    .allowsHitTesting(false)
+                                if !hasActiveHomeCards {
+                                    Color.clear
+                                        .containerRelativeFrame(.vertical) { height, _ in
+                                            max(48, (height - 200) * 0.42)
+                                        }
+                                        .allowsHitTesting(false)
+                                }
                                 verticalBrandHero
+                                    .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : 0)
                             }
                             .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
+                            .transition(.opacity)
                         }
 
                         if !pendingApprovals.isEmpty {
                             homeNeedsYouSection(pendingApprovals)
+                                .transition(homeSectionTransition)
                         }
 
                         if !runningConversations.isEmpty {
                             homeRunningSection(runningConversations)
+                                .transition(homeSectionTransition)
                         }
                     }
+                    .animation(
+                        store.isVerificationMode ? nil : AntigravityMotion.expandHeight(reduceMotion: reduceMotion),
+                        value: homeLayoutKey
+                    )
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.bottom, PocketIonSpacing.s16)
                     .antigravityReadableContentWidth()
@@ -896,7 +919,7 @@ public struct AgentsHomeViewController: View {
             }
             .clipped()
             .animation(
-                reduceMotion ? nil : .easeInOut(duration: 0.25),
+                (reduceMotion || store.isVerificationMode) ? nil : .easeInOut(duration: 0.25),
                 value: visibleItems.map(\.cascadeId)
             )
         }
@@ -1118,6 +1141,7 @@ public struct AgentsHomeViewController: View {
             PocketIonGroupedCard {
                 ForEach(Array(visibleRunning.enumerated()), id: \.element.id) { index, summary in
                     homeRunningRow(summary, isAnimated: isAnimated)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                     if index < summaries.count - 1 {
                         PocketIonInsetDivider()
                     }
@@ -1127,6 +1151,11 @@ public struct AgentsHomeViewController: View {
                         .accessibilityIdentifier("home-running-overflow")
                 }
             }
+            .clipped()
+            .animation(
+                (reduceMotion || store.isVerificationMode) ? nil : .easeInOut(duration: 0.25),
+                value: visibleRunning.map(\.cascadeId)
+            )
         }
     }
 

@@ -176,4 +176,248 @@ struct RunningStatusAntigravityParityTests {
         #expect(legacyDecoded.backgroundTaskCount == 0)
         #expect(legacyDecoded.isEffectivelyRunning == false)
     }
+
+    @Test
+    @MainActor
+    func scopedRefreshPreservesAuthoritativeBackgroundActivityAgainstRestSnapshot() async {
+        let hostId = "demo-host-refresh"
+        let host = RemoteHostInstance(
+            instanceId: hostId,
+            hostname: "Dev Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/\(hostId)")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.selectedHostScope = .localHost(id: hostId, name: "Dev Mac")
+
+        let bgSummary = CascadeSummary(
+            cascadeId: "cid-bg-keep",
+            title: "Watching CI checks",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .unspecified,
+            stepCount: 40,
+            originInstanceUuid: hostId,
+            originHostName: "Dev Mac",
+            notFullyIdle: true,
+            hasActivity: true,
+            backgroundTaskCount: 2,
+            hasAuthoritativeActivityState: true
+        )
+        store.summaries = [bgSummary]
+        #expect(store.runningHomeSummaries(for: .localHost(id: hostId, name: "Dev Mac")).map(\.cascadeId) == ["cid-bg-keep"])
+
+        // Non-Jetbox REST summary snapshot lacks authoritative activity fields; must NOT drop Home Running row.
+        let restSnapshotSummary = CascadeSummary(
+            cascadeId: "cid-bg-keep",
+            title: "Watching CI checks",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .unspecified,
+            stepCount: 40,
+            originInstanceUuid: hostId,
+            originHostName: "Dev Mac",
+            hasAuthoritativeActivityState: false
+        )
+        let restResult = ScopedWorkspaceSyncResult(
+            workspaces: [],
+            summaries: [restSnapshotSummary],
+            cloudProjects: [],
+            cloudWarmingUp: false,
+            relayInstances: [],
+            refreshedLocalHostUuids: [hostId],
+            refreshedLocalHostNames: ["Dev Mac"],
+            refreshedCloud: false,
+            targetReachable: true,
+            latencyMs: 25,
+            hasMoreCloudPages: false,
+            authoritativeSummaryLocalHostUuids: [hostId],
+            authoritativeSummaryLocalHostNames: ["Dev Mac"]
+        )
+        await store.applyScopedHostRefreshResult(restResult, for: .localHost(id: hostId, name: "Dev Mac"))
+
+        let afterRest = store.runningHomeSummaries(for: .localHost(id: hostId, name: "Dev Mac"))
+        #expect(afterRest.map(\.cascadeId) == ["cid-bg-keep"])
+        #expect(afterRest.first?.backgroundTaskCount == 2)
+        #expect(afterRest.first?.notFullyIdle == true)
+
+        // Authoritative idle update (e.g. Jetbox cleared background tasks) MUST clear Running cleanly.
+        let authoritativeIdle = CascadeSummary(
+            cascadeId: "cid-bg-keep",
+            title: "Watching CI checks",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .unspecified,
+            stepCount: 41,
+            originInstanceUuid: hostId,
+            originHostName: "Dev Mac",
+            notFullyIdle: false,
+            hasActivity: false,
+            backgroundTaskCount: 0,
+            hasAuthoritativeActivityState: true
+        )
+        let authResult = ScopedWorkspaceSyncResult(
+            workspaces: [],
+            summaries: [authoritativeIdle],
+            cloudProjects: [],
+            cloudWarmingUp: false,
+            relayInstances: [],
+            refreshedLocalHostUuids: [hostId],
+            refreshedLocalHostNames: ["Dev Mac"],
+            refreshedCloud: false,
+            targetReachable: true,
+            latencyMs: 20,
+            hasMoreCloudPages: false,
+            authoritativeSummaryLocalHostUuids: [hostId],
+            authoritativeSummaryLocalHostNames: ["Dev Mac"]
+        )
+        await store.applyScopedHostRefreshResult(authResult, for: .localHost(id: hostId, name: "Dev Mac"))
+
+        #expect(store.runningHomeSummaries(for: .localHost(id: hostId, name: "Dev Mac")).isEmpty)
+    }
+
+    @Test
+    @MainActor
+    func handshakePreservesTrackedApprovalsAndAuthoritativeActivityWithoutHomeDrop() {
+        let hostId = "demo-host-handshake"
+        let host = RemoteHostInstance(
+            instanceId: hostId,
+            hostname: "Dev Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/\(hostId)")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.selectedHostScope = .localHost(id: hostId, name: "Dev Mac")
+
+        let waitingStep = CascadeStep(
+            cascadeId: "cid-wait-keep",
+            stepIndex: 12,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-12",
+                commandLine: "swift test",
+                proposedCommandLine: "swift test",
+                cwd: "~/sample-svc"
+            ),
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(
+                    proposedCommandLine: "swift test",
+                    cwd: "~/sample-svc"
+                ),
+                rawMemberKey: "runCommand"
+            )
+        )
+        let existingWaiting = CascadeSummary(
+            cascadeId: "cid-wait-keep",
+            title: "Deploy fix",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .waiting,
+            stepCount: 13,
+            pendingInteractionTitle: "Run unit tests",
+            originInstanceUuid: hostId,
+            originHostName: "Dev Mac",
+            pendingWaitingSteps: [waitingStep]
+        )
+        let existingBg = CascadeSummary(
+            cascadeId: "cid-bg-hs",
+            title: "Background build",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .unspecified,
+            stepCount: 20,
+            originInstanceUuid: hostId,
+            originHostName: "Dev Mac",
+            notFullyIdle: true,
+            hasActivity: true,
+            backgroundTaskCount: 1,
+            hasAuthoritativeActivityState: true
+        )
+        store.summaries = [existingWaiting, existingBg]
+        store.stepConfirmedWaitingCascadeIds.insert("cid-wait-keep")
+
+        // Simulate handshake REST summaries omitting pendingWaitingSteps and activity flags.
+        let incomingWaiting = CascadeSummary(
+            cascadeId: "cid-wait-keep",
+            title: "Deploy fix",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .inProgress,
+            stepCount: 13,
+            originInstanceUuid: hostId,
+            originHostName: "Dev Mac"
+        )
+        let incomingBg = CascadeSummary(
+            cascadeId: "cid-bg-hs",
+            title: "Background build",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .unspecified,
+            stepCount: 20,
+            originInstanceUuid: hostId,
+            originHostName: "Dev Mac",
+            hasAuthoritativeActivityState: false
+        )
+        let handshake = BackendHandshakeResult(
+            latencyMs: 32,
+            workspaces: [],
+            summaries: [incomingWaiting, incomingBg],
+            isSelectedHostOnline: true,
+            succeededInstanceUuids: [hostId],
+            initialSyncCompleted: true,
+            authoritativeSummaryInstanceUuids: [hostId]
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            csrfToken: "demo-csrf"
+        )
+        store.applyVerifiedLiveConnection(host: host, client: client, handshake: handshake)
+
+        let waitingAfterHandshake = store.waitingApprovalSummaries(for: .localHost(id: hostId, name: "Dev Mac"))
+        #expect(waitingAfterHandshake.map(\.cascadeId) == ["cid-wait-keep"])
+        #expect(waitingAfterHandshake.first?.pendingInteractionTitle == "Run unit tests")
+        #expect(waitingAfterHandshake.first?.pendingWaitingSteps.count == 1)
+
+        let runningAfterHandshake = store.runningHomeSummaries(for: .localHost(id: hostId, name: "Dev Mac"))
+        #expect(runningAfterHandshake.map(\.cascadeId) == ["cid-bg-hs"])
+        #expect(runningAfterHandshake.first?.backgroundTaskCount == 1)
+    }
+
+    @Test
+    @MainActor
+    func offlineStaleRunningCopyDemotesBackgroundAndSubagentRuns() {
+        let hostId = "demo-host-offline"
+        let host = RemoteHostInstance(
+            instanceId: hostId,
+            hostname: "Dev Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/\(hostId)")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cid-bg-off",
+                title: "Background job",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                status: .unspecified,
+                stepCount: 18,
+                originInstanceUuid: hostId,
+                originHostName: "Dev Mac",
+                notFullyIdle: true,
+                hasActivity: true,
+                hasRunningSubagents: true,
+                backgroundTaskCount: 2,
+                hasAuthoritativeActivityState: true
+            )
+        ]
+
+        store.applyHostOfflineStaleRunningCopy(instanceUuid: hostId, hostname: "Dev Mac")
+        let demoted = store.summaries.first
+        #expect(demoted?.isEffectivelyRunning == false)
+        #expect(demoted?.notFullyIdle == false)
+        #expect(demoted?.hasRunningSubagents == false)
+        #expect(demoted?.backgroundTaskCount == 0)
+    }
 }

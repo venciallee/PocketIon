@@ -9,6 +9,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -162,6 +163,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -1552,6 +1554,21 @@ fun AgentsHomeScreen(
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
                         val hasBothHomeLists = showNeedsApprovalBanner && approvalCount > 0 && runningSummaries.isNotEmpty()
+                        val disableHomeLayoutMotion = style.reducedMotion || coordinator.isVerificationMode
+                        val homeSpatialSpec = remember(disableHomeLayoutMotion) {
+                            AntigravityMotion.Springs.defaultSpatial<IntSize>(reducedMotion = disableHomeLayoutMotion)
+                        }
+                        val homeFadeSpec = remember(disableHomeLayoutMotion) {
+                            AntigravityMotion.Springs.defaultEffects<Float>(reducedMotion = disableHomeLayoutMotion)
+                        }
+                        val homeSectionEnter = remember(homeFadeSpec, homeSpatialSpec) {
+                            fadeIn(animationSpec = homeFadeSpec) +
+                                expandVertically(animationSpec = homeSpatialSpec, expandFrom = Alignment.Top)
+                        }
+                        val homeSectionExit = remember(homeFadeSpec, homeSpatialSpec) {
+                            fadeOut(animationSpec = homeFadeSpec) +
+                                shrinkVertically(animationSpec = homeSpatialSpec, shrinkTowards = Alignment.Top)
+                        }
                         val homeScrollState = rememberScrollState()
                         val showHomeStatusBanners = connectionState.isDemoMode ||
                             shouldShowHomeCloudReauthBanner(
@@ -1738,7 +1755,11 @@ fun AgentsHomeScreen(
                                             }
                                         }
 
-                                        if (hasBothHomeLists) {
+                                        AnimatedVisibility(
+                                            visible = hasBothHomeLists,
+                                            enter = homeSectionEnter,
+                                            exit = homeSectionExit,
+                                        ) {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1746,7 +1767,13 @@ fun AgentsHomeScreen(
                                                         enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                                     )
                                                     .padding(horizontal = spacing.s20)
-                                                    .testTag("home-hero-canvas"),
+                                                    .then(
+                                                        if (hasBothHomeLists) {
+                                                            Modifier.testTag("home-hero-canvas")
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
                                                 contentAlignment = Alignment.TopStart,
                                             ) {
                                                 if (showGreeting) {
@@ -1790,13 +1817,18 @@ fun AgentsHomeScreen(
                                                     }
                                                 }
                                             }
-                                        } else if (!showHomeStatusBanners) {
+                                        }
+                                        if (!hasBothHomeLists && !showHomeStatusBanners) {
                                             Spacer(modifier = Modifier.height(0.dp))
                                         }
                                     }
 
                                     // Middle slot (Board 027 Calm / Single List): vertically centered Hero Canvas
-                                    if (!hasBothHomeLists) {
+                                    AnimatedVisibility(
+                                        visible = !hasBothHomeLists,
+                                        enter = homeSectionEnter,
+                                        exit = homeSectionExit,
+                                    ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1804,7 +1836,13 @@ fun AgentsHomeScreen(
                                                     enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                                 )
                                                 .padding(horizontal = spacing.s24, vertical = spacing.s16)
-                                                .testTag("home-hero-canvas"),
+                                                .then(
+                                                    if (!hasBothHomeLists) {
+                                                        Modifier.testTag("home-hero-canvas")
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                ),
                                             contentAlignment = Alignment.CenterStart,
                                         ) {
                                             if (showGreeting) {
@@ -1882,175 +1920,198 @@ fun AgentsHomeScreen(
                                     !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
                                 }
                                 val showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
-                                if (totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = spacing.s4),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
+                                val showNeedsYouSection = totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()
+                                AnimatedVisibility(
+                                    visible = showNeedsYouSection,
+                                    enter = homeSectionEnter,
+                                    exit = homeSectionExit,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = spacing.s4),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = tr("Needs you", "待你处理"),
+                                                style = style.typography.titleSmall,
+                                                color = colors.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .testTag("home-needs-approval-count"),
+                                            )
+                                            if (showApproveAll) {
+                                                Spacer(modifier = Modifier.width(spacing.s8))
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = colors.tonalButtonBackground,
+                                                    contentColor = colors.tonalButtonForeground,
+                                                    modifier = Modifier
+                                                        .height(36.dp)
+                                                        .clip(CircleShape)
+                                                        .alpha(if (isBatchApproving) 0.42f else 1f)
+                                                        .clickable(enabled = !isBatchApproving) {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                            launchBatchApprovals(
+                                                                targetSummaries = waitingApprovalSummaries,
+                                                                isSingleRetry = false,
+                                                            )
+                                                        }
+                                                        .testTag("btn-approve-all-home"),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(start = 12.dp, end = 16.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = colors.tonalButtonForeground,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Text(
+                                                            text = tr("Approve all", "全部批准"),
+                                                            style = style.typography.labelLarge.copy(
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                            ),
+                                                            color = colors.tonalButtonForeground,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
+                                            PocketIonSegmentedGroup(
+                                                modifier = Modifier.animateContentSize(
+                                                    animationSpec = homeSpatialSpec,
+                                                ),
+                                            ) {
+                                                topWaiting.forEachIndexed { idx, summary ->
+                                                    key(summary.cascadeId) {
+                                                        val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
+                                                        renderWaiting(summary, pos, idx, false)
+                                                    }
+                                                }
+                                                collapsingVisibleRows.forEach { collapsingSummary ->
+                                                    key("collapsing-${collapsingSummary.cascadeId}") {
+                                                        val visibleState = remember {
+                                                            MutableTransitionState(true).apply { targetState = false }
+                                                        }
+                                                        LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
+                                                            if (visibleState.isIdle && !visibleState.currentState) {
+                                                                collapsingApprovedRows.remove(collapsingSummary.cascadeId)
+                                                            }
+                                                        }
+                                                        AnimatedVisibility(
+                                                            visibleState = visibleState,
+                                                            exit = fadeOut(animationSpec = tween(250)) +
+                                                                shrinkVertically(animationSpec = tween(250)),
+                                                        ) {
+                                                            HomeNeedsYouSegmentedRow(
+                                                                title = coordinator.displayTitleForSummary(collapsingSummary),
+                                                                subtitle = tr("Processing request…", "正在处理请求…"),
+                                                                isWaiting = true,
+                                                                waitingIcon = waitingIconForSummary(collapsingSummary),
+                                                                animated = false,
+                                                                segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                                                isOffline = false,
+                                                                isApproving = true,
+                                                                onClick = {},
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (overflowCount > 0) {
+                                                    PocketIonListRow(
+                                                        title = tr("$overflowCount more waiting", "还有 $overflowCount 项待处理"),
+                                                        rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                                        showChevron = !overflowIsApproving,
+                                                        onClick = {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                            openList = HomeList.WAITING
+                                                        },
+                                                        modifier = Modifier.testTag("home-needs-approval-overflow"),
+                                                        leadingContent = {
+                                                            Box(
+                                                                modifier = Modifier.size(style.metrics.androidIconBoxSize),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                StatusDot(
+                                                                    color = colors.slotAmber,
+                                                                    size = style.metrics.statusDotSize,
+                                                                    glow = false,
+                                                                )
+                                                            }
+                                                        },
+                                                        trailingContent = if (overflowIsApproving) {
+                                                            {
+                                                                PocketIonBrandRingSpinner(
+                                                                    size = 18.dp,
+                                                                    animated = !coordinator.isVerificationMode,
+                                                                    modifier = Modifier.testTag("home-needs-approval-overflow-spinner"),
+                                                                )
+                                                            }
+                                                        } else {
+                                                            null
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visible = runningSummaries.isNotEmpty(),
+                                    enter = homeSectionEnter,
+                                    exit = homeSectionExit,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                     ) {
                                         Text(
-                                            text = tr("Needs you", "待你处理"),
+                                            text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
                                             style = style.typography.titleSmall,
                                             color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .testTag("home-needs-approval-count"),
+                                            modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
                                         )
-                                        if (showApproveAll) {
-                                            Spacer(modifier = Modifier.width(spacing.s8))
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.tonalButtonBackground,
-                                                contentColor = colors.tonalButtonForeground,
-                                                modifier = Modifier
-                                                    .height(36.dp)
-                                                    .clip(CircleShape)
-                                                    .alpha(if (isBatchApproving) 0.42f else 1f)
-                                                    .clickable(enabled = !isBatchApproving) {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        launchBatchApprovals(
-                                                            targetSummaries = waitingApprovalSummaries,
-                                                            isSingleRetry = false,
-                                                        )
-                                                    }
-                                                    .testTag("btn-approve-all-home"),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(start = 12.dp, end = 16.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = colors.tonalButtonForeground,
-                                                        modifier = Modifier.size(16.dp),
-                                                    )
-                                                    Text(
-                                                        text = tr("Approve all", "全部批准"),
-                                                        style = style.typography.labelLarge.copy(
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.tonalButtonForeground,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
-                                    PocketIonSegmentedGroup(
-                                        modifier = Modifier.animateContentSize(
-                                            animationSpec = tween(
-                                                durationMillis = if (style.reducedMotion) 0 else 250,
+                                        PocketIonSegmentedGroup(
+                                            modifier = Modifier.animateContentSize(
+                                                animationSpec = homeSpatialSpec,
                                             ),
-                                        ),
-                                    ) {
-                                        topWaiting.forEachIndexed { idx, summary ->
-                                            key(summary.cascadeId) {
-                                                val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
-                                                renderWaiting(summary, pos, idx, false)
-                                            }
-                                        }
-                                        collapsingVisibleRows.forEach { collapsingSummary ->
-                                            key("collapsing-${collapsingSummary.cascadeId}") {
-                                                val visibleState = remember {
-                                                    MutableTransitionState(true).apply { targetState = false }
-                                                }
-                                                LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
-                                                    if (visibleState.isIdle && !visibleState.currentState) {
-                                                        collapsingApprovedRows.remove(collapsingSummary.cascadeId)
-                                                    }
-                                                }
-                                                AnimatedVisibility(
-                                                    visibleState = visibleState,
-                                                    exit = fadeOut(animationSpec = tween(250)) +
-                                                        shrinkVertically(animationSpec = tween(250)),
-                                                ) {
-                                                    HomeNeedsYouSegmentedRow(
-                                                        title = coordinator.displayTitleForSummary(collapsingSummary),
-                                                        subtitle = tr("Processing request…", "正在处理请求…"),
-                                                        isWaiting = true,
-                                                        waitingIcon = waitingIconForSummary(collapsingSummary),
-                                                        animated = false,
-                                                        segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                                        isOffline = false,
-                                                        isApproving = true,
-                                                        onClick = {},
-                                                    )
+                                        ) {
+                                            val total = visibleRunning.size + if (runningSummaries.size > 3) 1 else 0
+                                            visibleRunning.forEachIndexed { idx, summary ->
+                                                key(summary.cascadeId) {
+                                                    renderRunning(summary, PocketIonSegmentedPosition.forIndex(idx, total), false)
                                                 }
                                             }
-                                        }
-                                        if (overflowCount > 0) {
-                                            PocketIonListRow(
-                                                title = tr("$overflowCount more waiting", "还有 $overflowCount 项待处理"),
-                                                rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                showChevron = !overflowIsApproving,
-                                                onClick = {
-                                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                    openList = HomeList.WAITING
-                                                },
-                                                modifier = Modifier.testTag("home-needs-approval-overflow"),
-                                                leadingContent = {
-                                                    Box(
-                                                        modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        StatusDot(
-                                                            color = colors.slotAmber,
-                                                            size = style.metrics.statusDotSize,
-                                                            glow = false,
-                                                        )
-                                                    }
-                                                },
-                                                trailingContent = if (overflowIsApproving) {
-                                                    {
-                                                        PocketIonBrandRingSpinner(
-                                                            size = 18.dp,
-                                                            animated = !coordinator.isVerificationMode,
-                                                            modifier = Modifier.testTag("home-needs-approval-overflow-spinner"),
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                                if (runningSummaries.isNotEmpty()) {
-                                    Text(
-                                        text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
-                                        style = style.typography.titleSmall,
-                                        color = colors.inkSecondary,
-                                        modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                    )
-                                    PocketIonSegmentedGroup {
-                                        val total = visibleRunning.size + if (runningSummaries.size > 3) 1 else 0
-                                        visibleRunning.forEachIndexed { idx, summary ->
-                                            renderRunning(summary, PocketIonSegmentedPosition.forIndex(idx, total), false)
-                                        }
-                                        if (runningSummaries.size > 3) {
-                                            val count = runningSummaries.size - 3
-                                            PocketIonListRow(
-                                                title = tr("$count more running", "还有 $count 项运行中"),
-                                                rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                showChevron = true,
-                                                onClick = { openList = HomeList.RUNNING },
-                                                modifier = Modifier.testTag("home-running-overflow"),
-                                                leadingContent = {
-                                                    Box(Modifier.size(style.metrics.androidIconBoxSize), contentAlignment = Alignment.Center) {
-                                                        PocketIonBrandRingSpinner(size = 18.dp, animated = !coordinator.isVerificationMode)
-                                                    }
-                                                },
-                                            )
+                                            if (runningSummaries.size > 3) {
+                                                val count = runningSummaries.size - 3
+                                                PocketIonListRow(
+                                                    title = tr("$count more running", "还有 $count 项运行中"),
+                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                                    showChevron = true,
+                                                    onClick = { openList = HomeList.RUNNING },
+                                                    modifier = Modifier.testTag("home-running-overflow"),
+                                                    leadingContent = {
+                                                        Box(Modifier.size(style.metrics.androidIconBoxSize), contentAlignment = Alignment.Center) {
+                                                            PocketIonBrandRingSpinner(size = 18.dp, animated = !coordinator.isVerificationMode)
+                                                        }
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }

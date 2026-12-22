@@ -4313,6 +4313,12 @@ public final class AntigravitySessionStore {
                             timestampAdvanced: timestampAdvanced,
                             fromAuthoritativeKmp: true
                         )
+                        self.applyActivityStatePreservingMerge(
+                            existing: existing,
+                            merged: &merged,
+                            incoming: incoming,
+                            preserveStalePeerIdle: isStalePeerIdle
+                        )
 
                         if let optimisticExpiry = self.optimisticActiveUntilByCascadeId[preferredCid]
                             ?? self.optimisticActiveUntilByCascadeId[matchedKey],
@@ -4388,7 +4394,10 @@ public final class AntigravitySessionStore {
                         merged.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                             status: merged.status,
                             stepCount: merged.stepCount,
-                            isUnread: merged.isUnread
+                            isUnread: merged.isUnread,
+                            isBackgroundWorking: merged.isBackgroundWorking,
+                            backgroundTaskCount: merged.backgroundTaskCount,
+                            hasRunningSubagents: merged.hasRunningSubagents
                         )
                         byId[preferredCid] = merged
                         if existing.status != merged.status {

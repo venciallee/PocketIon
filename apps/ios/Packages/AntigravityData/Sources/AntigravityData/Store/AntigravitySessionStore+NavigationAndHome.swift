@@ -805,6 +805,32 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Single source of truth for merging v2.42+ activity state (`notFullyIdle`, `hasActivity`,
+    /// `hasRunningSubagents`, `backgroundTaskCount`) so non-Jetbox REST snapshots
+    /// (`hasAuthoritativeActivityState == false`) or stale peer IDLE frames never momentarily
+    /// wipe active background/subagent runs off Home.
+    internal func applyActivityStatePreservingMerge(
+        existing: CascadeSummary,
+        merged: inout CascadeSummary,
+        incoming: CascadeSummary,
+        preserveStalePeerIdle: Bool = false
+    ) {
+        let isTerminalErrorOrCancel = merged.status == .error || merged.status == .cancelled
+        if isTerminalErrorOrCancel {
+            merged.notFullyIdle = false
+            merged.hasActivity = false
+            merged.hasRunningSubagents = false
+            merged.backgroundTaskCount = 0
+        } else if preserveStalePeerIdle
+            || (!incoming.hasAuthoritativeActivityState && existing.hasAuthoritativeActivityState) {
+            merged.notFullyIdle = existing.notFullyIdle
+            merged.hasActivity = existing.hasActivity
+            merged.hasRunningSubagents = existing.hasRunningSubagents
+            merged.backgroundTaskCount = existing.backgroundTaskCount
+        }
+        merged.hasAuthoritativeActivityState = existing.hasAuthoritativeActivityState || incoming.hasAuthoritativeActivityState
+    }
+
     public func unreadCount(for scope: AgentsHostFilterScope) -> Int {
         summaries.filter {
             !$0.isArchived && summaryMatchesHostScope($0, scope: scope) && $0.isUnread
@@ -2993,6 +3019,11 @@ extension AntigravitySessionStore {
                     timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
                     fromAuthoritativeKmp: kmpEngine != nil
                 )
+                applyActivityStatePreservingMerge(
+                    existing: existing,
+                    merged: &copy,
+                    incoming: remote
+                )
                 if let optimisticExpiry = optimisticActiveUntilByCascadeId[copy.cascadeId],
                    optimisticExpiry > now,
                    copy.status != .waiting && copy.status != .blocked && copy.status != .error {
@@ -3040,11 +3071,17 @@ extension AntigravitySessionStore {
             )
             if copy.isUnread != remote.isUnread
                 || copy.status != remote.status
-                || copy.stepCount != remote.stepCount {
+                || copy.stepCount != remote.stepCount
+                || copy.isBackgroundWorking != remote.isBackgroundWorking
+                || copy.backgroundTaskCount != remote.backgroundTaskCount
+                || copy.hasRunningSubagents != remote.hasRunningSubagents {
                 copy.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: copy.status,
                     stepCount: copy.stepCount,
-                    isUnread: copy.isUnread
+                    isUnread: copy.isUnread,
+                    isBackgroundWorking: copy.isBackgroundWorking,
+                    backgroundTaskCount: copy.backgroundTaskCount,
+                    hasRunningSubagents: copy.hasRunningSubagents
                 )
             }
             return copy

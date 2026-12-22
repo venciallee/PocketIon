@@ -1353,6 +1353,11 @@ extension AntigravitySessionStore {
                         timestampAdvanced: timestampAdvanced,
                         fromAuthoritativeKmp: kmpEngine != nil
                     )
+                    applyActivityStatePreservingMerge(
+                        existing: existing,
+                        merged: &copy,
+                        incoming: remote
+                    )
                     if let optimisticExpiry = optimisticActiveUntilByCascadeId[copy.cascadeId],
                        optimisticExpiry > now,
                        copy.status != .waiting && copy.status != .blocked && copy.status != .error {

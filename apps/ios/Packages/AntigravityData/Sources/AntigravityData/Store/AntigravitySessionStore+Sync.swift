@@ -2611,10 +2611,11 @@ extension AntigravitySessionStore {
                         || existing.status == .pending
                         || existing.status == .waiting
                         || existing.status == .blocked
-                    if !sameOrigin
+                    let isStalePeerIdle = !sameOrigin
                         && decoded.stepCount <= prevStepCount
                         && existingIsActive
-                        && (merged.status == .unspecified || merged.status == .done) {
+                        && (merged.status == .unspecified || merged.status == .done)
+                    if isStalePeerIdle {
                         merged.status = existing.status
                         merged.originInstanceUuid = existing.originInstanceUuid
                         merged.originHostName = existing.originHostName
@@ -2631,6 +2632,12 @@ extension AntigravitySessionStore {
                         incoming: decoded,
                         stepCountAdvanced: stepCountAdvanced,
                         timestampAdvanced: timestampAdvanced
+                    )
+                    applyActivityStatePreservingMerge(
+                        existing: existing,
+                        merged: &merged,
+                        incoming: decoded,
+                        preserveStalePeerIdle: isStalePeerIdle
                     )
 
                     let rawDecodedStatus = merged.status
@@ -2697,7 +2704,10 @@ extension AntigravitySessionStore {
                     merged.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                         status: merged.status,
                         stepCount: merged.stepCount,
-                        isUnread: merged.isUnread
+                        isUnread: merged.isUnread,
+                        isBackgroundWorking: merged.isBackgroundWorking,
+                        backgroundTaskCount: merged.backgroundTaskCount,
+                        hasRunningSubagents: merged.hasRunningSubagents
                     )
                     if merged != existing {
                         workingSummaries[idx] = merged
