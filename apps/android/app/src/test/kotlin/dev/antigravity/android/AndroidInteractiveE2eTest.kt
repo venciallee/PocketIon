@@ -8390,8 +8390,8 @@ class AndroidInteractiveE2eTest {
         val homeShellBounds = composeRule.onNodeWithTag("home-composer-shell").getUnclippedBoundsInRoot()
 
         assertTrue(
-            "Home input tap zone should be >= 38dp tall, got ${homeInputBounds.bottom - homeInputBounds.top}",
-            (homeInputBounds.bottom - homeInputBounds.top) >= 38.dp,
+            "UE v4 one-line expanded Home input should be >= 26dp and <= 40dp tall (no wasted empty second line), got ${homeInputBounds.bottom - homeInputBounds.top}",
+            (homeInputBounds.bottom - homeInputBounds.top) in 26.dp..40.dp,
         )
         assertTrue(
             "Home model selector must stay cleanly separated below input zone: modelTop=${homeModelBounds.top}, inputBottom=${homeInputBounds.bottom}",
@@ -8420,8 +8420,8 @@ class AndroidInteractiveE2eTest {
         val chatInputBounds = composeRule.onNodeWithTag("composer-text-input").getUnclippedBoundsInRoot()
 
         assertTrue(
-            "Chat input tap zone should be >= 38dp tall, got ${chatInputBounds.bottom - chatInputBounds.top}",
-            (chatInputBounds.bottom - chatInputBounds.top) >= 38.dp,
+            "Chat input tap zone should be >= 26dp tall, got ${chatInputBounds.bottom - chatInputBounds.top}",
+            (chatInputBounds.bottom - chatInputBounds.top) >= 26.dp,
         )
 
         // Model chip lives directly in the expanded Chat composer; `+` sheet keeps Permission only
@@ -8656,8 +8656,8 @@ class AndroidInteractiveE2eTest {
 
         val expandedInputBounds = composeRule.onNodeWithTag("composer-text-input").getUnclippedBoundsInRoot()
         assertTrue(
-            "Expanded Chat input with attached image should be >= 46dp tall, got ${expandedInputBounds.bottom - expandedInputBounds.top}",
-            (expandedInputBounds.bottom - expandedInputBounds.top) >= 46.dp,
+            "UE v4 one-line expanded Chat input with attached image should be >= 26dp and <= 40dp tall, got ${expandedInputBounds.bottom - expandedInputBounds.top}",
+            (expandedInputBounds.bottom - expandedInputBounds.top) in 26.dp..40.dp,
         )
 
         // Tapping empty space inside the expanded composer shell (to the right of the image thumbnail)
