@@ -2126,7 +2126,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 42,
-      "title": "Watch · 会话 · 工作中，最多五行",
+      "title": "Watch · 会话 · 工作中：正在跑的步骤",
       "w": 208,
       "x": 576,
       "y": 19473
@@ -3378,7 +3378,7 @@
       "is_interactive": true
     },
     "v2-ds-watch-standard.dc.html": {
-      "h": 2740,
+      "h": 2800,
       "w": 1720,
       "x": 73760,
       "y": 0,
@@ -3471,6 +3471,326 @@
       "title": "Watch · 松开后：首页出现新任务",
       "page": "v2",
       "radius": 42,
+      "is_interactive": true
+    },
+    "v2-ds-watch-chat.dc.html": {
+      "x": 77360,
+      "y": 0,
+      "w": 1720,
+      "h": 1970,
+      "title": "v4 · Watch 会话：打开在最新一轮，往上滚自动加载，10 行以内完整显示",
+      "page": "v2"
+    },
+    "v2-watch-chat-motion.dc.html": {
+      "x": 77360,
+      "y": 2070,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 动效：读长回复 → 点卡片 → 上滚加载 → 回到最新（循环播放）",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-chat-latest.dc.html": {
+      "x": 77648,
+      "y": 2070,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 会话 · 打开时：最新一轮",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-chat-history.dc.html": {
+      "x": 78224,
+      "y": 2070,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 会话 · 往上滚：上一轮",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-chat-loading.dc.html": {
+      "x": 78512,
+      "y": 2070,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 会话 · 自动加载更早的",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-chat-new.dc.html": {
+      "x": 78800,
+      "y": 2070,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 会话 · 在看旧内容时来了新的",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-chat-missing.dc.html": {
+      "x": 79088,
+      "y": 2070,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 会话 · 手表上没有这个会话",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-ds-watch-render.dc.html": {
+      "x": 79440,
+      "y": 0,
+      "w": 1720,
+      "h": 4690,
+      "title": "v4 · Watch 全部类型：长度 · 你 · 步骤 · 回复 · 智能体 · 产物 · 异常（1:1）",
+      "page": "v2"
+    },
+    "v2-watch-chat-told.dc.html": {
+      "x": 77936,
+      "y": 2070,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 会话 · 超过 10 行：点卡片，提示去 iPhone 或 Mac",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-ds-watch-asks.dc.html": {
+      "x": 81240,
+      "y": 0,
+      "w": 1720,
+      "h": 1870,
+      "title": "v4 · Watch 等你处理：审批 · 权限 · 提问（1:1）",
+      "page": "v2"
+    },
+    "v2-watch-approve-risk.dc.html": {
+      "x": 81240,
+      "y": 1970,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 审批 · 会造成破坏",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-question.dc.html": {
+      "x": 81528,
+      "y": 1970,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 提问：点一下就回答",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-question-answered.dc.html": {
+      "x": 81816,
+      "y": 1970,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 提问 · 已回答",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-ds-long-text.dc.html": {
+      "x": 83040,
+      "y": 0,
+      "w": 1720,
+      "h": 2730,
+      "title": "v4 · 长文本卡片：iOS · Android · Watch",
+      "page": "v2"
+    },
+    "v2-ios-longtext-motion.dc.html": {
+      "x": 83040,
+      "y": 2830,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 长文本 · 动效：粘贴 → 发送 → 打开 → 返回（循环播放）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-longtext-composer-light.dc.html": {
+      "x": 83510,
+      "y": 2830,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 长文本 · 输入框（瓷白）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-longtext-sent-light.dc.html": {
+      "x": 83980,
+      "y": 2830,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 长文本 · 已发送（瓷白）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-longtext-page-light.dc.html": {
+      "x": 84450,
+      "y": 2830,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 长文本 · 单独页面（瓷白）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-longtext-composer.dc.html": {
+      "x": 84920,
+      "y": 2830,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 长文本 · 输入框",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-longtext-sent.dc.html": {
+      "x": 85390,
+      "y": 2830,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 长文本 · 已发送",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-longtext-page.dc.html": {
+      "x": 85860,
+      "y": 2830,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 长文本 · 单独页面",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-and-longtext-composer.dc.html": {
+      "x": 83040,
+      "y": 3774,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 长文本 · 输入框",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-longtext-sent.dc.html": {
+      "x": 83532,
+      "y": 3774,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 长文本 · 已发送",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-longtext-page.dc.html": {
+      "x": 84024,
+      "y": 3774,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 长文本 · 单独页面",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-ds-live-queue.dc.html": {
+      "x": 86400,
+      "y": 0,
+      "w": 1720,
+      "h": 5750,
+      "title": "v4 · 实时队列：灵动岛 · 锁屏 · Android Live Update，切换会话与未读",
+      "page": "v2"
+    },
+    "v2-ios-live-motion.dc.html": {
+      "x": 86400,
+      "y": 5790,
+      "w": 393,
+      "h": 852,
+      "title": "iOS · 实时队列 · 动效：长按 → 切换 → 标为已读（循环播放）",
+      "page": "v2",
+      "radius": 55,
+      "is_interactive": true
+    },
+    "v2-ios-live-needs.dc.html": {
+      "x": 86873,
+      "y": 5790,
+      "w": 393,
+      "h": 852,
+      "title": "iOS · 实时队列 · 展开 · 等你处理",
+      "page": "v2",
+      "radius": 55,
+      "is_interactive": true
+    },
+    "v2-ios-live-unread.dc.html": {
+      "x": 87346,
+      "y": 5790,
+      "w": 393,
+      "h": 852,
+      "title": "iOS · 实时队列 · 展开 · 未读",
+      "page": "v2",
+      "radius": 55,
+      "is_interactive": true
+    },
+    "v2-ios-live-lock.dc.html": {
+      "x": 87819,
+      "y": 5790,
+      "w": 393,
+      "h": 852,
+      "title": "iOS · 实时队列 · 锁屏 · 多个会话",
+      "page": "v2",
+      "radius": 55,
+      "is_interactive": true
+    },
+    "v2-ios-live-lock-unread.dc.html": {
+      "x": 88292,
+      "y": 5790,
+      "w": 393,
+      "h": 852,
+      "title": "iOS · 实时队列 · 锁屏 · 一个未读",
+      "page": "v2",
+      "radius": 55,
+      "is_interactive": true
+    },
+    "v2-and-live-needs.dc.html": {
+      "x": 86400,
+      "y": 6742,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 实时队列 · 通知栏 · 等你处理",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-live-unread.dc.html": {
+      "x": 86892,
+      "y": 6742,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 实时队列 · 只剩未读：普通通知，不占状态栏",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-live-lock.dc.html": {
+      "x": 87384,
+      "y": 6742,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 实时队列 · 锁屏 · 脱敏版本",
+      "page": "v2",
+      "radius": 36,
       "is_interactive": true
     }
   },
@@ -3771,7 +4091,7 @@
     "watchBrief": {
       "fill": "blue",
       "size": 24,
-      "text": "Watch 只做四件事：看状态、批准、说一句、交给手机。\n\n· 顶部一行固定：左边圆形 = 我在哪（主机 / 返回 / 取消），右边长条 = 这一页的主操作\n· 文字最多 5 行，更多去 iPhone\n· 文件只写名字和类型，内容去 iPhone 或 Mac 看\n· 看不全的命令，手表上不给 Allow\n· 颜色、字号、间距、组件、动画：见 v2-ds-watch-standard\n· 页面流转：见 v2-ds-watch-flow",
+      "text": "Watch 只做四件事：看状态、批准、说一句、交给手机。\n\n· 顶部一行固定：左边圆形 = 我在哪（主机 / 返回 / 取消），右边长条 = 这一页的主操作\n· 会话打开在最新一轮，往上滚自动加载更早的；步骤只显示用时和最后一步，不展开（v2-ds-watch-chat）\n· 任何消息 10 行以内完整显示；再长就是一张卡片，不在手表上打开，点了提示去 iPhone 或 Mac 看\n· 文件同样是卡片：只写名字和类型\n· 每种类型的样子：v2-ds-watch-render\n· 能一眼看全的才给 Allow；单个问题点一下就能回答（v2-ds-watch-asks）\n· 颜色、字号、间距、组件、动画：见 v2-ds-watch-standard\n· 页面流转：见 v2-ds-watch-flow",
       "w": 360,
       "x": 2304,
       "y": 14794
@@ -4159,7 +4479,40 @@
     "v2-watch-chat-plan.dc.html",
     "v2-watch-voice-cancel.dc.html",
     "v2-watch-voice-tap.dc.html",
-    "v2-watch-home-sent.dc.html"
+    "v2-watch-home-sent.dc.html",
+    "v2-ds-watch-chat.dc.html",
+    "v2-watch-chat-motion.dc.html",
+    "v2-watch-chat-latest.dc.html",
+    "v2-watch-chat-history.dc.html",
+    "v2-watch-chat-loading.dc.html",
+    "v2-watch-chat-new.dc.html",
+    "v2-watch-chat-missing.dc.html",
+    "v2-ds-watch-render.dc.html",
+    "v2-watch-chat-told.dc.html",
+    "v2-ds-watch-asks.dc.html",
+    "v2-watch-approve-risk.dc.html",
+    "v2-watch-question.dc.html",
+    "v2-watch-question-answered.dc.html",
+    "v2-ds-long-text.dc.html",
+    "v2-ios-longtext-motion.dc.html",
+    "v2-ios-longtext-composer-light.dc.html",
+    "v2-ios-longtext-sent-light.dc.html",
+    "v2-ios-longtext-page-light.dc.html",
+    "v2-ios-longtext-composer.dc.html",
+    "v2-ios-longtext-sent.dc.html",
+    "v2-ios-longtext-page.dc.html",
+    "v2-and-longtext-composer.dc.html",
+    "v2-and-longtext-sent.dc.html",
+    "v2-and-longtext-page.dc.html",
+    "v2-ds-live-queue.dc.html",
+    "v2-ios-live-motion.dc.html",
+    "v2-ios-live-needs.dc.html",
+    "v2-ios-live-unread.dc.html",
+    "v2-ios-live-lock.dc.html",
+    "v2-ios-live-lock-unread.dc.html",
+    "v2-and-live-needs.dc.html",
+    "v2-and-live-unread.dc.html",
+    "v2-and-live-lock.dc.html"
   ],
   "pages": [
     {

@@ -4514,11 +4514,11 @@ public struct CascadeChatViewController: View {
         let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
         let navTitle = activePendingDraft?.title
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
-            ?? (isLiveOrPaired ? lang.t("Conversation", "对话") : "Add rate limiter to /transfers")
+            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
         let rawProjectLabel = activeProjectWorkspace?.name
             ?? activePendingDraft?.projectSlug
             ?? store.activeSummary?.projectSlug
-            ?? (isLiveOrPaired ? AntigravityCloudDetector.noProjectDisplayName : "ledger-svc")
+            ?? (store.isVerificationMode ? "ledger-svc" : AntigravityCloudDetector.noProjectDisplayName)
         let strippedProjectLabel = AntigravityCloudDetector.stripProjectScopePrefix(rawProjectLabel)
         let isNoProjChat = (activePendingDraft != nil || isLiveOrPaired)
             && ((activeProjectWorkspace?.isNoProject == true) || AntigravityCloudDetector.isNoProjectSlug(strippedProjectLabel))
@@ -4712,7 +4712,7 @@ public struct CascadeChatViewController: View {
         let diffCounts = resolvedMenuDiffCounts(isLiveOrPaired: isLiveOrPaired)
         let navTitle = activePendingDraft?.title
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
-            ?? (isLiveOrPaired ? lang.t("Conversation", "对话") : "Add rate limiter to /transfers")
+            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
         let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
         let hasPersistedConversation = !targetCascadeId.isEmpty
         let hasWorkspace: Bool = {

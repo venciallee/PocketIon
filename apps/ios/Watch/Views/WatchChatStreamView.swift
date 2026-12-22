@@ -13,11 +13,60 @@ public struct WatchChatStreamView: View {
         self.onBack = onBack
     }
 
-    private var session: WatchSessionSnapshot {
+    private var resolvedSession: WatchSessionSnapshot? {
         store.session(for: cascadeId)
-            ?? store.snapshot.sessions.first
-            ?? WatchVerificationFixtures.makeSnapshot(for: .chatStream).sessions[0]
     }
+
+    public var body: some View {
+        if let session = resolvedSession {
+            WatchChatStreamContentView(store: store, session: session, onBack: onBack)
+        } else {
+            unavailableSessionView
+        }
+    }
+
+    private var unavailableSessionView: some View {
+        WatchFrame(
+            title: "Session",
+            hasBottomDock: false,
+            leftControl: {
+                WatchGlassCircleButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: "Back",
+                    accessibilityId: "watch.nav.back",
+                    action: onBack
+                )
+            },
+            bodyContent: {
+                WatchWords(spacing: WatchMetrics.sibling) {
+                    WatchMark.tile("applewatch.radiowaves.left.and.right", tone: .neutral)
+                    Text("Session unavailable")
+                        .watchFont(.read, weight: .semibold)
+                        .foregroundStyle(WatchTheme.ink)
+                    Text("Waiting for iPhone sync or the session has ended.")
+                        .watchFont(.glance)
+                        .foregroundStyle(WatchTheme.soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                    WatchQuietLink(
+                        "Open on iPhone",
+                        systemName: "iphone",
+                        accessibilityId: "watch.chat.unavailable.openOnPhone"
+                    ) {
+                        store.openOnPhone(cascadeId: cascadeId, target: .chat)
+                    }
+                    .padding(.top, WatchMetrics.pair)
+                }
+                .accessibilityIdentifier("watch.chat.unavailable")
+            },
+            bottomDock: { EmptyView() }
+        )
+    }
+}
+
+private struct WatchChatStreamContentView: View {
+    @Bindable var store: WatchAppStore
+    let session: WatchSessionSnapshot
+    var onBack: () -> Void
 
     private var sessionLinkState: WatchLinkState {
         store.linkState(for: session)
@@ -52,7 +101,7 @@ public struct WatchChatStreamView: View {
         renderedMessages.last(where: { !$0.isUser }) ?? renderedMessages.last
     }
 
-    public var body: some View {
+    var body: some View {
         WatchFrame(
             title: session.title,
             hasBottomDock: activePendingApproval != nil,
@@ -150,7 +199,9 @@ public struct WatchChatStreamView: View {
                 .watchFont(.glance, weight: .semibold)
                 .foregroundStyle(WatchTheme.soft)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("Step \(clampedCurrentStep) of \(clampedTotalSteps)")
     }
 

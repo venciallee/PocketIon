@@ -414,8 +414,8 @@ fun SettingsAndCustomizationsScreen(
             AndroidSettingsSubpage.NONE -> {
                 val hostDisplayName = when (val scope = connectionState.selectedHostScope) {
                     is AgentsHostFilterScope.AntigravityCloud -> "Antigravity Cloud"
-                    is AgentsHostFilterScope.LocalHost -> scope.name.ifBlank { activeHost?.hostname ?: "MacBook Pro" }
-                    AgentsHostFilterScope.AllHosts -> if (displayHosts.size > 1) tr("All Hosts", "全部主机") else activeHost?.hostname ?: "MacBook Pro"
+                    is AgentsHostFilterScope.LocalHost -> scope.name.ifBlank { activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端") }
+                    AgentsHostFilterScope.AllHosts -> if (displayHosts.size > 1) tr("All Hosts", "全部主机") else activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端")
                 }
                 val hostSubtitleText = when {
                     isConnectingHero -> tr("Connecting…", "连接中…")
@@ -1448,7 +1448,7 @@ fun SettingsAndCustomizationsScreen(
             )
             DesktopCompatUpdateGuideSheet(
                 assessment = modalAssessment,
-                hostName = activeHost?.hostname ?: "MacBook Pro",
+                hostName = activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
                 appVersion = BuildConfig.VERSION_NAME,
                 lang = lang,
                 onRetryCheck = {
@@ -2021,7 +2021,7 @@ private fun SettingsPermissionsSubpage(
         (if (isRemoteScope) settingsState.isUpdatingRemotePermission else settingsState.isUpdatingLocalPermission)
     val syncedHostName = settingsState.syncedPermissionHostName
         ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
-        ?: "MacBook Pro"
+        ?: tr("Desktop", "桌面端")
 
     LaunchedEffect(isLivePaired, isDesktopOnlineForSync, connectionState.selectedHostScope) {
         if (isLivePaired && isDesktopOnlineForSync) {

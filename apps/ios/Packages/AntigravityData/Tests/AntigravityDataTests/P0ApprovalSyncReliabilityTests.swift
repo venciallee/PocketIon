@@ -213,6 +213,35 @@ final class P0ApprovalSyncReliabilityTests: XCTestCase {
         XCTAssertEqual(store.activeCascadeId, "", "User never opened the conversation")
     }
 
+    func testFailedBackgroundStepReadsDoNotMarkALiveHostDelayed() async {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.isNetworkingSuspended = false
+        store.activeCascadeId = ""
+        store.summaries = (1...3).map { makeSummary(cascadeId: "cas-failed-read-\($0)", hostId: "host-a", stepCount: 20 + $0) }
+        let tracker = store.hostSyncHealthTracker
+        tracker.recordStreamFrame(hostId: "host-a", hasBusinessPayload: true)
+
+        let verified = await store.runBoundedRunningApprovalCatchUp(
+            reason: .foregroundRecovery,
+            targetHostId: "host-a",
+            stepFetcherOverride: { _, _, _, _ in throw URLError(.timedOut) }
+        )
+        XCTAssertEqual(verified, 0)
+        XCTAssertEqual(tracker.snapshot(hostId: "host-a").consecutiveSyncFailures, 1, "Reads that fail in one pass are one failed attempt")
+        XCTAssertEqual(tracker.snapshot(hostId: "host-a").syncState, .fresh)
+
+        // A second failure in a row, or a dropped stream, is still reported.
+        tracker.recordSyncFailure(hostId: "host-a", reason: "rpc-error")
+        XCTAssertEqual(tracker.snapshot(hostId: "host-a").syncState, .stale)
+        tracker.recordStreamFrame(hostId: "host-a", hasBusinessPayload: true)
+        tracker.recordStreamDisconnected(hostId: "host-a")
+        tracker.recordSyncFailure(hostId: "host-a", reason: "rpc-error")
+        XCTAssertEqual(tracker.snapshot(hostId: "host-a").syncState, .degraded)
+    }
+
     // MARK: - T01, T02, T03, T04, T05, T06: Running Approval Discovery & Recovery
 
     func testT01_T02_T03_RunningWithUnchangedStepCountMutatingToWaitingIsDiscovered() async {

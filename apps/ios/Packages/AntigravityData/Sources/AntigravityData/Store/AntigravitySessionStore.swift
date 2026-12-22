@@ -246,7 +246,7 @@ public final class AntigravitySessionStore {
             sidebarSnapshotRevision &+= 1
         }
     }
-    public var selectedProjectId: String = "ledger-svc"
+    public var selectedProjectId: String = ""
     public var newProjectDraft: NewProjectDraft = NewProjectDraft()
     internal var verificationCreatedDirectories: Set<String> = []
     public var availableGitHubRepos: [GitHubRepoItem] = GitHubRepoItem.sampleCatalog

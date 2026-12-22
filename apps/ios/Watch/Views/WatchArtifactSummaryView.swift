@@ -14,12 +14,67 @@ public struct WatchArtifactSummaryView: View {
     }
 
     private var session: WatchSessionSnapshot? {
-        store.session(for: cascadeId) ?? store.snapshot.sessions.first
+        store.session(for: cascadeId)
     }
 
-    private var artifact: WatchArtifactSummarySnapshot {
-        session?.artifactSummary ?? WatchVerificationFixtures.makeWalkthroughSummary()
+    public var body: some View {
+        if let artifact = session?.artifactSummary {
+            WatchArtifactSummaryContentView(
+                store: store,
+                cascadeId: cascadeId,
+                session: session,
+                artifact: artifact,
+                onBack: onBack
+            )
+        } else {
+            unavailableArtifactView
+        }
     }
+
+    private var unavailableArtifactView: some View {
+        WatchFrame(
+            title: "Summary",
+            hasBottomDock: false,
+            leftControl: {
+                WatchGlassCircleButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: "Back",
+                    accessibilityId: "watch.nav.back",
+                    action: onBack
+                )
+            },
+            bodyContent: {
+                WatchWords(spacing: WatchMetrics.sibling) {
+                    WatchMark.tile("doc.text", tone: .neutral)
+                    Text("No summary available")
+                        .watchFont(.read, weight: .semibold)
+                        .foregroundStyle(WatchTheme.ink)
+                    Text("Open this session on iPhone to view the full plan or walkthrough.")
+                        .watchFont(.glance)
+                        .foregroundStyle(WatchTheme.soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                    WatchQuietLink(
+                        "Open on iPhone",
+                        systemName: "iphone",
+                        accessibilityId: "watch.artifact.openOnPhone"
+                    ) {
+                        store.openOnPhone(cascadeId: cascadeId, target: .artifact)
+                    }
+                    .padding(.top, WatchMetrics.pair)
+                }
+                .accessibilityIdentifier("watch.artifact.unavailable")
+            },
+            bottomDock: { EmptyView() }
+        )
+    }
+}
+
+private struct WatchArtifactSummaryContentView: View {
+    @Bindable var store: WatchAppStore
+    let cascadeId: String
+    let session: WatchSessionSnapshot?
+    let artifact: WatchArtifactSummarySnapshot
+    var onBack: () -> Void
 
     private var isProceeded: Bool {
         store.proceededArtifactIds.contains(artifact.id)
@@ -33,7 +88,7 @@ public struct WatchArtifactSummaryView: View {
         return session?.title ?? ""
     }
 
-    public var body: some View {
+    var body: some View {
         let link = store.linkState(for: session)
 
         WatchFrame(

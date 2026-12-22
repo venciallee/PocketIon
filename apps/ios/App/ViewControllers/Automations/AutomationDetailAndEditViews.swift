@@ -674,13 +674,16 @@ public struct AutomationEditSheetView: View {
 
     private var activeHostDisplayName: String {
         let trimmed = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? lang.t("MacBook Pro", "本地主机") : trimmed
+        return trimmed.isEmpty ? lang.t("Desktop", "桌面端") : trimmed
     }
 
     private var selectableProjects: [String] {
         let names = store.projects.filter { !$0.isNoProject }.map(\.name).filter { !$0.isEmpty }
         if names.isEmpty {
-            return selectedProjectSlug.isEmpty ? ["ledger-svc", "web-console"] : [selectedProjectSlug]
+            if !selectedProjectSlug.isEmpty {
+                return [selectedProjectSlug]
+            }
+            return store.isVerificationMode ? ["ledger-svc", "web-console"] : []
         }
         return (selectedProjectSlug.isEmpty || names.contains(selectedProjectSlug))
             ? names

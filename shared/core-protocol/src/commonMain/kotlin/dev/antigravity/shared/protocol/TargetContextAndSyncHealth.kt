@@ -450,6 +450,7 @@ public class HostSyncHealthTracker(
         reason: String,
         isTunnelUnavailable: Boolean = false,
         isAuthInvalidated: Boolean = false,
+        nowMs: Long = clockMs(),
         generation: Long? = null,
     ) {
         val key = normalizeHostKey(hostId)
@@ -466,6 +467,7 @@ public class HostSyncHealthTracker(
             }
             val nextSync = when {
                 nextAuthInvalid || isTunnelUnavailable -> HostBusinessSyncState.UNAVAILABLE
+                nextFailures < 2 -> syncStateAfterFirstFailure(current, nowMs)
                 !current.streamHealthy -> HostBusinessSyncState.DEGRADED
                 else -> HostBusinessSyncState.STALE
             }
@@ -531,6 +533,21 @@ public class HostSyncHealthTracker(
             prev + (key to result)
         }
         return result
+    }
+
+    /**
+     * One failed background read says little about the host, so keep judging it by its other evidence.
+     * A second failure in a row marks it delayed.
+     */
+    private fun syncStateAfterFirstFailure(health: HostSyncHealth, nowMs: Long): HostBusinessSyncState = when {
+        health.lastStreamFrameAt != null && !health.streamHealthy -> HostBusinessSyncState.DEGRADED
+        health.lastSummaryVerifiedAt == null && health.lastApprovalVerifiedAt == null -> HostBusinessSyncState.UNKNOWN
+        // The sync attempt is over, so never report SYNCING from here.
+        else -> computeSyncState(
+            health.copy(syncState = HostBusinessSyncState.STALE),
+            nowMs,
+            hasRunningConversations = true,
+        )
     }
 
     private fun computeSyncState(

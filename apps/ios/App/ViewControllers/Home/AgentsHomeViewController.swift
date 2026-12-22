@@ -384,7 +384,7 @@ public struct AgentsHomeViewController: View {
                 return AntigravityCloudDetector.noProjectDisplayName
             }
             return selectedProject?.id
-                ?? (usesLiveStoreData ? AntigravityCloudDetector.noProjectDisplayName : "ledger-svc")
+                ?? (store.isVerificationMode ? "ledger-svc" : AntigravityCloudDetector.noProjectDisplayName)
         }()
         let isAutocompleteOpen = draftState.isAutocompletePopupVisible
         let pendingApprovals = waitingApprovalConversations
@@ -1747,13 +1747,13 @@ private struct HomeComposerProjectSelectorBarView: View {
         if let project = resolvedSelectedProject {
             return project.name
         }
-        if usesLiveStoreData {
-            if isShowingProjectLoadingPlaceholder {
-                return lang.t("Loading...", "加载中...")
-            }
-            return lang.t("No Project", "无项目")
+        if store.isVerificationMode {
+            return "ledger-svc"
         }
-        return "ledger-svc"
+        if usesLiveStoreData && isShowingProjectLoadingPlaceholder {
+            return lang.t("Loading...", "加载中...")
+        }
+        return lang.t("No Project", "无项目")
     }
 
     private var isSelectedProjectCloud: Bool {

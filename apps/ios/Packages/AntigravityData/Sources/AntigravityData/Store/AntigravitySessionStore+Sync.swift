@@ -3090,6 +3090,7 @@ extension AntigravitySessionStore {
         hostSyncHealthTracker.recordSyncStarted(hostId: resolvedHostId, generation: generation)
         syncHealthRevision &+= 1
         var verifiedCount = 0
+        var transientFailureByHost: [String: String] = [:]
 
         for item in plan {
             guard !Task.isCancelled else { break }
@@ -3211,17 +3212,26 @@ extension AntigravitySessionStore {
                     succeeded: false,
                     failureReason: failLabel
                 )
-                hostSyncHealthTracker.recordSyncFailure(
-                    hostId: effectiveHost,
-                    reason: failLabel,
-                    isTunnelUnavailable: isTunnel,
-                    isAuthInvalidated: isAuth,
-                    generation: generation
-                )
+                if isAuth || isTunnel {
+                    hostSyncHealthTracker.recordSyncFailure(
+                        hostId: effectiveHost,
+                        reason: failLabel,
+                        isTunnelUnavailable: isTunnel,
+                        isAuthInvalidated: isAuth,
+                        generation: generation
+                    )
+                } else {
+                    transientFailureByHost[effectiveHost] = failLabel
+                }
             }
         }
 
-        if verifiedCount > 0 {
+        if verifiedCount == 0 {
+            // Several reads failing in one pass are one failed attempt, not proof that the host is down.
+            for (failedHost, failLabel) in transientFailureByHost {
+                hostSyncHealthTracker.recordSyncFailure(hostId: failedHost, reason: failLabel, generation: generation)
+            }
+        } else {
             hostSyncHealthTracker.recordApprovalVerified(
                 hostId: resolvedHostId,
                 fromCache: false,

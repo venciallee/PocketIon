@@ -20,12 +20,74 @@ public struct WatchChangedFilesView: View {
     }
 
     private var session: WatchSessionSnapshot? {
-        store.session(for: cascadeId) ?? store.snapshot.sessions.first
+        store.session(for: cascadeId)
     }
 
-    private var changes: WatchChangesSnapshot {
-        session?.changes ?? WatchVerificationFixtures.makeCompactChanges()
+    public var body: some View {
+        if let changes = session?.changes {
+            WatchChangedFilesContentView(
+                store: store,
+                cascadeId: cascadeId,
+                session: session,
+                changes: changes,
+                onBack: onBack,
+                isWorthALookExpanded: $isWorthALookExpanded,
+                expandedCompactFileIds: $expandedCompactFileIds,
+                expandedGroupIds: $expandedGroupIds
+            )
+        } else {
+            emptyChangesView
+        }
     }
+
+    private var emptyChangesView: some View {
+        WatchFrame(
+            title: "Changes",
+            hasBottomDock: false,
+            leftControl: {
+                WatchGlassCircleButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: "Back",
+                    accessibilityId: "watch.nav.back",
+                    action: onBack
+                )
+            },
+            bodyContent: {
+                WatchWords(spacing: WatchMetrics.sibling) {
+                    WatchMark.tile("doc.badge.ellipsis", tone: .neutral)
+                    Text("No changed files")
+                        .watchFont(.read, weight: .semibold)
+                        .foregroundStyle(WatchTheme.ink)
+                    Text("Changed files will appear here after the agent edits your workspace.")
+                        .watchFont(.glance)
+                        .foregroundStyle(WatchTheme.soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                    WatchQuietLink(
+                        "Open on iPhone",
+                        systemName: "iphone",
+                        accessibilityId: "watch.changes.openOnPhone"
+                    ) {
+                        store.openOnPhone(cascadeId: cascadeId, target: .changes)
+                    }
+                    .padding(.top, WatchMetrics.pair)
+                }
+                .accessibilityIdentifier("watch.changes.empty")
+            },
+            bottomDock: { EmptyView() }
+        )
+    }
+}
+
+private struct WatchChangedFilesContentView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Bindable var store: WatchAppStore
+    let cascadeId: String
+    let session: WatchSessionSnapshot?
+    let changes: WatchChangesSnapshot
+    var onBack: () -> Void
+    @Binding var isWorthALookExpanded: Bool
+    @Binding var expandedCompactFileIds: Set<String>
+    @Binding var expandedGroupIds: Set<String>
 
     private var isReviewed: Bool {
         store.acceptedChangesCascadeIds.contains(cascadeId)
@@ -40,7 +102,7 @@ public struct WatchChangedFilesView: View {
         return "\(changes.totalFiles) \(unit) changed"
     }
 
-    public var body: some View {
+    var body: some View {
         let link = store.linkState(for: session)
 
         WatchFrame(

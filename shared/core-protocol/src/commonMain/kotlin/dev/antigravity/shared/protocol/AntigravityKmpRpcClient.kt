@@ -22185,7 +22185,7 @@ public class AntigravityKmpRpcClient(
             AutomationItem(
                 id = id,
                 title = title,
-                projectSlug = ((obj["project"] ?: obj["projectSlug"]) as? JsonPrimitive)?.contentOrNull ?: "ledger-svc",
+                projectSlug = ((obj["project"] ?: obj["projectSlug"]) as? JsonPrimitive)?.contentOrNull ?: "",
                 scheduleSummary = ((obj["schedule"] ?: obj["scheduleSummary"]) as? JsonPrimitive)?.contentOrNull ?: "Scheduled",
                 section = section,
                 nextRunText = ((obj["nextRun"] ?: obj["nextRunText"]) as? JsonPrimitive)?.contentOrNull ?: "",
@@ -22585,7 +22585,7 @@ public class AntigravityKmpRpcClient(
     @Throws(Throwable::class)
     public suspend fun createAutomation(
         prompt: String,
-        projectSlug: String = "ledger-svc",
+        projectSlug: String = "",
         instanceUuidOverride: String? = null,
     ): AutomationItem {
         val trimmedTitle = prompt.trim().take(64).ifEmpty { "Scheduled Automation" }

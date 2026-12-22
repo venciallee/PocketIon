@@ -176,7 +176,7 @@ private sealed interface AppRoute {
     data object TurnDiffReview : AppRoute
     data object LiveUpdatesSpec : AppRoute
     data class RulesAndSkills(
-        val projectName: String = "ledger-svc",
+        val projectName: String = "",
         val workspaceUri: String? = null,
         val originInstanceUuid: String? = null,
         val isCloudProject: Boolean = false,

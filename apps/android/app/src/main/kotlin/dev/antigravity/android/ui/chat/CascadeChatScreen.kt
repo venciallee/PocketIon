@@ -701,7 +701,7 @@ fun CascadeChatScreen(
 
     val rawTitle = activePendingDraft?.title
         ?: activeSummary?.let { coordinator.displayTitleForSummary(it) }
-        ?: if (isLiveOrPaired) tr("Conversation", "对话") else "Add rate limiter"
+        ?: if (coordinator.isVerificationMode) "Add rate limiter" else tr("Conversation", "对话")
     val headerTitle = if (rawTitle == "Add rate limiter to /transfers") "Add rate limiter" else rawTitle
     val rawHostLabel = activePendingDraft?.originHostName
         ?: activeSummary?.originHostName
@@ -768,7 +768,7 @@ fun CascadeChatScreen(
     }
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
-        ?: if (isLiveOrPaired) dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME else "ledger-svc"
+        ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
     val rawHeaderProject = activePendingDraft?.projectName ?: activeSummary?.projectSlug ?: fallbackProjectSlug
     val displayHeaderProject = dev.antigravity.shared.model.AntigravityCloudDetector.displayProjectLabel(
         rawSlug = rawHeaderProject,
@@ -2111,7 +2111,7 @@ fun CascadeChatScreen(
                     val clipboardManager = LocalClipboardManager.current
                     DesktopCompatBanner(
                         assessment = compatAssessment,
-                        hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+                        hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
                         lang = LocalAppLanguage.current,
                         onOpenGuide = { showCompatGuideSheet = true },
                         onRetry = {
@@ -6730,7 +6730,7 @@ fun CascadeChatScreen(
         }
         DesktopCompatUpdateGuideSheet(
             assessment = compatSheetAssessment,
-            hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+            hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
             appVersion = BuildConfig.VERSION_NAME,
             lang = LocalAppLanguage.current,
             onDismiss = { showCompatGuideSheet = false },

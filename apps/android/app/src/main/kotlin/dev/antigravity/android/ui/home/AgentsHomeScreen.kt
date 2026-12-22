@@ -459,8 +459,8 @@ fun AgentsHomeScreen(
         isExplicitNoProjectSelected -> tr("No Project", "无项目")
         selectedProject != null -> selectedProject.name
         isShowingProjectLoadingPlaceholder -> tr("Loading...", "加载中…")
-        !coordinator.isVerificationMode -> tr("No Project", "无项目")
-        else -> "ledger-svc"
+        coordinator.isVerificationMode -> "ledger-svc"
+        else -> tr("No Project", "无项目")
     }
     val isSelectedProjectCloud = selectedProject?.let { it.runtime == ProjectRuntimeTarget.CLOUD }
         ?: (hostScope is AgentsHostFilterScope.AntigravityCloud ||

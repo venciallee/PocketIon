@@ -71,16 +71,21 @@ extension AntigravitySessionStore {
 
     public func attachFileMention(_ filePath: String) {
         let fileName = (filePath as NSString).lastPathComponent
-        let basePrefix: String = {
-            if !isVerificationMode && selectedWorkspaceUri.hasPrefix("file://") {
-                return selectedWorkspaceUri.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let targetUri: String = {
+            if selectedWorkspaceUri.hasPrefix("file://") {
+                let prefix = selectedWorkspaceUri.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                return "\(prefix)/\(filePath)"
             }
-            return "file:///Users/dev/code/ledger-svc"
+            if isVerificationMode {
+                return "file:///Users/dev/code/ledger-svc/\(filePath)"
+            }
+            let cleanPath = filePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            return "antigravity://file/\(cleanPath)"
         }()
         let chip = ComposerAttachmentChip(
             kind: .fileMention,
             label: "@\(fileName)",
-            targetUri: "\(basePrefix)/\(filePath)"
+            targetUri: targetUri
         )
         if !composerAttachments.contains(where: { $0.targetUri == chip.targetUri || $0.label == chip.label }) {
             composerAttachments.append(chip)

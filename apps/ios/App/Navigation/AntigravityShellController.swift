@@ -1405,9 +1405,9 @@ public struct AntigravityRootContainerView: View {
                 if !defaultProjectSlug.isEmpty {
                     return defaultProjectSlug
                 }
-                return (store.hasPairedBackend || store.isLiveBackendConnected)
-                    ? AntigravityCloudDetector.noProjectDisplayName
-                    : "ledger-svc"
+                return store.isVerificationMode
+                    ? "ledger-svc"
+                    : AntigravityCloudDetector.noProjectDisplayName
             }()
             _ = store.createConversationInProject(slug)
             return

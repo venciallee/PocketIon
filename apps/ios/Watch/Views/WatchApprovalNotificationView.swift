@@ -427,7 +427,7 @@ public enum WatchApprovalResolutionOutcome: String, Sendable, Equatable {
 @MainActor
 @Observable
 public final class WatchApprovalNotificationState {
-    public var approval: WatchPendingApproval
+    public var approval: WatchPendingApproval?
     public var linkState: WatchLinkState = .ok
     public var isReplyingByVoice: Bool = false
     public var replyText: String = ""
@@ -435,7 +435,7 @@ public final class WatchApprovalNotificationState {
     public var isAuthorizing: Bool = false
     public var resolvedOutcome: WatchApprovalResolutionOutcome? = nil
 
-    public init(approval: WatchPendingApproval = WatchVerificationFixtures.makePendingApproval()) {
+    public init(approval: WatchPendingApproval? = nil) {
         self.approval = approval
     }
 }
@@ -468,21 +468,25 @@ public struct WatchApprovalNotificationSceneView: View {
         ZStack(alignment: .bottom) {
             if let outcome = state.resolvedOutcome {
                 resolvedFeedbackView(outcome)
-            } else if state.isReplyingByVoice {
-                notificationVoiceReplyView
+            } else if let approval = state.approval {
+                if state.isReplyingByVoice {
+                    notificationVoiceReplyView(approval: approval)
+                } else {
+                    WatchApprovalNotificationView(
+                        approval: approval,
+                        linkState: state.linkState,
+                        onAllow: onAllow,
+                        onAlwaysAllow: approval.allowsAlwaysAllow ? onAlwaysAllow : nil,
+                        onDeny: onDeny,
+                        onOpenOnPhone: onOpenOnPhone,
+                        onReplyByVoice: {
+                            state.statusMessage = nil
+                            state.isReplyingByVoice = true
+                        }
+                    )
+                }
             } else {
-                WatchApprovalNotificationView(
-                    approval: state.approval,
-                    linkState: state.linkState,
-                    onAllow: onAllow,
-                    onAlwaysAllow: state.approval.allowsAlwaysAllow ? onAlwaysAllow : nil,
-                    onDeny: onDeny,
-                    onOpenOnPhone: onOpenOnPhone,
-                    onReplyByVoice: {
-                        state.statusMessage = nil
-                        state.isReplyingByVoice = true
-                    }
-                )
+                awaitingPayloadView
             }
 
             if state.resolvedOutcome == nil, let status = state.statusMessage {
@@ -527,11 +531,13 @@ public struct WatchApprovalNotificationSceneView: View {
                 .watchFont(.read, weight: .semibold)
                 .foregroundStyle(tone.color)
                 .lineLimit(2)
-            Text(state.approval.cascadeTitle)
-                .watchFont(.glance, weight: .semibold)
-                .foregroundStyle(WatchTheme.ink)
-                .lineLimit(1)
-            WatchCodeWell(state.approval.commandLine, lineLimit: 2)
+            if let approval = state.approval {
+                Text(approval.cascadeTitle)
+                    .watchFont(.glance, weight: .semibold)
+                    .foregroundStyle(WatchTheme.ink)
+                    .lineLimit(1)
+                WatchCodeWell(approval.commandLine, lineLimit: 2)
+            }
             Spacer(minLength: WatchMetrics.pair)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -539,7 +545,25 @@ public struct WatchApprovalNotificationSceneView: View {
         .accessibilityIdentifier("watch.approval.resolvedBanner")
     }
 
-    private var notificationVoiceReplyView: some View {
+    private var awaitingPayloadView: some View {
+        WatchWords(spacing: WatchMetrics.sibling) {
+            Spacer(minLength: WatchMetrics.pair)
+            WatchMark.tile("bell.badge", tone: .neutral)
+            Text("Approval request")
+                .watchFont(.read, weight: .semibold)
+                .foregroundStyle(WatchTheme.ink)
+            Text("Open on iPhone to review details.")
+                .watchFont(.glance)
+                .foregroundStyle(WatchTheme.soft)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: WatchMetrics.pair)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .watchBackdrop()
+        .accessibilityIdentifier("watch.approval.awaitingPayload")
+    }
+
+    private func notificationVoiceReplyView(approval: WatchPendingApproval) -> some View {
         let trimmedReply = state.replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         return WatchFrame(
             title: "Reply",
@@ -556,7 +580,7 @@ public struct WatchApprovalNotificationSceneView: View {
             },
             bodyContent: {
                 WatchWords(spacing: WatchMetrics.sibling) {
-                    Text("Reply to \(state.approval.cascadeTitle)")
+                    Text("Reply to \(approval.cascadeTitle)")
                         .watchFont(.glance)
                         .foregroundStyle(WatchTheme.soft)
                         .lineLimit(1)
@@ -639,12 +663,11 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 Self.performWristVerifiedApproval(state: state, scope: .once)
             },
             onAlwaysAllow: { [state] in
-                guard state.approval.allowsAlwaysAllow else { return }
+                guard state.approval?.allowsAlwaysAllow == true else { return }
                 Self.performWristVerifiedApproval(state: state, scope: .always)
             },
             onDeny: { [state] in
-                guard !state.isAuthorizing, state.resolvedOutcome == nil else { return }
-                let approval = state.approval
+                guard !state.isAuthorizing, state.resolvedOutcome == nil, let approval = state.approval else { return }
                 state.isAuthorizing = true
                 Task { @MainActor in
                     defer { state.isAuthorizing = false }
@@ -665,8 +688,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 }
             },
             onOpenOnPhone: { [state] in
-                guard state.resolvedOutcome == nil else { return }
-                let approval = state.approval
+                guard state.resolvedOutcome == nil, let approval = state.approval else { return }
                 state.statusMessage = "Opened on iPhone"
                 state.resolvedOutcome = .handedOffToPhone
                 Self.dispatchNotificationCommand(
@@ -678,10 +700,9 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 )
             },
             onSendVoiceReply: { [state] text in
-                guard state.resolvedOutcome == nil else { return }
+                guard state.resolvedOutcome == nil, let approval = state.approval else { return }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
-                let approval = state.approval
                 WatchHaptics.success()
                 state.replyText = ""
                 state.isReplyingByVoice = false
@@ -702,9 +723,8 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
         state: WatchApprovalNotificationState,
         scope: WatchApprovalGrantScope
     ) {
-        guard !state.isAuthorizing, state.resolvedOutcome == nil else { return }
+        guard !state.isAuthorizing, state.resolvedOutcome == nil, let approval = state.approval else { return }
         state.isAuthorizing = true
-        let approval = state.approval
         Task { @MainActor in
             defer { state.isAuthorizing = false }
             let verified = await WatchWristUnlockGuard().verifyUnlockedOnWrist(

@@ -178,7 +178,7 @@ fun InChatAutomationCard(
                 )
             }
 
-            val host = hostName.ifBlank { "MacBook Pro" }
+            val host = hostName.ifBlank { tr("Desktop", "桌面端") }
             when (state) {
                 AutoCardState.OFF -> Text(
                     text = tr("Created by the agent · not scheduled yet", "由代理创建 · 尚未启用定时运行"),

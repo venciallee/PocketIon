@@ -240,10 +240,18 @@ public struct PocketIonAgentsWidgetProvider: TimelineProvider {
     }
 
     public func getSnapshot(in context: Context, completion: @escaping (PocketIonAgentsWidgetEntry) -> Void) {
+        let now = Date()
         let snapshot = context.isPreview
             ? .samplePreview
-            : (PocketIonWidgetSnapshotStore.load() ?? .samplePreview)
-        completion(PocketIonAgentsWidgetEntry(date: Date(), snapshot: snapshot, isPreview: context.isPreview))
+            : (PocketIonWidgetSnapshotStore.load() ?? PocketIonWidgetSnapshot(
+                generatedAt: now,
+                activeHostName: "PocketIon",
+                isHostOnline: true,
+                runningCount: 0,
+                waitingCount: 0,
+                items: []
+            ))
+        completion(PocketIonAgentsWidgetEntry(date: now, snapshot: snapshot, isPreview: context.isPreview))
     }
 
     public func getTimeline(in context: Context, completion: @escaping (Timeline<PocketIonAgentsWidgetEntry>) -> Void) {

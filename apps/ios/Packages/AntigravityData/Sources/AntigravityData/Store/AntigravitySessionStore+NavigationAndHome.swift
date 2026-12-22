@@ -1811,13 +1811,20 @@ extension AntigravitySessionStore {
             return []
         }
         let query = String(lastWord.dropFirst()).lowercased()
-        let files = currentWorkspace?.indexedFiles ?? [
-            "internal/middleware/ratelimit.go",
-            "internal/router/transfers.go",
-            "internal/settlement/batch.go",
-            "internal/settlement/settlement_test.go",
-            "load/transfers.txt"
-        ]
+        let files: [String]
+        if let indexed = currentWorkspace?.indexedFiles {
+            files = indexed
+        } else if isVerificationMode {
+            files = [
+                "internal/middleware/ratelimit.go",
+                "internal/router/transfers.go",
+                "internal/settlement/batch.go",
+                "internal/settlement/settlement_test.go",
+                "load/transfers.txt"
+            ]
+        } else {
+            return []
+        }
         if query.isEmpty { return Array(files.prefix(5)) }
         return files.filter { $0.lowercased().contains(query) }
     }
