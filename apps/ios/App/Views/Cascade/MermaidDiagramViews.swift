@@ -202,6 +202,146 @@ internal struct MermaidZoomCommand: Equatable {
     }
 }
 
+/// Makes a picture of a whole diagram for the share sheet, at its natural size whatever is on screen.
+///
+/// The drawn diagram goes into a page of its own that nobody sees. The page comes back as a PDF, which stays sharp at any
+/// size, and is drawn from there: web pages can't export an SVG with HTML labels themselves on iOS.
+@MainActor
+internal final class MermaidPicture: NSObject, WKNavigationDelegate {
+    private static let margin: Double = 24
+
+    /// Gives the diagram its natural size and returns its place in the page: left, top, width, height.
+    private static let measureScript = """
+        (function () {
+          var diagram = document.querySelector('#diagram svg');
+          if (!diagram) { return []; }
+          var size = diagram.viewBox.baseVal;
+          diagram.style.width = size.width + 'px';
+          diagram.style.height = size.height + 'px';
+          var place = diagram.getBoundingClientRect();
+          return [place.left, place.top, place.width, place.height];
+        })()
+        """
+
+    private var loading: CheckedContinuation<Bool, Never>?
+
+    /// The diagram on the canvas colour as a PNG, or `nil` if it can't be made.
+    static func png(of diagram: CachedMermaidDiagram, source: String, isDarkMode: Bool) async -> Data? {
+        guard diagram.naturalWidth > 0, diagram.naturalHeight > 0 else { return nil }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        // The diagram is drawn already.
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        // Room for all of it: what a page has to scroll to would be cut off.
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: diagram.naturalWidth + 100, height: diagram.naturalHeight + 200),
+            configuration: configuration
+        )
+        let html = MermaidDocumentBuilder.buildHtmlDocument(
+            source: source,
+            isDarkMode: isDarkMode,
+            mode: .fullscreenInteractive,
+            cachedSvg: diagram.svg,
+            cachedNaturalWidth: diagram.naturalWidth,
+            cachedNaturalHeight: diagram.naturalHeight
+        )
+        let page = MermaidPicture()
+        guard await page.load(html, into: webView) else { return nil }
+        let place = await withCheckedContinuation { (continuation: CheckedContinuation<[Double], Never>) in
+            webView.evaluateJavaScript(measureScript) { value, _ in
+                continuation.resume(returning: value as? [Double] ?? [])
+            }
+        }
+        guard place.count == 4, place[2] > 0, place[3] > 0, let pdf = try? await webView.pdf() else { return nil }
+        let area = CGRect(x: place[0], y: place[1], width: place[2], height: place[3])
+            .insetBy(dx: -margin, dy: -margin)
+        let background = AntigravityTheme.canvasObsidianUIColor.resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: isDarkMode ? .dark : .light)
+        )
+        return await Task.detached(priority: .userInitiated) {
+            draw(area, of: pdf, on: background)
+        }.value
+    }
+
+    /// Three pixels to a point, at most 4096 pixels long and 12 megapixels in all.
+    private nonisolated static func draw(_ area: CGRect, of pdf: Data, on background: UIColor) -> Data? {
+        guard let provider = CGDataProvider(data: pdf as CFData),
+              let document = CGPDFDocument(provider), document.numberOfPages > 0 else {
+            return nil
+        }
+        let scale = min(
+            3,
+            4096 / max(area.width, area.height),
+            (12_000_000 / (area.width * area.height)).squareRoot()
+        )
+        let size = CGSize(width: (area.width * scale).rounded(), height: (area.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
+            background.setFill()
+            renderer.fill(CGRect(origin: .zero, size: size))
+            let context = renderer.cgContext
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -area.minX, y: -area.minY)
+            // A very tall page comes as several PDF pages, one under the other.
+            var top: CGFloat = 0
+            for number in 1...document.numberOfPages {
+                guard let part = document.page(at: number) else { continue }
+                let box = part.getBoxRect(.mediaBox)
+                context.saveGState()
+                context.translateBy(x: -box.minX, y: top + box.maxY)
+                context.scaleBy(x: 1, y: -1)
+                context.clip(to: box)
+                context.drawPDFPage(part)
+                context.restoreGState()
+                top += box.height
+            }
+        }
+    }
+
+    private func load(_ html: String, into webView: WKWebView) async -> Bool {
+        webView.navigationDelegate = self
+        return await withCheckedContinuation { continuation in
+            loading = continuation
+            webView.loadHTMLString(html, baseURL: nil)
+        }
+    }
+
+    private func finish(_ didLoad: Bool) {
+        loading?.resume(returning: didLoad)
+        loading = nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finish(true)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        finish(false)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: any Error
+    ) {
+        finish(false)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(false)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        navigationAction.request.url?.absoluteString == "about:blank" ? .allow : .cancel
+    }
+}
+
 /// Interactive offline Mermaid `WKWebView` supporting Option A inline readable horizontal pan
 /// and fullscreen pinch/zoom + programmatic zoom controls.
 internal struct MermaidInteractiveWebView: UIViewRepresentable {
@@ -646,6 +786,16 @@ internal struct MermaidFullScreenModalView: View {
     @State private var zoomCommand: MermaidZoomCommand? = nil
     @State private var activeCached: CachedMermaidDiagram?
     @State private var renderError: String? = nil
+    @State private var isPreparingShare = false
+    @State private var shared: SharedPicture?
+    @State private var didFailToShare = false
+
+    private struct SharedPicture: Identifiable {
+        let id = UUID()
+        let file: URL
+        /// Holds the picture under its own name until the share sheet closes.
+        let directory: URL
+    }
 
     init(
         source: String,
@@ -673,8 +823,8 @@ internal struct MermaidFullScreenModalView: View {
             title: lang.t("Diagram", "图表"),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
             closeIdentifier: "mermaid-fullscreen-done",
-            shareIdentifier: "",
-            onShare: nil,
+            shareIdentifier: "mermaid-fullscreen-share",
+            onShare: drawnDiagram.map { diagram in { share(diagram) } },
             extra: { buttons },
             content: {
                 if showCode || renderError != nil {
@@ -684,9 +834,57 @@ internal struct MermaidFullScreenModalView: View {
                 }
             }
         )
+        .sheet(item: $shared) { shown in
+            MarkdownShareSheet(items: [shown.file])
+                .ignoresSafeArea()
+                .onDisappear { try? FileManager.default.removeItem(at: shown.directory) }
+        }
+        .alert(lang.t("Couldn't share the diagram", "无法分享这张图表"), isPresented: $didFailToShare) {
+            Button(lang.t("OK", "好"), role: .cancel) {}
+        }
         .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
     }
 
+    /// The diagram, while it is what the screen shows.
+    private var drawnDiagram: CachedMermaidDiagram? {
+        guard !showCode, renderError == nil, let activeCached, !activeCached.svg.isEmpty else { return nil }
+        return activeCached
+    }
+
+    /// Hands a picture of the whole diagram to the system. Everything happens on the phone.
+    private func share(_ diagram: CachedMermaidDiagram) {
+        guard !isPreparingShare else { return }
+        isPreparingShare = true
+        let name = metadata.kind.localizedLabel(isChinese: lang == .zhHans)
+            .replacingOccurrences(of: "/", with: "-") + ".png"
+        Task {
+            defer { isPreparingShare = false }
+            guard let png = await MermaidPicture.png(of: diagram, source: source, isDarkMode: isDarkMode),
+                  let prepared = await Self.write(png, named: name) else {
+                didFailToShare = true
+                return
+            }
+            shared = prepared
+        }
+    }
+
+    private nonisolated static func write(_ png: Data, named name: String) async -> SharedPicture? {
+        await Task.detached(priority: .userInitiated) {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("agy-share-\(UUID().uuidString)", isDirectory: true)
+            let file = directory.appendingPathComponent(name)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try png.write(to: file, options: [.atomic, .completeFileProtection])
+                return SharedPicture(file: file, directory: directory)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                return nil
+            }
+        }.value
+    }
+
+    /// The source or the diagram; Copy beside the source, where Share is beside the diagram.
     @ViewBuilder
     private var buttons: some View {
         if renderError == nil {
@@ -702,21 +900,23 @@ internal struct MermaidFullScreenModalView: View {
                 }
             }
         }
-        AntigravityGlassIconButton(
-            systemImage: didCopy ? "checkmark" : "doc.on.doc",
-            diameter: 44,
-            iconSize: 16,
-            accessibilityLabel: lang.t("Copy source", "拷贝源码"),
-            accessibilityIdentifier: "mermaid-fullscreen-copy"
-        ) {
-            MarkdownClipboardHelper.copyText(source)
-            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                didCopy = true
-            }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.6))
+        if showCode || renderError != nil {
+            AntigravityGlassIconButton(
+                systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                diameter: 44,
+                iconSize: 16,
+                accessibilityLabel: lang.t("Copy source", "拷贝源码"),
+                accessibilityIdentifier: "mermaid-fullscreen-copy"
+            ) {
+                MarkdownClipboardHelper.copyText(source)
                 withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                    didCopy = false
+                    didCopy = true
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                        didCopy = false
+                    }
                 }
             }
         }

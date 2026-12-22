@@ -1,9 +1,12 @@
 package dev.antigravity.android.core.ui.components
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -12,6 +15,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -59,6 +63,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -68,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -79,8 +85,13 @@ import dev.antigravity.shared.model.AppLanguage
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private const val MERMAID_VIRTUAL_ORIGIN = "https://antigravity.local/"
@@ -174,11 +185,128 @@ private class MermaidPanWebView(context: Context) : WebView(context) {
 
 private class MermaidJsBridge(
     private val mainHandler: Handler,
+    private val picture: MermaidPicture?,
     private val onEventJson: (String) -> Unit,
 ) {
     @JavascriptInterface
     fun onEvent(json: String) {
         mainHandler.post { onEventJson(json) }
+    }
+
+    /** Megabytes of text for a large diagram, so it stays off the main thread. */
+    @JavascriptInterface
+    fun onPicture(dataUrl: String) {
+        picture?.receive(dataUrl)
+    }
+}
+
+/** Makes a picture of the whole diagram that a web view shows, whatever part of it is on screen. */
+private class MermaidPicture {
+    var webView: WebView? = null
+
+    @Volatile
+    private var pending: CompletableDeferred<String>? = null
+
+    fun receive(dataUrl: String) {
+        pending?.complete(dataUrl)
+    }
+
+    /** The diagram on [background] as a PNG, or `null` if it can't be made. */
+    suspend fun png(background: Color): ByteArray? {
+        val view = webView ?: return null
+        val drawn = CompletableDeferred<String>()
+        pending = drawn
+        try {
+            val css = "#%06X".format(background.toArgb() and 0xFFFFFF)
+            view.evaluateJavascript("$MERMAID_PICTURE_SCRIPT('$css');", null)
+            val dataUrl = withTimeoutOrNull(PICTURE_TIMEOUT_MS) { drawn.await() } ?: return null
+            if (dataUrl.isEmpty()) return null
+            return withContext(Dispatchers.Default) {
+                runCatching { Base64.decode(dataUrl.substringAfter("data:image/png;base64,"), Base64.DEFAULT) }.getOrNull()
+            }
+        } finally {
+            pending = null
+        }
+    }
+
+    private companion object {
+        const val PICTURE_TIMEOUT_MS = 10_000L
+    }
+}
+
+/**
+ * Draws the diagram again at its natural size, three pixels to a point, with 24 around it: at most 4096 pixels long and
+ * 12 megapixels in all. The page's own styles go along, and nothing is loaded.
+ */
+private const val MERMAID_PICTURE_SCRIPT = """
+(function (background) {
+  var MARGIN = 24, DENSITY = 3, MAX_SIDE = 4096, MAX_PIXELS = 12000000;
+  var SVG = 'http://www.w3.org/2000/svg';
+  function send(dataUrl) { window.AntigravityMermaidBridge.onPicture(dataUrl); }
+  try {
+    var diagram = document.querySelector('#diagram svg');
+    var box = diagram.viewBox.baseVal;
+    var width = box.width + MARGIN * 2, height = box.height + MARGIN * 2;
+    var scale = Math.min(DENSITY, MAX_SIDE / Math.max(width, height), Math.sqrt(MAX_PIXELS / (width * height)));
+    var page = document.createElementNS(SVG, 'svg');
+    page.setAttribute('width', width * scale);
+    page.setAttribute('height', height * scale);
+    page.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    var style = document.createElementNS(SVG, 'style');
+    style.textContent = document.querySelector('head style').textContent;
+    page.appendChild(style);
+    var holder = document.createElementNS(SVG, 'g');
+    holder.setAttribute('id', 'diagram');
+    var copy = diagram.cloneNode(true);
+    copy.setAttribute('x', MARGIN);
+    copy.setAttribute('y', MARGIN);
+    copy.setAttribute('width', box.width);
+    copy.setAttribute('height', box.height);
+    copy.style.width = box.width + 'px';
+    copy.style.height = box.height + 'px';
+    holder.appendChild(copy);
+    page.appendChild(holder);
+    var image = new Image();
+    image.onerror = function () { send(''); };
+    image.onload = function () {
+      try {
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        var context = canvas.getContext('2d');
+        context.fillStyle = background;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        send(canvas.toDataURL('image/png'));
+      } catch (error) { send(''); }
+    };
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(page));
+  } catch (error) { send(''); }
+})"""
+
+/** Hands the picture to the system's share sheet. `false` if there is no picture or nothing can take it. */
+private suspend fun shareMermaidPicture(context: Context, png: ByteArray?, name: String): Boolean {
+    if (png == null) return false
+    return try {
+        val file = withContext(Dispatchers.IO) {
+            ArtifactPreviewFileProvider.writeShareableFile(context, "${name.replace('/', '-')}.png", png)
+        }
+        val uri = FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("image/png")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // The share sheet shows the picture itself.
+        send.clipData = ClipData.newUri(context.contentResolver, name, uri)
+        val chooser = Intent.createChooser(send, name)
+        val activity = context.findActivity()
+        if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        (activity ?: context).startActivity(chooser)
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 }
 
@@ -197,6 +325,7 @@ private fun MermaidInteractiveWebView(
     mode: MermaidRenderMode,
     cachedDiagram: CachedAndroidMermaidDiagram?,
     zoomCommand: AndroidMermaidZoomCommand? = null,
+    picture: MermaidPicture? = null,
     onReady: (CachedAndroidMermaidDiagram) -> Unit,
     onScrollEdgeChange: (Boolean, Boolean) -> Unit,
     onZoomChange: (Double) -> Unit = {},
@@ -231,6 +360,8 @@ private fun MermaidInteractiveWebView(
 
     DisposableEffect(Unit) {
         onDispose {
+            picture?.webView = null
+            picture?.receive("")
             runCatching {
                 webViewRef?.removeJavascriptInterface("AntigravityMermaidBridge")
                 webViewRef?.stopLoading()
@@ -276,7 +407,7 @@ private fun MermaidInteractiveWebView(
                     loadWithOverviewMode = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 }
-                val bridge = MermaidJsBridge(mainHandler) { rawJson ->
+                val bridge = MermaidJsBridge(mainHandler, picture) { rawJson ->
                     runCatching {
                         val obj = JSONObject(rawJson)
                         when (obj.optString("type")) {
@@ -368,6 +499,7 @@ private fun MermaidInteractiveWebView(
                     }
                 }
                 webViewRef = this
+                picture?.webView = this
             }
         },
         update = { wv ->
@@ -528,7 +660,8 @@ internal fun MermaidDiagramCard(
 /**
  * PocketIon v2 Mermaid Fullscreen Interactive Canvas (Board 080):
  * - `surfaceCodeBlock` background with subtle `18dp` radial dot grid.
- * - The bar of everything opened full screen: close, "Diagram" and its kind, its source, Copy.
+ * - The bar of everything opened full screen: close, "Diagram" and its kind, its source, and what fits what is shown:
+ *   Share for the diagram (a picture of all of it), Copy for the source.
  * - Floating bottom `48dp` pill (`−` | `125%` mono | `+` | divider | `Fit`).
  */
 @Composable
@@ -544,8 +677,13 @@ private fun MermaidFullScreenDialog(
     val spacing = style.spacing
     val isDarkMode = colors.isDark
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val picture = remember { MermaidPicture() }
+    val kindLabel = metadata.kind.localizedLabel(isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS)
+    val shareFailed = tr("Couldn't share the diagram", "无法分享这张图表")
 
+    var isSharing by remember { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(showsSource) }
     var didCopy by remember { mutableStateOf(false) }
     var currentZoom by remember { mutableDoubleStateOf(1.0) }
@@ -583,28 +721,52 @@ private fun MermaidFullScreenDialog(
             ) {
                 ReplyFullScreenBar(
                     title = tr("Diagram", "图表"),
-                    subtitle = metadata.kind.localizedLabel(isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS),
+                    subtitle = kindLabel,
                     onClose = onDismiss,
                     closeTag = "mermaid-fullscreen-close",
                 ) {
-                    PocketIonTextActionButton(
-                        text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
-                        onClick = { showCode = !showCode },
-                        size = PocketIonButtonSize.SMALL_40,
-                        tint = colors.inkReading,
-                    )
-                    ReplyBarButton(
-                        icon = if (didCopy) ReplyGlyphs.Check else ReplyGlyphs.Copy,
-                        label = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                        onClick = {
-                            clipboard.setText(AnnotatedString(source))
-                            didCopy = true
-                            scope.launch {
-                                delay(1500L)
-                                didCopy = false
-                            }
-                        },
-                    )
+                    if (renderError == null) {
+                        PocketIonTextActionButton(
+                            text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
+                            onClick = { showCode = !showCode },
+                            size = PocketIonButtonSize.SMALL_40,
+                            tint = colors.inkReading,
+                        )
+                    }
+                    if (showCode || renderError != null) {
+                        ReplyBarButton(
+                            icon = if (didCopy) ReplyGlyphs.Check else ReplyGlyphs.Copy,
+                            label = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
+                            onClick = {
+                                clipboard.setText(AnnotatedString(source))
+                                didCopy = true
+                                scope.launch {
+                                    delay(1500L)
+                                    didCopy = false
+                                }
+                            },
+                        )
+                    } else if (!activeCached?.svg.isNullOrEmpty()) {
+                        ReplyBarButton(
+                            icon = ReplyGlyphs.Share,
+                            label = tr("Share", "分享"),
+                            onClick = {
+                                if (!isSharing) {
+                                    isSharing = true
+                                    scope.launch {
+                                        try {
+                                            if (!shareMermaidPicture(context, picture.png(canvasColor), kindLabel)) {
+                                                Toast.makeText(context, shareFailed, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } finally {
+                                            isSharing = false
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("mermaid-fullscreen-share"),
+                        )
+                    }
                 }
 
                 Box(
@@ -659,6 +821,7 @@ private fun MermaidFullScreenDialog(
                             mode = MermaidRenderMode.FULLSCREEN_INTERACTIVE,
                             cachedDiagram = activeCached,
                             zoomCommand = zoomCommand,
+                            picture = picture,
                             onReady = { rendered ->
                                 if (rendered.svg.isNotEmpty()) {
                                     RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
