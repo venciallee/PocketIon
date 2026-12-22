@@ -138,7 +138,7 @@ internal fun buildGlanceWidgetPresentation(
             compareByDescending<CascadeSummary> {
                 it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED
             }.thenByDescending {
-                it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
+                it.isEffectivelyRunning
             }.thenByDescending { it.updatedAtEpochMs },
         )
         .take(3)
@@ -149,7 +149,7 @@ internal fun buildGlanceWidgetPresentation(
             !online -> GlanceRowStatus.OFFLINE
             summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED ->
                 GlanceRowStatus.NEEDS_YOU
-            summary.status == CortexStepStatus.IN_PROGRESS || summary.status == CortexStepStatus.PENDING ->
+            summary.isEffectivelyRunning ->
                 GlanceRowStatus.RUNNING
             else -> GlanceRowStatus.DONE
         }

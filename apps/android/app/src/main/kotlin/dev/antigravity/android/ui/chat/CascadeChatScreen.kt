@@ -2477,28 +2477,34 @@ fun CascadeChatScreen(
         var isTimelineContentScrollable by remember(activeCascadeId) { mutableStateOf(true) }
         val processOnlyInitialBackfillAttemptedScopes = remember { mutableSetOf<ChatRemotePagingScopeKey>() }
         var hasSettledInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
-        val commandProbe = remember(chatState.activeSteps, hasSettledInitialScroll) {
-            if (hasSettledInitialScroll) chatState.activeSteps.takeLast(50).lastOrNull {
-                it.runCommand != null && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
-            }?.id else null
+        val summaryBgTaskCount = activeSummary?.effectiveRunningBackgroundTaskCount ?: 0
+        val commandProbe = remember(chatState.activeSteps, hasSettledInitialScroll, summaryBgTaskCount) {
+            if (!hasSettledInitialScroll) {
+                null
+            } else {
+                chatState.activeSteps.takeLast(50).lastOrNull {
+                    it.runCommand != null && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
+                }?.id ?: if (summaryBgTaskCount > 0) "summary-bg-$summaryBgTaskCount" else null
+            }
         }
-        var runningTaskCount by remember(activeCascadeId, activeSummary?.originInstanceUuid) { mutableIntStateOf(0) }
+        var probedRunningTaskCount by remember(activeCascadeId, activeSummary?.originInstanceUuid) { mutableIntStateOf(0) }
         LaunchedEffect(activeCascadeId, activeSummary?.originInstanceUuid, activeSummary?.isCloud, commandProbe, isCascadeStreaming) {
-            runningTaskCount = 0
+            probedRunningTaskCount = 0
             if (commandProbe != null && activeSummary?.isCloud == false && !coordinator.isVerificationMode &&
                 activeSummary.cascadeId == activeCascadeId) {
                 kotlinx.coroutines.delay(600)
                 try {
-                    runningTaskCount = coordinator.connectionStore.activeClient()
+                    probedRunningTaskCount = coordinator.connectionStore.activeClient()
                         ?.listRunningTasks(activeCascadeId, activeSummary.originInstanceUuid)?.size ?: 0
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     // Preserve normal command rows if this optional host read fails.
-                    runningTaskCount = 0
+                    probedRunningTaskCount = 0
                 }
             }
         }
+        val runningTaskCount = maxOf(summaryBgTaskCount, probedRunningTaskCount)
         var hasExploredHistoryInSession by remember(activeCascadeId) { mutableStateOf(false) }
         var boundedWindowFirstVisibleDisplayIndex by remember(activeCascadeId) { mutableIntStateOf(0) }
         var confirmedStepTrackState by remember(activeCascadeId) { mutableStateOf(ConfirmedStepTrackState()) }

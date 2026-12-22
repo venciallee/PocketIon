@@ -927,7 +927,7 @@ public class ConversationSyncStore(
                                             launch {
                                                 while (isActive && collectorJob.isActive) {
                                                     val hasRunning = _state.value.summaries.any { s ->
-                                                        s.status == CortexStepStatus.IN_PROGRESS &&
+                                                        s.isEffectivelyRunning &&
                                                             (targetUuid == null || s.originInstanceUuid == targetUuid)
                                                     }
                                                     val thresholdMs = if (hasRunning) activeStreamSilenceWatchdogMs else idleStreamSilenceProbeMs
@@ -961,7 +961,7 @@ public class ConversationSyncStore(
                                                     val silentMs = nowMs - lastFrameAtMs
                                                     if (silentMs < thresholdMs) continue
                                                     val stillHasRunning = _state.value.summaries.any { s ->
-                                                        s.status == CortexStepStatus.IN_PROGRESS &&
+                                                        s.isEffectivelyRunning &&
                                                             (targetUuid == null || s.originInstanceUuid == targetUuid)
                                                     }
                                                     if (stillHasRunning) {
@@ -1293,38 +1293,75 @@ public class ConversationSyncStore(
         summary: CascadeSummary,
         childIndex: Map<String, Map<String, JsonStepAndSummaryDecoder.ChildWaitingSummaryUpdate>>,
     ): CascadeSummary {
-        val activeChildren = childIndex.entries
+        val matchingTrackedChildren = childIndex.entries
             .filter { (parentKey, _) ->
                 parentKey == summary.cascadeId ||
                     AntigravityCloudDetector.matchesCascadeIdentifier(parentKey, summary.cascadeId)
             }
             .flatMap { it.value.values }
-            .filter { !it.isTerminalOrCleared && it.waitingSteps.isNotEmpty() }
+            .filter { !it.isTerminalOrCleared }
             .distinctBy { it.childCascadeId }
+        val activeChildren = matchingTrackedChildren.filter { it.waitingSteps.isNotEmpty() }
+        val hasTrackedRunningChild = matchingTrackedChildren.any { it.isChildActivelyRunning }
+        val resolvedHasRunningSubagents = summary.hasRunningSubagents || hasTrackedRunningChild
 
         val mainOnlyWaiting = summary.pendingWaitingSteps.filterNot { it.isSubagentWaitingStep }
         if (activeChildren.isEmpty()) {
             // If previously waiting solely because of a child subagent, clear back to IDLE/DONE
             if (summary.blockedSubagentCount > 0 && mainOnlyWaiting.isEmpty() && summary.status == CortexStepStatus.WAITING) {
+                val clearedUnread = if (resolvedHasRunningSubagents || summary.notFullyIdle || summary.backgroundTaskCount > 0) {
+                    false
+                } else {
+                    summary.isUnread
+                }
+                val clearedIsBg = !resolvedHasRunningSubagents && (summary.notFullyIdle || summary.backgroundTaskCount > 0)
                 return summary.copy(
                     status = CortexStepStatus.DONE,
+                    isUnread = clearedUnread,
                     pendingWaitingSteps = emptyList(),
                     blockedSubagentCount = 0,
+                    hasRunningSubagents = resolvedHasRunningSubagents,
                     pendingInteractionTitle = null,
                     statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                         status = CortexStepStatus.DONE,
                         stepCount = summary.stepCount,
-                        isUnread = summary.isUnread,
+                        isUnread = clearedUnread,
+                        isBackgroundWorking = clearedIsBg,
+                        backgroundTaskCount = summary.backgroundTaskCount,
+                        hasRunningSubagents = resolvedHasRunningSubagents,
                     ),
                 )
             }
+            var adjusted = summary
             if (summary.blockedSubagentCount > 0 && summary.pendingWaitingSteps.any { it.isSubagentWaitingStep }) {
-                return summary.copy(
+                adjusted = adjusted.copy(
                     pendingWaitingSteps = mainOnlyWaiting,
                     blockedSubagentCount = 0,
                 )
             }
-            return summary
+            if (adjusted.hasRunningSubagents != resolvedHasRunningSubagents) {
+                val nextUnread = if (resolvedHasRunningSubagents && adjusted.status != CortexStepStatus.WAITING && adjusted.status != CortexStepStatus.BLOCKED) {
+                    false
+                } else {
+                    adjusted.isUnread
+                }
+                val nextIsBg = (adjusted.status == CortexStepStatus.DONE || adjusted.status == CortexStepStatus.UNSPECIFIED) &&
+                    !resolvedHasRunningSubagents &&
+                    (adjusted.notFullyIdle || adjusted.backgroundTaskCount > 0)
+                adjusted = adjusted.copy(
+                    hasRunningSubagents = resolvedHasRunningSubagents,
+                    isUnread = nextUnread,
+                    statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+                        status = adjusted.status,
+                        stepCount = adjusted.stepCount,
+                        isUnread = nextUnread,
+                        isBackgroundWorking = nextIsBg,
+                        backgroundTaskCount = adjusted.backgroundTaskCount,
+                        hasRunningSubagents = resolvedHasRunningSubagents,
+                    ),
+                )
+            }
+            return adjusted
         }
 
         val mergedByKey = linkedMapOf<String, CascadeStep>()
@@ -1359,6 +1396,7 @@ public class ConversationSyncStore(
             ),
             pendingWaitingSteps = mergedWaiting,
             blockedSubagentCount = activeChildren.size,
+            hasRunningSubagents = resolvedHasRunningSubagents,
         )
     }
 
@@ -1480,7 +1518,7 @@ public class ConversationSyncStore(
                     }
                     for (parentKey in parentKeys) {
                         affectedParents.add(parentKey)
-                        if (child.isTerminalOrCleared || child.waitingSteps.isEmpty()) {
+                        if (child.isTerminalOrCleared || (child.waitingSteps.isEmpty() && !child.isChildActivelyRunning)) {
                             mutable[parentKey]?.remove(child.childCascadeId)
                             if (mutable[parentKey]?.isEmpty() == true) mutable.remove(parentKey)
                         } else {
@@ -1536,7 +1574,11 @@ public class ConversationSyncStore(
                 val waitingKeysChanged = existing != null &&
                     mergedItem.pendingWaitingSteps.map { it.waitingInteractionKey } !=
                     existing.pendingWaitingSteps.map { it.waitingInteractionKey }
-                if (existing == null || existing.status != mergedItem.status || waitingKeysChanged) {
+                val runningActivityChanged = existing != null && (
+                    existing.isEffectivelyRunning != mergedItem.isEffectivelyRunning ||
+                        existing.effectiveRunningBackgroundTaskCount != mergedItem.effectiveRunningBackgroundTaskCount
+                    )
+                if (existing == null || existing.status != mergedItem.status || waitingKeysChanged || runningActivityChanged) {
                     transitions.add(SummaryStatusTransition(previous = existing, updated = mergedItem))
                 }
                 if (mergedItem.hasResolvedTitle) {
@@ -1558,7 +1600,9 @@ public class ConversationSyncStore(
                     byId[matchedCid] = projected
                     val waitingKeysChanged = projected.pendingWaitingSteps.map { it.waitingInteractionKey } !=
                         existing.pendingWaitingSteps.map { it.waitingInteractionKey }
-                    if (existing.status != projected.status || waitingKeysChanged) {
+                    val runningActivityChanged = existing.isEffectivelyRunning != projected.isEffectivelyRunning ||
+                        existing.effectiveRunningBackgroundTaskCount != projected.effectiveRunningBackgroundTaskCount
+                    if (existing.status != projected.status || waitingKeysChanged || runningActivityChanged) {
                         transitions.add(SummaryStatusTransition(previous = existing, updated = projected))
                     }
                 }
@@ -1769,8 +1813,42 @@ public class ConversationSyncStore(
             clearStepConfirmedWaiting(existing.cascadeId)
             clearStepConfirmedWaiting(incoming.cascadeId)
         }
+        val resolvedIsTerminalErrorOrCancel = resolvedStatus == CortexStepStatus.ERROR ||
+            resolvedStatus == CortexStepStatus.CANCELLED
+        val preserveExistingActivityState = !resolvedIsTerminalErrorOrCancel && (
+            preserveStalePeerIdle ||
+                (!effectiveIncoming.hasAuthoritativeActivityState && existing.hasAuthoritativeActivityState)
+            )
+        val resolvedNotFullyIdle = when {
+            resolvedIsTerminalErrorOrCancel -> false
+            preserveExistingActivityState -> existing.notFullyIdle
+            else -> effectiveIncoming.notFullyIdle
+        }
+        val resolvedHasActivity = when {
+            resolvedIsTerminalErrorOrCancel -> false
+            preserveExistingActivityState -> existing.hasActivity
+            else -> effectiveIncoming.hasActivity
+        }
+        val resolvedHasRunningSubagents = when {
+            resolvedIsTerminalErrorOrCancel -> false
+            preserveExistingActivityState -> existing.hasRunningSubagents
+            else -> effectiveIncoming.hasRunningSubagents
+        }
+        val resolvedBackgroundTaskCount = when {
+            resolvedIsTerminalErrorOrCancel -> 0
+            preserveExistingActivityState -> existing.backgroundTaskCount
+            else -> effectiveIncoming.backgroundTaskCount
+        }
+        val resolvedHasAuthActivity = existing.hasAuthoritativeActivityState || effectiveIncoming.hasAuthoritativeActivityState
+        val resolvedIsBackgroundWorking = (resolvedStatus == CortexStepStatus.DONE || resolvedStatus == CortexStepStatus.UNSPECIFIED) &&
+            !resolvedHasRunningSubagents &&
+            (resolvedNotFullyIdle || resolvedBackgroundTaskCount > 0)
         val computedUnread = when {
-            resolvedStatus == CortexStepStatus.IN_PROGRESS || resolvedStatus == CortexStepStatus.PENDING -> false
+            resolvedStatus == CortexStepStatus.IN_PROGRESS ||
+                resolvedStatus == CortexStepStatus.PENDING ||
+                resolvedNotFullyIdle ||
+                resolvedHasRunningSubagents ||
+                resolvedBackgroundTaskCount > 0 -> false
             resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED -> true
             hasNewActivity -> incoming.isUnread
             latestViewed != null && incoming.updatedAtEpochMs <= latestViewed -> false
@@ -1782,13 +1860,21 @@ public class ConversationSyncStore(
             incoming = incoming,
             nowMs = nowMs,
         )
-        val effectiveSubtitle = if (effectiveUnread == incoming.isUnread && resolvedStatus == incoming.status) {
+        val effectiveSubtitle = if (effectiveUnread == incoming.isUnread &&
+            resolvedStatus == incoming.status &&
+            resolvedIsBackgroundWorking == incoming.isBackgroundWorking &&
+            resolvedBackgroundTaskCount == incoming.backgroundTaskCount &&
+            resolvedHasRunningSubagents == incoming.hasRunningSubagents
+        ) {
             incoming.statusSubtitle
         } else {
             JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                 status = resolvedStatus,
                 stepCount = mergedStepCount,
                 isUnread = effectiveUnread,
+                isBackgroundWorking = resolvedIsBackgroundWorking,
+                backgroundTaskCount = resolvedBackgroundTaskCount,
+                hasRunningSubagents = resolvedHasRunningSubagents,
             )
         }
         val keepExistingTitle = existing.hasResolvedTitle && !incoming.hasResolvedTitle
@@ -1899,8 +1985,13 @@ public class ConversationSyncStore(
                     maxOf(incoming.blockedSubagentCount, existing.blockedSubagentCount)
                 else -> 0
             },
+            notFullyIdle = resolvedNotFullyIdle,
+            hasActivity = resolvedHasActivity,
+            hasRunningSubagents = resolvedHasRunningSubagents,
+            backgroundTaskCount = resolvedBackgroundTaskCount,
             hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || incoming.hasAuthoritativeAnnotations,
             hasExplicitStatus = existing.hasExplicitStatus || incoming.hasExplicitStatus,
+            hasAuthoritativeActivityState = resolvedHasAuthActivity,
         ).let { merged ->
             approvalSyncCoordinator?.projectSummaryWithTrackedApprovals(
                 summary = merged,
@@ -2395,6 +2486,11 @@ public class ConversationSyncStore(
                 status = nextStatus,
                 stepCount = nextStepCount,
                 isUnread = current.isUnread,
+                isBackgroundWorking = (nextStatus == CortexStepStatus.DONE || nextStatus == CortexStepStatus.UNSPECIFIED) &&
+                    !current.hasRunningSubagents &&
+                    (current.notFullyIdle || current.backgroundTaskCount > 0),
+                backgroundTaskCount = current.backgroundTaskCount,
+                hasRunningSubagents = current.hasRunningSubagents,
             )
             val nextBlockedSubagentCount = effectiveWaitingList.count { it.isSubagentWaitingStep }
             val shouldSettleEmptyTitle = steps.isNotEmpty() &&
@@ -2948,7 +3044,7 @@ public class ConversationSyncStore(
                     s.pendingWaitingSteps.any { it.isWaitingForUser })
             val matchesFilter = when (quickFilter) {
                 AgentsQuickFilter.ALL -> true
-                AgentsQuickFilter.RUNNING -> !isWaitingApproval && (s.status == CortexStepStatus.IN_PROGRESS || s.status == CortexStepStatus.PENDING)
+                AgentsQuickFilter.RUNNING -> !isWaitingApproval && s.isEffectivelyRunning
                 AgentsQuickFilter.NEEDS_YOU -> isWaitingApproval
                 AgentsQuickFilter.UNREAD -> s.isUnread
             }
@@ -3699,11 +3795,19 @@ public class ConversationSyncStore(
         summary: CascadeSummary,
         preferChinese: Boolean = false,
     ): CascadeSummary {
-        if (summary.status != CortexStepStatus.IN_PROGRESS && summary.status != CortexStepStatus.PENDING) {
+        if (!summary.isEffectivelyRunning) {
             return summary
         }
         return summary.copy(
-            status = CortexStepStatus.UNSPECIFIED,
+            status = if (summary.status == CortexStepStatus.IN_PROGRESS || summary.status == CortexStepStatus.PENDING) {
+                CortexStepStatus.UNSPECIFIED
+            } else {
+                summary.status
+            },
+            notFullyIdle = false,
+            hasActivity = false,
+            hasRunningSubagents = false,
+            backgroundTaskCount = 0,
             statusSubtitle = formatStaleRunningStatusSubtitle(
                 summary = summary,
                 isHostOnline = false,
@@ -3713,7 +3817,7 @@ public class ConversationSyncStore(
     }
 
     /**
-     * Updates cached `IN_PROGRESS`/`PENDING` summaries belonging to an offline/disconnected host
+     * Updates cached `IN_PROGRESS`/`PENDING`/background-running summaries belonging to an offline/disconnected host
      * so they display honest `"Last synced while running"` / `"上次同步时任务正在运行"` copy instead
      * of asserting the task is still running right now.
      */
@@ -3731,7 +3835,7 @@ public class ConversationSyncStore(
                     !summary.originInstanceUuid.equals(cleanId, ignoreCase = true)
                 ) {
                     summary
-                } else if (summary.status == CortexStepStatus.IN_PROGRESS) {
+                } else if (summary.isEffectivelyRunning) {
                     changed = true
                     demoteTransientCachedStatus(summary, preferChinese = preferChinese)
                 } else {

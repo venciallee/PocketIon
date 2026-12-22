@@ -69,13 +69,13 @@ public enum class CortexStepStatus(public val rawValue: Int) {
         }
 
         /**
-         * Maps upstream numeric `CascadeRunStatus` enum values:
-         * `0 = UNSPECIFIED`, `1 = IDLE`, `2 = RUNNING`, `3 = WAITING_FOR_USER`, `4 = CANCELLED`.
+         * Maps upstream numeric `CascadeRunStatus` enum values (verified against Antigravity
+         * Browser `v2.42.0` `M.CascadeRunStatus`):
+         * `0 = UNSPECIFIED`, `1 = IDLE`, `2 = RUNNING`, `3 = CANCELING`, `4 = BUSY`.
          */
         public fun fromCascadeRunStatusCode(code: Int): CortexStepStatus = when (code) {
-            2 -> IN_PROGRESS
-            3 -> WAITING
-            4 -> CANCELLED
+            2, 4 -> IN_PROGRESS
+            3 -> CANCELLED
             else -> UNSPECIFIED
         }
     }
@@ -4157,13 +4157,61 @@ public data class CascadeSummary(
     public val trajectoryId: String? = null,
     public val pendingWaitingSteps: List<CascadeStep> = emptyList(),
     public val blockedSubagentCount: Int = 0,
+    public val notFullyIdle: Boolean = false,
+    public val hasActivity: Boolean = false,
+    public val hasRunningSubagents: Boolean = false,
+    public val backgroundTaskCount: Int = 0,
     @Transient public val hasAuthoritativeAnnotations: Boolean = false,
     @Transient public val hasExplicitStatus: Boolean = true,
+    @Transient public val hasAuthoritativeActivityState: Boolean = false,
 ) {
     public val id: String get() = cascadeId
 
     public val needsTitleHydration: Boolean
         get() = !hasResolvedTitle || CascadeSummaryTitleResolver.isPlaceholderTitle(title)
+
+    /** True when the main turn status itself is settled idle (`IDLE` / `UNSPECIFIED` / `DONE`). */
+    public val isIdleRunStatus: Boolean
+        get() = status == CortexStepStatus.DONE || status == CortexStepStatus.UNSPECIFIED
+
+    /**
+     * True when the main LLM turn is idle and no subagents are running, yet Antigravity reports
+     * active background work (`notFullyIdle` or `backgroundTaskCount > 0`), aligned with
+     * Antigravity Browser `v2.42.0` `Yn.isBackgroundWorking`.
+     */
+    public val isBackgroundWorking: Boolean
+        get() = isIdleRunStatus && !hasRunningSubagents && (notFullyIdle || backgroundTaskCount > 0)
+
+    /**
+     * True when the main LLM turn or any child subagent is actively executing, aligned with
+     * Antigravity Browser `v2.42.0` `Yn.isWorking`.
+     */
+    public val isActivelyWorking: Boolean
+        get() = status == CortexStepStatus.IN_PROGRESS ||
+            status == CortexStepStatus.PENDING ||
+            hasRunningSubagents
+
+    /**
+     * True when this conversation is actively running from the user's perspective (either main
+     * turn/subagent working OR background tasks running), excluding waiting/error/cancelled states.
+     */
+    public val isEffectivelyRunning: Boolean
+        get() = status != CortexStepStatus.WAITING &&
+            status != CortexStepStatus.BLOCKED &&
+            status != CortexStepStatus.ERROR &&
+            status != CortexStepStatus.CANCELLED &&
+            (isActivelyWorking || isBackgroundWorking)
+
+    /**
+     * Effective display count of active background tasks (`max(backgroundTaskCount, 1)` when
+     * `isBackgroundWorking`, or raw `backgroundTaskCount` if positive).
+     */
+    public val effectiveRunningBackgroundTaskCount: Int
+        get() = when {
+            backgroundTaskCount > 0 -> backgroundTaskCount
+            isBackgroundWorking -> 1
+            else -> 0
+        }
 }
 
 public object WaitingInteractionPreviewFormatter {

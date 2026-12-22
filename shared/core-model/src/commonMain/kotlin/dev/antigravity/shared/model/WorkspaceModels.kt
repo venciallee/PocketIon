@@ -1101,6 +1101,8 @@ public object SidebarTaskStatusHelper {
         isUnread: Boolean = false,
         hasFailedSend: Boolean = false,
         isRetryingSend: Boolean = false,
+        isBackgroundWorking: Boolean = false,
+        hasRunningSubagents: Boolean = false,
     ): SidebarQuickStatusFilter? {
         if (hasFailedSend) return SidebarQuickStatusFilter.FAILED
         if (isRetryingSend) return null
@@ -1110,7 +1112,11 @@ public object SidebarTaskStatusHelper {
         ) {
             return SidebarQuickStatusFilter.WAITING
         }
-        if (status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING) {
+        if (status == CortexStepStatus.IN_PROGRESS ||
+            status == CortexStepStatus.PENDING ||
+            isBackgroundWorking ||
+            hasRunningSubagents
+        ) {
             return SidebarQuickStatusFilter.RUNNING
         }
         if (isUnread) {
@@ -1124,12 +1130,16 @@ public object SidebarTaskStatusHelper {
         pendingInteractionTitle: String? = null,
         hasFailedSend: Boolean = false,
         isRetryingSend: Boolean = false,
+        isBackgroundWorking: Boolean = false,
+        hasRunningSubagents: Boolean = false,
     ): Boolean = classifyConversation(
         status = status,
         pendingInteractionTitle = pendingInteractionTitle,
         isUnread = false,
         hasFailedSend = hasFailedSend,
         isRetryingSend = isRetryingSend,
+        isBackgroundWorking = isBackgroundWorking,
+        hasRunningSubagents = hasRunningSubagents,
     ) == SidebarQuickStatusFilter.RUNNING
 
     public fun countStatuses(
@@ -1149,6 +1159,8 @@ public object SidebarTaskStatusHelper {
                     isUnread = summary.isUnread,
                     hasFailedSend = summary.cascadeId in failedCascadeIds,
                     isRetryingSend = summary.cascadeId in retryingCascadeIds,
+                    isBackgroundWorking = summary.isBackgroundWorking,
+                    hasRunningSubagents = summary.hasRunningSubagents,
                 )
             ) {
                 SidebarQuickStatusFilter.FAILED -> failed++

@@ -104,9 +104,9 @@ fun ConversationContextSheetScreen(
     val isPinned = targetSummary?.isPinned == true
     val isUnread = targetSummary?.isUnread == true
     val isArchived = targetSummary?.isArchived == true
-    val isActive = targetSummary?.status == CortexStepStatus.IN_PROGRESS ||
-        targetSummary?.status == CortexStepStatus.PENDING ||
-        targetSummary?.status == CortexStepStatus.WAITING
+    val isActive = targetSummary?.isEffectivelyRunning == true ||
+        targetSummary?.status == CortexStepStatus.WAITING ||
+        targetSummary?.status == CortexStepStatus.BLOCKED
     val showProjectPinSplit = resolvedProject != null &&
         workspaceState.displayOptions.groupBy == DisplayGroupBy.PROJECT
     val isProjectPinned = resolvedProject != null && resolvedProject.id in workspaceState.pinnedProjectIds

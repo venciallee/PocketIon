@@ -1143,6 +1143,13 @@ public struct AgentsHomeViewController: View {
                 }
                 return lang.t("Updated \(rel) · Syncing", "上次更新 \(rel) · 正在恢复同步")
             }
+            if summary.isBackgroundWorking {
+                let bgCount = summary.effectiveRunningBackgroundTaskCount
+                let bgLabel = bgCount == 1
+                    ? lang.t("1 task running", "1 个后台任务运行中")
+                    : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
+                return selectedHost == .allHosts ? "\(envLabel) · \(bgLabel)" : bgLabel
+            }
             let focus = store.stepsByCascadeId[summary.cascadeId]?.reversed()
                 .prefix(while: { $0.type != .userInput }).compactMap(\.focusUpdate).first
             let raw = (focus ?? summary.statusSubtitle).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2354,9 +2361,16 @@ public struct AgentsSidebarDrawerPanelView: View {
         var hasPendingInteraction: Bool = false
         var hasFailedSend: Bool = false
         var isRetryingSend: Bool = false
+        var isBackgroundWorking: Bool = false
+        var hasRunningSubagents: Bool = false
+        var backgroundTaskCount: Int = 0
 
         var isActive: Bool {
-            status == .inProgress || status == .pending || status == .waiting
+            status == .inProgress
+                || status == .pending
+                || status == .waiting
+                || isBackgroundWorking
+                || hasRunningSubagents
         }
 
         var statusCategory: SidebarQuickStatusFilter? {
@@ -2365,7 +2379,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                 hasPendingInteraction: hasPendingInteraction,
                 isUnread: isUnread,
                 hasFailedSend: hasFailedSend,
-                isRetryingSend: isRetryingSend
+                isRetryingSend: isRetryingSend,
+                isBackgroundWorking: isBackgroundWorking,
+                hasRunningSubagents: hasRunningSubagents
             )
         }
 
@@ -3067,7 +3083,10 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isSelected: isCascadeChatRoute && summary.cascadeId == activeCascadeId,
                 hasPendingInteraction: !(summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
                 hasFailedSend: store.hasFailedSend(for: summary.cascadeId),
-                isRetryingSend: store.isRetryingSend(for: summary.cascadeId)
+                isRetryingSend: store.isRetryingSend(for: summary.cascadeId),
+                isBackgroundWorking: summary.isBackgroundWorking,
+                hasRunningSubagents: summary.hasRunningSubagents,
+                backgroundTaskCount: summary.effectiveRunningBackgroundTaskCount
             )
         }
 
@@ -3136,8 +3155,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 guard !summary.isArchived && !summary.isPinned else { continue }
             }
             if activeOnly {
-                guard summary.status == .inProgress
-                    || summary.status == .pending
+                guard summary.isEffectivelyRunning
                     || summary.status == .waiting
                     || summary.status == .blocked
                     || store.hasFailedSend(for: summary.cascadeId)
@@ -4710,7 +4728,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
                 return PocketIonAccentSlot.amber.swatchColor
             }
-            if row.status == .inProgress || row.status == .pending {
+            if row.status == .inProgress || row.status == .pending || row.isBackgroundWorking || row.hasRunningSubagents {
                 return PocketIonAccentSlot.ionBlue.swatchColor
             }
             if row.hasFailedSend || row.status == .error {
@@ -4724,7 +4742,14 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
         if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
             metaParts.append(lang.t("Needs you", "待你处理"))
-        } else if row.status == .inProgress || row.status == .pending {
+        } else if row.isBackgroundWorking {
+            let bgCount = max(row.backgroundTaskCount, 1)
+            metaParts.append(
+                bgCount == 1
+                    ? lang.t("1 task running", "1 个后台任务运行中")
+                    : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
+            )
+        } else if row.status == .inProgress || row.status == .pending || row.hasRunningSubagents {
             metaParts.append(lang.t("Running", "运行中"))
         } else if let model = summary?.modelLabel, !model.isEmpty {
             metaParts.append(model)
@@ -4866,7 +4891,19 @@ public struct AgentsSidebarDrawerPanelView: View {
             Circle()
                 .fill(PocketIonAccentSlot.amber.swatchColor)
                 .frame(width: 8, height: 8)
-        } else if row.status == .inProgress || row.status == .pending {
+        } else if row.isBackgroundWorking {
+            let bgCount = max(row.backgroundTaskCount, 1)
+            Image(systemName: "terminal")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    bgCount == 1
+                        ? lang.t("1 task running", "1 个后台任务运行中")
+                        : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
+                )
+                .accessibilityIdentifier("loading-background-task-\(row.id)")
+        } else if row.status == .inProgress || row.status == .pending || row.hasRunningSubagents {
             AntigravityRunningArcIndicatorView(
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
                 size: 14
@@ -5361,7 +5398,11 @@ private struct GlobalConversationSearchSheet: View {
             Circle()
                 .fill(PocketIonAccentSlot.amber.swatchColor)
                 .frame(width: 9, height: 9)
-        } else if summary.status == .inProgress || summary.status == .pending {
+        } else if summary.isBackgroundWorking {
+            Image(systemName: "terminal")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+        } else if summary.status == .inProgress || summary.status == .pending || summary.hasRunningSubagents {
             AntigravityRunningArcIndicatorView(
                 isAnimated: !store.isVerificationMode || store.isLiveBackendConnected,
                 size: 15

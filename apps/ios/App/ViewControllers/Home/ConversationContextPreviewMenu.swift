@@ -123,22 +123,22 @@ public struct ConversationContextPreviewMenu: View {
     }
 
     private var isActive: Bool {
-        guard let status = targetSummary?.status else { return false }
-        return status == .inProgress || status == .pending || status == .waiting
+        guard let summary = targetSummary else { return false }
+        return summary.isEffectivelyRunning || summary.status == .waiting || summary.status == .blocked
     }
 
     private var previewStatusDotColor: Color? {
         guard let summary = targetSummary else { return nil }
-        switch summary.status {
-        case .waiting:
+        if summary.status == .waiting || summary.status == .blocked {
             return PocketIonAccentSlot.amber.swatchColor
-        case .inProgress, .pending:
-            return PocketIonAccentSlot.ionBlue.swatchColor
-        case .error:
-            return PocketIonAccentSlot.coral.swatchColor
-        default:
-            return summary.isUnread ? PocketIonAccentSlot.emerald.swatchColor : nil
         }
+        if summary.isEffectivelyRunning {
+            return PocketIonAccentSlot.ionBlue.swatchColor
+        }
+        if summary.status == .error {
+            return PocketIonAccentSlot.coral.swatchColor
+        }
+        return summary.isUnread ? PocketIonAccentSlot.emerald.swatchColor : nil
     }
 
     private var previewMetadataLine: String {
@@ -151,17 +151,21 @@ public struct ConversationContextPreviewMenu: View {
             parts.append(slug)
         }
         if let summary = targetSummary {
-            switch summary.status {
-            case .waiting:
+            if summary.status == .waiting || summary.status == .blocked {
                 parts.append(lang.t("Needs you", "待你处理"))
-            case .inProgress, .pending:
+            } else if summary.isBackgroundWorking {
+                let bgCount = summary.effectiveRunningBackgroundTaskCount
+                parts.append(
+                    bgCount == 1
+                        ? lang.t("1 task running", "1 个后台任务运行中")
+                        : lang.t("\(bgCount) tasks running", "\(bgCount) 个后台任务运行中")
+                )
+            } else if summary.isEffectivelyRunning {
                 parts.append(lang.t("Running", "运行中"))
-            case .error:
+            } else if summary.status == .error {
                 parts.append(lang.t("Error", "出错"))
-            default:
-                if !summary.modelLabel.isEmpty {
-                    parts.append(summary.modelLabel)
-                }
+            } else if !summary.modelLabel.isEmpty {
+                parts.append(summary.modelLabel)
             }
             let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
             if !rel.isEmpty {

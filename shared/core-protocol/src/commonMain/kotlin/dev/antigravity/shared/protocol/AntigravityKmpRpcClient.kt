@@ -8065,8 +8065,43 @@ public class AntigravityKmpRpcClient(
         val mergedStepCount = maxOf(existing.stepCount, resolvedIncoming.stepCount)
         val mergedUpdatedAt = maxOf(existing.updatedAtEpochMs, resolvedIncoming.updatedAtEpochMs)
         val latestViewed = listOfNotNull(existing.lastUserViewTimeEpochMs, resolvedIncoming.lastUserViewTimeEpochMs).maxOrNull()
+        val chosenIsTerminalErrorOrCancel = chosenStatus == CortexStepStatus.ERROR || chosenStatus == CortexStepStatus.CANCELLED
+        val mergedHasAuthActivity = existing.hasAuthoritativeActivityState || resolvedIncoming.hasAuthoritativeActivityState
+        val takeIncomingActivity = when {
+            chosenIsTerminalErrorOrCancel -> false
+            resolvedIncoming.hasAuthoritativeActivityState && !existing.hasAuthoritativeActivityState -> true
+            !resolvedIncoming.hasAuthoritativeActivityState && existing.hasAuthoritativeActivityState -> false
+            else -> resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs
+        }
+        val mergedNotFullyIdle = when {
+            chosenIsTerminalErrorOrCancel -> false
+            takeIncomingActivity -> resolvedIncoming.notFullyIdle
+            else -> existing.notFullyIdle
+        }
+        val mergedHasActivity = when {
+            chosenIsTerminalErrorOrCancel -> false
+            takeIncomingActivity -> resolvedIncoming.hasActivity
+            else -> existing.hasActivity
+        }
+        val mergedHasRunningSubagents = when {
+            chosenIsTerminalErrorOrCancel -> false
+            takeIncomingActivity -> resolvedIncoming.hasRunningSubagents
+            else -> existing.hasRunningSubagents
+        }
+        val mergedBackgroundTaskCount = when {
+            chosenIsTerminalErrorOrCancel -> 0
+            takeIncomingActivity -> resolvedIncoming.backgroundTaskCount
+            else -> existing.backgroundTaskCount
+        }
+        val mergedIsBackgroundWorking = (chosenStatus == CortexStepStatus.DONE || chosenStatus == CortexStepStatus.UNSPECIFIED) &&
+            !mergedHasRunningSubagents &&
+            (mergedNotFullyIdle || mergedBackgroundTaskCount > 0)
         val resolvedUnread = when {
-            chosenStatus == CortexStepStatus.IN_PROGRESS || chosenStatus == CortexStepStatus.PENDING -> false
+            chosenStatus == CortexStepStatus.IN_PROGRESS ||
+                chosenStatus == CortexStepStatus.PENDING ||
+                mergedNotFullyIdle ||
+                mergedHasRunningSubagents ||
+                mergedBackgroundTaskCount > 0 -> false
             latestViewed != null -> (mergedUpdatedAt - latestViewed) > 500L ||
                 chosenStatus == CortexStepStatus.WAITING ||
                 chosenStatus == CortexStepStatus.BLOCKED
@@ -8078,6 +8113,9 @@ public class AntigravityKmpRpcClient(
             status = chosenStatus,
             stepCount = mergedStepCount,
             isUnread = resolvedUnread,
+            isBackgroundWorking = mergedIsBackgroundWorking,
+            backgroundTaskCount = mergedBackgroundTaskCount,
+            hasRunningSubagents = mergedHasRunningSubagents,
         )
 
         map[existingKey] = base.copy(
@@ -8102,8 +8140,13 @@ public class AntigravityKmpRpcClient(
             originHostName = resolvedOriginHostName,
             lastUserViewTimeEpochMs = latestViewed,
             permissionPreset = resolvedPermissionPreset,
+            notFullyIdle = mergedNotFullyIdle,
+            hasActivity = mergedHasActivity,
+            hasRunningSubagents = mergedHasRunningSubagents,
+            backgroundTaskCount = mergedBackgroundTaskCount,
             hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || resolvedIncoming.hasAuthoritativeAnnotations,
             hasExplicitStatus = existing.hasExplicitStatus || resolvedIncoming.hasExplicitStatus,
+            hasAuthoritativeActivityState = mergedHasAuthActivity,
         )
     }
 

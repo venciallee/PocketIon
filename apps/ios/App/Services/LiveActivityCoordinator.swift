@@ -268,7 +268,7 @@ public final class LiveActivityCoordinator {
     ) -> BuiltActivityPayload? {
         let eligible = eligibleSummaries(in: store)
         let waitingSummaries = eligible.filter { $0.status == .waiting || $0.status == .blocked }
-        let runningSummaries = eligible.filter { $0.status == .inProgress || $0.status == .pending }
+        let runningSummaries = eligible.filter { $0.isEffectivelyRunning }
 
         let summaryById = Dictionary(eligible.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
         let failedSummaries = failedWhileAwayIds.compactMap { summaryById[$0] }
@@ -291,7 +291,7 @@ public final class LiveActivityCoordinator {
         }
 
         let isWaiting = (summary.status == .waiting || summary.status == .blocked)
-        let isRunning = (summary.status == .inProgress || summary.status == .pending)
+        let isRunning = summary.isEffectivelyRunning && !isWaiting
         let isFailed = !isWaiting && !isRunning && (summary.status == .error || failedWhileAwayIds.contains(cascadeId))
         let isQuestionOnly = isWaiting && store.isWaitingConversationQuestionOnly(summary)
 
@@ -312,8 +312,13 @@ public final class LiveActivityCoordinator {
 
         let progress = resolveStepProgress(for: summary, in: store)
         let statusRawForState: String = {
-            if isWaiting || isRunning {
+            if isWaiting {
                 return summary.status.jsonName
+            }
+            if isRunning {
+                // Background-working summaries carry `status == .unspecified` with `notFullyIdle == true`.
+                // Emit `.inProgress` so ActivityKit renders the running phase instead of `.completed`.
+                return summary.isBackgroundWorking ? CortexStepStatus.inProgress.jsonName : summary.status.jsonName
             }
             if isFailed {
                 return CortexStepStatus.error.jsonName
@@ -355,6 +360,12 @@ public final class LiveActivityCoordinator {
                         }
                         return isZh ? "\(itemHost) · 需要批准" : "\(itemHost) · needs approval"
                     } else {
+                        if item.isBackgroundWorking {
+                            let bgCount = item.effectiveRunningBackgroundTaskCount
+                            return isZh
+                                ? "\(itemHost) · \(bgCount) 个后台任务运行中"
+                                : "\(itemHost) · \(bgCount == 1 ? "1 task running" : "\(bgCount) tasks running")"
+                        }
                         if itemProgress.total > 0 {
                             return isZh
                                 ? "\(itemHost) · 已完成 \(itemProgress.current)/\(itemProgress.total)"
@@ -632,12 +643,10 @@ public final class LiveActivityCoordinator {
         }
 
         func urgencyRank(_ summary: CascadeSummary) -> Int {
-            switch summary.status {
-            case .waiting, .blocked: return 0
-            case .inProgress, .pending: return 1
-            case .error: return 2
-            case .done, .cancelled, .unspecified: return 3
-            }
+            if summary.status == .waiting || summary.status == .blocked { return 0 }
+            if summary.isEffectivelyRunning { return 1 }
+            if summary.status == .error { return 2 }
+            return 3
         }
 
         let sorted = nonArchived.sorted { lhs, rhs in
@@ -650,12 +659,10 @@ public final class LiveActivityCoordinator {
         let widgetItems: [PocketIonWidgetConversationItem] = sorted.prefix(3).map { summary in
             let progress = resolveStepProgress(for: summary, in: store)
             let phase: AntigravityActivityAttributes.Phase = {
-                switch summary.status {
-                case .waiting, .blocked: return .waitingApproval
-                case .inProgress, .pending: return .running
-                case .error: return .failed
-                case .done, .cancelled, .unspecified: return .completed
-                }
+                if summary.status == .waiting || summary.status == .blocked { return .waitingApproval }
+                if summary.isEffectivelyRunning { return .running }
+                if summary.status == .error { return .failed }
+                return .completed
             }()
             let hostLabel = summary.isCloud
                 ? "Cloud"
@@ -709,7 +716,7 @@ public final class LiveActivityCoordinator {
             return Array(result.prefix(6))
         }()
 
-        let runningCount = nonArchived.filter { ($0.status == .inProgress || $0.status == .pending) && store.isHostOnline(for: $0) }.count
+        let runningCount = nonArchived.filter { $0.isEffectivelyRunning && store.isHostOnline(for: $0) }.count
         let waitingCount = nonArchived.filter { ($0.status == .waiting || $0.status == .blocked) && store.isHostOnline(for: $0) }.count
 
         let snapshot = PocketIonWidgetSnapshot(
@@ -1088,7 +1095,7 @@ public final class LiveActivityCoordinator {
     private func refreshTrackedActiveTasks(from store: AntigravitySessionStore, recordCompletions: Bool) {
         let eligible = eligibleSummaries(in: store)
         let activeNow = eligible.filter {
-            $0.status == .waiting || $0.status == .blocked || $0.status == .inProgress || $0.status == .pending
+            $0.status == .waiting || $0.status == .blocked || $0.isEffectivelyRunning
         }
         let activeNowIds = Set(activeNow.map(\.cascadeId))
         let now = Date()

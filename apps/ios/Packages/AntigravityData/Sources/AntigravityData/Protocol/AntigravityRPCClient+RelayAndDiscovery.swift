@@ -4074,7 +4074,8 @@ extension AntigravityRPCClient {
                     value: val,
                     now: now,
                     forceCloud: forceCloud,
-                    authoritativeAnnotations: authoritativeAnnotations
+                    authoritativeAnnotations: authoritativeAnnotations,
+                    authoritativeActivityState: true
                 ), let finalized = finalizeDecodedSummary(decoded) {
                     upserts.append(finalized)
                 }
@@ -4087,7 +4088,8 @@ extension AntigravityRPCClient {
                     value: val,
                     now: now,
                     forceCloud: forceCloud,
-                    authoritativeAnnotations: authoritativeAnnotations
+                    authoritativeAnnotations: authoritativeAnnotations,
+                    authoritativeActivityState: true
                 ), let finalized = finalizeDecodedSummary(decoded) {
                     upserts.append(finalized)
                 }

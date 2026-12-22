@@ -595,6 +595,14 @@ fun AgentsHomeScreen(
     }
     val workingLabel = tr("Working…", "正在处理…")
     fun runningSubtitle(runtime: String, summary: CascadeSummary, focus: String?): String {
+        if (summary.isBackgroundWorking) {
+            val bgCount = summary.effectiveRunningBackgroundTaskCount
+            val bgLabel = tr(
+                if (bgCount == 1) "1 task running" else "$bgCount tasks running",
+                "$bgCount 个后台任务运行中",
+            )
+            return if (hostScope is AgentsHostFilterScope.AllHosts) "$runtime · $bgLabel" else bgLabel
+        }
         val raw = (focus ?: summary.statusSubtitle).trim()
         val action = if (raw.isBlank() || raw.equals("Running", true) || raw == "运行中" ||
             raw.startsWith("Step ", true) || raw.contains(" · Step ", true)) workingLabel else raw
@@ -627,7 +635,7 @@ fun AgentsHomeScreen(
             .filter {
                 !it.isArchived &&
                     it.cascadeId !in waitingIds &&
-                    (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
+                    it.isEffectivelyRunning
             }
             .sortedByDescending { it.updatedAtEpochMs }
     }
@@ -3704,7 +3712,17 @@ private fun GlobalSearchModalSheet(
                                         item.status == CortexStepStatus.WAITING || item.status == CortexStepStatus.BLOCKED -> {
                                             StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
                                         }
-                                        item.status == CortexStepStatus.IN_PROGRESS || item.status == CortexStepStatus.PENDING -> {
+                                        item.isBackgroundWorking -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Terminal,
+                                                contentDescription = tr("Background task running", "后台任务运行中"),
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(style.iconSizes.row),
+                                            )
+                                        }
+                                        item.status == CortexStepStatus.IN_PROGRESS ||
+                                            item.status == CortexStepStatus.PENDING ||
+                                            item.hasRunningSubagents -> {
                                             PocketIonBrandRingSpinner(
                                                 size = style.iconSizes.row,
                                                 animated = !coordinator.isVerificationMode,
@@ -3928,8 +3946,7 @@ fun AgentsSidebarDrawerContent(
                 if (s.cascadeId in unsentLocalDraftIds) return@filter false
                 val matchesArchive = if (displayOptions.archivedOnly) s.isArchived else !s.isArchived
                 val matchesActiveOnly = displayOptions.filterScopeLabel != "Active only" ||
-                    s.status == CortexStepStatus.IN_PROGRESS ||
-                    s.status == CortexStepStatus.PENDING ||
+                    s.isEffectivelyRunning ||
                     s.status == CortexStepStatus.WAITING ||
                     s.status == CortexStepStatus.BLOCKED ||
                     s.cascadeId in failedCascadeIds ||
@@ -4650,7 +4667,7 @@ fun AgentsSidebarDrawerContent(
                                             surface = ConversationMenuSurface.LIST,
                                             conversation = entry.summary,
                                             host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                            isRunningOverride = entry.summary.isEffectivelyRunning,
                                         )
                                     }
                                     ConversationMenuDropdown(
@@ -4818,7 +4835,7 @@ fun AgentsSidebarDrawerContent(
                                             surface = ConversationMenuSurface.LIST,
                                             conversation = entry.summary,
                                             host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                            isRunningOverride = entry.summary.isEffectivelyRunning,
                                         )
                                     }
                                     ConversationMenuDropdown(
@@ -4872,7 +4889,7 @@ fun AgentsSidebarDrawerContent(
                                             surface = ConversationMenuSurface.LIST,
                                             conversation = entry.summary,
                                             host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                            isRunningOverride = entry.summary.isEffectivelyRunning,
                                         )
                                     }
                                     ConversationMenuDropdown(
@@ -4943,7 +4960,7 @@ fun AgentsSidebarDrawerContent(
                                             surface = ConversationMenuSurface.LIST,
                                             conversation = entry.summary,
                                             host = connectionState.activeHost,
-                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                            isRunningOverride = entry.summary.isEffectivelyRunning,
                                         )
                                     }
                                     ConversationMenuDropdown(
@@ -6423,7 +6440,24 @@ internal fun DrawerConversationTrailingIndicator(
             )
         }
 
-        summary.status == CortexStepStatus.IN_PROGRESS || summary.status == CortexStepStatus.PENDING -> {
+        summary.isBackgroundWorking -> {
+            val bgCount = summary.effectiveRunningBackgroundTaskCount
+            Icon(
+                imageVector = Icons.Rounded.Terminal,
+                contentDescription = tr(
+                    if (bgCount == 1) "1 task running" else "$bgCount tasks running",
+                    "$bgCount 个后台任务运行中",
+                ),
+                tint = colors.inkSecondary,
+                modifier = Modifier
+                    .size(style.metrics.progressRingInlineSize)
+                    .testTag("drawer-background-task-${summary.cascadeId}"),
+            )
+        }
+
+        summary.status == CortexStepStatus.IN_PROGRESS ||
+            summary.status == CortexStepStatus.PENDING ||
+            summary.hasRunningSubagents -> {
             PocketIonBrandRingSpinner(
                 size = style.metrics.progressRingInlineSize,
                 animated = animated,

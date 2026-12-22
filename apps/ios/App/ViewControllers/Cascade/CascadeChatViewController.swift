@@ -123,11 +123,14 @@ public struct CascadeChatViewController: View {
     @State private var backgroundOwner = ""
 
     private var backgroundProbeKey: String {
-        guard hasSettledInitialScroll, !store.isVerificationMode, store.activeSummary?.isCloud == false,
-              let command = store.activeSteps.suffix(50).last(where: {
-                  $0.runCommand != nil && ($0.status == .inProgress || $0.status == .pending)
-              }) else { return "" }
-        return [store.activeCascadeId, store.activeSummary?.originInstanceUuid ?? "", command.id,
+        guard hasSettledInitialScroll, !store.isVerificationMode, store.activeSummary?.isCloud == false else { return "" }
+        let summaryBgCount = store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0
+        let runningCommandId = store.activeSteps.suffix(50).last(where: {
+            $0.runCommand != nil && ($0.status == .inProgress || $0.status == .pending)
+        })?.id
+        guard summaryBgCount > 0 || runningCommandId != nil else { return "" }
+        return [store.activeCascadeId, store.activeSummary?.originInstanceUuid ?? "",
+                runningCommandId ?? "summary-bg-\(summaryBgCount)",
                 String(store.isCascadeStreaming)].joined(separator: "|")
     }
     @State private var anchoredTopItemId: String? = nil
@@ -1708,8 +1711,11 @@ public struct CascadeChatViewController: View {
         ) {
             entries.append(trailingLiveEntry)
         }
-        if backgroundCount > 0 && backgroundOwner == store.activeCascadeId {
-            entries.append(.backgroundSummary(backgroundCount))
+        let summaryBackgroundCount = store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0
+        let probedBackgroundCount = backgroundOwner == store.activeCascadeId ? backgroundCount : 0
+        let effectiveBackgroundCount = max(summaryBackgroundCount, probedBackgroundCount)
+        if effectiveBackgroundCount > 0 {
+            entries.append(.backgroundSummary(effectiveBackgroundCount))
         }
         let queuedInlineSlots = mappedQueuedInlineSlots()
         if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
@@ -1797,6 +1803,7 @@ public struct CascadeChatViewController: View {
         hasher.combine(store.additionalEvidenceStepsByGroup)
         hasher.combine(store.expandedStepPlanGroupIds.count)
         hasher.combine(backgroundCount)
+        hasher.combine(store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0)
         hasher.combine(store.expandedTerminalStepIds.count)
         hasher.combine(store.collapsedFailedTerminalStepIds.count)
         hasher.combine(store.stepFeedbackByStepId.count)

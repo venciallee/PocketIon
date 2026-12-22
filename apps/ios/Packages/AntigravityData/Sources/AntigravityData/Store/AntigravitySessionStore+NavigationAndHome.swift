@@ -633,7 +633,7 @@ extension AntigravitySessionStore {
                 !summary.isArchived
                     && !waitingIds.contains(summary.cascadeId)
                     && !isUnsentLocalNewConversation(summary.cascadeId)
-                    && (summary.status == .inProgress || summary.status == .pending)
+                    && summary.isEffectivelyRunning
                     && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
             }
             .sorted { $0.updatedAt > $1.updatedAt }
@@ -667,7 +667,7 @@ extension AntigravitySessionStore {
     /// Returns true when a Running conversation's steps/approvals have not been verified recently
     /// or its host's business sync state is stale/degraded.
     public func isRunningConversationStale(_ summary: CascadeSummary, now: Date = Date()) -> Bool {
-        guard summary.status == .inProgress || summary.status == .pending else { return false }
+        guard summary.isEffectivelyRunning else { return false }
         let hostId = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveHost = (hostId?.isEmpty == false) ? hostId! : (summary.isCloud ? "cloud" : activeHost.instanceId)
         // When KMP engine owns sync health, mirror Android's host-level stale/degraded check

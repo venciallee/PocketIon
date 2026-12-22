@@ -11971,8 +11971,7 @@ public class AntigravityCoreCoordinator(
                 (
                     it.status == CortexStepStatus.WAITING ||
                         it.status == CortexStepStatus.BLOCKED ||
-                        it.status == CortexStepStatus.IN_PROGRESS ||
-                        it.status == CortexStepStatus.PENDING
+                        it.isEffectivelyRunning
                     )
         }.map { it.cascadeId }.toSet()
         trackedActiveLiveIds.clear()
@@ -11996,7 +11995,7 @@ public class AntigravityCoreCoordinator(
             it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED
         }
         val runningSummaries = eligible.filter {
-            it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
+            it.isEffectivelyRunning
         }
 
         val nowMs = currentTimeMillis()
@@ -12060,7 +12059,7 @@ public class AntigravityCoreCoordinator(
         val phase = when {
             waitingStep != null || target.status == CortexStepStatus.WAITING || target.status == CortexStepStatus.BLOCKED ->
                 LiveProgressPhase.WAITING_APPROVAL
-            target.status == CortexStepStatus.IN_PROGRESS || target.status == CortexStepStatus.PENDING ->
+            target.isEffectivelyRunning ->
                 LiveProgressPhase.RUNNING
             else ->
                 LiveProgressPhase.COMPLETED
@@ -12096,19 +12095,22 @@ public class AntigravityCoreCoordinator(
         val multiAgentItems = eligible
             .sortedWith(
                 compareBy<CascadeSummary> {
-                    when (it.status) {
-                        CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> 0
-                        CortexStepStatus.IN_PROGRESS, CortexStepStatus.PENDING -> 1
+                    when {
+                        it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED -> 0
+                        it.isEffectivelyRunning -> 1
                         else -> 2
                     }
                 }
             )
             .take(4)
             .map { summary ->
-                val itemPhase = when (summary.status) {
-                    CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> LiveProgressPhase.WAITING_APPROVAL
-                    CortexStepStatus.IN_PROGRESS, CortexStepStatus.PENDING -> LiveProgressPhase.RUNNING
-                    else -> LiveProgressPhase.COMPLETED
+                val itemPhase = when {
+                    summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED ->
+                        LiveProgressPhase.WAITING_APPROVAL
+                    summary.isEffectivelyRunning ->
+                        LiveProgressPhase.RUNNING
+                    else ->
+                        LiveProgressPhase.COMPLETED
                 }
                 val trailing = when (itemPhase) {
                     LiveProgressPhase.WAITING_APPROVAL -> "Approve"
@@ -12118,12 +12120,15 @@ public class AntigravityCoreCoordinator(
                         } else {
                             "+${summary.totalAdditions} -${summary.totalDeletions}"
                         }
-                    LiveProgressPhase.RUNNING ->
-                        if (summary.totalSteps > summary.currentStepIndex && summary.totalSteps > 0) {
-                            "${summary.currentStepIndex}/${summary.totalSteps}"
-                        } else {
-                            "Running"
+                    LiveProgressPhase.RUNNING -> when {
+                        summary.isBackgroundWorking -> {
+                            val bgCount = summary.effectiveRunningBackgroundTaskCount
+                            if (bgCount == 1) "1 task" else "$bgCount tasks"
                         }
+                        summary.totalSteps > summary.currentStepIndex && summary.totalSteps > 0 ->
+                            "${summary.currentStepIndex}/${summary.totalSteps}"
+                        else -> "Running"
+                    }
                 }
                 LiveProgressAgentSummary(
                     id = summary.cascadeId,

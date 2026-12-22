@@ -247,14 +247,16 @@ public enum SidebarTaskStatusHelper {
         hasPendingInteraction: Bool = false,
         isUnread: Bool = false,
         hasFailedSend: Bool = false,
-        isRetryingSend: Bool = false
+        isRetryingSend: Bool = false,
+        isBackgroundWorking: Bool = false,
+        hasRunningSubagents: Bool = false
     ) -> SidebarQuickStatusFilter? {
         if hasFailedSend { return .failed }
         if isRetryingSend { return nil }
         if hasPendingInteraction || status == .waiting || status == .blocked {
             return .waiting
         }
-        if status == .inProgress || status == .pending {
+        if status == .inProgress || status == .pending || isBackgroundWorking || hasRunningSubagents {
             return .running
         }
         if isUnread {
@@ -268,7 +270,9 @@ public enum SidebarTaskStatusHelper {
         pendingInteractionTitle: String?,
         isUnread: Bool = false,
         hasFailedSend: Bool = false,
-        isRetryingSend: Bool = false
+        isRetryingSend: Bool = false,
+        isBackgroundWorking: Bool = false,
+        hasRunningSubagents: Bool = false
     ) -> SidebarQuickStatusFilter? {
         let hasPending = !(pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         return classifyConversation(
@@ -276,7 +280,9 @@ public enum SidebarTaskStatusHelper {
             hasPendingInteraction: hasPending,
             isUnread: isUnread,
             hasFailedSend: hasFailedSend,
-            isRetryingSend: isRetryingSend
+            isRetryingSend: isRetryingSend,
+            isBackgroundWorking: isBackgroundWorking,
+            hasRunningSubagents: hasRunningSubagents
         )
     }
 
@@ -284,14 +290,18 @@ public enum SidebarTaskStatusHelper {
         status: CortexStepStatus,
         hasPendingInteraction: Bool = false,
         hasFailedSend: Bool = false,
-        isRetryingSend: Bool = false
+        isRetryingSend: Bool = false,
+        isBackgroundWorking: Bool = false,
+        hasRunningSubagents: Bool = false
     ) -> Bool {
         classifyConversation(
             status: status,
             hasPendingInteraction: hasPendingInteraction,
             isUnread: false,
             hasFailedSend: hasFailedSend,
-            isRetryingSend: isRetryingSend
+            isRetryingSend: isRetryingSend,
+            isBackgroundWorking: isBackgroundWorking,
+            hasRunningSubagents: hasRunningSubagents
         ) == .running
     }
 

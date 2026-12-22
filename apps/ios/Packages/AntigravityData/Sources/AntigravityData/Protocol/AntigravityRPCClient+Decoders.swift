@@ -1525,7 +1525,8 @@ extension AntigravityRPCClient {
         value: JSONValue,
         now: Date = Date(),
         forceCloud: Bool = false,
-        authoritativeAnnotations: Bool = false
+        authoritativeAnnotations: Bool = false,
+        authoritativeActivityState: Bool = false
     ) -> CascadeSummary? {
         guard let obj = value.objectValue else { return nil }
         let annotations = obj["annotations"]?.objectValue ?? obj["conversationAnnotations"]?.objectValue
@@ -1859,10 +1860,35 @@ extension AntigravityRPCClient {
         ]
         let explicitUnread: Bool? = unreadCandidates.compactMap { $0 }.first
 
+        let isKilled = obj["killed"]?.boolValue == true
+        let notFullyIdle = !isKilled && (
+            obj["notFullyIdle"]?.boolValue == true || obj["not_fully_idle"]?.boolValue == true
+        )
+        let hasActivity = !isKilled && (
+            obj["hasActivity"]?.boolValue == true || obj["has_activity"]?.boolValue == true
+        )
+        let hasRunningSubagents = !isKilled && (
+            obj["hasRunningSubagents"]?.boolValue == true || obj["has_running_subagents"]?.boolValue == true
+        )
+        let backgroundTaskCount = isKilled
+            ? 0
+            : max(0, obj["backgroundTaskCount"]?.intValue ?? obj["background_task_count"]?.intValue ?? 0)
+        let hasExplicitActivityField = obj["notFullyIdle"] != nil
+            || obj["not_fully_idle"] != nil
+            || obj["hasActivity"] != nil
+            || obj["has_activity"] != nil
+            || obj["hasRunningSubagents"] != nil
+            || obj["has_running_subagents"] != nil
+            || obj["backgroundTaskCount"] != nil
+            || obj["background_task_count"] != nil
+        let isBackgroundWorking = (status == .done || status == .unspecified)
+            && !hasRunningSubagents
+            && (notFullyIdle || backgroundTaskCount > 0)
+
         let isUnread: Bool
         if let explicitUnread {
             isUnread = explicitUnread
-        } else if status == .inProgress || status == .pending {
+        } else if status == .inProgress || status == .pending || notFullyIdle || hasRunningSubagents || backgroundTaskCount > 0 {
             isUnread = false
         } else if let updatedDate, let lastViewedDate {
             isUnread = updatedDate.timeIntervalSince(lastViewedDate) > 0.5
@@ -1892,7 +1918,10 @@ extension AntigravityRPCClient {
             status: status,
             stepCount: stepCount,
             isUnread: isUnread,
-            explicitSubtitle: explicitSubtitle
+            explicitSubtitle: explicitSubtitle,
+            isBackgroundWorking: isBackgroundWorking,
+            backgroundTaskCount: backgroundTaskCount,
+            hasRunningSubagents: hasRunningSubagents
         )
 
         let hasAuthoritativeAnnotations = authoritativeAnnotations
@@ -1954,8 +1983,13 @@ extension AntigravityRPCClient {
             permissionPreset: permissionPreset,
             hasResolvedTitle: hasResolvedTitle,
             trajectoryId: trajectoryId,
+            notFullyIdle: notFullyIdle,
+            hasActivity: hasActivity,
+            hasRunningSubagents: hasRunningSubagents,
+            backgroundTaskCount: backgroundTaskCount,
             hasAuthoritativeAnnotations: hasAuthoritativeAnnotations,
-            hasExplicitStatus: hasRawStatusField || status != .unspecified
+            hasExplicitStatus: hasRawStatusField || status != .unspecified,
+            hasAuthoritativeActivityState: authoritativeActivityState || hasExplicitActivityField
         )
     }
 
@@ -2072,7 +2106,10 @@ extension AntigravityRPCClient {
         status: CortexStepStatus,
         stepCount: Int,
         isUnread: Bool,
-        explicitSubtitle: String? = nil
+        explicitSubtitle: String? = nil,
+        isBackgroundWorking: Bool = false,
+        backgroundTaskCount: Int = 0,
+        hasRunningSubagents: Bool = false
     ) -> String {
         if let explicitSubtitle, !explicitSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return explicitSubtitle
@@ -2089,11 +2126,25 @@ extension AntigravityRPCClient {
         case .cancelled:
             return stepCount > 0 ? "Stopped · \(stepCount) steps" : "Stopped"
         case .done:
+            if hasRunningSubagents {
+                return stepCount > 0 ? "Running · Step \(stepCount)" : "Running..."
+            }
+            if isBackgroundWorking {
+                let count = max(backgroundTaskCount, 1)
+                return count == 1 ? "1 task running" : "\(count) tasks running"
+            }
             if isUnread {
                 return stepCount > 0 ? "Done · New reply · \(stepCount) steps" : "Done · New reply"
             }
             return stepCount > 0 ? "Done · \(stepCount) steps" : "Done"
         case .unspecified:
+            if hasRunningSubagents {
+                return stepCount > 0 ? "Running · Step \(stepCount)" : "Running..."
+            }
+            if isBackgroundWorking {
+                let count = max(backgroundTaskCount, 1)
+                return count == 1 ? "1 task running" : "\(count) tasks running"
+            }
             if isUnread {
                 return stepCount > 0 ? "New reply · \(stepCount) steps" : "New reply"
             }

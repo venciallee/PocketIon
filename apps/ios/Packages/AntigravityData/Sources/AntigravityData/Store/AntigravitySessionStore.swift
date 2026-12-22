@@ -5118,7 +5118,7 @@ public final class AntigravitySessionStore {
         }
         for summary in summaries {
             let isWaiting = summary.status == .waiting || summary.status == .blocked
-            let isRunning = summary.status == .inProgress || summary.status == .pending
+            let isRunning = summary.isEffectivelyRunning
             if isWaiting || isRunning || summary.isUnread {
                 ids.insert(summary.cascadeId)
             }

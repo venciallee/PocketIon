@@ -93,6 +93,7 @@ public object JsonStepAndSummaryDecoder {
         public val subagentTypeName: String? = null,
         public val waitingSteps: List<CascadeStep> = emptyList(),
         public val isTerminalOrCleared: Boolean = false,
+        public val isChildActivelyRunning: Boolean = false,
     )
 
     public data class JetboxDecodedEvent(
@@ -226,6 +227,7 @@ public object JsonStepAndSummaryDecoder {
         originInstanceUuid: String? = null,
         originHostName: String? = null,
         authoritativeAnnotations: Boolean = false,
+        authoritativeActivityState: Boolean = false,
     ): CascadeSummary? {
         val obj = value as? JsonObject ?: return null
         val annotations = obj.obj("annotations") ?: obj.obj("conversationAnnotations")
@@ -349,9 +351,38 @@ public object JsonStepAndSummaryDecoder {
         ) {
             status = CortexStepStatus.IN_PROGRESS
         }
+        val isKilled = obj.bool("killed") == true
+        val notFullyIdle = !isKilled && (
+            obj.bool("notFullyIdle") == true || obj.bool("not_fully_idle") == true
+            )
+        val hasActivity = !isKilled && (
+            obj.bool("hasActivity") == true || obj.bool("has_activity") == true
+            )
+        val hasRunningSubagents = !isKilled && (
+            obj.bool("hasRunningSubagents") == true || obj.bool("has_running_subagents") == true
+            )
+        val backgroundTaskCount = if (isKilled) {
+            0
+        } else {
+            (obj.int("backgroundTaskCount") ?: obj.int("background_task_count") ?: 0).coerceAtLeast(0)
+        }
+        val hasExplicitActivityField = obj.containsKey("notFullyIdle") ||
+            obj.containsKey("not_fully_idle") ||
+            obj.containsKey("hasActivity") ||
+            obj.containsKey("has_activity") ||
+            obj.containsKey("hasRunningSubagents") ||
+            obj.containsKey("has_running_subagents") ||
+            obj.containsKey("backgroundTaskCount") ||
+            obj.containsKey("background_task_count")
+        val isBackgroundWorking = (status == CortexStepStatus.DONE || status == CortexStepStatus.UNSPECIFIED) &&
+            !hasRunningSubagents &&
+            (notFullyIdle || backgroundTaskCount > 0)
         val isActiveRun = status == CortexStepStatus.IN_PROGRESS ||
             status == CortexStepStatus.PENDING ||
-            status == CortexStepStatus.WAITING
+            status == CortexStepStatus.WAITING ||
+            notFullyIdle ||
+            hasRunningSubagents ||
+            backgroundTaskCount > 0
 
         if (resolvedTitle == null && stepCount == 0 && !explicitCloudBool && !forceCloud && !isActiveRun) {
             return null
@@ -502,7 +533,11 @@ public object JsonStepAndSummaryDecoder {
 
         val isUnread = when {
             explicitUnread != null -> explicitUnread
-            status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING -> false
+            status == CortexStepStatus.IN_PROGRESS ||
+                status == CortexStepStatus.PENDING ||
+                notFullyIdle ||
+                hasRunningSubagents ||
+                backgroundTaskCount > 0 -> false
             updatedEpochMs != null && lastViewedEpochMs != null ->
                 (updatedEpochMs - lastViewedEpochMs) > 500L ||
                     statusRaw.equals("CASCADE_RUN_STATUS_DONE", ignoreCase = true) ||
@@ -532,6 +567,9 @@ public object JsonStepAndSummaryDecoder {
             stepCount = stepCount,
             isUnread = isUnread,
             explicitSubtitle = explicitSubtitle,
+            isBackgroundWorking = isBackgroundWorking,
+            backgroundTaskCount = backgroundTaskCount,
+            hasRunningSubagents = hasRunningSubagents,
         )
 
         val hasAuthoritativeAnnotations = authoritativeAnnotations ||
@@ -579,8 +617,13 @@ public object JsonStepAndSummaryDecoder {
             trajectoryId = resolvedTrajectoryId,
             pendingWaitingSteps = summaryWaitingSteps,
             blockedSubagentCount = summaryWaitingSteps.count { it.isSubagentWaitingStep },
+            notFullyIdle = notFullyIdle,
+            hasActivity = hasActivity,
+            hasRunningSubagents = hasRunningSubagents,
+            backgroundTaskCount = backgroundTaskCount,
             hasAuthoritativeAnnotations = hasAuthoritativeAnnotations,
             hasExplicitStatus = hasRawStatusField || status != CortexStepStatus.UNSPECIFIED,
+            hasAuthoritativeActivityState = authoritativeActivityState || hasExplicitActivityField,
         )
         if (!forceCloud) return decoded
         // Ignore echoed local `file://` workspaces from servers that do not filter by `backend`,
@@ -716,8 +759,19 @@ public object JsonStepAndSummaryDecoder {
                 nowEpochMs = nowEpochMs,
             )
         }
+        val childNotFullyIdle = !isKilled && (
+            obj.bool("notFullyIdle") == true || obj.bool("not_fully_idle") == true
+            )
+        val childActivelyRunning = !isKilled &&
+            status != CortexStepStatus.CANCELLED &&
+            status != CortexStepStatus.ERROR &&
+            (childNotFullyIdle ||
+                status == CortexStepStatus.IN_PROGRESS ||
+                status == CortexStepStatus.PENDING ||
+                obj.bool("hasRunningSubagents") == true ||
+                obj.bool("has_running_subagents") == true)
         val isTerminal = isKilled ||
-            waitingSteps.isEmpty() ||
+            (waitingSteps.isEmpty() && !childActivelyRunning) ||
             status == CortexStepStatus.DONE ||
             status == CortexStepStatus.CANCELLED ||
             status == CortexStepStatus.ERROR
@@ -729,6 +783,7 @@ public object JsonStepAndSummaryDecoder {
             subagentTypeName = subagentTypeName,
             waitingSteps = waitingSteps,
             isTerminalOrCleared = isTerminal,
+            isChildActivelyRunning = childActivelyRunning,
         )
     }
 
@@ -737,39 +792,75 @@ public object JsonStepAndSummaryDecoder {
         childUpdates: List<ChildWaitingSummaryUpdate>,
     ): List<CascadeSummary> {
         if (summaries.isEmpty() || childUpdates.isEmpty()) return summaries
-        val activeChildrenByParent = linkedMapOf<String, MutableList<ChildWaitingSummaryUpdate>>()
+        val waitingChildrenByParent = linkedMapOf<String, MutableList<ChildWaitingSummaryUpdate>>()
+        val runningChildrenByParent = linkedMapOf<String, MutableSet<String>>()
         for (child in childUpdates) {
-            if (child.waitingSteps.isEmpty() || child.isTerminalOrCleared) continue
-            activeChildrenByParent.getOrPut(child.parentCascadeId) { mutableListOf() }.add(child)
-            val root = child.rootCascadeId?.takeIf { it.isNotBlank() && it != child.parentCascadeId }
-            if (root != null) {
-                activeChildrenByParent.getOrPut(root) { mutableListOf() }.add(child)
+            if (child.isTerminalOrCleared) continue
+            val parentKeys = buildList {
+                add(child.parentCascadeId)
+                child.rootCascadeId?.takeIf { it.isNotBlank() && it != child.parentCascadeId }?.let { add(it) }
+            }
+            if (child.waitingSteps.isNotEmpty()) {
+                for (key in parentKeys) {
+                    waitingChildrenByParent.getOrPut(key) { mutableListOf() }.add(child)
+                }
+            }
+            if (child.isChildActivelyRunning) {
+                for (key in parentKeys) {
+                    runningChildrenByParent.getOrPut(key) { linkedSetOf() }.add(child.childCascadeId)
+                }
             }
         }
-        if (activeChildrenByParent.isEmpty()) return summaries
+        if (waitingChildrenByParent.isEmpty() && runningChildrenByParent.isEmpty()) return summaries
 
         return summaries.map { summary ->
-            val matchingChildren = activeChildrenByParent.entries
+            val matchingWaiting = waitingChildrenByParent.entries
                 .filter { (parentKey, _) ->
                     parentKey == summary.cascadeId ||
                         AntigravityCloudDetector.matchesCascadeIdentifier(parentKey, summary.cascadeId)
                 }
                 .flatMap { it.value }
                 .distinctBy { it.childCascadeId }
-            if (matchingChildren.isEmpty()) return@map summary
+            val hasActiveChildSubagent = runningChildrenByParent.entries.any { (parentKey, childIds) ->
+                childIds.isNotEmpty() && (
+                    parentKey == summary.cascadeId ||
+                        AntigravityCloudDetector.matchesCascadeIdentifier(parentKey, summary.cascadeId)
+                    )
+            }
+            val nextHasRunningSubagents = summary.hasRunningSubagents || hasActiveChildSubagent
+            if (matchingWaiting.isEmpty()) {
+                if (!hasActiveChildSubagent || summary.hasRunningSubagents) return@map summary
+                val nextUnread = if (summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED) {
+                    summary.isUnread
+                } else {
+                    false
+                }
+                return@map summary.copy(
+                    hasRunningSubagents = true,
+                    isUnread = nextUnread,
+                    statusSubtitle = buildLiveStatusSubtitle(
+                        status = summary.status,
+                        stepCount = summary.stepCount,
+                        isUnread = nextUnread,
+                        isBackgroundWorking = false,
+                        backgroundTaskCount = summary.backgroundTaskCount,
+                        hasRunningSubagents = true,
+                    ),
+                )
+            }
 
             val mergedByKey = linkedMapOf<String, CascadeStep>()
             for (existing in summary.pendingWaitingSteps) {
                 mergedByKey[existing.waitingInteractionKey] = existing
             }
-            for (child in matchingChildren) {
+            for (child in matchingWaiting) {
                 for (ws in child.waitingSteps) {
                     val normalized = if (ws.cascadeId != summary.cascadeId) ws.copy(cascadeId = summary.cascadeId) else ws
                     mergedByKey[normalized.waitingInteractionKey] = normalized
                 }
             }
             val mergedWaiting = mergedByKey.values.toList()
-            val blockedSubagentCount = matchingChildren.size
+            val blockedSubagentCount = matchingWaiting.size
             val nextStatus = if (summary.status != CortexStepStatus.ERROR &&
                 summary.status != CortexStepStatus.CANCELLED &&
                 summary.status != CortexStepStatus.BLOCKED
@@ -792,6 +883,7 @@ public object JsonStepAndSummaryDecoder {
                 ),
                 pendingWaitingSteps = mergedWaiting,
                 blockedSubagentCount = maxOf(summary.blockedSubagentCount, blockedSubagentCount),
+                hasRunningSubagents = nextHasRunningSubagents,
             )
         }
     }
@@ -874,6 +966,7 @@ public object JsonStepAndSummaryDecoder {
                     forceCloud = forceCloud,
                     originInstanceUuid = originInstanceUuid,
                     originHostName = originHostName,
+                    authoritativeActivityState = true,
                 )?.let { summaries.add(it) }
             }
         }
@@ -890,6 +983,7 @@ public object JsonStepAndSummaryDecoder {
                 forceCloud = forceCloud,
                 originInstanceUuid = originInstanceUuid,
                 originHostName = originHostName,
+                authoritativeActivityState = true,
             )?.let { summaries.add(it) }
         }
 
@@ -905,6 +999,7 @@ public object JsonStepAndSummaryDecoder {
                     forceCloud = forceCloud,
                     originInstanceUuid = originInstanceUuid,
                     originHostName = originHostName,
+                    authoritativeActivityState = true,
                 )?.let { summaries.add(it) }
             }
         }
@@ -2476,6 +2571,9 @@ public object JsonStepAndSummaryDecoder {
         stepCount: Int,
         isUnread: Boolean,
         explicitSubtitle: String? = null,
+        isBackgroundWorking: Boolean = false,
+        backgroundTaskCount: Int = 0,
+        hasRunningSubagents: Boolean = false,
     ): String {
         if (!explicitSubtitle.isNullOrBlank()) return explicitSubtitle.trim()
         return when (status) {
@@ -2485,10 +2583,20 @@ public object JsonStepAndSummaryDecoder {
             CortexStepStatus.ERROR -> if (stepCount > 0) "Error · Step $stepCount" else "Error"
             CortexStepStatus.CANCELLED -> if (stepCount > 0) "Stopped · $stepCount steps" else "Stopped"
             CortexStepStatus.DONE -> when {
+                hasRunningSubagents -> if (stepCount > 0) "Running · Step $stepCount" else "Running..."
+                isBackgroundWorking -> {
+                    val count = maxOf(backgroundTaskCount, 1)
+                    if (count == 1) "1 task running" else "$count tasks running"
+                }
                 isUnread -> if (stepCount > 0) "Done · New reply · $stepCount steps" else "Done · New reply"
                 else -> if (stepCount > 0) "Done · $stepCount steps" else "Done"
             }
             CortexStepStatus.UNSPECIFIED -> when {
+                hasRunningSubagents -> if (stepCount > 0) "Running · Step $stepCount" else "Running..."
+                isBackgroundWorking -> {
+                    val count = maxOf(backgroundTaskCount, 1)
+                    if (count == 1) "1 task running" else "$count tasks running"
+                }
                 isUnread -> if (stepCount > 0) "New reply · $stepCount steps" else "New reply"
                 else -> if (stepCount > 0) "Idle · $stepCount steps" else "Idle"
             }

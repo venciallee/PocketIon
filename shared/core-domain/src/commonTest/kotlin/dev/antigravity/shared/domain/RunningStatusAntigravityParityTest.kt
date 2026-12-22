@@ -1,0 +1,407 @@
+package dev.antigravity.shared.domain
+
+import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AgentsQuickFilter
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.LiveProgressPhase
+import dev.antigravity.shared.model.PlannerResponsePayload
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.SidebarQuickStatusFilter
+import dev.antigravity.shared.model.SidebarTaskStatusHelper
+import dev.antigravity.shared.platform.InMemorySecretStore
+import dev.antigravity.shared.platform.SavedBackendCredentials
+import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class RunningStatusAntigravityParityTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun cascadeRunStatusNumericCodesMatchUpstreamV242() {
+        assertEquals(CortexStepStatus.UNSPECIFIED, CortexStepStatus.fromCascadeRunStatusCode(0))
+        assertEquals(CortexStepStatus.UNSPECIFIED, CortexStepStatus.fromCascadeRunStatusCode(1))
+        assertEquals(CortexStepStatus.IN_PROGRESS, CortexStepStatus.fromCascadeRunStatusCode(2))
+        assertEquals(CortexStepStatus.CANCELLED, CortexStepStatus.fromCascadeRunStatusCode(3))
+        assertEquals(CortexStepStatus.IN_PROGRESS, CortexStepStatus.fromCascadeRunStatusCode(4))
+    }
+
+    @Test
+    fun jetboxDecodeCapturesBackgroundTaskActivityAndSuppressesUnread() {
+        val payload = json.parseToJsonElement(
+            """
+            {
+              "updates": {
+                "cid-bg-1": {
+                  "summary": "Background CI watch",
+                  "status": "CASCADE_RUN_STATUS_IDLE",
+                  "stepCount": 184,
+                  "lastModifiedTime": "2026-12-21T23:55:34Z",
+                  "notFullyIdle": true,
+                  "hasActivity": true,
+                  "backgroundTaskCount": 2,
+                  "annotations": {
+                    "title": "Background CI watch",
+                    "lastUserViewTime": "2026-12-21T23:40:00Z"
+                  },
+                  "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                },
+                "cid-killed": {
+                  "summary": "Killed background run",
+                  "status": "CASCADE_RUN_STATUS_IDLE",
+                  "stepCount": 12,
+                  "killed": true,
+                  "notFullyIdle": true,
+                  "backgroundTaskCount": 1,
+                  "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                }
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val event = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(payload)
+        val bg = event.summaries.first { it.cascadeId == "cid-bg-1" }
+        assertEquals(CortexStepStatus.UNSPECIFIED, bg.status)
+        assertTrue(bg.notFullyIdle)
+        assertTrue(bg.hasActivity)
+        assertEquals(2, bg.backgroundTaskCount)
+        assertTrue(bg.hasAuthoritativeActivityState)
+        assertTrue(bg.isBackgroundWorking)
+        assertTrue(bg.isEffectivelyRunning)
+        assertEquals(2, bg.effectiveRunningBackgroundTaskCount)
+        assertFalse(bg.isUnread)
+        assertEquals("2 tasks running", bg.statusSubtitle)
+
+        val killed = event.summaries.first { it.cascadeId == "cid-killed" }
+        assertFalse(killed.notFullyIdle)
+        assertEquals(0, killed.backgroundTaskCount)
+        assertFalse(killed.isBackgroundWorking)
+        assertFalse(killed.isEffectivelyRunning)
+    }
+
+    @Test
+    fun childSubagentActiveRunRollsUpAsWorkingOnParent() {
+        val payload = json.parseToJsonElement(
+            """
+            {
+              "updates": {
+                "cid-parent": {
+                  "summary": "Parent coordinator",
+                  "status": "CASCADE_RUN_STATUS_IDLE",
+                  "stepCount": 14,
+                  "lastModifiedTime": "2026-12-21T23:55:00Z",
+                  "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                },
+                "cid-child": {
+                  "summary": "Research helper",
+                  "status": "CASCADE_RUN_STATUS_RUNNING",
+                  "notFullyIdle": true,
+                  "stepCount": 5,
+                  "trajectoryMetadata": {
+                    "parentConversationId": "cid-parent",
+                    "rootConversationId": "cid-parent",
+                    "subagentSpec": {"role": "Researcher", "typeName": "research"}
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val event = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(payload)
+        assertEquals(1, event.summaries.size)
+        val parent = event.summaries.single()
+        assertEquals("cid-parent", parent.cascadeId)
+        assertTrue(parent.hasRunningSubagents)
+        assertTrue(parent.isActivelyWorking)
+        assertFalse(parent.isBackgroundWorking)
+        assertTrue(parent.isEffectivelyRunning)
+        assertFalse(parent.isUnread)
+    }
+
+    @Test
+    fun nonAuthoritativeSnapshotPreservesJetboxBackgroundStateUntilJetboxClearsIt() {
+        val transitions = mutableListOf<ConversationSyncStore.SummaryStatusTransition>()
+        val store = ConversationSyncStore()
+        store.onSummaryTransitions = { batch, _ -> transitions.addAll(batch) }
+
+        val initialJetbox = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
+            json.parseToJsonElement(
+                """
+                {
+                  "updates": {
+                    "cid-bg": {
+                      "summary": "Merge & sync",
+                      "status": "CASCADE_RUN_STATUS_IDLE",
+                      "stepCount": 386,
+                      "lastModifiedTime": "2026-12-21T23:49:37Z",
+                      "notFullyIdle": true,
+                      "hasActivity": true,
+                      "backgroundTaskCount": 1,
+                      "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                    }
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        store.applyStreamEvent(initialJetbox)
+        val afterJetbox = store.state.value.summaries.single { it.cascadeId == "cid-bg" }
+        assertTrue(afterJetbox.isBackgroundWorking)
+        assertTrue(afterJetbox.isEffectivelyRunning)
+        assertEquals(1, afterJetbox.effectiveRunningBackgroundTaskCount)
+
+        // Simulate GetAllCascadeTrajectories snapshot (no notFullyIdle / backgroundTaskCount fields)
+        val (snapshotSummaries, _) = JsonStepAndSummaryDecoder.decodeTrajectorySummariesResponse(
+            json.parseToJsonElement(
+                """
+                {
+                  "trajectorySummaries": {
+                    "cid-bg": {
+                      "summary": "Merge & sync",
+                      "status": "CASCADE_RUN_STATUS_IDLE",
+                      "stepCount": 386,
+                      "lastModifiedTime": "2026-12-21T23:50:00Z",
+                      "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                    }
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        assertFalse(snapshotSummaries.single().hasAuthoritativeActivityState)
+        val mergedAfterSnapshot = store.mergeIncomingSummary(
+            existing = afterJetbox,
+            incoming = snapshotSummaries.single(),
+        )
+        assertTrue(
+            mergedAfterSnapshot.isBackgroundWorking,
+            "Non-authoritative snapshot must not wipe Jetbox background state",
+        )
+        assertTrue(mergedAfterSnapshot.isEffectivelyRunning)
+        assertEquals(1, mergedAfterSnapshot.effectiveRunningBackgroundTaskCount)
+
+        // Now authoritative Jetbox frame clears notFullyIdle / backgroundTaskCount when task finishes
+        transitions.clear()
+        val clearedJetbox = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
+            json.parseToJsonElement(
+                """
+                {
+                  "updates": {
+                    "cid-bg": {
+                      "summary": "Merge & sync",
+                      "status": "CASCADE_RUN_STATUS_IDLE",
+                      "stepCount": 391,
+                      "lastModifiedTime": "2026-12-21T23:52:35Z",
+                      "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                    }
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        store.applyStreamEvent(clearedJetbox)
+
+        val afterClear = store.state.value.summaries.single { it.cascadeId == "cid-bg" }
+        assertFalse(afterClear.isBackgroundWorking)
+        assertFalse(afterClear.isEffectivelyRunning)
+        assertEquals(0, afterClear.effectiveRunningBackgroundTaskCount)
+        assertTrue(
+            transitions.any { it.updated.cascadeId == "cid-bg" && !it.updated.isEffectivelyRunning },
+            "Clearing background-working state must emit a transition even when status stayed IDLE",
+        )
+    }
+
+    @Test
+    fun filtersSidebarCountsLiveProgressAndComposerStreamingAlignWithV242() = runTest {
+        val mockHttp = HttpClient(
+            MockEngine {
+                respond(
+                    content = "{}",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            },
+        )
+        val secrets = InMemorySecretStore()
+        secrets.saveCredentials(
+            SavedBackendCredentials(
+                endpointUrlString = "http://localhost:42111",
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                hostname = "dev-host-a",
+                resolvedInstanceUuid = "inst-active",
+            ),
+        )
+        val coordinator = AntigravityCoreCoordinator(
+            secretStore = secrets,
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                AntigravityKmpRpcClient(
+                    host = host.copy(isOnline = true),
+                    csrfToken = csrf,
+                    sessionCookie = cookie,
+                    authUser = authUser,
+                    resolvedInstanceUuid = resolvedUuid,
+                    relayApiKey = relayApiKey,
+                    tlsConfig = tlsConfig,
+                    httpClientOverride = mockHttp,
+                )
+            },
+        )
+        try {
+            coordinator.restoreSavedSession(startSummaryStream = false)
+            val runningMain1 = CascadeSummary(
+                cascadeId = "cid-main-1",
+                title = "Active turn 1",
+                workspaceUri = "file:///Users/dev/sample-svc",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 10,
+                originInstanceUuid = "inst-active",
+                originHostName = "dev-host-a",
+                notFullyIdle = true,
+                hasActivity = true,
+            )
+            val runningMain2 = CascadeSummary(
+                cascadeId = "cid-main-2",
+                title = "Active turn 2",
+                workspaceUri = "file:///Users/dev/sample-svc",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 8,
+                originInstanceUuid = "inst-active",
+                originHostName = "dev-host-a",
+                notFullyIdle = true,
+                hasActivity = true,
+            )
+            val bgTask1 = CascadeSummary(
+                cascadeId = "cid-bg-1",
+                title = "Watching CI 1",
+                workspaceUri = "file:///Users/dev/sample-svc",
+                status = CortexStepStatus.UNSPECIFIED,
+                stepCount = 184,
+                originInstanceUuid = "inst-active",
+                originHostName = "dev-host-a",
+                notFullyIdle = true,
+                hasActivity = true,
+                backgroundTaskCount = 1,
+                hasAuthoritativeActivityState = true,
+            )
+            val bgTask2 = CascadeSummary(
+                cascadeId = "cid-bg-2",
+                title = "Watching CI 2",
+                workspaceUri = "file:///Users/dev/sample-svc",
+                status = CortexStepStatus.UNSPECIFIED,
+                stepCount = 446,
+                originInstanceUuid = "inst-active",
+                originHostName = "dev-host-a",
+                notFullyIdle = true,
+                hasActivity = true,
+                backgroundTaskCount = 1,
+                hasAuthoritativeActivityState = true,
+            )
+            val subagentParent = CascadeSummary(
+                cascadeId = "cid-sub-parent",
+                title = "Subagent parent",
+                workspaceUri = "file:///Users/dev/sample-svc",
+                status = CortexStepStatus.UNSPECIFIED,
+                stepCount = 40,
+                originInstanceUuid = "inst-active",
+                originHostName = "dev-host-a",
+                hasRunningSubagents = true,
+                hasAuthoritativeActivityState = true,
+            )
+            val settledIdle = CascadeSummary(
+                cascadeId = "cid-idle",
+                title = "Finished chat",
+                workspaceUri = "file:///Users/dev/sample-svc",
+                status = CortexStepStatus.UNSPECIFIED,
+                stepCount = 20,
+                originInstanceUuid = "inst-active",
+                originHostName = "dev-host-a",
+            )
+
+            val all = listOf(runningMain1, runningMain2, bgTask1, bgTask2, subagentParent, settledIdle)
+            coordinator.conversationSyncStore.seedFixtureData(
+                workspaces = emptyList(),
+                projects = emptyList(),
+                summaries = all,
+            )
+
+            // 2 main-turn + 2 background-working + 1 running-subagent = 5 running total
+            val counts = SidebarTaskStatusHelper.countStatuses(all)
+            assertEquals(5, counts.runningCount)
+            assertEquals(
+                SidebarQuickStatusFilter.RUNNING,
+                SidebarTaskStatusHelper.classifyConversation(
+                    status = bgTask1.status,
+                    isBackgroundWorking = bgTask1.isBackgroundWorking,
+                    hasRunningSubagents = bgTask1.hasRunningSubagents,
+                ),
+            )
+
+            val filteredRunning = coordinator.conversationSyncStore.filteredSummaries(
+                hostScope = AgentsHostFilterScope.AllHosts,
+                quickFilter = AgentsQuickFilter.RUNNING,
+            )
+            assertEquals(5, filteredRunning.size)
+
+            val snapshot = coordinator.liveProgressSnapshot()
+            assertNotNull(snapshot)
+            assertEquals(5, snapshot.runningTaskCount)
+            assertEquals(LiveProgressPhase.RUNNING, snapshot.phase)
+
+            // Inside a background-working chat whose last step is a completed assistant reply,
+            // composer streaming remains false so the user can still reply freely (matching v2.42.0).
+            coordinator.chatStore.seedFixtureSteps(
+                stepsByCascade = mapOf(
+                    "cid-bg-1" to listOf(
+                        CascadeStep(
+                            stepIndex = 0,
+                            cascadeId = "cid-bg-1",
+                            type = CortexStepType.USER_INPUT,
+                            status = CortexStepStatus.DONE,
+                            userInput = "Merge PR",
+                        ),
+                        CascadeStep(
+                            stepIndex = 1,
+                            cascadeId = "cid-bg-1",
+                            type = CortexStepType.PLANNER_RESPONSE,
+                            status = CortexStepStatus.DONE,
+                            plannerResponse = PlannerResponsePayload(response = "PR merged, syncing local main in background."),
+                        ),
+                    ),
+                ),
+                questions = emptyList(),
+            )
+            coordinator.chatStore.setActiveCascade("cid-bg-1")
+            assertFalse(coordinator.isCascadeActivelyStreaming("cid-bg-1"))
+
+            // Offline host scrub clears transient background-working flags too.
+            coordinator.conversationSyncStore.applyHostOfflineStaleRunningCopy()
+            val afterOffline = coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == "cid-bg-1" }
+            assertFalse(afterOffline.isEffectivelyRunning)
+            assertEquals(0, afterOffline.backgroundTaskCount)
+        } finally {
+            coordinator.close()
+            mockHttp.close()
+        }
+    }
+}

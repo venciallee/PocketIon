@@ -76,13 +76,13 @@ public enum CortexStepStatus: Int, Codable, Sendable, CaseIterable {
         return .unspecified
     }
 
-    /// Maps upstream numeric `CascadeRunStatus` enum values:
-    /// `0 = UNSPECIFIED`, `1 = IDLE`, `2 = RUNNING`, `3 = WAITING_FOR_USER`, `4 = CANCELLED`.
+    /// Maps upstream numeric `CascadeRunStatus` enum values (verified against Antigravity
+    /// Browser `v2.42.0` `M.CascadeRunStatus`):
+    /// `0 = UNSPECIFIED`, `1 = IDLE`, `2 = RUNNING`, `3 = CANCELING`, `4 = BUSY`.
     public static func from(cascadeRunStatusCode code: Int) -> CortexStepStatus {
         switch code {
-        case 2: return .inProgress
-        case 3: return .waiting
-        case 4: return .cancelled
+        case 2, 4: return .inProgress
+        case 3: return .cancelled
         default: return .unspecified
         }
     }
@@ -3990,11 +3990,51 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public var trajectoryId: String?
     public var pendingWaitingSteps: [CascadeStep]
     public var blockedSubagentCount: Int
+    public var notFullyIdle: Bool
+    public var hasActivity: Bool
+    public var hasRunningSubagents: Bool
+    public var backgroundTaskCount: Int
     public var hasAuthoritativeAnnotations: Bool
     public var hasExplicitStatus: Bool
+    public var hasAuthoritativeActivityState: Bool
 
     public var needsTitleHydration: Bool {
         !hasResolvedTitle || CascadeSummaryTitleResolver.isPlaceholderTitle(title)
+    }
+
+    /// True when the main turn status itself is settled idle (`IDLE` / `UNSPECIFIED` / `DONE`).
+    public var isIdleRunStatus: Bool {
+        status == .done || status == .unspecified
+    }
+
+    /// True when the main LLM turn is idle with no active subagents, yet Antigravity reports
+    /// active background work (`notFullyIdle` or `backgroundTaskCount > 0`), matching
+    /// Antigravity Browser `v2.42.0` `Yn.isBackgroundWorking`.
+    public var isBackgroundWorking: Bool {
+        isIdleRunStatus && !hasRunningSubagents && (notFullyIdle || backgroundTaskCount > 0)
+    }
+
+    /// True when the main LLM turn or any child subagent is actively executing, matching
+    /// Antigravity Browser `v2.42.0` `Yn.isWorking`.
+    public var isActivelyWorking: Bool {
+        status == .inProgress || status == .pending || hasRunningSubagents
+    }
+
+    /// True when this conversation counts as Running in lists, filters, widgets, and
+    /// Dynamic Island / Live Activity (either main/subagent working OR background tasks running),
+    /// excluding waiting/blocked/error/cancelled states.
+    public var isEffectivelyRunning: Bool {
+        status != .waiting
+            && status != .blocked
+            && status != .error
+            && status != .cancelled
+            && (isActivelyWorking || isBackgroundWorking)
+    }
+
+    /// Display count for `"N task(s) running"` when background tasks are active.
+    public var effectiveRunningBackgroundTaskCount: Int {
+        if backgroundTaskCount > 0 { return backgroundTaskCount }
+        return isBackgroundWorking ? 1 : 0
     }
 
     public init(
@@ -4029,8 +4069,13 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         trajectoryId: String? = nil,
         pendingWaitingSteps: [CascadeStep] = [],
         blockedSubagentCount: Int = 0,
+        notFullyIdle: Bool = false,
+        hasActivity: Bool = false,
+        hasRunningSubagents: Bool = false,
+        backgroundTaskCount: Int = 0,
         hasAuthoritativeAnnotations: Bool = false,
-        hasExplicitStatus: Bool = true
+        hasExplicitStatus: Bool = true,
+        hasAuthoritativeActivityState: Bool = false
     ) {
         self.cascadeId = cascadeId
         self.title = title
@@ -4063,8 +4108,13 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.trajectoryId = trajectoryId
         self.pendingWaitingSteps = pendingWaitingSteps
         self.blockedSubagentCount = blockedSubagentCount
+        self.notFullyIdle = notFullyIdle
+        self.hasActivity = hasActivity
+        self.hasRunningSubagents = hasRunningSubagents
+        self.backgroundTaskCount = max(0, backgroundTaskCount)
         self.hasAuthoritativeAnnotations = hasAuthoritativeAnnotations
         self.hasExplicitStatus = hasExplicitStatus
+        self.hasAuthoritativeActivityState = hasAuthoritativeActivityState
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -4099,6 +4149,10 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         case trajectoryId
         case pendingWaitingSteps
         case blockedSubagentCount
+        case notFullyIdle
+        case hasActivity
+        case hasRunningSubagents
+        case backgroundTaskCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -4142,8 +4196,13 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.trajectoryId = try container.decodeIfPresent(String.self, forKey: .trajectoryId)
         self.pendingWaitingSteps = try container.decodeIfPresent([CascadeStep].self, forKey: .pendingWaitingSteps) ?? []
         self.blockedSubagentCount = try container.decodeIfPresent(Int.self, forKey: .blockedSubagentCount) ?? 0
+        self.notFullyIdle = try container.decodeIfPresent(Bool.self, forKey: .notFullyIdle) ?? false
+        self.hasActivity = try container.decodeIfPresent(Bool.self, forKey: .hasActivity) ?? false
+        self.hasRunningSubagents = try container.decodeIfPresent(Bool.self, forKey: .hasRunningSubagents) ?? false
+        self.backgroundTaskCount = max(0, try container.decodeIfPresent(Int.self, forKey: .backgroundTaskCount) ?? 0)
         self.hasAuthoritativeAnnotations = false
         self.hasExplicitStatus = true
+        self.hasAuthoritativeActivityState = false
     }
 }
 
