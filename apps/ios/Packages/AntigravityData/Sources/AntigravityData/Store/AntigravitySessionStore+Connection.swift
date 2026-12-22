@@ -2221,6 +2221,8 @@ extension AntigravitySessionStore {
         guard !isVerificationMode else { return }
         guard !isNetworkingSuspended else { return }
         lastBackgroundedAt = Date()
+        backgroundSuspensionCycleId &+= 1
+        lastBackgroundActionPoolResetAt = nil
         isAppInForegroundForPaging = false
         cancelSpeculativeHistoryPrefetch(cascadeId: nil, reason: "app-background")
         flushPendingStepsPersistence()
@@ -2289,12 +2291,30 @@ extension AntigravitySessionStore {
         kmpEngine != nil || rpcClient != nil
     }
 
-    /// Resets potentially stale HTTP/2 connection pools when a background Live Activity intent
+    /// Resets potentially stale HTTP/2 connection pools when a background Live Activity or Watch intent
     /// executes while foreground networking is suspended, without spinning up foreground streams.
-    public func resetTransportConnectionPoolsForBackgroundAction() async {
+    public func resetTransportConnectionPoolsForBackgroundAction(reason: String = "live-activity-action") async {
         guard !isVerificationMode, isNetworkingSuspended else { return }
-        await kmpEngine?.resetTransportConnectionPool(reason: "live-activity-action", force: true)
-        await rpcClient?.resetTransportConnectionPool(reason: "live-activity-action", force: true)
+        await kmpEngine?.resetTransportConnectionPool(reason: reason, force: true)
+        await rpcClient?.resetTransportConnectionPool(reason: reason, force: true)
+        lastResetBackgroundSuspensionCycleId = backgroundSuspensionCycleId
+        lastBackgroundActionPoolResetAt = Date()
+    }
+
+    /// Ensures background Watch/notification actions have a fresh transport pool after suspension,
+    /// resetting at most once per background suspension cycle (or after 20s idle) so consecutive
+    /// Watch polls reuse warm HTTP/2 connections instead of paying TLS+H2 handshake latency every time.
+    public func ensureBackgroundActionTransportReady(
+        force: Bool = false,
+        reason: String = "watch-background-action",
+        idleResetInterval: TimeInterval = 20.0
+    ) async {
+        guard !isVerificationMode, isNetworkingSuspended else { return }
+        let needsCycleReset = (lastResetBackgroundSuspensionCycleId != backgroundSuspensionCycleId)
+        let idleElapsed = lastBackgroundActionPoolResetAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        if force || needsCycleReset || idleElapsed >= idleResetInterval {
+            await resetTransportConnectionPoolsForBackgroundAction(reason: reason)
+        }
     }
 
     /// Resumes connectivity cleanly when the screen unlocks or the app returns to `.active`:
@@ -2357,6 +2377,7 @@ extension AntigravitySessionStore {
         let wasSuspended = isNetworkingSuspended
         let backgroundElapsed = lastBackgroundedAt.map { Date().timeIntervalSince($0) } ?? .infinity
         lastBackgroundedAt = nil
+        lastBackgroundActionPoolResetAt = nil
         isNetworkingSuspended = false
         if backgroundElapsed >= 15.0 {
             markAllStepCachesStaleForRevalidation()

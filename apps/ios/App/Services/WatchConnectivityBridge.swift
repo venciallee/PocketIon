@@ -3,6 +3,9 @@ import AntigravityData
 #if canImport(os)
 import os
 #endif
+#if canImport(UIKit) && os(iOS)
+import UIKit
+#endif
 #if canImport(WatchConnectivity) && os(iOS)
 import WatchConnectivity
 #endif
@@ -28,9 +31,14 @@ public final class WatchConnectivityBridge: NSObject {
         let createdAt: Date
     }
 
+    private static let minCoalescedPushInterval: TimeInterval = 0.35
+    private static let interactiveRefreshBudgetSeconds: TimeInterval = 2.5
+
     private weak var attachedStore: AntigravitySessionStore?
     private var lastPushedSnapshot: WatchCompanionSnapshot?
+    private var lastPushDispatchedAt: Date = .distantPast
     private var debounceTask: Task<Void, Never>?
+    private var pendingForcePush: Bool = false
     private var isAttached: Bool = false
     private var isActivated: Bool = false
     private var trackedWatchMessages: [String: TrackedWatchMessage] = [:]
@@ -39,18 +47,27 @@ public final class WatchConnectivityBridge: NSObject {
         super.init()
     }
 
+    private func bindStoreChangeHook(_ store: AntigravitySessionStore) {
+        store.onWatchCompanionStateDidChange = { [weak self, weak store] immediate in
+            guard let self, let store else { return }
+            self.sync(with: store, immediate: immediate)
+        }
+    }
+
     /// Registers `WCSession.default.delegate` and starts asynchronous activation at app startup
     /// (without blocking Frame 0 on snapshot projection or encoding) so watchOS background wakeups
     /// and `sendMessage` requests always find an activated companion bridge.
     public func activateEarly(store: AntigravitySessionStore) {
         self.attachedStore = store
         self.isAttached = true
+        bindStoreChangeHook(store)
         activateIfNeeded()
     }
 
     public func attach(store: AntigravitySessionStore) {
         self.attachedStore = store
         self.isAttached = true
+        bindStoreChangeHook(store)
         activateIfNeeded()
         sync(with: store, immediate: true, force: true)
     }
@@ -71,20 +88,41 @@ public final class WatchConnectivityBridge: NSObject {
         #endif
     }
 
+    /// Leading + bounded-interval (~350ms) coalesced sync so streaming bursts never starve Watch pushes,
+    /// while urgent waiting-approval transitions (`immediate == true`) flush synchronously.
     public func sync(with store: AntigravitySessionStore, immediate: Bool = false, force: Bool = false) {
         self.attachedStore = store
         guard !store.isVerificationMode, isAttached else { return }
         activateIfNeeded()
 
-        debounceTask?.cancel()
         if immediate {
+            debounceTask?.cancel()
+            debounceTask = nil
+            pendingForcePush = false
             pushSnapshotNow(from: store, force: force)
             return
         }
-        debounceTask = Task { @MainActor [weak self, weak store] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let self, let store else { return }
-            self.pushSnapshotNow(from: store, force: force)
+
+        let elapsed = Date().timeIntervalSince(lastPushDispatchedAt)
+        if elapsed >= Self.minCoalescedPushInterval {
+            debounceTask?.cancel()
+            debounceTask = nil
+            pendingForcePush = false
+            pushSnapshotNow(from: store, force: force)
+            return
+        }
+
+        pendingForcePush = pendingForcePush || force
+        if debounceTask == nil {
+            let remainingSeconds = max(0.05, Self.minCoalescedPushInterval - elapsed)
+            debounceTask = Task { @MainActor [weak self, weak store] in
+                try? await Task.sleep(nanoseconds: UInt64(remainingSeconds * 1_000_000_000))
+                guard !Task.isCancelled, let self, let store else { return }
+                let shouldForce = self.pendingForcePush
+                self.pendingForcePush = false
+                self.debounceTask = nil
+                self.pushSnapshotNow(from: store, force: shouldForce)
+            }
         }
     }
 
@@ -132,7 +170,8 @@ public final class WatchConnectivityBridge: NSObject {
     private func pushSnapshotNow(
         from store: AntigravitySessionStore,
         force: Bool = false,
-        prebuiltSnapshot: WatchCompanionSnapshot? = nil
+        prebuiltSnapshot: WatchCompanionSnapshot? = nil,
+        suppressLiveMessage: Bool = false
     ) {
         #if canImport(WatchConnectivity) && os(iOS)
         guard WCSession.isSupported() else { return }
@@ -150,8 +189,23 @@ public final class WatchConnectivityBridge: NSObject {
             return
         }
         guard let packed = WatchConnectivityCodec.compactSnapshotForWire(snapshot) else { return }
+        lastPushDispatchedAt = Date()
 
         let payload: [String: Any] = [WatchConnectivityCodec.snapshotKey: packed.data]
+        var deliveredLive = false
+        if !suppressLiveMessage && session.isReachable {
+            let byteCount = packed.data.count
+            session.sendMessageNonisolated(payload, replyHandler: nil) { error in
+                #if canImport(os)
+                Self.logger.error("sendMessage snapshot failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+                #endif
+                Task { @MainActor in
+                    WatchConnectivityBridge.shared.lastPushedSnapshot = nil
+                }
+            }
+            deliveredLive = true
+            lastPushedSnapshot = packed.snapshot
+        }
         var deliveredContext = false
         if session.isWatchAppInstalled {
             do {
@@ -163,18 +217,7 @@ public final class WatchConnectivityBridge: NSObject {
                 #endif
             }
         }
-        if session.isReachable {
-            let byteCount = packed.data.count
-            session.sendMessageNonisolated(payload, replyHandler: nil) { error in
-                #if canImport(os)
-                Self.logger.error("sendMessage snapshot failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
-                #endif
-                Task { @MainActor in
-                    WatchConnectivityBridge.shared.lastPushedSnapshot = nil
-                }
-            }
-            lastPushedSnapshot = packed.snapshot
-        } else if deliveredContext {
+        if !deliveredLive && (deliveredContext || suppressLiveMessage) {
             lastPushedSnapshot = packed.snapshot
         }
         #else
@@ -183,8 +226,282 @@ public final class WatchConnectivityBridge: NSObject {
             return
         }
         guard let packed = WatchConnectivityCodec.compactSnapshotForWire(snapshot) else { return }
+        lastPushDispatchedAt = Date()
         lastPushedSnapshot = packed.snapshot
         #endif
+    }
+
+    @MainActor
+    private final class WatchRefreshRaceState {
+        var completed: Bool = false
+        var timedOut: Bool = false
+    }
+
+    /// Async fast-lane command handler used by `WCSessionDelegate` callbacks. Wraps background
+    /// wakeups in `UIApplication.beginBackgroundTask`, waits briefly on cold-wake for transport
+    /// readiness, prepares suspended connection pools via `ensureBackgroundActionTransportReady`,
+    /// awaits approval/denial RPCs before returning `WatchCommandAck`, and races `.requestRefresh`
+    /// against an interactive budget so `replyHandler` directly returns fresh live data.
+    @discardableResult
+    public func handleIncomingCommandAsync(
+        _ command: WatchRemoteCommand,
+        deliveredViaQueuedTransfer: Bool = false,
+        replyWillDeliverSnapshot: Bool = false,
+        now: Date = Date()
+    ) async -> WatchCommandAck {
+        #if canImport(UIKit) && os(iOS)
+        let bgTaskBox = WatchBackgroundTaskBox()
+        let startedId = UIApplication.shared.beginBackgroundTask(withName: "PocketIonWatchCommand") {
+            bgTaskBox.endIfNeeded()
+        }
+        bgTaskBox.set(startedId)
+        var keepBackgroundTaskAlive = false
+        defer {
+            if !keepBackgroundTaskAlive {
+                bgTaskBox.endIfNeeded()
+            }
+        }
+        #endif
+
+        guard let store = attachedStore else {
+            return WatchCommandAck(accepted: false, reason: "PocketIon is not ready")
+        }
+
+        // Wait briefly on cold-wake for live transport bootstrap before failing or executing.
+        if !store.isVerificationMode,
+           !store.hasLiveActionTransport,
+           (!store.isInitialSessionCheckComplete || store.isConnectingToBackend) {
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if store.hasLiveActionTransport || store.isInitialSessionCheckComplete {
+                    break
+                }
+            }
+        }
+
+        // Defense-in-depth: approval-class commands MUST be verified on an unlocked Watch worn on wrist.
+        if command.kind.requiresWristUnlockApproval && !command.wristVerified {
+            return WatchCommandAck(accepted: false, reason: "Unlock Watch on wrist to approve")
+        }
+
+        // Defense-in-depth: approvals require a live path, <= 30s freshness, online phone & host, and active pending step.
+        if command.kind.requiresLivePathOnly {
+            let validation = WatchApprovalCommandValidator.validate(
+                command,
+                in: store,
+                deliveredViaQueuedTransfer: deliveredViaQueuedTransfer,
+                now: now
+            )
+            guard validation.isAllowed else {
+                let projected = projectSnapshot(from: store)
+                let latestSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+                lastPushedSnapshot = nil
+                pushSnapshotNow(
+                    from: store,
+                    force: true,
+                    prebuiltSnapshot: latestSnapshot,
+                    suppressLiveMessage: replyWillDeliverSnapshot
+                )
+                return WatchCommandAck(
+                    accepted: false,
+                    reason: validation.rejectionReason ?? "Not sent · Try again",
+                    updatedSnapshot: latestSnapshot
+                )
+            }
+        }
+
+        if store.isNetworkingSuspended {
+            await store.ensureBackgroundActionTransportReady(reason: "watch-command")
+        }
+
+        switch command.kind {
+        case .approveCommand:
+            let targetCid = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
+            if !targetCid.isEmpty {
+                NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: targetCid)
+            }
+            let waitingStep = store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex)
+            let fallbackWaitingStep = waitingStep ?? store.pendingWaitingStep
+            let summaryTitle = store.summaries.first(where: { $0.cascadeId == targetCid })?.pendingInteractionTitle
+            let pendingCmdText = fallbackWaitingStep?.runCommand?.proposedCommandLine
+                ?? fallbackWaitingStep?.runCommand?.commandLine
+                ?? summaryTitle
+                ?? ""
+            let riskLevel = WatchApprovalRiskClassifier.classify(commandLine: pendingCmdText).level
+
+            // Defense-in-depth: spoken auto-approval is strictly restricted to low-risk commands.
+            if command.confirmedByVoice && !riskLevel.allowsVoiceConfirmation {
+                return WatchCommandAck(accepted: false, reason: "Tap or Hold to approve")
+            }
+
+            let decision: InteractionDecision = {
+                switch command.approvalScope ?? .once {
+                case .always where riskLevel.allowsAlwaysAllow:
+                    return .alwaysAllow
+                case .session where riskLevel != .high:
+                    return .allowInConversation
+                case .once, .session, .always:
+                    return .allowWithFaceID
+                }
+            }()
+
+            let resolvedPreferredStepIndex: Int? = (waitingStep != nil)
+                ? (command.stepIndex ?? waitingStep?.stepIndex)
+                : nil
+            let resolved = await store.resolveWaitingApprovalForConversation(
+                targetCid,
+                allow: true,
+                preferredStepIndex: resolvedPreferredStepIndex,
+                biometricVerified: true,
+                decisionOverride: decision
+            )
+            let projected = projectSnapshot(from: store)
+            let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            lastPushedSnapshot = nil
+            pushSnapshotNow(
+                from: store,
+                force: true,
+                prebuiltSnapshot: updatedSnapshot,
+                suppressLiveMessage: replyWillDeliverSnapshot
+            )
+            if !resolved {
+                return WatchCommandAck(
+                    accepted: false,
+                    reason: "Not sent · Try again",
+                    updatedSnapshot: updatedSnapshot
+                )
+            }
+            return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
+
+        case .denyCommand:
+            let targetCid = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
+            if !targetCid.isEmpty {
+                NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: targetCid)
+            }
+            let waitingStep = store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex)
+            let resolvedPreferredStepIndex: Int? = (waitingStep != nil)
+                ? (command.stepIndex ?? waitingStep?.stepIndex)
+                : nil
+            let resolved = await store.resolveWaitingApprovalForConversation(
+                targetCid,
+                allow: false,
+                preferredStepIndex: resolvedPreferredStepIndex,
+                biometricVerified: false,
+                decisionOverride: .reject
+            )
+            let projected = projectSnapshot(from: store)
+            let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            lastPushedSnapshot = nil
+            pushSnapshotNow(
+                from: store,
+                force: true,
+                prebuiltSnapshot: updatedSnapshot,
+                suppressLiveMessage: replyWillDeliverSnapshot
+            )
+            if !resolved {
+                return WatchCommandAck(
+                    accepted: false,
+                    reason: "Not sent · Try again",
+                    updatedSnapshot: updatedSnapshot
+                )
+            }
+            return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
+
+        case .proceedPlan:
+            let targetCid = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
+            if !targetCid.isEmpty,
+               store.waitingStep(forCascadeId: targetCid, preferredStepIndex: command.stepIndex) != nil {
+                let resolved = await store.resolveWaitingApprovalForConversation(
+                    targetCid,
+                    allow: true,
+                    preferredStepIndex: command.stepIndex,
+                    biometricVerified: true,
+                    decisionOverride: .allowWithFaceID
+                )
+                let projected = projectSnapshot(from: store)
+                let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+                lastPushedSnapshot = nil
+                pushSnapshotNow(
+                    from: store,
+                    force: true,
+                    prebuiltSnapshot: updatedSnapshot,
+                    suppressLiveMessage: replyWillDeliverSnapshot
+                )
+                if !resolved {
+                    return WatchCommandAck(
+                        accepted: false,
+                        reason: "Not sent · Try again",
+                        updatedSnapshot: updatedSnapshot
+                    )
+                }
+                return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
+            }
+            return handleIncomingCommand(
+                command,
+                deliveredViaQueuedTransfer: deliveredViaQueuedTransfer,
+                replyWillDeliverSnapshot: replyWillDeliverSnapshot,
+                now: now
+            )
+
+        case .requestRefresh:
+            let focusCascadeId = command.cascadeId
+            let raceState = WatchRefreshRaceState()
+            let refreshTask = Task { @MainActor [weak self, weak store] in
+                guard let self, let store else { return }
+                await store.refreshForWatchSync(focusCascadeId: focusCascadeId)
+                raceState.completed = true
+                if raceState.timedOut {
+                    self.lastPushedSnapshot = nil
+                    self.pushSnapshotNow(from: store, force: true)
+                    #if canImport(UIKit) && os(iOS)
+                    bgTaskBox.endIfNeeded()
+                    #endif
+                }
+            }
+
+            let deadline = Date().addingTimeInterval(Self.interactiveRefreshBudgetSeconds)
+            while !raceState.completed && Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if !raceState.completed {
+                raceState.timedOut = true
+                #if canImport(UIKit) && os(iOS)
+                keepBackgroundTaskAlive = true
+                #endif
+                _ = refreshTask
+            }
+
+            let projected = projectSnapshot(from: store)
+            let freshSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            lastPushedSnapshot = nil
+            pushSnapshotNow(
+                from: store,
+                force: true,
+                prebuiltSnapshot: freshSnapshot,
+                suppressLiveMessage: replyWillDeliverSnapshot
+            )
+            return WatchCommandAck(accepted: true, updatedSnapshot: freshSnapshot)
+
+        case .fetchSessionDetail:
+            guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
+                return WatchCommandAck(accepted: false, reason: "Missing session id")
+            }
+            await store.hydrateStepsForWatchDetail(cascadeId: cascadeId)
+            let detail = WatchCompanionProjector.projectSessionDetail(cascadeId: cascadeId, from: store)
+            return WatchCommandAck(
+                accepted: detail != nil,
+                reason: detail == nil ? "Session unavailable" : nil,
+                sessionDetail: detail
+            )
+
+        case .selectDevice, .sendVoiceReply, .createVoiceTask, .acceptAllChanges, .openOnPhone:
+            return handleIncomingCommand(
+                command,
+                deliveredViaQueuedTransfer: deliveredViaQueuedTransfer,
+                replyWillDeliverSnapshot: replyWillDeliverSnapshot,
+                now: now
+            )
+        }
     }
 
     /// Applies an incoming `WatchRemoteCommand` from Apple Watch onto the attached `AntigravitySessionStore`.
@@ -192,6 +509,7 @@ public final class WatchConnectivityBridge: NSObject {
     public func handleIncomingCommand(
         _ command: WatchRemoteCommand,
         deliveredViaQueuedTransfer: Bool = false,
+        replyWillDeliverSnapshot: Bool = false,
         now: Date = Date()
     ) -> WatchCommandAck {
         guard let store = attachedStore else {
@@ -214,7 +532,7 @@ public final class WatchConnectivityBridge: NSObject {
             guard validation.isAllowed else {
                 let latestSnapshot = projectSnapshot(from: store)
                 lastPushedSnapshot = nil
-                pushSnapshotNow(from: store)
+                pushSnapshotNow(from: store, suppressLiveMessage: replyWillDeliverSnapshot)
                 return WatchCommandAck(
                     accepted: false,
                     reason: validation.rejectionReason ?? "Not sent · Try again",
@@ -340,10 +658,16 @@ public final class WatchConnectivityBridge: NSObject {
             let projected = projectSnapshot(from: store)
             let immediateSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
             lastPushedSnapshot = nil
-            pushSnapshotNow(from: store, force: true, prebuiltSnapshot: immediateSnapshot)
+            pushSnapshotNow(
+                from: store,
+                force: true,
+                prebuiltSnapshot: immediateSnapshot,
+                suppressLiveMessage: replyWillDeliverSnapshot
+            )
+            let focusCascadeId = command.cascadeId
             Task { @MainActor [weak self, weak store] in
                 guard let self, let store else { return }
-                await store.refreshWorkspacesAndSummaries(forceFullSync: true)
+                await store.refreshForWatchSync(focusCascadeId: focusCascadeId)
                 self.lastPushedSnapshot = nil
                 self.pushSnapshotNow(from: store, force: true)
             }
@@ -365,37 +689,13 @@ public final class WatchConnectivityBridge: NSObject {
         let projected = projectSnapshot(from: store)
         let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
         lastPushedSnapshot = nil
-        pushSnapshotNow(from: store, force: true, prebuiltSnapshot: updatedSnapshot)
-        return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
-    }
-
-    /// Async entry point used by live `WCSession` `replyHandler` calls so on-demand session detail fetches
-    /// can hydrate bounded step history from disk or the origin host before replying to Apple Watch.
-    public func handleIncomingCommandAsync(
-        _ command: WatchRemoteCommand,
-        deliveredViaQueuedTransfer: Bool = false,
-        now: Date = Date()
-    ) async -> WatchCommandAck {
-        if command.kind == .fetchSessionDetail {
-            guard let store = attachedStore else {
-                return WatchCommandAck(accepted: false, reason: "PocketIon is not ready")
-            }
-            guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
-                return WatchCommandAck(accepted: false, reason: "Missing session id")
-            }
-            await store.hydrateStepsForWatchDetail(cascadeId: cascadeId)
-            let detail = WatchCompanionProjector.projectSessionDetail(cascadeId: cascadeId, from: store)
-            return WatchCommandAck(
-                accepted: detail != nil,
-                reason: detail == nil ? "Session unavailable" : nil,
-                sessionDetail: detail
-            )
-        }
-        return handleIncomingCommand(
-            command,
-            deliveredViaQueuedTransfer: deliveredViaQueuedTransfer,
-            now: now
+        pushSnapshotNow(
+            from: store,
+            force: true,
+            prebuiltSnapshot: updatedSnapshot,
+            suppressLiveMessage: replyWillDeliverSnapshot
         )
+        return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
     }
 
     private func applyDeviceSelection(_ deviceId: String?, in store: AntigravitySessionStore) {
@@ -498,7 +798,11 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         }
         guard let command = WatchConnectivityCodec.decodeCommandPayload(message) else { return }
         Task { @MainActor in
-            WatchConnectivityBridge.shared.handleIncomingCommand(command)
+            _ = await WatchConnectivityBridge.shared.handleIncomingCommandAsync(
+                command,
+                deliveredViaQueuedTransfer: false,
+                replyWillDeliverSnapshot: false
+            )
         }
     }
 
@@ -525,7 +829,8 @@ extension WatchConnectivityBridge: WCSessionDelegate {
             Task { @MainActor in
                 let ack = await WatchConnectivityBridge.shared.handleIncomingCommandAsync(
                     command,
-                    deliveredViaQueuedTransfer: false
+                    deliveredViaQueuedTransfer: false,
+                    replyWillDeliverSnapshot: true
                 )
                 replyBox.send(WatchConnectivityCodec.encodeCommandAckPayload(ack))
             }
@@ -573,13 +878,37 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         // Approval-class commands NEVER execute from queued transferUserInfo deliveries.
         guard !command.kind.requiresLivePathOnly else { return }
         Task { @MainActor in
-            _ = WatchConnectivityBridge.shared.handleIncomingCommand(
+            _ = await WatchConnectivityBridge.shared.handleIncomingCommandAsync(
                 command,
-                deliveredViaQueuedTransfer: true
+                deliveredViaQueuedTransfer: true,
+                replyWillDeliverSnapshot: false
             )
         }
     }
 }
+
+#if canImport(UIKit) && os(iOS)
+private final class WatchBackgroundTaskBox: Sendable {
+    private let taskId = OSAllocatedUnfairLock<UIBackgroundTaskIdentifier>(initialState: .invalid)
+
+    func set(_ id: UIBackgroundTaskIdentifier) {
+        taskId.withLock { $0 = id }
+    }
+
+    func endIfNeeded() {
+        let id = taskId.withLock { current -> UIBackgroundTaskIdentifier in
+            let previous = current
+            current = .invalid
+            return previous
+        }
+        if id != .invalid {
+            Task { @MainActor in
+                UIApplication.shared.endBackgroundTask(id)
+            }
+        }
+    }
+}
+#endif
 
 private extension WCSession {
     /// Invokes Objective-C `WCSession.sendMessage(_:replyHandler:errorHandler:)` from a

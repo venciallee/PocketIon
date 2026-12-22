@@ -270,6 +270,14 @@ public final class AntigravitySessionStore {
     /// Non-observing snapshot of `activeSummary?.workspaceUri` so inline embed cards inside chat
     /// cells can format workspace-relative paths without subscribing every cell to store mutations.
     @ObservationIgnored public internal(set) var nonTrackingActiveWorkspaceURI: String? = nil
+    private static func watchWaitingApprovalSignature(for list: [CascadeSummary]) -> [String] {
+        list.compactMap { s -> String? in
+            guard s.status == .waiting || s.status == .blocked else { return nil }
+            let waitIdx = s.pendingWaitingSteps.last?.stepIndex ?? s.currentStepIndex
+            return "\(s.cascadeId)|\(s.status.rawValue)|\(waitIdx)|\(s.pendingInteractionTitle ?? "")"
+        }
+    }
+
     public var summaries: [CascadeSummary] {
         didSet {
             sidebarSnapshotRevision &+= 1
@@ -277,6 +285,11 @@ public final class AntigravitySessionStore {
             recordKnownCloudIds(from: summaries)
             syncSubagentWaitingStepsFromSummaries(summaries)
             reconcileStreamingIdleHysteresis()
+            if let onWatchCompanionStateDidChange {
+                let oldWaiting = Self.watchWaitingApprovalSignature(for: oldValue)
+                let newWaiting = Self.watchWaitingApprovalSignature(for: summaries)
+                onWatchCompanionStateDidChange(oldWaiting != newWaiting)
+            }
         }
     }
     public var automations: [AutomationItem]
@@ -418,6 +431,14 @@ public final class AntigravitySessionStore {
                     lastProjectionIdentityByCascadeId.removeValue(forKey: cid)
                 }
                 displayItemsRevisionByCascadeId[cid] = (displayItemsRevisionByCascadeId[cid] ?? 0) &+ 1
+            }
+            if let onWatchCompanionStateDidChange {
+                let hasWaitingTransition = mutatedIds.contains { cid in
+                    let oldWaiting = (oldValue[cid] ?? []).filter(\.isWaitingForUser).map(\.stepIndex)
+                    let newWaiting = (stepsByCascadeId[cid] ?? []).filter(\.isWaitingForUser).map(\.stepIndex)
+                    return oldWaiting != newWaiting
+                }
+                onWatchCompanionStateDidChange(hasWaitingTransition)
             }
         }
     }
@@ -891,6 +912,16 @@ public final class AntigravitySessionStore {
     /// starts an agent task, allowing `NotificationCoordinator` to request notification permission
     /// contextually instead of interrupting cold launch.
     public var onUserTaskDispatched: (@MainActor () -> Void)? = nil
+
+    /// Optional hook fired whenever Watch-relevant state (`summaries` or `stepsByCascadeId`) changes.
+    /// `immediate == true` signals a waiting-approval transition or resolution that should bypass coalescing.
+    @ObservationIgnored public var onWatchCompanionStateDidChange: (@MainActor (_ immediate: Bool) -> Void)? = nil
+
+    /// Tracks per-background-suspension-cycle transport pool resets so the first Watch/notification wakeup
+    /// gets fresh sockets while consecutive polls within the same cycle reuse warm HTTP/2 connections.
+    @ObservationIgnored internal var backgroundSuspensionCycleId: UInt64 = 0
+    @ObservationIgnored internal var lastResetBackgroundSuspensionCycleId: UInt64 = 0
+    @ObservationIgnored internal var lastBackgroundActionPoolResetAt: Date? = nil
 
     internal func notifyUserTaskDispatched() {
         guard !isVerificationMode, !isInteractiveDemoMode else { return }
@@ -2361,9 +2392,14 @@ public final class AntigravitySessionStore {
                 self.displayItemsCacheByCascadeId[cascadeId] = projection.displayItems
                 self.lastProjectionIdentityByCascadeId[cascadeId] = capturedIdentity
                 if applyStepsToStore {
+                    let oldWaiting = (self.stepsByCascadeId[cascadeId] ?? []).filter(\.isWaitingForUser).map(\.stepIndex)
                     self.isApplyingPrecomputedSteps = true
                     self.stepsByCascadeId[cascadeId] = projection.canonicalSteps
                     self.isApplyingPrecomputedSteps = false
+                    if let onWatchCompanionStateDidChange = self.onWatchCompanionStateDidChange {
+                        let newWaiting = projection.canonicalSteps.filter(\.isWaitingForUser).map(\.stepIndex)
+                        onWatchCompanionStateDidChange(oldWaiting != newWaiting)
+                    }
                 }
                 for embed in projection.harvestedEmbeds {
                     if self.resolvedEmbedCache[embed.normalizedPath]?.textContent != embed.textContent {

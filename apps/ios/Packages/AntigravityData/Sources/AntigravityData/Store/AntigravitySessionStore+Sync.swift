@@ -2058,6 +2058,122 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Background-safe summary + priority tail-step refresh for Apple Watch live sync.
+    /// Works even while iOS foreground networking is suspended by reusing the per-cycle warm
+    /// transport pool (`ensureBackgroundActionTransportReady`), refreshing summaries via KMP or
+    /// Swift RPC, and tail-syncing up to 2 priority sessions (Watch's focused session + top
+    /// waiting/running session whose loaded steps are empty or behind).
+    public func refreshForWatchSync(focusCascadeId: String? = nil) async {
+        guard !isVerificationMode,
+              isDeviceNetworkReachable,
+              (hasPairedBackend || isLiveBackendConnected),
+              (kmpEngine != nil || rpcClient != nil) else {
+            return
+        }
+        let generation = hostSwitchGeneration
+        if isNetworkingSuspended {
+            await ensureBackgroundActionTransportReady(reason: "watch-sync")
+            guard hostSwitchGeneration == generation else { return }
+        }
+        let targetScope: AgentsHostFilterScope? = {
+            if isLiveBackendConnected && activeHost.isOnline {
+                return nil
+            }
+            if isCloudOnline && !isCloudReauthRequired {
+                return .antigravityCloud
+            }
+            return nil
+        }()
+        await refreshWorkspacesAndSummaries(
+            forceFullSync: false,
+            includeAutomations: false,
+            skipRelayMetadataProbe: true,
+            targetScope: targetScope,
+            expectedGeneration: generation,
+            silent: true,
+            allowWhileNetworkingSuspended: true
+        )
+        guard hostSwitchGeneration == generation else { return }
+
+        var prioritySummaries: [CascadeSummary] = []
+        var seenCascadeIds = Set<String>()
+
+        if let rawFocus = focusCascadeId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawFocus.isEmpty,
+           let focused = summaries.first(where: {
+               $0.cascadeId == rawFocus || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, rawFocus)
+           }) {
+            prioritySummaries.append(focused)
+            seenCascadeIds.insert(focused.cascadeId)
+        }
+
+        let candidates = summaries
+            .filter { !seenCascadeIds.contains($0.cascadeId) }
+            .filter { summary in
+                let isActive = summary.status == .waiting || summary.status == .blocked
+                    || summary.status == .inProgress || summary.status == .pending
+                guard isActive else { return false }
+                let loaded = stepsByCascadeId[summary.cascadeId] ?? []
+                if loaded.isEmpty { return true }
+                if loaded.count < summary.stepCount { return true }
+                if (summary.status == .waiting || summary.status == .blocked),
+                   !loaded.contains(where: \.isWaitingForUser) {
+                    return true
+                }
+                return false
+            }
+            .sorted { lhs, rhs in
+                let lhsWaiting = (lhs.status == .waiting || lhs.status == .blocked)
+                let rhsWaiting = (rhs.status == .waiting || rhs.status == .blocked)
+                if lhsWaiting != rhsWaiting { return lhsWaiting }
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+                return lhs.cascadeId < rhs.cascadeId
+            }
+
+        if let topCandidate = candidates.first, prioritySummaries.count < 2 {
+            prioritySummaries.append(topCandidate)
+        }
+
+        for summary in prioritySummaries.prefix(2) {
+            let cid = summary.cascadeId
+            let isCloud = resolveEffectiveCloudRuntime(for: cid, summary: summary)
+            let fetched: [CascadeStep]?
+            if let engine = kmpEngine {
+                fetched = try? await engine.refreshLatestSteps(
+                    cascadeId: cid,
+                    knownStepCount: summary.stepCount,
+                    isCloud: isCloud,
+                    instanceUuidOverride: summary.originInstanceUuid
+                )
+            } else if let client = rpcClient {
+                fetched = try? await client.fetchAllTrajectorySteps(
+                    cascadeId: cid,
+                    knownStepCount: summary.stepCount,
+                    isCloud: isCloud,
+                    instanceUuidOverride: summary.originInstanceUuid,
+                    preferTailOnly: true
+                )
+            } else {
+                fetched = nil
+            }
+            guard hostSwitchGeneration == generation else { return }
+            guard let fetched, !fetched.isEmpty else { continue }
+            let existing = stepsByCascadeId[cid] ?? []
+            let totalHint = max(summary.stepCount, (fetched.map(\.stepIndex).max() ?? 0) + 1)
+            let merged = CacheValueTierPolicy.mergeTailAwareStepSlices(
+                existing: existing,
+                incoming: fetched,
+                totalLengthHint: totalHint
+            )
+            if !merged.isEmpty {
+                stepsByCascadeId[cid] = merged
+                if activeCascadeId == cid {
+                    activeSteps = merged
+                }
+            }
+        }
+    }
+
     internal enum HeartbeatTickIntent {
         case targetVerifyOnly
         case workspaceReconcile

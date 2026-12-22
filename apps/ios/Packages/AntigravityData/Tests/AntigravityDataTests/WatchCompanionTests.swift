@@ -1647,4 +1647,640 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertFalse(WatchRemoteCommandKind.fetchSessionDetail.requiresLivePathOnly)
         XCTAssertFalse(WatchRemoteCommandKind.fetchSessionDetail.allowsOfflineQueueing)
     }
+
+    // MARK: - Watch Sync & Approval Fast-Lane Regression Tests
+
+    @MainActor
+    func testProjectorAndValidatorUseSummaryPendingWaitingStepsBeforeStepsLoad() {
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macHost = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: true,
+            latencyMs: 22
+        )
+        store.hosts = [macHost]
+        store.activeHost = macHost
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.isLiveBackendConnected = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "mac-1", name: "MacBook Pro", status: .connected)
+        ]
+
+        let waitingStep = CascadeStep(
+            cascadeId: "cas-summary-wait",
+            stepIndex: 5,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-5",
+                commandLine: "npm test",
+                proposedCommandLine: "npm test",
+                cwd: "/workspace/app"
+            ),
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(
+                    proposedCommandLine: "npm test",
+                    cwd: "/workspace/app"
+                )
+            )
+        )
+        let summary = CascadeSummary(
+            cascadeId: "cas-summary-wait",
+            title: "Run unit suite",
+            workspaceUri: "file:///workspace/app",
+            status: .waiting,
+            stepCount: 6,
+            currentStepIndex: 6,
+            totalSteps: 6,
+            pendingInteractionTitle: "Fallback title",
+            isCloud: false,
+            originInstanceUuid: "mac-1",
+            originHostName: "MacBook Pro",
+            pendingWaitingSteps: [waitingStep]
+        )
+        store.summaries = [summary]
+        store.stepsByCascadeId = [:]
+
+        let snapshot = WatchCompanionProjector.project(from: store)
+        let projectedSession = snapshot.sessions.first(where: { $0.cascadeId == "cas-summary-wait" })
+        XCTAssertEqual(projectedSession?.pendingApproval?.stepIndex, 5)
+        XCTAssertEqual(projectedSession?.pendingApproval?.commandLine, "npm test")
+        XCTAssertEqual(snapshot.activeApproval?.stepIndex, 5)
+
+        let exactMatchCmd = WatchRemoteCommand(
+            kind: .approveCommand,
+            cascadeId: "cas-summary-wait",
+            stepIndex: 5,
+            wristVerified: true
+        )
+        XCTAssertTrue(WatchApprovalCommandValidator.validate(exactMatchCmd, in: store).isAllowed)
+
+        let mismatchedCmd = WatchRemoteCommand(
+            kind: .approveCommand,
+            cascadeId: "cas-summary-wait",
+            stepIndex: 4,
+            wristVerified: true
+        )
+        XCTAssertFalse(WatchApprovalCommandValidator.validate(mismatchedCmd, in: store).isAllowed)
+    }
+
+    @MainActor
+    func testWatchCompanionStateDidChangeFiresWithImmediateOnWaitingTransitions() {
+        let store = AntigravitySessionStore.makeLiveStore()
+        var recordedImmediates: [Bool] = []
+        store.onWatchCompanionStateDidChange = { immediate in
+            recordedImmediates.append(immediate)
+        }
+
+        let runningSummary = CascadeSummary(
+            cascadeId: "cas-hook",
+            title: "Hook test",
+            workspaceUri: "file:///workspace/app",
+            status: .inProgress,
+            stepCount: 2,
+            currentStepIndex: 2,
+            totalSteps: 4
+        )
+        store.summaries = [runningSummary]
+        XCTAssertEqual(recordedImmediates.last, false)
+
+        var waitingSummary = runningSummary
+        waitingSummary.status = .waiting
+        waitingSummary.pendingInteractionTitle = "git status"
+        store.summaries = [waitingSummary]
+        XCTAssertEqual(recordedImmediates.last, true)
+
+        let normalStep = CascadeStep(
+            cascadeId: "cas-hook",
+            stepIndex: 0,
+            type: .userInput,
+            status: .done,
+            userInput: "Check status"
+        )
+        store.stepsByCascadeId["cas-hook"] = [normalStep]
+        XCTAssertEqual(recordedImmediates.last, false)
+
+        let waitingStep = CascadeStep(
+            cascadeId: "cas-hook",
+            stepIndex: 1,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-1",
+                commandLine: "git status",
+                proposedCommandLine: "git status",
+                cwd: "/workspace/app"
+            ),
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(
+                    proposedCommandLine: "git status",
+                    cwd: "/workspace/app"
+                )
+            )
+        )
+        store.stepsByCascadeId["cas-hook"] = [normalStep, waitingStep]
+        XCTAssertEqual(recordedImmediates.last, true)
+    }
+
+    @MainActor
+    func testSuspendedRefreshForWatchSyncResetsPoolOncePerCycleAndTailSyncsPrioritySessions() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        let focusSummary = CascadeSummary(
+            cascadeId: "cas-focus",
+            title: "Focused session",
+            workspaceUri: "file:///workspace/app",
+            status: .done,
+            stepCount: 3,
+            currentStepIndex: 3,
+            totalSteps: 3,
+            updatedAt: Date().addingTimeInterval(-30)
+        )
+        let waitingSummary = CascadeSummary(
+            cascadeId: "cas-waiting",
+            title: "Waiting session",
+            workspaceUri: "file:///workspace/app",
+            status: .waiting,
+            stepCount: 4,
+            currentStepIndex: 4,
+            totalSteps: 4,
+            updatedAt: Date()
+        )
+        let idleSummary = CascadeSummary(
+            cascadeId: "cas-idle",
+            title: "Older idle session",
+            workspaceUri: "file:///workspace/app",
+            status: .done,
+            stepCount: 2,
+            currentStepIndex: 2,
+            totalSteps: 2,
+            updatedAt: Date().addingTimeInterval(-120)
+        )
+        await engine.configure(
+            summaries: [focusSummary, waitingSummary, idleSummary],
+            stepsByCascadeId: [
+                "cas-focus": [
+                    CascadeStep(
+                        cascadeId: "cas-focus",
+                        stepIndex: 2,
+                        type: .plannerResponse,
+                        status: .done,
+                        plannerResponse: PlannerResponsePayload(response: "Latest focus reply")
+                    )
+                ],
+                "cas-waiting": [
+                    CascadeStep(
+                        cascadeId: "cas-waiting",
+                        stepIndex: 3,
+                        type: .runCommand,
+                        status: .waiting,
+                        runCommand: RunCommandPayload(
+                            commandId: "cmd-3",
+                            commandLine: "swift test",
+                            proposedCommandLine: "swift test",
+                            cwd: "/workspace/app"
+                        ),
+                        requestedInteraction: RequestedInteraction(
+                            kind: .runCommand,
+                            runCommand: RunCommandInteractionSpec(
+                                proposedCommandLine: "swift test",
+                                cwd: "/workspace/app"
+                            )
+                        )
+                    )
+                ]
+            ]
+        )
+
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost.isOnline = true
+        store.activeCascadeId = "cas-focus"
+        store.suspendNetworkingForBackground()
+        XCTAssertTrue(store.isNetworkingSuspended)
+
+        await store.refreshForWatchSync(focusCascadeId: "cas-focus")
+        await store.refreshForWatchSync(focusCascadeId: "cas-focus")
+
+        let poolResets = await engine.resetPoolReasons
+        let summaryRefreshes = await engine.refreshSummariesCount
+        let tailCalls = await engine.refreshLatestStepsCalls
+
+        XCTAssertEqual(poolResets.count, 1, "Should reset suspended pool once per suspension cycle and reuse warm pool on consecutive polls")
+        XCTAssertEqual(summaryRefreshes, 2)
+        XCTAssertTrue(tailCalls.contains("cas-focus"))
+        XCTAssertTrue(tailCalls.contains("cas-waiting"))
+        XCTAssertFalse(tailCalls.contains("cas-idle"))
+        XCTAssertEqual(store.stepsByCascadeId["cas-focus"]?.last?.plannerResponse?.response, "Latest focus reply")
+        XCTAssertEqual(store.activeSteps.last?.plannerResponse?.response, "Latest focus reply")
+        XCTAssertEqual(store.stepsByCascadeId["cas-waiting"]?.last?.stepIndex, 3)
+    }
+
+    @MainActor
+    func testResolveWaitingApprovalForConversationWithDecisionOverrideAndUnloadedSteps() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        let waitingStep = CascadeStep(
+            cascadeId: "cas-watch-approve",
+            stepIndex: 3,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-3",
+                commandLine: "npm test",
+                proposedCommandLine: "npm test",
+                cwd: "/workspace/app"
+            ),
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(
+                    proposedCommandLine: "npm test",
+                    cwd: "/workspace/app"
+                )
+            )
+        )
+        await engine.configure(
+            summaries: [],
+            stepsByCascadeId: ["cas-watch-approve": [waitingStep]]
+        )
+
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost.isOnline = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cas-watch-approve",
+                title: "Approve from Watch",
+                workspaceUri: "file:///workspace/app",
+                status: .waiting,
+                stepCount: 4,
+                currentStepIndex: 4,
+                totalSteps: 4,
+                pendingInteractionTitle: "npm test"
+            )
+        ]
+        store.stepsByCascadeId = [:]
+
+        var immediateNotified = false
+        store.onWatchCompanionStateDidChange = { immediate in
+            if immediate { immediateNotified = true }
+        }
+
+        let resolved = await store.resolveWaitingApprovalForConversation(
+            "cas-watch-approve",
+            allow: true,
+            preferredStepIndex: 3,
+            biometricVerified: true,
+            decisionOverride: .allowInConversation
+        )
+
+        let checkCount = await engine.checkApprovalStepCount
+        let resolvedCalls = await engine.resolvedInteractions
+
+        XCTAssertTrue(resolved)
+        XCTAssertEqual(checkCount, 1, "Should use fast-lane checkApprovalStep when steps are unloaded")
+        XCTAssertEqual(resolvedCalls.count, 1)
+        XCTAssertEqual(resolvedCalls.first?.stepIndex, 3)
+        XCTAssertEqual(resolvedCalls.first?.decision, .allowInConversation)
+        XCTAssertTrue(immediateNotified)
+        XCTAssertEqual(store.summaries.first(where: { $0.cascadeId == "cas-watch-approve" })?.status, .inProgress)
+    }
+
+    @MainActor
+    func testResolveNotificationApprovalActionWithUnloadedStepsIgnoresOneBasedStepIndexFallback() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        let liveWaitingStep = CascadeStep(
+            cascadeId: "cas-notif-unloaded",
+            stepIndex: 3,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-3",
+                commandLine: "git status",
+                proposedCommandLine: "git status",
+                cwd: "/workspace/app"
+            ),
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(
+                    proposedCommandLine: "git status",
+                    cwd: "/workspace/app"
+                )
+            )
+        )
+        await engine.configure(
+            summaries: [],
+            stepsByCascadeId: ["cas-notif-unloaded": [liveWaitingStep]]
+        )
+
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost.isOnline = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cas-notif-unloaded",
+                title: "Notification action with unloaded steps",
+                workspaceUri: "file:///workspace/app",
+                status: .waiting,
+                stepCount: 4,
+                currentStepIndex: 4,
+                totalSteps: 4,
+                pendingInteractionTitle: "git status",
+                pendingWaitingSteps: []
+            )
+        ]
+        store.stepsByCascadeId = [:]
+
+        await store.resolveNotificationApprovalAction(
+            cascadeId: "cas-notif-unloaded",
+            stepIndex: 4,
+            allow: true
+        )
+
+        let resolvedCalls = await engine.resolvedInteractions
+        XCTAssertEqual(resolvedCalls.count, 1)
+        XCTAssertEqual(resolvedCalls.first?.stepIndex, 3)
+        XCTAssertEqual(store.summaries.first(where: { $0.cascadeId == "cas-notif-unloaded" })?.status, .inProgress)
+    }
+
+    @MainActor
+    func testRefreshForWatchSyncAbortsWhenHostSwitchGenerationChangesMidFlight() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        let focusSummary = CascadeSummary(
+            cascadeId: "cas-gen-focus",
+            title: "Generation focus",
+            workspaceUri: "file:///workspace/app",
+            status: .inProgress,
+            stepCount: 3,
+            currentStepIndex: 3,
+            totalSteps: 3
+        )
+        let staleStep = CascadeStep(
+            cascadeId: "cas-gen-focus",
+            stepIndex: 2,
+            type: .plannerResponse,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "Stale host reply")
+        )
+        await engine.configure(
+            summaries: [focusSummary],
+            stepsByCascadeId: ["cas-gen-focus": [staleStep]]
+        )
+
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost.isOnline = true
+        store.activeCascadeId = "cas-gen-focus"
+        store.suspendNetworkingForBackground()
+
+        await engine.setOnRefreshLatestSteps {
+            await MainActor.run {
+                store.hostSwitchGeneration &+= 1
+            }
+        }
+
+        await store.refreshForWatchSync(focusCascadeId: "cas-gen-focus")
+
+        XCTAssertTrue(store.stepsByCascadeId["cas-gen-focus"] == nil)
+        XCTAssertTrue(store.activeSteps.isEmpty)
+    }
+
+    @MainActor
+    func testSuspendedRefreshWorkspacesAndSummariesDoesNotStartOfflineRecoveryLoop() async {
+        let engine = WatchSyncTestKmpEngineDouble()
+        await engine.configure(
+            summaries: [],
+            stepsByCascadeId: [:],
+            succeededInstanceUuids: [],
+            cloudSucceeded: false
+        )
+
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macHost = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: true,
+            latencyMs: 20
+        )
+        store.kmpEngine = engine
+        store.hosts = [macHost]
+        store.activeHost = macHost
+        store.selectedHostScope = .localHost(id: "mac-1", name: "MacBook Pro")
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.suspendNetworkingForBackground()
+        XCTAssertTrue(store.isNetworkingSuspended)
+
+        for _ in 0..<4 {
+            await store.refreshWorkspacesAndSummaries(
+                forceFullSync: false,
+                includeAutomations: false,
+                skipRelayMetadataProbe: true,
+                targetScope: .localHost(id: "mac-1", name: "MacBook Pro"),
+                silent: true,
+                allowWhileNetworkingSuspended: true
+            )
+        }
+
+        XCTAssertFalse(store.isLiveBackendConnected)
+        XCTAssertTrue(store.summaryPollingTask == nil, "Suspended background Watch sync must not start foreground offline recovery loop")
+    }
+}
+
+private actor WatchSyncTestKmpEngineDouble: AntigravityKmpEnginePort {
+    nonisolated var engineName: String { "WatchSyncTestKmpEngineDouble" }
+    nonisolated var lastHandshakeDiagnostic: String { "engine=WatchSyncTestKmpEngineDouble" }
+    nonisolated var validatesRelayCommandBeforeWrite: Bool { false }
+
+    var summariesToReturn: [CascadeSummary] = []
+    var stepsByCascadeId: [String: [CascadeStep]] = [:]
+    var succeededInstanceUuidsToReturn: [String] = ["mac-1"]
+    var cloudSucceededToReturn: Bool = true
+    var onRefreshLatestSteps: (@Sendable () async -> Void)? = nil
+    var resetPoolReasons: [String] = []
+    var refreshSummariesCount: Int = 0
+    var refreshLatestStepsCalls: [String] = []
+    var checkApprovalStepCount: Int = 0
+    var resolvedInteractions: [(stepIndex: Int, decision: InteractionDecision)] = []
+
+    func configure(
+        summaries: [CascadeSummary],
+        stepsByCascadeId: [String: [CascadeStep]],
+        succeededInstanceUuids: [String] = ["mac-1"],
+        cloudSucceeded: Bool = true
+    ) {
+        self.summariesToReturn = summaries
+        self.stepsByCascadeId = stepsByCascadeId
+        self.succeededInstanceUuidsToReturn = succeededInstanceUuids
+        self.cloudSucceededToReturn = cloudSucceeded
+    }
+
+    func setOnRefreshLatestSteps(_ hook: (@Sendable () async -> Void)?) {
+        self.onRefreshLatestSteps = hook
+    }
+
+    func connectDirectLan(
+        endpointURLString: String,
+        csrfToken: String,
+        certSHA256: String?,
+        hostName: String,
+        isRestoringSavedSession: Bool
+    ) async throws -> BackendHandshakeResult {
+        throw AntigravityRPCError.httpError(statusCode: 503, body: "Not connected")
+    }
+
+    func connectCloudRelay(
+        relayURLString: String,
+        sessionCookie: String,
+        authUser: String?,
+        resolvedInstanceUuid: String?,
+        relayApiKey: String?,
+        hostName: String,
+        isRestoringSavedSession: Bool,
+        strictTargetMatch: Bool
+    ) async throws -> BackendHandshakeResult {
+        throw AntigravityRPCError.httpError(statusCode: 503, body: "Not connected")
+    }
+
+    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+        HostReachabilityProbeResult(latencyMs: 10, isSelectedHostOnline: true)
+    }
+
+    func refreshWorkspacesAndSummaries(
+        hostScope: AgentsHostFilterScope,
+        skipRelayListRefresh: Bool
+    ) async throws -> KmpFederatedSyncResult {
+        refreshSummariesCount += 1
+        return KmpFederatedSyncResult(
+            workspaces: [],
+            summaries: summariesToReturn,
+            succeededInstanceUuids: succeededInstanceUuidsToReturn,
+            cloudSucceeded: cloudSucceededToReturn
+        )
+    }
+
+    func syncSteps(
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep] {
+        stepsByCascadeId[cascadeId] ?? []
+    }
+
+    func refreshLatestSteps(
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep] {
+        refreshLatestStepsCalls.append(cascadeId)
+        if let hook = onRefreshLatestSteps {
+            await hook()
+        }
+        return stepsByCascadeId[cascadeId] ?? []
+    }
+
+    func forceSyncSteps(
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep] {
+        stepsByCascadeId[cascadeId] ?? []
+    }
+
+    func startConversation(
+        workspaceUri: String,
+        initialPrompt: String,
+        modelId: String,
+        cloudProjectId: String?,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> String {
+        "cas-created"
+    }
+
+    func sendMessage(
+        cascadeId: String,
+        message: String,
+        workspaceUri: String,
+        attachments: [ComposerAttachmentChip],
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        isOptimisticDraft: Bool
+    ) async throws -> KmpSendMessageResult {
+        KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+    }
+
+    func checkApprovalStep(
+        cascadeId: String,
+        sourceCascadeId: String,
+        index: Int,
+        origin: String?,
+        isCloud: Bool
+    ) async throws -> CascadeStep? {
+        checkApprovalStepCount += 1
+        return (stepsByCascadeId[cascadeId] ?? []).first(where: { $0.stepIndex == index })
+    }
+
+    func resolveWaitingInteraction(
+        step: CascadeStep,
+        decision: InteractionDecision,
+        workspaceUri: String?,
+        instanceUuidOverride: String?
+    ) async throws -> CascadeUserInteractionPayload {
+        resolvedInteractions.append((step.stepIndex, decision))
+        return CascadeUserInteractionPayload(
+            cascadeId: step.cascadeId,
+            stepIndex: step.stepIndex,
+            kind: .runCommand,
+            runCommand: .init(
+                confirm: decision != .reject,
+                proposedCommandLine: step.runCommand?.proposedCommandLine ?? "",
+                submittedCommandLine: step.runCommand?.commandLine ?? "",
+                faceIdVerified: true
+            )
+        )
+    }
+
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+
+    func resetTransportConnectionPool(reason: String, force: Bool) async {
+        resetPoolReasons.append(reason)
+    }
+
+    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+    nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+    nonisolated func onBackground() {}
+    func onForeground() async {}
+    func disconnectAndClearCredentials() async {}
 }

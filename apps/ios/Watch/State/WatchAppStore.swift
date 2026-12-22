@@ -108,7 +108,12 @@ public final class WatchAppStore {
     private var toastClearTask: Task<Void, Never>?
     private var queueExpiryTask: Task<Void, Never>?
     private var refreshRetryTask: Task<Void, Never>?
+    private var foregroundRefreshTask: Task<Void, Never>?
+    private var isSceneActive: Bool = false
     private var lastAutoRefreshAt: Date = .distantPast
+    private var lastSnapshotAppliedAt: Date = .distantPast
+    private var lastWidgetReloadAt: Date = .distantPast
+    private var lastWidgetWaitingSignature: String? = nil
     private var activeVoiceCapturePurpose: WatchVoiceCapturePurpose = .dictatePrompt
     private var detailFetchGenerationByCascadeId: [String: UInt64] = [:]
     private var deviceSwitchGeneration: UInt64 = 0
@@ -1259,10 +1264,39 @@ public final class WatchAppStore {
         }
     }
 
+    /// Currently focused session ID on Watch (active chat/artifact/changes screen or approval sheet),
+    /// sent with `.requestRefresh` so iPhone tail-syncs its latest steps immediately.
+    public var focusedCascadeId: String? {
+        if let approvalId = activeApprovalSheet?.cascadeId, !approvalId.isEmpty {
+            return approvalId
+        }
+        for destination in navigationPath.reversed() {
+            switch destination {
+            case .chat(let cascadeId), .artifact(let cascadeId), .changes(let cascadeId):
+                if !cascadeId.isEmpty {
+                    return cascadeId
+                }
+            case .devices:
+                continue
+            }
+        }
+        return nil
+    }
+
+    /// Cancels the foreground refresh loop immediately when Watch leaves `.active` to save battery.
+    public func handleWatchSceneDidEnterBackground() {
+        isSceneActive = false
+        foregroundRefreshTask?.cancel()
+        foregroundRefreshTask = nil
+    }
+
     /// Re-checks `WCSession` state and cached applicationContext whenever the Watch app becomes active
-    /// (e.g. wrist raise / returning from background) so stale `isReachable == false` states self-heal immediately.
+    /// (e.g. wrist raise / returning from background) so stale `isReachable == false` states self-heal immediately,
+    /// and starts the adaptive foreground refresh loop (3s active/focused, 8s idle).
     public func handleWatchSceneDidBecomeActive() {
         guard !isVerificationMode else { return }
+        isSceneActive = true
+        startForegroundRefreshLoopIfNeeded()
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
@@ -1288,12 +1322,48 @@ public final class WatchAppStore {
         }
         if Date().timeIntervalSince(lastAutoRefreshAt) >= 1.5 {
             lastAutoRefreshAt = Date()
-            requestRefreshFromPhone(userInitiated: false)
+            requestRefreshFromPhone(userInitiated: false, focusCascadeId: focusedCascadeId)
         }
         #endif
     }
 
-    public func requestRefreshFromPhone(userInitiated: Bool = false, allowColdWakeRetry: Bool = true) {
+    private func startForegroundRefreshLoopIfNeeded() {
+        foregroundRefreshTask?.cancel()
+        guard !isVerificationMode, isSceneActive else {
+            foregroundRefreshTask = nil
+            return
+        }
+        foregroundRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isSceneActive, !self.isVerificationMode else { break }
+                let hasActiveRunOrWaiting = self.snapshot.activeApproval != nil
+                    || self.snapshot.sessions.contains(where: { $0.status == .running || $0.status == .waitingApproval })
+                let intervalSeconds: TimeInterval = (self.focusedCascadeId != nil || hasActiveRunOrWaiting) ? 3.0 : 8.0
+                try? await Task.sleep(nanoseconds: UInt64(intervalSeconds * 1_000_000_000))
+                guard !Task.isCancelled, self.isSceneActive, !self.isVerificationMode else { break }
+                guard self.isPhoneReachable,
+                      !self.isRefreshingFromPhone,
+                      !self.isAuthorizingApproval,
+                      !self.isVoiceSheetPresented else {
+                    continue
+                }
+                if Date().timeIntervalSince(self.lastSnapshotAppliedAt) < 2.0 {
+                    continue
+                }
+                self.requestRefreshFromPhone(
+                    userInitiated: false,
+                    allowColdWakeRetry: false,
+                    focusCascadeId: self.focusedCascadeId
+                )
+            }
+        }
+    }
+
+    public func requestRefreshFromPhone(
+        userInitiated: Bool = false,
+        allowColdWakeRetry: Bool = true,
+        focusCascadeId: String? = nil
+    ) {
         guard !isVerificationMode else { return }
         refreshRetryTask?.cancel()
         refreshRetryTask = nil
@@ -1336,7 +1406,10 @@ public final class WatchAppStore {
             return
         }
 
-        guard let data = WatchConnectivityCodec.encodeCommand(WatchRemoteCommand(kind: .requestRefresh)) else {
+        let effectiveFocusId = focusCascadeId ?? focusedCascadeId
+        guard let data = WatchConnectivityCodec.encodeCommand(
+            WatchRemoteCommand(kind: .requestRefresh, cascadeId: effectiveFocusId)
+        ) else {
             return
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
@@ -1656,6 +1729,9 @@ public final class WatchAppStore {
 
     fileprivate func applyReceivedSnapshot(_ nextSnapshot: WatchCompanionSnapshot) {
         guard !isVerificationMode else { return }
+        if hasSyncedFromPhone && nextSnapshot.generatedAt < snapshot.generatedAt {
+            return
+        }
         let previousById = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.cascadeId, $0) })
         let hadPriorSync = hasSyncedFromPhone
         let viewedChatCascadeIds: Set<String> = Set(navigationPath.compactMap { route in
@@ -1690,7 +1766,23 @@ public final class WatchAppStore {
         }
 
         self.hasSyncedFromPhone = true
+        self.lastSnapshotAppliedAt = Date()
         self.snapshot = mergedSnapshot
+        if !isAuthorizingApproval, let presented = activeApprovalSheet {
+            let matchingSession = mergedSnapshot.sessions.first(where: { $0.cascadeId == presented.cascadeId })
+            if let updatedApproval = matchingSession?.pendingApproval, matchingSession?.status == .waitingApproval {
+                if updatedApproval != presented {
+                    activeApprovalSheet = updatedApproval
+                }
+            } else if mergedSnapshot.activeApproval?.cascadeId == presented.cascadeId,
+                      let active = mergedSnapshot.activeApproval {
+                if active != presented {
+                    activeApprovalSheet = active
+                }
+            } else {
+                activeApprovalSheet = nil
+            }
+        }
         reconcileQueuedMessages(against: mergedSnapshot)
         sweepExpiredQueuedMessages()
         persistCachedSnapshot()
@@ -1858,7 +1950,15 @@ public final class WatchAppStore {
         UserDefaults.standard.set(data, forKey: Self.cachedSnapshotDefaultsKey)
         WatchComplicationSnapshotStore.save(snapshot)
         #if canImport(WidgetKit) && os(watchOS)
-        WidgetCenter.shared.reloadAllTimelines()
+        let waitingCount = snapshot.sessions.filter { $0.status == .waitingApproval }.count
+        let waitingSignature = "\(waitingCount)|\(snapshot.activeApproval?.id ?? "")|\(snapshot.activeApproval?.stepIndex ?? -1)"
+        let now = Date()
+        let isUrgentChange = (waitingSignature != lastWidgetWaitingSignature)
+        if isUrgentChange || now.timeIntervalSince(lastWidgetReloadAt) >= 30.0 {
+            lastWidgetWaitingSignature = waitingSignature
+            lastWidgetReloadAt = now
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         #endif
     }
 

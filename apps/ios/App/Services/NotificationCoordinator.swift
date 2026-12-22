@@ -246,36 +246,32 @@ public final class NotificationCoordinator: NSObject {
         cascadeId: String,
         stepIndex: Int?,
         userText: String?
-    ) {
+    ) async {
         if !cascadeId.isEmpty {
             clearDeliveredNotifications(forCascadeId: cascadeId)
         }
         guard let store = attachedStore else { return }
-        if !cascadeId.isEmpty, store.activeCascadeId != cascadeId {
-            store.selectCascade(cascadeId)
-        }
         switch actionIdentifier {
         case WatchConnectivityCodec.allowActionIdentifier:
-            Task { @MainActor in
-                await store.resolveNotificationApprovalAction(
-                    cascadeId: cascadeId,
-                    stepIndex: stepIndex,
-                    allow: true
-                )
-                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
-            }
+            await store.resolveNotificationApprovalAction(
+                cascadeId: cascadeId,
+                stepIndex: stepIndex,
+                allow: true
+            )
+            WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             return
         case WatchConnectivityCodec.denyActionIdentifier:
-            Task { @MainActor in
-                await store.resolveNotificationApprovalAction(
-                    cascadeId: cascadeId,
-                    stepIndex: stepIndex,
-                    allow: false
-                )
-                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
-            }
+            await store.resolveNotificationApprovalAction(
+                cascadeId: cascadeId,
+                stepIndex: stepIndex,
+                allow: false
+            )
+            WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             return
         case WatchConnectivityCodec.replyVoiceActionIdentifier:
+            if !cascadeId.isEmpty, store.activeCascadeId != cascadeId {
+                store.selectCascade(cascadeId)
+            }
             if let text = userText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                 store.composerDraftText = text
                 store.sendCurrentDraft()
@@ -295,31 +291,26 @@ public final class NotificationCoordinator: NSObject {
 extension NotificationCoordinator: UNUserNotificationCenterDelegate {
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-    ) {
-        completionHandler([.banner, .sound, .list])
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
     }
 
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
+        didReceive response: UNNotificationResponse
+    ) async {
         let actionId = response.actionIdentifier
         let userInfo = response.notification.request.content.userInfo
         let cascadeId = (userInfo["cascadeId"] as? String) ?? ""
         let stepIndex = userInfo["stepIndex"] as? Int
         let userText = (response as? UNTextInputNotificationResponse)?.userText
-        Task { @MainActor in
-            NotificationCoordinator.shared.handleNotificationAction(
-                actionIdentifier: actionId,
-                cascadeId: cascadeId,
-                stepIndex: stepIndex,
-                userText: userText
-            )
-        }
-        completionHandler()
+        await NotificationCoordinator.shared.handleNotificationAction(
+            actionIdentifier: actionId,
+            cascadeId: cascadeId,
+            stepIndex: stepIndex,
+            userText: userText
+        )
     }
 }
 #endif

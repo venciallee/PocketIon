@@ -165,6 +165,7 @@ public final class LiveActivityCoordinator {
                     break
                 }
                 self.sync(with: store)
+                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
                 if !self.hasActiveLiveTasks(in: store) {
                     break
                 }

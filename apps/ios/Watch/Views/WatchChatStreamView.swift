@@ -18,10 +18,19 @@ public struct WatchChatStreamView: View {
     }
 
     public var body: some View {
-        if let session = resolvedSession {
-            WatchChatStreamContentView(store: store, session: session, onBack: onBack)
-        } else {
-            unavailableSessionView
+        Group {
+            if let session = resolvedSession {
+                WatchChatStreamContentView(store: store, session: session, onBack: onBack)
+            } else {
+                unavailableSessionView
+            }
+        }
+        .onAppear {
+            store.requestRefreshFromPhone(
+                userInitiated: false,
+                allowColdWakeRetry: false,
+                focusCascadeId: cascadeId
+            )
         }
     }
 

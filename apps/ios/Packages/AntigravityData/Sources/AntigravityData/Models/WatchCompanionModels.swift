@@ -2282,17 +2282,19 @@ public enum WatchApprovalCommandValidator {
         }
 
         if command.kind == .approveCommand || command.kind == .denyCommand {
-            let steps = store.stepsByCascadeId[targetCascadeId] ?? []
-            let waitingSteps = steps.filter(\.isWaitingForUser)
+            let loadedWaitingSteps = (store.stepsByCascadeId[targetCascadeId] ?? []).filter(\.isWaitingForUser)
+            let subagentWaitingSteps = store.pendingSubagentWaitingSteps(for: targetCascadeId).filter(\.isWaitingForUser)
+            let summaryWaitingSteps = (summary?.pendingWaitingSteps ?? []).filter { $0.isWaitingForUser || $0.status == .waiting || $0.status == .blocked }
+            let allWaitingSteps = loadedWaitingSteps + subagentWaitingSteps + summaryWaitingSteps
             if let expectedStepIdx = command.stepIndex {
-                let matchesExactStep = waitingSteps.contains(where: { $0.stepIndex == expectedStepIdx })
-                let matchesSummaryWaiting = waitingSteps.isEmpty
+                let matchesExactStep = allWaitingSteps.contains(where: { $0.stepIndex == expectedStepIdx })
+                let matchesSummaryWaiting = allWaitingSteps.isEmpty
                     && (summary?.status == .waiting || summary?.status == .blocked)
                     && (summary?.currentStepIndex == expectedStepIdx || expectedStepIdx == max(1, summary?.currentStepIndex ?? 1))
                 if !matchesExactStep && !matchesSummaryWaiting {
                     return .reject("Request is no longer pending")
                 }
-            } else if waitingSteps.isEmpty && summary?.status != .waiting && summary?.status != .blocked {
+            } else if allWaitingSteps.isEmpty && summary?.status != .waiting && summary?.status != .blocked {
                 return .reject("Request is no longer pending")
             }
         }
@@ -2538,6 +2540,7 @@ public enum WatchCompanionProjector {
         includeRichDetails: Bool
     ) -> WatchSessionSnapshot {
         let steps = store.stepsByCascadeId[summary.cascadeId] ?? []
+        let extraWaitingSteps = store.pendingSubagentWaitingSteps(for: summary.cascadeId)
         let status = mapStatus(summary.status)
 
         let fallbackLocalHost = devices.first(where: { $0.kind != .cloud && $0.kind != .allHosts })
@@ -2545,7 +2548,12 @@ public enum WatchCompanionProjector {
             ? (fallbackLocalHost?.name ?? store.activeHost.hostname)
             : activeDevice.name
         let sessionHostName = summary.isCloud ? "Cloud" : (summary.originHostName ?? fallbackHostName)
-        let approval = extractPendingApproval(summary: summary, steps: steps, hostName: sessionHostName)
+        let approval = extractPendingApproval(
+            summary: summary,
+            steps: steps,
+            extraWaitingSteps: extraWaitingSteps,
+            hostName: sessionHostName
+        )
         let sessionHostOnline: Bool = {
             guard phoneOnline else { return false }
             if summary.isCloud {
@@ -2676,10 +2684,16 @@ public enum WatchCompanionProjector {
     private static func extractPendingApproval(
         summary: CascadeSummary,
         steps: [CascadeStep],
-        hostName: String?
+        extraWaitingSteps: [CascadeStep] = [],
+        hostName: String? = nil
     ) -> WatchPendingApproval? {
-        guard summary.status == .waiting || summary.status == .blocked else { return nil }
-        let waitingStep = steps.last(where: { $0.status == .waiting || $0.status == .blocked })
+        let hasWaitingStatus = summary.status == .waiting || summary.status == .blocked
+        let waitingStep = steps.last(where: { $0.isWaitingForUser })
+            ?? steps.last(where: { $0.status == .waiting || $0.status == .blocked })
+            ?? extraWaitingSteps.last(where: { $0.isWaitingForUser || $0.status == .waiting || $0.status == .blocked })
+            ?? summary.pendingWaitingSteps.last(where: { $0.isWaitingForUser || $0.status == .waiting || $0.status == .blocked })
+            ?? summary.pendingWaitingSteps.last
+        guard hasWaitingStatus || waitingStep != nil else { return nil }
         let req = waitingStep?.effectiveRequestedInteraction
         let wholeCommand: String? = [
             waitingStep?.runCommand?.proposedCommandLine,
@@ -2726,11 +2740,12 @@ public enum WatchCompanionProjector {
         let detail = req?.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedStepIndex = waitingStep?.stepIndex ?? max(1, summary.currentStepIndex)
         return WatchPendingApproval(
             cascadeId: summary.cascadeId,
             cascadeTitle: summary.title,
-            stepIndex: waitingStep?.stepIndex ?? max(1, summary.currentStepIndex),
-            totalSteps: max(summary.totalSteps, waitingStep?.stepIndex ?? 1),
+            stepIndex: resolvedStepIndex,
+            totalSteps: max(summary.totalSteps, resolvedStepIndex),
             promptTitle: promptTitle,
             commandLine: command,
             relativeTimeLabel: summary.relativeTimeLabel.isEmpty ? "now" : summary.relativeTimeLabel,
