@@ -267,6 +267,8 @@ private struct MarkdownTonalPill: View {
 internal struct MarkdownPluginCardView: View {
     let catalogId: String
     let explicitTitle: String?
+    /// Knows the computer the plugin is connected on.
+    let store: AntigravitySessionStore?
     @Environment(\.appLanguage) private var lang
     @Environment(\.openURL) private var openURL
 
@@ -278,10 +280,17 @@ internal struct MarkdownPluginCardView: View {
             .capitalized
     }
 
+    private var place: String {
+        guard let computer = MarkdownHostNotice.computerName(store) else {
+            return lang.t("Plugin · Connect on your computer", "插件 · 在电脑上连接")
+        }
+        return lang.t("Plugin · Connect on \(computer)", "插件 · 在 \(computer) 上连接")
+    }
+
     var body: some View {
         MarkdownSurfaceRow(
             title: displayTitle,
-            subtitle: lang.t("Plugin · Connect on your computer", "插件 · 在电脑上连接"),
+            subtitle: place,
             icon: {
                 Image(systemName: "puzzlepiece.extension.fill")
                     .font(.system(size: 18))

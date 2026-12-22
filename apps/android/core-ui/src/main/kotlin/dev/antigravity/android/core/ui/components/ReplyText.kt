@@ -97,7 +97,7 @@ internal class ReplyChip(
     val color: Color,
     /** The first piece, drawn into the placeholder at [start]: nearly always the whole of it. */
     val first: TextLayoutResult,
-    /** Padding, and on the left the air the character before could not take. */
+    /** The air before the chip and its padding. */
     val firstInset: Float,
     val airBefore: Float,
     /** The last piece, drawn into the placeholder that ends at [end]. Null when a space follows, which gives the room. */
@@ -346,20 +346,24 @@ internal fun replyTextMarks(content: ReplyTextContent, layout: TextLayoutResult,
             val last = if (chip.last != null) pieces.getOrNull(chip.firstPiece + 1) else null
             // One piece stays on one line; only a longer chip is looked at line by line.
             val end = if (chip.isOnePiece) chip.start + 1 else chip.end
+            val startsLine = first.left < 0.5f
+            // At the start of a line no air is needed: a short chip has it behind it instead.
+            val unusedAir = if (startsLine && chip.isOnePiece) chip.airBefore else 0f
             layout.forEachLineOf(chip.start, end) { line, from, to ->
                 val baseline = layout.getLineBaseline(line)
                 val startsHere = from == chip.start
                 val endsHere = to == chip.end
                 val left = when {
-                    !startsHere && from == chip.end - chip.lastLength && last != null -> max(0f, last.left - padX)
-                    !startsHere -> max(0f, layout.getBoundingBox(from).left - padX)
+                    // Further lines of a long name: the characters stand on the margin, the padding reaches out of it.
+                    !startsHere && from == chip.end - chip.lastLength && last != null -> last.left - padX
+                    !startsHere -> layout.getBoundingBox(from).left - padX
                     // On the margin when it starts a line.
-                    first.left < 0.5f -> first.left
+                    startsLine -> first.left
                     else -> first.left + chip.airBefore
                 }
                 val right = when {
                     endsHere && last != null -> last.right - chip.airAfter
-                    startsHere && chip.isOnePiece -> first.right - chip.airAfter
+                    startsHere && chip.isOnePiece -> first.right - chip.airAfter - unusedAir
                     startsHere && to - from <= chip.firstLength -> min(size.width, first.right + padX)
                     else -> min(size.width, layout.getBoundingBox(to - 1).right + padX)
                 }
@@ -372,7 +376,7 @@ internal fun replyTextMarks(content: ReplyTextContent, layout: TextLayoutResult,
                     ),
                 )
                 if (startsHere) {
-                    glyphs.add(ReplyGlyphMark(chip.first, chip.color, Offset(first.left + chip.firstInset, baseline - chip.first.firstBaseline)))
+                    glyphs.add(ReplyGlyphMark(chip.first, chip.color, Offset(first.left + chip.firstInset - unusedAir, baseline - chip.first.firstBaseline)))
                 }
                 if (endsHere && chip.last != null && last != null) {
                     glyphs.add(ReplyGlyphMark(chip.last, chip.color, Offset(last.left, baseline - chip.last.firstBaseline)))
@@ -572,10 +576,9 @@ private class ReplyTextBuilder(
         val before = plain.getOrNull(code.start - 1)
         val after = plain.getOrNull(code.end)
 
-        // Letter spacing sits half on each side of a character: half of the air comes from the character before the chip,
-        // half from the chip's first placeholder.
-        val airBefore = if (before != null && needsAir(before)) air / 2 else 0f
-        if (airBefore > 0) out.addStyle(SpanStyle(letterSpacing = with(density) { air.toSp() }), code.start - 1, code.start)
+        // All of it in the chip's own placeholder. Letter spacing on the character before would sit half on its other side
+        // and push it away from its neighbour, which shows between Chinese characters.
+        val airBefore = if (before != null && needsAir(before)) air else 0f
 
         val em = with(density) { code.span.fontSize.toPx() }
         val keepWhole = with(density) { minOf(wordRoom, KEEP_WHOLE).toPx() } / em

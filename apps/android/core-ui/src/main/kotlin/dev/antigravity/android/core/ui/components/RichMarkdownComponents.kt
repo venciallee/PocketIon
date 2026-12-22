@@ -911,6 +911,7 @@ fun PocketIonMarkdownPluginCard(
     val clipboard = LocalClipboardManager.current
     var showDesktopDialog by remember { mutableStateOf(false) }
     val displayTitle = title?.takeIf { it.isNotBlank() } ?: catalogId
+    val computer = LocalEmbedHost.current?.name
 
     if (showDesktopDialog) {
         PocketIonModalDialog(
@@ -945,7 +946,11 @@ fun PocketIonMarkdownPluginCard(
         ) {
             ReplyRow(
                 name = displayTitle,
-                detail = tr("Plugin · Connect on your computer", "插件 · 在电脑上连接"),
+                detail = if (computer.isNullOrBlank()) {
+                    tr("Plugin · Connect on your computer", "插件 · 在电脑上连接")
+                } else {
+                    tr("Plugin · Connect on $computer", "插件 · 在 $computer 上连接")
+                },
                 trailing = {
                     ReplyRowButton(
                         text = tr("Open", "打开"),

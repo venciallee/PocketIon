@@ -481,6 +481,8 @@ internal struct InlinePillTextRenderer: TextRenderer {
     }
 
     private static let verticalPadding: CGFloat = 2.5
+    /// Nobody sees 5% less width. In a narrow column the padding is more than that, and the line stays as it is.
+    private static let narrowestFit: CGFloat = 0.95
 
     private let fills: Fills
     /// Left-aligned text: a chip at the start of a line begins on the margin, and its line moves over by its padding.
@@ -496,14 +498,33 @@ internal struct InlinePillTextRenderer: TextRenderer {
     }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        for line in layout {
+        var widest: CGFloat?
+        for (index, line) in layout.enumerated() {
             var target = ctx
-            if startsOnMargin, let first = line.first, first[InlinePillTextAttribute.self]?.kind == .chip {
-                target.translateBy(x: MarkdownInlineRuns.chipPadding, y: 0)
+            if startsOnMargin {
+                let shift = chip(of: line.first) == nil ? 0 : MarkdownInlineRuns.chipPadding
+                // The part of a long name before a line break has its right padding outside the line.
+                let goesOn = index + 1 < layout.count
+                    && chip(of: line.last).map { $0 == chip(of: layout[index + 1].first) } ?? false
+                let overhang = shift + (goesOn ? MarkdownInlineRuns.chipPadding : 0)
+                if overhang > 0, layout.count > 1 {
+                    // A name that fills its line would reach into the margin: draw the line a little narrower. The layout
+                    // stays as it is, and a line that isn't full is left alone.
+                    let room = widest ?? layout.lazy.map(\.typographicBounds.rect.maxX).max() ?? 0
+                    widest = room
+                    let fit = room / (line.typographicBounds.rect.maxX + overhang)
+                    if fit < 1, fit > Self.narrowestFit { target.scaleBy(x: fit, y: 1) }
+                }
+                if shift > 0 { target.translateBy(x: shift, y: 0) }
             }
             drawFills(for: line, in: &target)
             target.draw(line)
         }
+    }
+
+    private func chip(of run: Text.Layout.Run?) -> Int? {
+        guard let attribute = run?[InlinePillTextAttribute.self], attribute.kind == .chip else { return nil }
+        return attribute.groupId
     }
 
     private func drawFills(for line: Text.Layout.Line, in ctx: inout GraphicsContext) {

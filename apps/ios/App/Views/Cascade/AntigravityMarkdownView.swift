@@ -490,7 +490,7 @@ internal struct AntigravityMarkdownBlocksView: View {
             }
 
         case .pluginCard(_, let catalogId, let title):
-            MarkdownPluginCardView(catalogId: catalogId, explicitTitle: title)
+            MarkdownPluginCardView(catalogId: catalogId, explicitTitle: title, store: store)
 
         case .credentialCard(_, let data):
             MarkdownCredentialCardView(data: data)

@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -65,6 +66,12 @@ class HomeListsAndGreetingUiTest {
 
     private fun assertNear(expected: Dp, actual: Dp, tolerance: Dp = 1.dp) =
         assertTrue("expected $expected, was $actual", (expected - actual).value.let { it in -tolerance.value..tolerance.value })
+
+    /** With the clock stopped nothing tells the composition about a new state by itself. */
+    private fun change(set: () -> Unit) {
+        set()
+        Snapshot.sendApplyNotifications()
+    }
 
     @Test
     fun theApproveButtonSaysWhatItDoes() {
@@ -134,7 +141,7 @@ class HomeListsAndGreetingUiTest {
         assertNear(132.dp, top("row-c"))
         val before = composed["c"]
 
-        rows = listOf("a", "c")
+        change { rows = listOf("a", "c") }
         composeRule.mainClock.advanceTimeByFrame()
         // It fades where it stands first.
         composeRule.mainClock.advanceTimeBy(100)
@@ -192,7 +199,7 @@ class HomeListsAndGreetingUiTest {
         assertTrue("$small", small < 80.dp)
         composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.counts)
 
-        isSmall = false
+        change { isSmall = false }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeByFrame()
         val composedAtStart = listCompositions
@@ -201,13 +208,13 @@ class HomeListsAndGreetingUiTest {
         assertTrue("$onTheWay", onTheWay > small + 20.dp && onTheWay < 400.dp)
 
         // It changes its mind: it goes back from where it is.
-        isSmall = true
+        change { isSmall = true }
         composeRule.mainClock.advanceTimeByFrame()
         assertNear(onTheWay, top("lists"), tolerance = 60.dp)
         composeRule.mainClock.advanceTimeBy(1_200)
         assertNear(small, top("lists"))
 
-        isSmall = false
+        change { isSmall = false }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(1_200)
         assertNear(16.dp, left("home-greeting"))
@@ -235,7 +242,7 @@ class HomeListsAndGreetingUiTest {
         }
         composeRule.mainClock.advanceTimeByFrame()
         assertNear(16.dp, left("home-greeting"))
-        host = 1
+        change { host = 1 }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeByFrame()
         assertNear(70.dp, left("home-greeting"))
