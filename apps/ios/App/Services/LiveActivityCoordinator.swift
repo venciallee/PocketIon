@@ -9,30 +9,32 @@ import WidgetKit
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(BackgroundTasks)
+import BackgroundTasks
+#endif
 
-/// Synchronizes active `AntigravitySessionStore` agent runs into real iOS Dynamic Island,
-/// Lock Screen Live Activities (`Activity<AntigravityActivityAttributes>`), Home/Lock Screen
-/// WidgetKit timelines (`PocketIonAgentsWidget`), and `PocketIonShare` destination metadata.
+/// Synchronizes the unified `LiveQueue` (`needsYou -> running -> failed -> unread`) into
+/// iOS Dynamic Island, Lock Screen Live Activities (`Activity<AntigravityActivityAttributes>`),
+/// Home/Lock Screen WidgetKit timelines (`PocketIonAgentsWidget`), and `PocketIonShare`.
 ///
 /// Design invariants:
-/// - Counts ONLY non-archived conversations whose backing host/runtime is currently reachable
-///   (`store.isHostOnline(for:)`), preventing offline cached host shards from showing phantom runs.
-/// - Respects Board 127 preferences (`PocketIonLiveActivityPreferences.isLiveActivitiesEnabled`
-///   and `showCommandInDynamicIsland`, default `true` / `false`); Lock Screen & Widgets NEVER
-///   expose raw command text.
-/// - Sends `AlertConfiguration` strictly once per waiting approval request (never for progress or failure).
-/// - Ends settled Done Live Activities after 8 seconds (`Board 141`/`156`) and collapses transient
-///   Allowed checkmark feedback after 4 seconds (`Board 156`).
-/// - Executes `ApproveWaitingStepIntent` in-place (`openAppWhenRun = false`); iOS natively enforces
-///   device unlock for `LiveActivityIntent` controls on a locked screen (zero `LocalAuthentication` dependency).
+/// - Backgrounding with ANY item in `LiveQueue` (including only `unread` / `failed`) starts the activity.
+/// - Compact & Minimal always show the **front** of the queue (`frontPhase` / `frontCascadeId`),
+///   never hidden behind a flipped unread card.
+/// - Only-unread/failed activities expire after 30 minutes (`LiveQueueActivityPolicy.unreadOnlyExpiryInterval`),
+///   persisted in App Group storage and enforced via `BGAppRefreshTask` plus every wake/sync/intent.
+/// - User swipe dismissal or 30-minute expiry suppresses the exact same conversation set + timestamps
+///   until a new ask, new run, or newly unread/failed conversation arrives.
+/// - `NextConversationIntent` flips immediately from `LiveQueueSnapshotStore` with zero network wait.
+/// - `MarkReadIntent` shows `"✓ Read"` immediately, dispatches `store.markRead(..., emitErrors: false)`
+///   in the background, then advances to the next card after `0.8s` (or ends `.immediate` after `3.0s` if last).
+/// - Every non-`Next` intent validates against `LiveActionGuard` (0.7 s late-tap + ask-still-waiting).
 @MainActor
 public final class LiveActivityCoordinator {
     public static let shared = LiveActivityCoordinator()
 
     /// Freshness horizon while live background updates are actively running (refreshed every 6-10s).
     private static let activeLiveStaleInterval: TimeInterval = 45
-    /// Board 141 & 156: Done Live Activity stays compact for 8s, then ends.
-    private static let doneDismissDelaySeconds: TimeInterval = 8.0
     /// Board 156: Allowed state shows emerald checkmark then collapses after 4s.
     private static let allowedCollapseDelaySeconds: TimeInterval = 4.0
     /// Board 143: Budget-friendly widget timeline reload throttle (<= 1 per minute).
@@ -46,19 +48,22 @@ public final class LiveActivityCoordinator {
     private weak var attachedStore: AntigravitySessionStore?
     private var activeCascadeId: String? = nil
     private var isAppInForeground: Bool = true
-    private var trackedActiveCascadeIds: Set<String> = []
-    private var completedWhileAwayIds: Set<String> = []
-    private var failedWhileAwayIds: Set<String> = []
     private var runStartTimes: [String: Date] = [:]
     private var lastAlertedWaitingKey: String? = nil
     private var hostOfflineSince: Date? = nil
     private var lastWidgetReloadAt: Date? = nil
     private var lastWidgetUrgencySignature: String? = nil
 
+    private var lastQueueState: LiveQueueState = LiveQueueSnapshotStore.load() ?? LiveQueueState()
+    private var programmaticallyEndedActivityIds: Set<String> = []
+    private var observedActivityIds: Set<String> = []
+    private var activityObservationTasks: [String: Task<Void, Never>] = [:]
+
     private var lastActivityOpTask: Task<Void, Never>? = nil
     private var backgroundSyncTask: Task<Void, Never>? = nil
     private var coalescedSyncTask: Task<Void, Never>? = nil
     private var allowedCollapseTask: Task<Void, Never>? = nil
+    private var markReadTransitionTask: Task<Void, Never>? = nil
     private var isBackgroundLiveSyncActive: Bool = false
     private var backgroundSuspendCallback: (@MainActor () -> Void)? = nil
     #if canImport(UIKit) && os(iOS)
@@ -68,7 +73,7 @@ public final class LiveActivityCoordinator {
     private init() {}
 
     /// Attaches the live `AntigravitySessionStore` on launch (zero I/O, Frame-0 safe) so
-    /// `LiveActivityIntent` actions (Allow / Deny / Stop) can reuse the live session.
+    /// `LiveActivityIntent` actions (Allow / Deny / Stop / Next / MarkRead) can reuse the live session.
     public func attach(store: AntigravitySessionStore) {
         guard !store.isVerificationMode else { return }
         attachedStore = store
@@ -89,14 +94,29 @@ public final class LiveActivityCoordinator {
             stopBackgroundLiveSync(markPaused: false, invokeSuspend: false)
             allowedCollapseTask?.cancel()
             allowedCollapseTask = nil
-            completedWhileAwayIds.removeAll()
-            failedWhileAwayIds.removeAll()
+            markReadTransitionTask?.cancel()
+            markReadTransitionTask = nil
             lastAlertedWaitingKey = nil
+            cancelScheduledExpiryRefreshTask()
             endAllActivities(preserveRunStartTimes: true)
-            refreshTrackedActiveTasks(from: store, recordCompletions: false)
+            refreshRunStartTimes(from: store)
+        } else if !hasActiveLiveActivity() {
+            // Request the initial Live Activity synchronously without the 250ms coalescing delay
+            // so Activity.request(...) executes while still in the foreground/.inactive transition window.
+            coalescedSyncTask?.cancel()
+            coalescedSyncTask = nil
+            performBackgroundSyncNow(with: store)
         } else {
             sync(with: store)
         }
+    }
+
+    private func hasActiveLiveActivity() -> Bool {
+        #if canImport(ActivityKit) && os(iOS)
+        return Activity<AntigravityActivityAttributes>.activities.contains { $0.activityState == .active }
+        #else
+        return false
+        #endif
     }
 
     /// Keeps live summary sync briefly alive in the background (via `UIApplication.beginBackgroundTask`)
@@ -165,6 +185,7 @@ public final class LiveActivityCoordinator {
                     break
                 }
                 self.sync(with: store)
+                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
                 if !self.hasActiveLiveTasks(in: store) {
                     break
                 }
@@ -180,7 +201,7 @@ public final class LiveActivityCoordinator {
     }
 
     /// Cancels the background live-sync grace loop, optionally suspending networking and marking
-    /// any remaining non-completed Dynamic Island Live Activity stale immediately.
+    /// any remaining non-unread/non-failed Dynamic Island Live Activity stale immediately.
     public func stopBackgroundLiveSync(
         markPaused: Bool,
         invokeSuspend: Bool,
@@ -249,269 +270,467 @@ public final class LiveActivityCoordinator {
         }
     }
 
-    private struct BuiltActivityPayload {
-        let contentState: AntigravityActivityAttributes.ContentState
-        let summary: CascadeSummary
-        let isWaiting: Bool
-        let isRunning: Bool
-        let isFailed: Bool
-        let pendingCmd: String?
-        let currentProgress: Int
-        let completedCount: Int
+    // MARK: - BGAppRefreshTask Registration & 30-Minute Unread Expiry
+
+    /// Registers the `BGAppRefreshTask` identifier (`com.thousandtimes.pocketion.live-queue-expiry`)
+    /// once at app launch so iOS can wake the app to end an unread-only Live Activity after 30 minutes.
+    public func registerBackgroundExpiryRefreshTask() {
+        #if canImport(BackgroundTasks) && os(iOS)
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: LiveQueueActivityPolicy.bgRefreshTaskIdentifier,
+            using: nil
+        ) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Task { @MainActor in
+                await LiveActivityCoordinator.shared.handleBackgroundExpiryRefreshTask(refreshTask)
+            }
+        }
+        #endif
     }
 
-    private func buildActivityPayload(
-        from store: AntigravitySessionStore,
+    #if canImport(BackgroundTasks) && os(iOS)
+    private func handleBackgroundExpiryRefreshTask(_ task: BGAppRefreshTask) async {
+        task.expirationHandler = {
+            task.setTaskCompleted(success: false)
+        }
+        let now = Date()
+        let queue = LiveQueueSnapshotStore.load() ?? lastQueueState
+        let lifecycle = LiveQueueActivityLifecycleStore.load()
+        let decision = LiveQueueActivityPolicy.reconcile(queue: queue, lifecycle: lifecycle, now: now)
+        switch decision {
+        case .endEmpty(let updated), .endExpired(let updated):
+            LiveQueueActivityLifecycleStore.save(updated)
+            endAllActivities(preserveRunStartTimes: true)
+            await lastActivityOpTask?.value
+        case .suppressed(let updated):
+            LiveQueueActivityLifecycleStore.save(updated)
+            endAllActivities(preserveRunStartTimes: true)
+            await lastActivityOpTask?.value
+        case .show(let updated, let expiryAt, let needsRefresh):
+            LiveQueueActivityLifecycleStore.save(updated)
+            if needsRefresh, let expiryAt {
+                scheduleExpiryRefreshTask(earliestBeginDate: expiryAt)
+            }
+        }
+        task.setTaskCompleted(success: true)
+    }
+    #endif
+
+    private func scheduleExpiryRefreshTask(earliestBeginDate: Date) {
+        #if canImport(BackgroundTasks) && os(iOS)
+        let request = BGAppRefreshTaskRequest(identifier: LiveQueueActivityPolicy.bgRefreshTaskIdentifier)
+        request.earliestBeginDate = earliestBeginDate
+        try? BGTaskScheduler.shared.submit(request)
+        #else
+        _ = earliestBeginDate
+        #endif
+    }
+
+    private func cancelScheduledExpiryRefreshTask() {
+        #if canImport(BackgroundTasks) && os(iOS)
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: LiveQueueActivityPolicy.bgRefreshTaskIdentifier)
+        #endif
+    }
+
+    // MARK: - ActivityKit State Construction from `LiveQueueState`
+
+    private func phase(for group: LiveQueueGroup) -> AntigravityActivityAttributes.Phase {
+        switch group {
+        case .needsYou: return .waitingApproval
+        case .running: return .running
+        case .failed: return .failed
+        case .unread: return .unread
+        }
+    }
+
+    private func statusRaw(for group: LiveQueueGroup) -> String {
+        switch group {
+        case .needsYou: return CortexStepStatus.waiting.jsonName
+        case .running: return CortexStepStatus.inProgress.jsonName
+        case .failed: return CortexStepStatus.error.jsonName
+        case .unread: return AntigravityActivityAttributes.Phase.unread.rawValue
+        }
+    }
+
+    private func buildContentState(
+        from queue: LiveQueueState,
+        store: AntigravitySessionStore?,
+        now: Date = Date(),
         actionFeedback: String? = nil,
         actionFeedbackIsError: Bool? = nil,
-        isJustAllowed: Bool? = nil
-    ) -> BuiltActivityPayload? {
-        let eligible = eligibleSummaries(in: store)
-        let waitingSummaries = eligible.filter { $0.status == .waiting || $0.status == .blocked }
-        let runningSummaries = eligible.filter { $0.isEffectivelyRunning }
-
-        let summaryById = Dictionary(eligible.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
-        let failedSummaries = failedWhileAwayIds.compactMap { summaryById[$0] }
-        let completedSummaries = completedWhileAwayIds.compactMap { summaryById[$0] }
-        let completedCount = completedSummaries.count
-
-        // Priority: 1. Needs you -> 2. Running -> 3. Failed while away -> 4. Done while away.
-        guard let summary = waitingSummaries.first
-            ?? runningSummaries.first
-            ?? failedSummaries.first
-            ?? completedSummaries.first else {
+        isJustAllowed: Bool? = nil,
+        isJustRead: Bool? = nil,
+        justReadRowIds: Set<String> = []
+    ) -> AntigravityActivityAttributes.ContentState? {
+        guard let focusItem = queue.focus, let frontItem = queue.front else {
             return nil
         }
 
-        let cascadeId = summary.cascadeId
-        let startTime = runStartTimes[cascadeId] ?? Date()
-        if waitingSummaries.contains(where: { $0.cascadeId == cascadeId })
-            || runningSummaries.contains(where: { $0.cascadeId == cascadeId }) {
-            runStartTimes[cascadeId] = startTime
-        }
+        let summaryById: [String: CascadeSummary] = store.map {
+            Dictionary($0.summaries.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
+        } ?? [:]
 
-        let isWaiting = (summary.status == .waiting || summary.status == .blocked)
-        let isRunning = summary.isEffectivelyRunning && !isWaiting
-        let isFailed = !isWaiting && !isRunning && (summary.status == .error || failedWhileAwayIds.contains(cascadeId))
-        let isQuestionOnly = isWaiting && store.isWaitingConversationQuestionOnly(summary)
+        let focusSummary = summaryById[focusItem.cascadeId]
+        let frontSummary = summaryById[frontItem.cascadeId]
+        let appLanguageTag = store?.appearancePreferences.language.rawValue ?? SharedAppGroupLanguageStore.loadLanguageTag()
+        let isZh = SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: appLanguageTag)
+        let showCommandInIsland = PocketIonLiveActivityPreferences.showCommandInDynamicIsland()
 
+        let waitingCount = queue.items.filter { $0.group == .needsYou }.count
+        let runningCount = queue.items.filter { $0.group == .running }.count
+        let unreadCount = queue.items.filter { $0.group == .unread || $0.group == .failed }.count
+
+        let startTime: Date? = {
+            guard focusItem.group == .needsYou || focusItem.group == .running else { return nil }
+            if let tracked = runStartTimes[focusItem.cascadeId] {
+                return tracked
+            }
+            let fallback = focusSummary?.updatedAt ?? focusItem.updatedAt
+            let resolved = fallback.timeIntervalSince1970 > 0 ? fallback : now
+            runStartTimes[focusItem.cascadeId] = resolved
+            return resolved
+        }()
+
+        let focusWorkspace = resolveWorkspaceLabel(item: focusItem, summary: focusSummary)
+        let focusHost = resolveHostLabel(item: focusItem, summary: focusSummary, store: store, isZh: isZh)
+        let focusProgress = resolveProgress(item: focusItem, summary: focusSummary, store: store)
+        let frontProgress = resolveProgress(item: frontItem, summary: frontSummary, store: store)
+
+        let isWaiting = (focusItem.group == .needsYou)
+        let isQuestionOnly = isWaiting && (focusSummary.map { store?.isWaitingConversationQuestionOnly($0) ?? false } ?? false)
         let pendingWaiting: CascadeStep? = {
-            if store.activeCascadeId == cascadeId, let pending = store.pendingWaitingStep {
+            guard isWaiting, let store else { return nil }
+            if store.activeCascadeId == focusItem.cascadeId, let pending = store.pendingWaitingStep {
                 return pending
             }
-            return store.waitingStep(forCascadeId: cascadeId)
+            return store.waitingStep(forCascadeId: focusItem.cascadeId)
         }()
         let pendingCmdCandidates: [String?] = [
             pendingWaiting.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) },
-            summary.pendingInteractionTitle
+            focusSummary?.pendingInteractionTitle,
+            focusItem.pendingApprovalCommand
         ]
-        let pendingCmd: String? = pendingCmdCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
-
-        let showCommandInIsland = PocketIonLiveActivityPreferences.showCommandInDynamicIsland()
+        let pendingCmd = pendingCmdCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
         let hasPendingCommand = isWaiting && !isQuestionOnly && pendingCmd != nil
 
-        let progress = resolveStepProgress(for: summary, in: store)
-        let statusRawForState: String = {
-            if isWaiting {
-                return summary.status.jsonName
-            }
-            if isRunning {
-                // Background-working and running-subagent summaries can carry `status == .unspecified`/`.done`
-                // while `isEffectivelyRunning == true`. Emit `.inProgress` so ActivityKit renders the
-                // running phase instead of `.completed`.
-                return (summary.isBackgroundWorking || summary.hasRunningSubagents)
-                    ? CortexStepStatus.inProgress.jsonName
-                    : summary.status.jsonName
-            }
-            if isFailed {
-                return CortexStepStatus.error.jsonName
-            }
-            return CortexStepStatus.done.jsonName
-        }()
-        let appLanguage = store.appearancePreferences.language
-        let isZh = appLanguage.isChinese
+        // Running step sentence with privacy gate.
+        let runningLine = resolveRunningLine(
+            for: focusItem,
+            summary: focusSummary,
+            store: store,
+            showCommandInIsland: showCommandInIsland,
+            isZh: isZh
+        )
+
         let activeToolActionText: String = {
+            if let runningLine {
+                return runningLine.text
+            }
             if isWaiting && isQuestionOnly, let pendingCmd, !pendingCmd.isEmpty {
                 return pendingCmd
             }
-            if summary.statusSubtitle.isEmpty {
-                if isWaiting { return "Needs your approval" }
-                if isFailed { return "Failed" }
-                return isRunning ? "Working..." : "Done"
+            switch focusItem.group {
+            case .needsYou:
+                return isZh ? "需要确认" : "Needs approval"
+            case .running:
+                return isZh ? "任务执行中..." : "Working..."
+            case .failed:
+                return isZh ? "失败" : "Failed"
+            case .unread:
+                return isZh ? "新回复" : "New reply"
             }
-            return summary.statusSubtitle
         }()
 
-        // Build privacy-safe top 2 agents for Lock Screen grouped card (Board 141).
-        let activeOrdered = waitingSummaries + runningSummaries
+        // Build up to 3 privacy-safe rows for Lock Screen multi-agent card (`v2-ios-live-lock`).
         let topAgents: [AntigravityActivityAttributes.AgentSummaryItem]? = {
-            guard activeOrdered.count >= 2 else { return nil }
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm"
-            return activeOrdered.prefix(2).map { item in
-                let itemWaiting = (item.status == .waiting || item.status == .blocked)
-                let itemProgress = resolveStepProgress(for: item, in: store)
-                let itemHost = item.isCloud
-                    ? (isZh ? "云端" : "Cloud")
-                    : store.resolvedHostName(forInstanceUuid: item.originInstanceUuid, fallback: item.originHostName)
-                let subtitle: String = {
-                    if itemWaiting {
-                        if itemProgress.total > 0 {
-                            return isZh
-                                ? "已完成 \(itemProgress.current)/\(itemProgress.total) · 需要批准"
-                                : "\(itemProgress.current) of \(itemProgress.total) done · needs approval"
-                        }
-                        return isZh ? "\(itemHost) · 需要批准" : "\(itemHost) · needs approval"
+            guard queue.items.count >= 2 else { return nil }
+            return queue.items.prefix(3).map { item in
+                let itemSummary = summaryById[item.cascadeId]
+                let itemHost = resolveHostLabel(item: item, summary: itemSummary, store: store, isZh: isZh)
+                let itemProgress = resolveProgress(item: item, summary: itemSummary, store: store)
+                let itemPhase = phase(for: item.group)
+                let rowJustRead = justReadRowIds.contains(item.cascadeId)
+
+                let subtitle: String
+                let trailingLabel: String
+                let finishedAt: Date?
+                switch item.group {
+                case .needsYou:
+                    if itemProgress.total > 0 {
+                        subtitle = isZh
+                            ? "已完成 \(itemProgress.current)/\(itemProgress.total) · 需要确认"
+                            : "\(itemProgress.current) of \(itemProgress.total) done · needs approval"
                     } else {
-                        if item.isBackgroundWorking {
-                            let bgCount = item.effectiveRunningBackgroundTaskCount
-                            return isZh
-                                ? "\(itemHost) · \(bgCount) 个后台任务运行中"
-                                : "\(itemHost) · \(bgCount == 1 ? "1 task running" : "\(bgCount) tasks running")"
-                        }
-                        if item.hasRunningSubagents {
-                            return isZh
-                                ? "\(itemHost) · 子代理运行中"
-                                : "\(itemHost) · subagents running"
-                        }
-                        if itemProgress.total > 0 {
-                            return isZh
-                                ? "\(itemHost) · 已完成 \(itemProgress.current)/\(itemProgress.total)"
-                                : "\(itemHost) · \(itemProgress.current) of \(itemProgress.total) done"
-                        }
-                        return isZh ? "\(itemHost) · 运行中" : "\(itemHost) · running"
+                        subtitle = isZh ? "\(itemHost) · 需要确认" : "\(itemHost) · needs approval"
                     }
-                }()
+                    trailingLabel = isZh ? "查看" : "Review"
+                    finishedAt = nil
+                case .running:
+                    if itemProgress.total > 0 {
+                        subtitle = isZh
+                            ? "\(itemHost) · 已完成 \(itemProgress.current)/\(itemProgress.total)"
+                            : "\(itemHost) · \(itemProgress.current) of \(itemProgress.total) done"
+                    } else {
+                        subtitle = isZh ? "\(itemHost) · 运行中" : "\(itemHost) · running"
+                    }
+                    let started = runStartTimes[item.cascadeId] ?? item.updatedAt
+                    let elapsed = max(1, Int(now.timeIntervalSince(started)))
+                    trailingLabel = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
+                    finishedAt = nil
+                case .failed:
+                    subtitle = isZh ? "\(itemHost) · 失败" : "\(itemHost) · failed"
+                    trailingLabel = isZh ? "标为已读" : "Mark read"
+                    finishedAt = item.updatedAt
+                case .unread:
+                    subtitle = isZh ? "\(itemHost) · 新回复" : "\(itemHost) · new reply"
+                    trailingLabel = isZh ? "标为已读" : "Mark read"
+                    finishedAt = item.updatedAt
+                }
+
                 return AntigravityActivityAttributes.AgentSummaryItem(
                     id: item.cascadeId,
                     title: item.title,
                     subtitle: subtitle,
-                    phase: itemWaiting ? .waitingApproval : .running,
-                    trailingLabel: itemWaiting ? (isZh ? "查看" : "Review") : formatter.string(from: item.updatedAt),
+                    phase: itemPhase,
+                    trailingLabel: trailingLabel,
                     currentStepIndex: itemProgress.current,
                     totalSteps: itemProgress.total,
                     isCloud: item.isCloud,
-                    hostName: itemHost
+                    hostName: itemHost,
+                    finishedAt: finishedAt,
+                    isJustRead: rowJustRead ? true : nil,
+                    shownAt: queue.shownAt ?? now
                 )
             }
         }()
 
-        let contentState = AntigravityActivityAttributes.ContentState(
-            statusRaw: statusRawForState,
-            currentStepIndex: progress.current,
-            totalSteps: progress.total,
+        let elapsedSeconds = startTime.map { max(1, Int(now.timeIntervalSince($0))) } ?? 0
+        let finishedAt: Date? = (focusItem.group == .unread || focusItem.group == .failed) ? focusItem.updatedAt : nil
+
+        let rawState = AntigravityActivityAttributes.ContentState(
+            statusRaw: statusRaw(for: focusItem.group),
+            currentStepIndex: focusProgress.current,
+            totalSteps: focusProgress.total,
             activeToolAction: activeToolActionText,
-            // Defense-in-depth: strip raw command from IPC payload unless opted in (Board 127 default OFF).
             pendingApprovalCommand: (hasPendingCommand && showCommandInIsland) ? pendingCmd : nil,
-            pendingApprovalStepIndex: (isWaiting && !isQuestionOnly) ? pendingWaiting?.stepIndex : nil,
-            elapsedSeconds: max(1, Int(Date().timeIntervalSince(startTime))),
-            additions: summary.totalAdditions,
-            deletions: summary.totalDeletions,
-            runningTaskCount: runningSummaries.count,
-            waitingTaskCount: waitingSummaries.count,
-            completedTaskCount: completedCount,
-            startedAt: (isRunning || isWaiting) ? startTime : nil,
-            focusTitle: summary.title,
-            focusCascadeId: cascadeId,
+            pendingApprovalStepIndex: (isWaiting && !isQuestionOnly) ? (pendingWaiting?.stepIndex ?? focusItem.pendingApprovalStepIndex) : nil,
+            elapsedSeconds: elapsedSeconds,
+            additions: focusSummary?.totalAdditions ?? 0,
+            deletions: focusSummary?.totalDeletions ?? 0,
+            runningTaskCount: runningCount,
+            waitingTaskCount: waitingCount,
+            completedTaskCount: 0,
+            startedAt: startTime,
+            focusTitle: focusItem.title,
+            focusCascadeId: focusItem.cascadeId,
             actionFeedback: actionFeedback,
             actionFeedbackIsError: actionFeedbackIsError,
-            preferredLanguageCode: appLanguage.rawValue,
+            preferredLanguageCode: appLanguageTag,
             topAgents: topAgents,
             showCommandInDynamicIsland: showCommandInIsland,
             hasPendingCommandApproval: hasPendingCommand,
-            isJustAllowed: isJustAllowed
+            isJustAllowed: isJustAllowed,
+            focusWorkspaceName: focusWorkspace,
+            focusHostName: focusHost,
+            focusIndex: queue.focusIndex ?? 0,
+            queueCount: queue.count,
+            unreadCount: unreadCount,
+            finishedAt: finishedAt,
+            isJustRead: isJustRead,
+            shownAt: queue.shownAt ?? now,
+            frontCascadeId: frontItem.cascadeId,
+            frontPhase: phase(for: frontItem.group),
+            frontCurrentStepIndex: frontItem.group == .running ? frontProgress.current : nil,
+            frontTotalSteps: frontItem.group == .running ? frontProgress.total : nil,
+            activeToolActionIsMonospaced: runningLine?.isMonospaced
         )
-        return BuiltActivityPayload(
-            contentState: contentState,
-            summary: summary,
-            isWaiting: isWaiting,
-            isRunning: isRunning,
-            isFailed: isFailed,
-            pendingCmd: pendingCmd,
-            currentProgress: progress.current,
-            completedCount: completedCount
+
+        return rawState.trimmedForActivityKitPayload()
+    }
+
+    private func resolveRunningLine(
+        for focusItem: LiveQueueItem,
+        summary: CascadeSummary?,
+        store: AntigravitySessionStore?,
+        showCommandInIsland: Bool,
+        isZh: Bool
+    ) -> LiveQueueStepTextFormatter.DisplayLine? {
+        guard focusItem.group == .running else { return nil }
+        let activeStep: CascadeStep? = {
+            guard let steps = store?.stepsByCascadeId[focusItem.cascadeId], !steps.isEmpty else {
+                return nil
+            }
+            return steps.last(where: { $0.status == .inProgress || $0.status == .pending }) ?? steps.last
+        }()
+        let workspacePath = resolveWorkspaceFilePath(from: summary)
+        let fallbackSubtitle = summary?.statusSubtitle ?? focusItem.activeToolAction
+        return LiveQueueStepTextFormatter.runningLine(
+            step: activeStep,
+            fallbackSubtitle: fallbackSubtitle,
+            workspacePath: workspacePath,
+            showCommandInDynamicIsland: showCommandInIsland,
+            isChinese: isZh
         )
     }
 
+    private func resolveWorkspaceFilePath(from summary: CascadeSummary?) -> String? {
+        guard let rawUri = summary?.workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawUri.isEmpty else {
+            return nil
+        }
+        if let url = URL(string: rawUri), url.isFileURL {
+            return url.path
+        }
+        if rawUri.hasPrefix("file://") {
+            let stripped = String(rawUri.dropFirst("file://".count))
+            return stripped.removingPercentEncoding ?? stripped
+        }
+        return rawUri.hasPrefix("/") ? rawUri : nil
+    }
+
+    private func resolveWorkspaceLabel(item: LiveQueueItem, summary: CascadeSummary?) -> String {
+        let slug = summary?.projectSlug ?? item.workspaceName
+        let label = AntigravityCloudDetector.displayProjectLabel(slug)
+        return label.isEmpty ? "Workspace" : label
+    }
+
+    private func resolveHostLabel(
+        item: LiveQueueItem,
+        summary: CascadeSummary?,
+        store: AntigravitySessionStore?,
+        isZh: Bool
+    ) -> String {
+        if item.isCloud || summary?.isCloud == true {
+            return isZh ? "云端" : "Cloud"
+        }
+        if let store, let summary {
+            return store.resolvedHostName(
+                forInstanceUuid: summary.originInstanceUuid,
+                fallback: summary.originHostName
+            )
+        }
+        let trimmed = item.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Host" : trimmed
+    }
+
+    private func resolveProgress(
+        item: LiveQueueItem,
+        summary: CascadeSummary?,
+        store: AntigravitySessionStore?
+    ) -> (current: Int, total: Int) {
+        if let summary, let store {
+            return resolveStepProgress(for: summary, in: store)
+        }
+        return (current: item.currentStepIndex, total: item.totalSteps)
+    }
+
+    // MARK: - Background Sync & Activity Lifecycle
+
     private func performBackgroundSyncNow(with store: AntigravitySessionStore) {
         guard !store.isVerificationMode, !isAppInForeground else { return }
-        refreshTrackedActiveTasks(from: store, recordCompletions: true)
+        let now = Date()
+        refreshRunStartTimes(from: store)
+
+        let nonUnsent = store.summaries.filter { !store.isUnsentLocalNewConversation($0.cascadeId) }
+        let previousQueue = LiveQueueSnapshotStore.load() ?? lastQueueState
+        let updatedQueue = LiveQueue.update(
+            previous: previousQueue,
+            summaries: nonUnsent,
+            isHostOnline: { store.isHostOnline(for: $0) },
+            now: now
+        )
+        lastQueueState = updatedQueue
+        LiveQueueSnapshotStore.save(updatedQueue)
 
         #if canImport(ActivityKit) && os(iOS)
         guard ActivityAuthorizationInfo().areActivitiesEnabled,
               PocketIonLiveActivityPreferences.isLiveActivitiesEnabled() else {
+            cancelScheduledExpiryRefreshTask()
             endAllActivities(preserveRunStartTimes: true)
             return
         }
 
-        guard let built = buildActivityPayload(from: store) else {
+        let lifecycle = LiveQueueActivityLifecycleStore.load()
+        let decision = LiveQueueActivityPolicy.reconcile(
+            queue: updatedQueue,
+            lifecycle: lifecycle,
+            now: now
+        )
+
+        switch decision {
+        case .endEmpty(let updatedLifecycle):
+            LiveQueueActivityLifecycleStore.save(updatedLifecycle)
+            cancelScheduledExpiryRefreshTask()
+            endAllActivities(preserveRunStartTimes: true)
+            return
+        case .endExpired(let updatedLifecycle):
+            LiveQueueActivityLifecycleStore.save(updatedLifecycle)
+            cancelScheduledExpiryRefreshTask()
+            endAllActivities(preserveRunStartTimes: true)
+            return
+        case .suppressed(let updatedLifecycle):
+            LiveQueueActivityLifecycleStore.save(updatedLifecycle)
+            cancelScheduledExpiryRefreshTask()
+            return
+        case .show(let updatedLifecycle, let unreadExpiryAt, let needsRefresh):
+            LiveQueueActivityLifecycleStore.save(updatedLifecycle)
+            if needsRefresh, let unreadExpiryAt {
+                scheduleExpiryRefreshTask(earliestBeginDate: unreadExpiryAt)
+            } else {
+                cancelScheduledExpiryRefreshTask()
+            }
+        }
+
+        guard let contentState = buildContentState(from: updatedQueue, store: store, now: now),
+              let focusItem = updatedQueue.focus else {
             endAllActivities(preserveRunStartTimes: true)
             return
         }
 
-        let summary = built.summary
-        let cascadeId = summary.cascadeId
-        let isWaiting = built.isWaiting
-        let isRunning = built.isRunning
-        let isFailed = built.isFailed
-        let contentState = built.contentState
-        let appLanguage = store.appearancePreferences.language
+        let isZh = SharedAppGroupLanguageStore.resolveIsChinese(
+            explicitLanguageTag: store.appearancePreferences.language.rawValue
+        )
 
-        // Board 156: alertConfiguration strictly ONCE per waiting request — NEVER for progress or failed states.
+        // Alert strictly ONCE per waiting approval request at the front of the queue.
         var alertTitle: String? = nil
         var alertBody: String? = nil
-        if isWaiting {
-            let alertKey = "\(cascadeId):\(contentState.pendingApprovalStepIndex ?? built.currentProgress):\(built.pendingCmd ?? "")"
+        if let frontItem = updatedQueue.front, frontItem.group == .needsYou {
+            let alertKey = "\(frontItem.cascadeId):\(frontItem.pendingApprovalStepIndex ?? frontItem.currentStepIndex):\(frontItem.pendingApprovalCommand ?? "")"
             if alertKey != lastAlertedWaitingKey {
                 lastAlertedWaitingKey = alertKey
-                let isZh = appLanguage.isChinese
-                alertTitle = isZh ? "需要你确认" : "Needs approval"
-                // Privacy-safe alert body (never leak raw command on Lock Screen banner or pass empty body).
-                let trimmedTitle = summary.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                alertTitle = isZh ? "需要确认" : "Needs approval"
+                let trimmedTitle = frontItem.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 alertBody = trimmedTitle.isEmpty
                     ? (isZh ? "有待确认操作 · 打开 PocketIon 查看" : "Action requires approval · Open PocketIon")
                     : trimmedTitle
             }
         }
 
-        let isSettledDone = !(isRunning || isWaiting || isFailed)
-        let staleDate: Date = {
-            if isSettledDone || isFailed {
-                return Date().addingTimeInterval(Self.doneDismissDelaySeconds)
-            }
-            if store.isNetworkingSuspended && !isBackgroundLiveSyncActive {
-                return Date()
-            }
-            return Date().addingTimeInterval(Self.activeLiveStaleInterval)
-        }()
+        let staleDate = computeStaleDate(
+            queue: updatedQueue,
+            store: store,
+            now: now
+        )
 
         let activeActivities = Activity<AntigravityActivityAttributes>.activities.filter {
             $0.activityState == .active
         }
 
         if let existing = activeActivities.first {
+            observeActivityDismissalIfNeeded(existing)
             let existingId = existing.id
             let duplicateIds = activeActivities.dropFirst().map(\.id)
             if !duplicateIds.isEmpty {
+                for dupId in duplicateIds {
+                    programmaticallyEndedActivityIds.insert(dupId)
+                }
                 enqueueActivityOperation {
                     await Self.endActivities(ids: duplicateIds)
                 }
             }
-            if isSettledDone {
-                // Board 141 & 156: Done stays compact for 8 seconds, then ends.
-                enqueueActivityOperation {
-                    await Self.updateOrEndActivity(
-                        activityId: existingId,
-                        contentState: contentState,
-                        staleDate: staleDate,
-                        autoEndAfterSeconds: Self.doneDismissDelaySeconds
-                    )
-                }
-                completedWhileAwayIds.removeAll()
-                activeCascadeId = nil
-                return
-            }
-
             let titleForAlert = alertTitle
             let bodyForAlert = alertBody
             enqueueActivityOperation {
@@ -523,24 +742,20 @@ public final class LiveActivityCoordinator {
                     alertBody: bodyForAlert
                 )
             }
-            activeCascadeId = cascadeId
+            activeCascadeId = focusItem.cascadeId
             return
         }
 
-        // Do not start a brand-new Live Activity if all tasks are already Done.
-        guard !isSettledDone else { return }
-
+        // Start a brand-new Live Activity for ANY non-empty LiveQueue (including only unread/failed).
         let attributes = AntigravityActivityAttributes(
-            cascadeId: cascadeId,
-            cascadeTitle: summary.title,
-            hostName: summary.isCloud
-                ? "Cloud"
-                : store.resolvedHostName(forInstanceUuid: summary.originInstanceUuid, fallback: summary.originHostName),
-            workspaceName: AntigravityCloudDetector.displayProjectLabel(summary.projectSlug),
-            branchName: summary.branchName.isEmpty ? "main" : summary.branchName
+            cascadeId: focusItem.cascadeId,
+            cascadeTitle: focusItem.title,
+            hostName: contentState.effectiveFocusHostName(fallback: "Host"),
+            workspaceName: contentState.effectiveFocusWorkspaceName(fallback: "Workspace"),
+            branchName: focusItem.branchName.isEmpty ? "main" : focusItem.branchName
         )
         do {
-            _ = try Activity.request(
+            let created = try Activity.request(
                 attributes: attributes,
                 content: ActivityContent(
                     state: contentState,
@@ -548,19 +763,67 @@ public final class LiveActivityCoordinator {
                 ),
                 pushType: nil
             )
-            activeCascadeId = cascadeId
+            observeActivityDismissalIfNeeded(created)
+            activeCascadeId = focusItem.cascadeId
         } catch {
-            // Live Activity request may be denied when already fully backgrounded or unsupported on simulator
+            // Live Activity request may be denied when already fully backgrounded or unsupported on simulator.
         }
         #else
         _ = store
         #endif
     }
 
+    private func computeStaleDate(
+        queue: LiveQueueState,
+        store: AntigravitySessionStore?,
+        now: Date
+    ) -> Date {
+        if LiveQueueActivityPolicy.hasOnlyUnreadOrFailed(queue.items) {
+            // Unread/failed cards are never stale; set staleDate far enough out (24h).
+            return now.addingTimeInterval(24 * 3600)
+        }
+        if let store, store.isNetworkingSuspended && !isBackgroundLiveSyncActive {
+            return now
+        }
+        return now.addingTimeInterval(Self.activeLiveStaleInterval)
+    }
+
+    #if canImport(ActivityKit) && os(iOS)
+    private func observeActivityDismissalIfNeeded(_ activity: Activity<AntigravityActivityAttributes>) {
+        let activityId = activity.id
+        guard observedActivityIds.insert(activityId).inserted else { return }
+        activityObservationTasks[activityId]?.cancel()
+        activityObservationTasks[activityId] = Task { @MainActor [weak self] in
+            for await state in activity.activityStateUpdates {
+                guard let self else { break }
+                if state == .dismissed || state == .ended {
+                    self.observedActivityIds.remove(activityId)
+                    self.activityObservationTasks.removeValue(forKey: activityId)
+                    let wasProgrammatic = self.programmaticallyEndedActivityIds.remove(activityId) != nil
+                    if !wasProgrammatic && !self.isAppInForeground {
+                        let currentQueue = LiveQueueSnapshotStore.load() ?? self.lastQueueState
+                        let lifecycle = LiveQueueActivityLifecycleStore.load()
+                        let suppressed = LiveQueueActivityPolicy.markSuppressed(
+                            items: currentQueue.items,
+                            previous: lifecycle
+                        )
+                        LiveQueueActivityLifecycleStore.save(suppressed)
+                        self.cancelScheduledExpiryRefreshTask()
+                    }
+                    break
+                }
+            }
+        }
+    }
+    #endif
+
     public func endAllActivities(preserveRunStartTimes: Bool = false) {
         #if canImport(ActivityKit) && os(iOS)
         let activityIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
         if !activityIds.isEmpty {
+            for id in activityIds {
+                programmaticallyEndedActivityIds.insert(id)
+            }
             enqueueActivityOperation {
                 await Self.endActivities(ids: activityIds)
             }
@@ -572,16 +835,287 @@ public final class LiveActivityCoordinator {
         activeCascadeId = nil
     }
 
+    // MARK: - Live Activity Intent Handlers (`Next`, `MarkRead`, `Allow`, `Deny`, `Stop`)
+
+    /// Advances the expanded Dynamic Island card to the next conversation in `LiveQueue`
+    /// immediately from `LiveQueueSnapshotStore` without waiting on the network, then kicks off
+    /// a best-effort background refresh.
+    public func performNextConversationIntent() async {
+        let now = Date()
+        markReadTransitionTask?.cancel()
+        markReadTransitionTask = nil
+
+        guard let advanced = LiveQueueSnapshotStore.advanceNext(now: now) else {
+            return
+        }
+        lastQueueState = advanced
+
+        // Check 30-minute unread-only expiry on every wake/intent.
+        let lifecycle = LiveQueueActivityLifecycleStore.load()
+        let decision = LiveQueueActivityPolicy.reconcile(queue: advanced, lifecycle: lifecycle, now: now)
+        if case .endExpired(let updated) = decision {
+            LiveQueueActivityLifecycleStore.save(updated)
+            cancelScheduledExpiryRefreshTask()
+            endAllActivities(preserveRunStartTimes: true)
+            return
+        }
+
+        #if canImport(ActivityKit) && os(iOS)
+        await lastActivityOpTask?.value
+        let activeActivities = Activity<AntigravityActivityAttributes>.activities.filter {
+            $0.activityState == .active
+        }
+        if let target = activeActivities.first,
+           let nextState = buildContentState(from: advanced, store: attachedStore, now: now) {
+            observeActivityDismissalIfNeeded(target)
+            let staleDate = computeStaleDate(queue: advanced, store: attachedStore, now: now)
+            await Self.updateActivity(
+                activityId: target.id,
+                contentState: nextState,
+                staleDate: staleDate,
+                alertTitle: nil,
+                alertBody: nil
+            )
+            activeCascadeId = advanced.focusCascadeId
+        }
+        #endif
+
+        // Best-effort background refresh (non-blocking for the flip UI).
+        if let store = attachedStore, !store.isVerificationMode, store.isDeviceNetworkReachable {
+            Task { @MainActor [weak self, weak store] in
+                guard let self, let store, !self.isAppInForeground else { return }
+                await store.refreshActiveLiveProgressOnce()
+                self.sync(with: store)
+            }
+        }
+    }
+
+    /// Marks a conversation as read in place from Dynamic Island or Lock Screen:
+    /// 1. Validates against `LiveActionGuard` (0.7 s late-tap guard).
+    /// 2. Immediately shows `"✓ Read"` on the Live Activity.
+    /// 3. Dispatches `store.markRead(cascadeId, emitErrors: false)` in the background and removes
+    ///    the conversation from `LiveQueueSnapshotStore`.
+    /// 4. After `0.8s`, advances to the next card; or if it was the last item, after `3.0s`, ends `.immediate`.
+    public func performMarkReadIntent(
+        cascadeId: String,
+        shownAtEpochMs: Int64?
+    ) async {
+        let trimmedId = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedId.isEmpty else { return }
+        let now = Date()
+
+        let currentQueue = LiveQueueSnapshotStore.load() ?? lastQueueState
+        let currentItem = currentQueue.items.first(where: { $0.cascadeId == trimmedId })
+        let effectiveShownAt: Date = {
+            if let shownAtEpochMs, shownAtEpochMs > 0 {
+                return Date(timeIntervalSince1970: Double(shownAtEpochMs) / 1000.0)
+            }
+            return currentQueue.shownAt ?? Date(timeIntervalSince1970: 0)
+        }()
+
+        let guardAction = LiveQueueAction(
+            kind: .markRead,
+            cascadeId: trimmedId,
+            stepIndex: nil,
+            shownAt: effectiveShownAt
+        )
+        let guardResult = LiveActionGuard.evaluate(
+            action: guardAction,
+            currentItem: currentItem,
+            now: now
+        )
+        guard guardResult.isAccepted else { return }
+
+        // Check 30-minute expiry before mutating.
+        let lifecycle = LiveQueueActivityLifecycleStore.load()
+        if case .endExpired(let updated) = LiveQueueActivityPolicy.reconcile(queue: currentQueue, lifecycle: lifecycle, now: now) {
+            LiveQueueActivityLifecycleStore.save(updated)
+            cancelScheduledExpiryRefreshTask()
+            endAllActivities(preserveRunStartTimes: true)
+            return
+        }
+
+        // 1. Remove from persisted queue immediately so subsequent flips never see it again.
+        let remainingItems = currentQueue.items.filter { $0.cascadeId != trimmedId }
+        let nextQueue = LiveQueue.updateFromItems(
+            previous: currentQueue,
+            candidateItems: remainingItems,
+            now: now
+        )
+        lastQueueState = nextQueue
+        LiveQueueSnapshotStore.save(nextQueue)
+
+        // 2. Kick off bounded `store.markRead(cascadeId, emitErrors: false)` concurrently with the UI transition,
+        //    falling back to the App Group pending-action queue if offline or timed out.
+        let remoteSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let synced = await self.runBoundedMarkReadSync(cascadeId: trimmedId, timeoutSeconds: 4.0)
+            if !synced {
+                await SharedAppGroupBridge.shared.enqueueLiveActivityAction(
+                    PendingLiveActivityAction(
+                        cascadeId: trimmedId,
+                        kind: .markRead,
+                        shownAt: effectiveShownAt
+                    )
+                )
+            }
+        }
+
+        // 3. Immediately show `"✓ Read"` on the Live Activity, then await the cancelable 0.8s/3.0s transition
+        //    so iOS does not suspend a cold-started process before the next-card switch or .immediate end completes.
+        #if canImport(ActivityKit) && os(iOS)
+        markReadTransitionTask?.cancel()
+        markReadTransitionTask = nil
+        await lastActivityOpTask?.value
+
+        let activeActivities = Activity<AntigravityActivityAttributes>.activities.filter {
+            $0.activityState == .active
+        }
+        var transitionTaskToAwait: Task<Void, Never>? = nil
+        if let target = activeActivities.first {
+            observeActivityDismissalIfNeeded(target)
+            let isFocusItem = (target.content.state.focusCascadeId ?? target.attributes.cascadeId) == trimmedId
+            let immediateState: AntigravityActivityAttributes.ContentState? = {
+                if isFocusItem {
+                    return buildContentState(
+                        from: currentQueue,
+                        store: attachedStore,
+                        now: now,
+                        isJustRead: true,
+                        justReadRowIds: [trimmedId]
+                    )
+                } else {
+                    return buildContentState(
+                        from: currentQueue,
+                        store: attachedStore,
+                        now: now,
+                        justReadRowIds: [trimmedId]
+                    )
+                }
+            }()
+            if let immediateState {
+                await Self.updateActivity(
+                    activityId: target.id,
+                    contentState: immediateState,
+                    staleDate: now.addingTimeInterval(24 * 3600),
+                    alertTitle: nil,
+                    alertBody: nil
+                )
+            }
+
+            let targetId = target.id
+            let isLastItem = nextQueue.isEmpty
+            let transitionDelay = isLastItem
+                ? LiveQueueActivityPolicy.markReadLastItemEndDelay
+                : LiveQueueActivityPolicy.markReadNextCardDelay
+
+            // Schedule 0.8s advance to next card or 3.0s immediate end if last item; cancelable by Next/MarkRead.
+            let task = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(transitionDelay))
+                guard let self, !Task.isCancelled, !self.isAppInForeground else { return }
+                let latestQueue = LiveQueueSnapshotStore.load() ?? self.lastQueueState
+                if latestQueue.isEmpty {
+                    self.programmaticallyEndedActivityIds.insert(targetId)
+                    self.cancelScheduledExpiryRefreshTask()
+                    self.enqueueActivityOperation {
+                        await Self.endActivities(ids: [targetId])
+                    }
+                    await self.lastActivityOpTask?.value
+                    self.activeCascadeId = nil
+                } else if let settledState = self.buildContentState(
+                    from: latestQueue,
+                    store: self.attachedStore,
+                    now: Date()
+                ) {
+                    let staleDate = self.computeStaleDate(
+                        queue: latestQueue,
+                        store: self.attachedStore,
+                        now: Date()
+                    )
+                    self.enqueueActivityOperation {
+                        await Self.updateActivity(
+                            activityId: targetId,
+                            contentState: settledState,
+                            staleDate: staleDate,
+                            alertTitle: nil,
+                            alertBody: nil
+                        )
+                    }
+                    await self.lastActivityOpTask?.value
+                    self.activeCascadeId = latestQueue.focusCascadeId
+                }
+            }
+            markReadTransitionTask = task
+            transitionTaskToAwait = task
+        }
+
+        await transitionTaskToAwait?.value
+        #endif
+
+        await remoteSyncTask.value
+    }
+
+    private func runBoundedMarkReadSync(cascadeId: String, timeoutSeconds: TimeInterval) async -> Bool {
+        let syncTask = Task { @MainActor [weak self] () -> Bool in
+            guard let self, !Task.isCancelled else { return false }
+            guard let store = await self.resolveStoreForIntentAction(), !Task.isCancelled else { return false }
+            await store.markRead(cascadeId, emitErrors: false)
+            guard !Task.isCancelled else { return false }
+            NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
+            WatchConnectivityBridge.shared.sync(with: store, immediate: true)
+            self.publishWidgetSnapshot(from: store, forceReload: true)
+            return true
+        }
+        let timeoutTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(timeoutSeconds))
+            syncTask.cancel()
+        }
+        let succeeded = await syncTask.value
+        timeoutTask.cancel()
+        return succeeded && !syncTask.isCancelled
+    }
+
     /// Executes an interactive Dynamic Island / Lock Screen button action (`Allow`, `Deny`, `Stop`).
-    /// `ApproveWaitingStepIntent` runs in-place (`openAppWhenRun = false`); iOS natively enforces
-    /// device unlock before dispatching `LiveActivityIntent` actions from a locked screen (ITMS-90683 safe).
+    /// Validates via `LiveActionGuard` (0.7 s late-tap + ask-still-waiting + step-index check).
     public func performIntentAction(
         cascadeId: String,
         stepIndex: Int?,
+        shownAtEpochMs: Int64? = nil,
         action: AntigravityActivityAttributes.UserActionKind
     ) async {
         let trimmedCascadeId = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedCascadeId.isEmpty else { return }
+        let now = Date()
+
+        let currentQueue = LiveQueueSnapshotStore.load() ?? lastQueueState
+        let currentItem = currentQueue.items.first(where: { $0.cascadeId == trimmedCascadeId })
+        let effectiveShownAt: Date = {
+            if let shownAtEpochMs, shownAtEpochMs > 0 {
+                return Date(timeIntervalSince1970: Double(shownAtEpochMs) / 1000.0)
+            }
+            return currentQueue.shownAt ?? Date(timeIntervalSince1970: 0)
+        }()
+
+        let guardKind: LiveQueueActionKind = {
+            switch action {
+            case .approve: return .allow
+            case .deny: return .deny
+            case .stop: return .stop
+            case .markRead: return .markRead
+            case .next: return .next
+            }
+        }()
+        let guardResult = LiveActionGuard.evaluate(
+            action: LiveQueueAction(
+                kind: guardKind,
+                cascadeId: trimmedCascadeId,
+                stepIndex: stepIndex,
+                shownAt: effectiveShownAt
+            ),
+            currentItem: currentItem,
+            now: now
+        )
+        guard guardResult.isAccepted else { return }
 
         let store = await resolveStoreForIntentAction()
         if action == .approve {
@@ -609,6 +1143,8 @@ public final class LiveActivityCoordinator {
                 )
             case .stop:
                 rpcSucceeded = await store.cancelCascadeStreamingFromLiveActivity(trimmedCascadeId)
+            case .markRead, .next:
+                rpcSucceeded = true
             }
             if rpcSucceeded {
                 NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: trimmedCascadeId)
@@ -654,7 +1190,8 @@ public final class LiveActivityCoordinator {
             if summary.status == .waiting || summary.status == .blocked { return 0 }
             if summary.isEffectivelyRunning { return 1 }
             if summary.status == .error { return 2 }
-            return 3
+            if summary.isUnread { return 3 }
+            return 4
         }
 
         let sorted = nonArchived.sorted { lhs, rhs in
@@ -670,6 +1207,7 @@ public final class LiveActivityCoordinator {
                 if summary.status == .waiting || summary.status == .blocked { return .waitingApproval }
                 if summary.isEffectivelyRunning { return .running }
                 if summary.status == .error { return .failed }
+                if summary.isUnread { return .unread }
                 return .completed
             }()
             let hostLabel = summary.isCloud
@@ -847,6 +1385,7 @@ public final class LiveActivityCoordinator {
         }
         let targetId = target.id
         let currentTargetState = target.content.state
+        let now = Date()
 
         let isZh = SharedAppGroupLanguageStore.resolveIsChinese(
             explicitLanguageTag: store?.appearancePreferences.language.rawValue
@@ -863,79 +1402,66 @@ public final class LiveActivityCoordinator {
                     return isZh ? "拒绝失败 · 打开 App 重试" : "Deny failed · Open app to retry"
                 case .stop:
                     return isZh ? "停止失败 · 打开 App 重试" : "Stop failed · Open app to retry"
+                case .markRead, .next:
+                    return isZh ? "同步失败 · 打开 App 重试" : "Sync failed · Open app to retry"
                 }
             }()
             failedState.actionFeedback = errorLabel
             failedState.actionFeedbackIsError = true
             await Self.updateOrEndActivity(
                 activityId: targetId,
-                contentState: failedState,
-                staleDate: Date().addingTimeInterval(Self.activeLiveStaleInterval),
+                contentState: failedState.trimmedForActivityKitPayload(),
+                staleDate: now.addingTimeInterval(Self.activeLiveStaleInterval),
                 autoEndAfterSeconds: nil
             )
             return
         }
 
-        let successLabel: String = {
-            switch action {
-            case .approve:
-                return isZh ? "已允许" : "Allowed"
-            case .deny:
-                return isZh ? "已拒绝" : "Denied"
-            case .stop:
-                return isZh ? "已停止" : "Stopped"
-            }
-        }()
-
         if let store, !store.summaries.isEmpty {
-            refreshTrackedActiveTasks(from: store, recordCompletions: action != .stop)
-            if let built = buildActivityPayload(
-                from: store,
-                actionFeedback: nil,
-                actionFeedbackIsError: nil,
+            let nonUnsent = store.summaries.filter { !store.isUnsentLocalNewConversation($0.cascadeId) }
+            let previousQueue = LiveQueueSnapshotStore.load() ?? lastQueueState
+            let updatedQueue = LiveQueue.update(
+                previous: previousQueue,
+                summaries: nonUnsent,
+                isHostOnline: { store.isHostOnline(for: $0) },
+                now: now
+            )
+            lastQueueState = updatedQueue
+            LiveQueueSnapshotStore.save(updatedQueue)
+
+            if let nextState = buildContentState(
+                from: updatedQueue,
+                store: store,
+                now: now,
                 isJustAllowed: action == .approve ? true : false
             ) {
-                var nextState = built.contentState
-                if !built.isWaiting {
-                    nextState.actionFeedback = successLabel
-                    nextState.actionFeedbackIsError = false
-                    if nextState.activeToolAction.isEmpty || nextState.phase != .waitingApproval {
-                        nextState.activeToolAction = successLabel
-                    }
-                }
-                let shouldAutoEnd = (action == .stop || action == .deny)
-                    && nextState.effectiveRunningCount == 0
-                    && nextState.effectiveWaitingCount == 0
-                    && built.completedCount == 0
-                let endDelay: TimeInterval? = {
-                    if shouldAutoEnd { return Self.allowedCollapseDelaySeconds }
-                    if nextState.phase == .completed { return Self.doneDismissDelaySeconds }
-                    return nil
-                }()
+                let staleDate = computeStaleDate(queue: updatedQueue, store: store, now: now)
                 await Self.updateOrEndActivity(
                     activityId: targetId,
                     contentState: nextState,
-                    staleDate: Date().addingTimeInterval(Self.activeLiveStaleInterval),
-                    autoEndAfterSeconds: endDelay
+                    staleDate: staleDate,
+                    autoEndAfterSeconds: nil
                 )
-                activeCascadeId = built.summary.cascadeId
+                activeCascadeId = updatedQueue.focusCascadeId
 
-                // Board 156: Clear transient emerald check & collapse back to compact running after 4s.
-                if action == .approve && endDelay == nil {
+                if action == .approve {
                     scheduleAllowedStateCollapse(activityId: targetId, baseState: nextState)
                 }
                 return
             }
 
+            // Queue is now empty after Deny/Stop: end cleanly after brief feedback.
             let endedState = currentTargetState.applyingUserAction(
                 action,
                 isChinese: isZh,
-                rpcSucceeded: true
+                rpcSucceeded: true,
+                now: now
             )
+            programmaticallyEndedActivityIds.insert(targetId)
             await Self.updateOrEndActivity(
                 activityId: targetId,
-                contentState: endedState,
-                staleDate: Date().addingTimeInterval(Self.allowedCollapseDelaySeconds),
+                contentState: endedState.trimmedForActivityKitPayload(),
+                staleDate: now.addingTimeInterval(Self.allowedCollapseDelaySeconds),
                 autoEndAfterSeconds: Self.allowedCollapseDelaySeconds
             )
             activeCascadeId = nil
@@ -945,15 +1471,20 @@ public final class LiveActivityCoordinator {
         let updatedState = currentTargetState.applyingUserAction(
             action,
             isChinese: isZh,
-            rpcSucceeded: true
+            rpcSucceeded: true,
+            now: now
         )
         let shouldAutoEnd = (action == .stop || action == .deny)
             && updatedState.effectiveRunningCount == 0
             && updatedState.effectiveWaitingCount == 0
+            && updatedState.effectiveUnreadCount == 0
+        if shouldAutoEnd {
+            programmaticallyEndedActivityIds.insert(targetId)
+        }
         await Self.updateOrEndActivity(
             activityId: targetId,
-            contentState: updatedState,
-            staleDate: Date().addingTimeInterval(Self.activeLiveStaleInterval),
+            contentState: updatedState.trimmedForActivityKitPayload(),
+            staleDate: now.addingTimeInterval(Self.activeLiveStaleInterval),
             autoEndAfterSeconds: shouldAutoEnd ? Self.allowedCollapseDelaySeconds : nil
         )
         if action == .approve && !shouldAutoEnd {
@@ -976,7 +1507,7 @@ public final class LiveActivityCoordinator {
             var settled = baseState
             settled.isJustAllowed = false
             settled.actionFeedback = nil
-            let finalSettled = settled
+            let finalSettled = settled.trimmedForActivityKitPayload()
             self.enqueueActivityOperation {
                 await Self.updateActivity(
                     activityId: activityId,
@@ -990,16 +1521,20 @@ public final class LiveActivityCoordinator {
     }
     #endif
 
-    /// Publishes a deterministic real `ActivityKit` Live Activity for simulator Dynamic Island capture (Board `141`).
+    /// Publishes a deterministic real `ActivityKit` Live Activity for simulator Dynamic Island capture.
     public func startShowcaseDemoActivity() {
         #if canImport(ActivityKit) && os(iOS)
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let existingIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
         if !existingIds.isEmpty {
+            for id in existingIds {
+                programmaticallyEndedActivityIds.insert(id)
+            }
             enqueueActivityOperation {
                 await Self.endActivities(ids: existingIds)
             }
         }
+        let now = Date()
         let attributes = AntigravityActivityAttributes(
             cascadeId: "cas-rate-limiter",
             cascadeTitle: "Add rate limiter",
@@ -1011,66 +1546,74 @@ public final class LiveActivityCoordinator {
             statusRaw: CortexStepStatus.inProgress.jsonName,
             currentStepIndex: 4,
             totalSteps: 7,
-            activeToolAction: "go test ./internal/...",
+            activeToolAction: "Running the tests",
             pendingApprovalCommand: nil,
             elapsedSeconds: 161,
             additions: 128,
             deletions: 14,
-            runningTaskCount: 2,
-            waitingTaskCount: 0,
+            runningTaskCount: 1,
+            waitingTaskCount: 1,
             completedTaskCount: 0,
-            startedAt: Date().addingTimeInterval(-161),
-            focusTitle: "Add rate limiter",
-            focusCascadeId: "cas-rate-limiter",
+            startedAt: now.addingTimeInterval(-161),
+            focusTitle: "Dark mode for settings",
+            focusCascadeId: "cas-dark-settings",
             topAgents: [
                 AntigravityActivityAttributes.AgentSummaryItem(
                     id: "cas-rate-limiter",
                     title: "Add rate limiter",
-                    subtitle: "4 of 7 done · running",
-                    phase: .running,
-                    trailingLabel: "2:41"
+                    subtitle: "4 of 7 done · needs approval",
+                    phase: .waitingApproval,
+                    trailingLabel: "Review"
                 ),
                 AntigravityActivityAttributes.AgentSummaryItem(
                     id: "cas-dark-settings",
                     title: "Dark mode for settings",
                     subtitle: "Cloud · 2 of 5 done",
                     phase: .running,
-                    trailingLabel: "12:04"
+                    trailingLabel: "6:12"
+                ),
+                AntigravityActivityAttributes.AgentSummaryItem(
+                    id: "cas-flaky-test",
+                    title: "Fix flaky retry test",
+                    subtitle: "MacBook Pro · new reply",
+                    phase: .unread,
+                    trailingLabel: "Mark read",
+                    finishedAt: now.addingTimeInterval(-300)
                 )
             ],
             showCommandInDynamicIsland: false,
-            hasPendingCommandApproval: false
-        )
+            hasPendingCommandApproval: false,
+            focusWorkspaceName: "pocketion",
+            focusHostName: "Cloud",
+            focusIndex: 1,
+            queueCount: 3,
+            unreadCount: 1,
+            shownAt: now.addingTimeInterval(-2),
+            frontCascadeId: "cas-rate-limiter",
+            frontPhase: .waitingApproval
+        ).trimmedForActivityKitPayload()
         do {
-            _ = try Activity.request(
+            let created = try Activity.request(
                 attributes: attributes,
                 content: ActivityContent(
                     state: contentState,
-                    staleDate: Date().addingTimeInterval(300)
+                    staleDate: now.addingTimeInterval(300)
                 ),
                 pushType: nil
             )
-            activeCascadeId = "cas-rate-limiter"
+            observeActivityDismissalIfNeeded(created)
+            activeCascadeId = "cas-dark-settings"
         } catch {
             // Simulator environment without Live Activity support falls back cleanly.
         }
         #endif
     }
 
-    private func eligibleSummaries(in store: AntigravitySessionStore) -> [CascadeSummary] {
-        store.summaries.filter {
-            !$0.isArchived
-                && !store.isUnsentLocalNewConversation($0.cascadeId)
-                && store.isHostOnline(for: $0)
-        }
-    }
-
     private func markActiveActivitiesStaleNow() {
         #if canImport(ActivityKit) && os(iOS)
         let targets: [StaleActivityTarget] = Activity<AntigravityActivityAttributes>.activities.compactMap { activity in
             guard activity.activityState == .active,
-                  activity.content.state.phase != .completed,
-                  activity.content.state.phase != .failed else {
+                  activity.content.state.canRenderStaleForFocus || activity.content.state.canRenderStaleForFront else {
                 return nil
             }
             return StaleActivityTarget(id: activity.id, state: activity.content.state)
@@ -1100,37 +1643,19 @@ public final class LiveActivityCoordinator {
         lastActivityOpTask = next
     }
 
-    private func refreshTrackedActiveTasks(from store: AntigravitySessionStore, recordCompletions: Bool) {
-        let eligible = eligibleSummaries(in: store)
-        let activeNow = eligible.filter {
-            $0.status == .waiting || $0.status == .blocked || $0.isEffectivelyRunning
-        }
-        let activeNowIds = Set(activeNow.map(\.cascadeId))
+    private func refreshRunStartTimes(from store: AntigravitySessionStore) {
         let now = Date()
-
-        for id in activeNowIds {
-            trackedActiveCascadeIds.insert(id)
-            completedWhileAwayIds.remove(id)
-            failedWhileAwayIds.remove(id)
-            if runStartTimes[id] == nil {
-                runStartTimes[id] = now
-            }
-        }
-
-        let summaryById = Dictionary(eligible.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
-        let finishedIds = trackedActiveCascadeIds.subtracting(activeNowIds)
-        for finishedId in finishedIds {
-            trackedActiveCascadeIds.remove(finishedId)
-            runStartTimes.removeValue(forKey: finishedId)
-            if recordCompletions,
-               let finishedSummary = summaryById[finishedId],
-               finishedSummary.status != .cancelled {
-                if finishedSummary.status == .error {
-                    failedWhileAwayIds.insert(finishedId)
-                } else {
-                    completedWhileAwayIds.insert(finishedId)
+        var activeNowIds = Set<String>()
+        for summary in store.summaries where !summary.isArchived && !store.isUnsentLocalNewConversation(summary.cascadeId) && store.isHostOnline(for: summary) {
+            if summary.status == .waiting || summary.status == .blocked || summary.isEffectivelyRunning {
+                activeNowIds.insert(summary.cascadeId)
+                if runStartTimes[summary.cascadeId] == nil {
+                    runStartTimes[summary.cascadeId] = now
                 }
             }
+        }
+        for id in Array(runStartTimes.keys) where !activeNowIds.contains(id) {
+            runStartTimes.removeValue(forKey: id)
         }
     }
 

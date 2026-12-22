@@ -132,6 +132,29 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    func seedExtraUnreadCompletedSessions(count: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        for idx in 1...max(1, count) {
+            let cid = "cid-extra-unread-\(idx)"
+            summariesMap[cid] = [
+                "summary": "Extra Unread Task \(idx)",
+                "stepCount": 2,
+                "status": "CASCADE_RUN_STATUS_DONE",
+                "lastModifiedTime": String(format: "2026-11-11T08:%02d:00.000000000Z", max(1, 45 - idx)),
+                "annotations": [
+                    "lastUserViewTime": "2026-11-11T08:00:00.000000Z"
+                ],
+                "workspaces": [
+                    [
+                        "workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai",
+                        "gitBranch": "main"
+                    ]
+                ]
+            ]
+        }
+    }
+
     func setHandshakePaused(_ paused: Bool) {
         handshakeCondition.lock()
         handshakePaused = paused
@@ -4365,11 +4388,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// Verifies that Agents Home displays the Unread section (`Unread · N` + `Mark all read`),
-    /// collapses it immediately when `Mark all read` is tapped with an Undo toast, and restores
-    /// the section when `Undo` is tapped.
+    /// opens the overflow sheet without duplicating `Mark all read`, collapses the section when
+    /// Home's `Mark all read` is tapped with an Undo toast, and restores it when `Undo` is tapped.
     func testHomeUnreadSectionMarkAllReadAndUndo() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
+        server.seedExtraUnreadCompletedSessions(count: 4)
 
         let app = launchLiveApp(serverPort: server.port)
         let unreadHeader = app.descendants(matching: .any)["home-unread-count"].firstMatch
@@ -4381,6 +4405,34 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             markAllReadButton.waitForExistence(timeout: 5),
             "Agents Home Unread section must expose btn-mark-all-read-home"
+        )
+
+        let overflowRow = app.descendants(matching: .any)["home-unread-overflow"].firstMatch
+        XCTAssertTrue(
+            overflowRow.waitForExistence(timeout: 5),
+            "Agents Home Unread section must show overflow disclosure when more than 3 unread items exist"
+        )
+        overflowRow.tap()
+
+        let unreadSheet = app.descendants(matching: .any)["home-unread-sheet"].firstMatch
+        XCTAssertTrue(
+            unreadSheet.waitForExistence(timeout: 5),
+            "Tapping home-unread-overflow must open home-unread-sheet"
+        )
+        XCTAssertFalse(
+            unreadSheet.buttons["Mark all read"].exists,
+            "Unread overflow sheet must not duplicate Home's Mark all read action"
+        )
+
+        let closeSheetButton = app.buttons["btn-close-unread-sheet"].firstMatch
+        XCTAssertTrue(
+            closeSheetButton.waitForExistence(timeout: 5),
+            "Unread overflow sheet must expose btn-close-unread-sheet"
+        )
+        closeSheetButton.tap()
+        XCTAssertTrue(
+            waitForNonExistence(unreadSheet, timeout: 5),
+            "Tapping btn-close-unread-sheet must dismiss home-unread-sheet"
         )
 
         markAllReadButton.tap()

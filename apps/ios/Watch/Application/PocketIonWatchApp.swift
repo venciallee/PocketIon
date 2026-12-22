@@ -19,6 +19,8 @@ public struct PocketIonWatchApp: App {
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
                         store.handleWatchSceneDidBecomeActive()
+                    } else {
+                        store.handleWatchSceneDidEnterBackground()
                     }
                 }
                 .onOpenURL { url in

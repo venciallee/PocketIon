@@ -3160,69 +3160,21 @@ extension AntigravitySessionStore {
     ) async {
         let targetCid = cascadeId.isEmpty ? activeCascadeId : cascadeId
         guard !targetCid.isEmpty else { return }
-        if activeCascadeId != targetCid {
-            selectCascade(targetCid)
-        }
-        let findTargetStepIndex: () -> Int? = { [weak self] in
-            guard let self else { return nil }
-            let loaded = self.stepsByCascadeId[targetCid] ?? []
-            if let stepIndex, loaded.contains(where: { $0.stepIndex == stepIndex && ($0.status == .waiting || $0.status == .blocked) }) {
-                return stepIndex
+        await ensureBackgroundActionTransportReady(reason: "notification-action")
+        let waitingStep = waitingStep(forCascadeId: targetCid, preferredStepIndex: stepIndex)
+        let resolvedPreferredStepIndex: Int? = (waitingStep != nil)
+            ? (stepIndex ?? waitingStep?.stepIndex)
+            : nil
+        let handled = await resolveWaitingApprovalForConversation(
+            targetCid,
+            allow: allow,
+            preferredStepIndex: resolvedPreferredStepIndex,
+            biometricVerified: allow
+        )
+        if !handled {
+            if activeCascadeId != targetCid {
+                selectCascade(targetCid)
             }
-            if let waiting = loaded.last(where: { ($0.status == .waiting || $0.status == .blocked) && $0.effectiveRequestedInteraction != nil }) {
-                return waiting.stepIndex
-            }
-            if let stepIndex, loaded.contains(where: { $0.stepIndex == stepIndex }) {
-                return stepIndex
-            }
-            return self.pendingWaitingStep?.stepIndex
-        }
-        if let resolved = findTargetStepIndex() {
-            if allow {
-                approveWaitingCommandWithFaceID(stepIndex: resolved)
-            } else {
-                denyWaitingCommand(stepIndex: resolved)
-            }
-            return
-        }
-        // Steps were not loaded yet (background conversation) — fetch once and retry.
-        if let engine = kmpEngine {
-            let summary = summaries.first(where: { $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid) })
-            let isCloud = resolveEffectiveCloudRuntime(for: targetCid, summary: summary)
-            if let fetched = try? await engine.syncSteps(
-                cascadeId: targetCid,
-                knownStepCount: summary?.stepCount ?? 0,
-                isCloud: isCloud,
-                instanceUuidOverride: summary?.originInstanceUuid
-            ), !fetched.isEmpty {
-                stepsByCascadeId[targetCid] = fetched
-                if activeCascadeId == targetCid {
-                    activeSteps = fetched
-                }
-            }
-        } else if let client = rpcClient {
-            let summary = summaries.first(where: { $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid) })
-            let isCloud = resolveEffectiveCloudRuntime(for: targetCid, summary: summary)
-            if let fetched = try? await client.fetchAllTrajectorySteps(
-                cascadeId: targetCid,
-                knownStepCount: summary?.stepCount ?? 0,
-                isCloud: isCloud,
-                instanceUuidOverride: summary?.originInstanceUuid,
-                preferTailOnly: true
-            ), !fetched.isEmpty {
-                stepsByCascadeId[targetCid] = fetched
-                if activeCascadeId == targetCid {
-                    activeSteps = fetched
-                }
-            }
-        }
-        if let resolved = findTargetStepIndex() {
-            if allow {
-                approveWaitingCommandWithFaceID(stepIndex: resolved)
-            } else {
-                denyWaitingCommand(stepIndex: resolved)
-            }
-        } else {
             activeRoute = .cascadeChat(targetCid)
         }
     }
@@ -3419,7 +3371,8 @@ extension AntigravitySessionStore {
         _ cascadeId: String,
         allow: Bool,
         preferredStepIndex: Int? = nil,
-        biometricVerified: Bool = false
+        biometricVerified: Bool = false,
+        decisionOverride: InteractionDecision? = nil
     ) async -> Bool {
         let targetCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetCid.isEmpty else { return false }
@@ -3491,14 +3444,16 @@ extension AntigravitySessionStore {
             return false
         }
 
-        let decision: InteractionDecision
-        if !allow {
-            decision = .reject
-        } else if biometricVerified {
-            decision = .allowWithFaceID
-        } else {
-            decision = .allowOnce
-        }
+        let decision: InteractionDecision = decisionOverride ?? {
+            if !allow {
+                return .reject
+            } else if biometricVerified {
+                return .allowWithFaceID
+            } else {
+                return .allowOnce
+            }
+        }()
+        let effectiveAllow = (decision != .reject)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: resolvedCid)
 
         let isSubagentTarget = targetStep?.isSubagentWaitingStep == true
@@ -3506,19 +3461,20 @@ extension AntigravitySessionStore {
         if !isLive {
             if var steps = stepsByCascadeId[resolvedCid], let step = targetStep,
                let idx = steps.firstIndex(where: { $0.stepIndex == step.stepIndex }) {
-                steps[idx].status = allow ? .done : .cancelled
+                steps[idx].status = effectiveAllow ? .done : .cancelled
                 stepsByCascadeId[resolvedCid] = steps
                 confirmedServerStepsByCascadeId[resolvedCid] = MessageEchoReconciler.extractConfirmedServerSteps(steps)
             }
             pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
-                summaries[sumIdx].status = allow ? .inProgress : .cancelled
-                summaries[sumIdx].statusSubtitle = allow ? "Running · Approved action" : "Denied · Awaiting instructions"
+                summaries[sumIdx].status = effectiveAllow ? .inProgress : .cancelled
+                summaries[sumIdx].statusSubtitle = effectiveAllow ? "Running · Approved action" : "Denied · Awaiting instructions"
                 summaries[sumIdx].pendingInteractionTitle = nil
                 summaries[sumIdx].pendingWaitingSteps = []
                 summaries[sumIdx].blockedSubagentCount = 0
                 summaries[sumIdx].updatedAt = Date()
             }
+            onWatchCompanionStateDidChange?(true)
             return true
         }
 
@@ -3578,7 +3534,7 @@ extension AntigravitySessionStore {
                 rememberAcknowledgedApproval(
                     cascadeId: resolvedCid,
                     gate: step,
-                    resolvedStatus: allow ? .done : .cancelled,
+                    resolvedStatus: effectiveAllow ? .done : .cancelled,
                     stepCountBaseline: summary?.stepCount
                 )
             }
@@ -3589,10 +3545,33 @@ extension AntigravitySessionStore {
                 isSubagentTarget: isSubagentTarget,
                 isLive: true
             )
-            if allow {
+            if (decision == .allowInConversation || decision == .alwaysAllow),
+               let grantSpec = step.effectiveRequestedInteraction?.permission {
+                let siblingWaitings = self.pendingWaitingSteps(for: resolvedCid).filter { candidate in
+                    candidate.waitingInteractionKey != step.waitingInteractionKey
+                        && candidate.effectiveRequestedInteraction?.kind == .permission
+                        && candidate.effectiveRequestedInteraction?.permission.map {
+                            InteractionBuilder.permissionGrantCovers(grantSpec: grantSpec, candidateSpec: $0)
+                        } == true
+                }
+                for sibling in siblingWaitings {
+                    _ = await resolveWaitingApprovalForConversation(
+                        resolvedCid,
+                        allow: true,
+                        preferredStepIndex: sibling.stepIndex,
+                        biometricVerified: biometricVerified,
+                        decisionOverride: .allowOnce
+                    )
+                }
+            }
+            if effectiveAllow {
                 optimisticActiveUntilByCascadeId[resolvedCid] = Date().addingTimeInterval(6.0)
             }
             syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
+            if !isNetworkingSuspended {
+                syncStepsForCascade(resolvedCid, pollUntilIdle: effectiveAllow, forceRefresh: false, bypassIdleCache: true)
+            }
+            onWatchCompanionStateDidChange?(true)
             return true
         } catch {
             submittingApprovalKeys.remove(approvalKey)
@@ -3618,7 +3597,10 @@ extension AntigravitySessionStore {
                     isLive: true
                 )
                 syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
-                syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: false, bypassIdleCache: true)
+                if !isNetworkingSuspended {
+                    syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: false, bypassIdleCache: true)
+                }
+                onWatchCompanionStateDidChange?(true)
                 return true
             }
             if Self.isUncertainApproval(error) {

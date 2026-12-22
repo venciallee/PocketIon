@@ -16,7 +16,8 @@ import UIKit
 /// - `.running`: Monochrome `#F0F1F4` open ring + prompt
 /// - `.waitingApproval`: `#F0F1F4` open ring + `#F2B866` Amber dot in the 1:30 gap (optional dark halo on compact sizes)
 /// - `.completed`: `#6FD8A6` Emerald open ring + `#F0F1F4` inner `>_` prompt
-/// - `.failed`: `#F0F1F4` open ring + `#F07167` Coral dot in the 1:30 gap
+/// - `.unread`: 45% quiet `#F0F1F4` open ring + 100% inner `>_` prompt + `#8EB4FF` Ion Blue dot in the 1:30 gap
+/// - `.failed`: 45% quiet `#F0F1F4` open ring + 100% inner `>_` prompt + `#F07167` Coral dot in the 1:30 gap
 /// - `isOfflineOrStale`: `#8B8D93` muted grey open ring + prompt
 /// - `isVibrantMonochrome`: `#FFFFFF` ring, prompt & waiting dot (iOS Lock Screen accessory widgets)
 public struct PocketIonLiveStatusMark: View {
@@ -50,7 +51,9 @@ public struct PocketIonLiveStatusMark: View {
         switch phase {
         case .completed:
             return PocketIonPalette.emeraldDark.swiftUIColor
-        case .running, .waitingApproval, .failed:
+        case .unread, .failed:
+            return PocketIonPalette.brandRingStrokeDark.swiftUIColor.opacity(0.45)
+        case .running, .waitingApproval:
             return PocketIonPalette.brandRingStrokeDark.swiftUIColor
         }
     }
@@ -60,6 +63,8 @@ public struct PocketIonLiveStatusMark: View {
         switch phase {
         case .waitingApproval:
             return isVibrantMonochrome ? .white : PocketIonPalette.amberDark.swiftUIColor
+        case .unread:
+            return isVibrantMonochrome ? .white : PocketIonPalette.ionBlueDark.swiftUIColor
         case .failed:
             return isVibrantMonochrome ? .white : PocketIonPalette.coralDarkSwatch.swiftUIColor
         case .running, .completed:
@@ -75,9 +80,9 @@ public struct PocketIonLiveStatusMark: View {
                 statusDotColor: usesCompactDotHalo ? nil : dotColor
             )
 
-            // For Done state (non-monochrome, non-offline), keep inner `>_` prompt in crisp light ink
-            // while the outer open ring turns Emerald (matching Boards 141 & 143 1:1).
-            if phase == .completed && !isOfflineOrStale && !isVibrantMonochrome {
+            // For Done, Unread, and Failed states (non-monochrome, non-offline), keep inner `>_` prompt
+            // at 100% light ink while the outer ring is Emerald (Done) or 45% quiet ring (Unread / Failed).
+            if (phase == .completed || phase == .unread || phase == .failed) && !isOfflineOrStale && !isVibrantMonochrome {
                 innerPromptOverlay(tint: PocketIonPalette.brandRingStrokeDark.swiftUIColor)
             }
 
@@ -427,13 +432,15 @@ private struct PocketIonAgentsWidgetView: View {
         }
         switch item.phase {
         case .waitingApproval:
-            return t("Needs approval", "需要批准")
+            return t("Needs approval", "需要确认")
         case .running:
             return item.isCloud ? t("Running · Cloud", "运行中 · 云端") : t("Running", "运行中")
+        case .unread:
+            return t("New reply", "新回复")
         case .completed:
             return t("Done", "已完成")
         case .failed:
-            return t("Failed", "运行失败")
+            return t("Failed", "失败")
         }
     }
 
@@ -444,6 +451,8 @@ private struct PocketIonAgentsWidgetView: View {
         switch item.phase {
         case .waitingApproval:
             return PocketIonPalette.amberDark.swiftUIColor
+        case .unread:
+            return PocketIonPalette.ionBlueDark.swiftUIColor
         case .completed:
             return PocketIonPalette.emeraldDark.swiftUIColor
         case .failed:
@@ -567,6 +576,8 @@ private struct PocketIonAgentsWidgetView: View {
                 return item.isCloud ? "\(fraction) · \(t("Cloud", "云端"))" : fraction
             }
             return item.isCloud ? t("Cloud", "云端") : t("Running", "运行中")
+        case .unread:
+            return t("New reply", "新回复")
         case .completed:
             return t("Done", "完成")
         case .failed:
@@ -581,6 +592,8 @@ private struct PocketIonAgentsWidgetView: View {
         switch item.phase {
         case .waitingApproval:
             return PocketIonPalette.amberDark.swiftUIColor
+        case .unread:
+            return PocketIonPalette.ionBlueDark.swiftUIColor
         case .failed:
             return PocketIonPalette.coralDarkSwatch.swiftUIColor
         case .running, .completed:
@@ -655,14 +668,16 @@ private struct PocketIonAgentsWidgetView: View {
         }
         switch item.phase {
         case .waitingApproval:
-            return t("Needs approval", "需要批准")
+            return t("Needs approval", "需要确认")
         case .running:
             return item.stepFractionText.map { isZh ? "进行中 · \($0)" : "Running · \($0)" }
                 ?? t("Running", "运行中")
+        case .unread:
+            return t("New reply", "新回复")
         case .completed:
             return t("Done", "已完成")
         case .failed:
-            return t("Failed", "运行失败")
+            return t("Failed", "失败")
         }
     }
 
@@ -699,6 +714,8 @@ private struct PocketIonAgentsWidgetView: View {
             parts.append(t("needs you", "等你处理"))
         case .running:
             parts.append(t("running", "运行中"))
+        case .unread:
+            parts.append(t("unread", "未读"))
         case .completed:
             parts.append(t("done", "完成"))
         case .failed:

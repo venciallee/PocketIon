@@ -3515,15 +3515,7 @@ fun AgentsHomeScreen(
                         source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 1
                     if (allowBatch) tr("Approve all", "全部批准") to { launchBatchApprovals(source, false) } else null
                 }
-                HomeList.UNREAD -> {
-                    if (source.isNotEmpty()) {
-                        tr("Mark all read", "全部标为已读") to {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            coordinator.markHomeUnreadReadWithUndo(source)
-                        }
-                    } else null
-                }
-                HomeList.RUNNING -> null
+                HomeList.UNREAD, HomeList.RUNNING -> null
             }
             HomeSectionSheet(
                 section = section,
