@@ -2322,6 +2322,10 @@ extension AntigravitySessionStore {
                 )
             case .stopTurn:
                 _ = await cancelCascadeStreamingFromLiveActivity(action.cascadeId)
+            case .markRead:
+                _ = await markRead(action.cascadeId, emitErrors: false)
+            case .next:
+                break
             }
         }
     }

@@ -271,6 +271,22 @@ extension AntigravitySessionStore {
                         isHostOnline: false
                     )
                 }
+                let resolvedUnread = resolveMergedUnreadState(
+                    cascadeId: s.cascadeId,
+                    fallbackUnread: s.isUnread,
+                    incoming: s
+                )
+                if resolvedUnread != s.isUnread {
+                    s.isUnread = resolvedUnread
+                    s.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                        status: s.status,
+                        stepCount: s.stepCount,
+                        isUnread: resolvedUnread,
+                        isBackgroundWorking: s.isBackgroundWorking,
+                        backgroundTaskCount: s.backgroundTaskCount,
+                        hasRunningSubagents: s.hasRunningSubagents
+                    )
+                }
                 if let existing = mergedSummariesById[s.cascadeId] {
                     if s.updatedAt > existing.updatedAt || s.stepCount > existing.stepCount {
                         mergedSummariesById[s.cascadeId] = s
@@ -2008,6 +2024,8 @@ extension AntigravitySessionStore {
             permissionSyncError = nil
         }
         preferencesStore.set(nil, forKey: Self.userDisplayNameDefaultsKey)
+        clearAllPendingMarkReadsOnDisconnect()
+        LiveQueueSnapshotStore.clear()
         _ = await projectionStore.drainOutbox()
         await projectionStore.clearCachedProjections()
         await secretStore.clearCredentials()
@@ -3508,6 +3526,7 @@ extension AntigravitySessionStore {
             scheduleConversationPreload()
             Task { [weak self] in
                 await self?.replayPendingOutbox()
+                _ = await self?.flushPendingMarkReadRecords()
                 if self?.hasLiveModelCatalog == false {
                     await self?.refreshModelCatalog()
                 }
@@ -5013,6 +5032,7 @@ extension AntigravitySessionStore {
                     }
                     group.addTask { [weak self] in
                         await self?.replayPendingOutbox()
+                        _ = await self?.flushPendingMarkReadRecords()
                     }
                 } else if isCloudRelay && cloudOnline {
                     group.addTask { [weak self] in
@@ -5025,6 +5045,7 @@ extension AntigravitySessionStore {
                     }
                     group.addTask { [weak self] in
                         await self?.replayPendingOutbox()
+                        _ = await self?.flushPendingMarkReadRecords()
                     }
                 } else if isCloudRelay && shouldLaunchDeferredAutomations {
                     group.addTask { [weak self] in

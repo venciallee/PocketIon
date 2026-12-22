@@ -1,0 +1,631 @@
+import Foundation
+import Testing
+@testable import AntigravityData
+
+private final class InMemoryPrefsForMarkReadTests: KeyValuePreferencesStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: String] = [:]
+
+    func string(forKey key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage[key]
+    }
+
+    func set(_ value: String?, forKey key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let value {
+            storage[key] = value
+        } else {
+            storage.removeValue(forKey: key)
+        }
+    }
+}
+
+private final class MockKmpMarkReadEngine: AntigravityKmpEnginePort, @unchecked Sendable {
+    var engineName: String { "MockKmpMarkReadEngine" }
+    var supportsNativePinSync: Bool { true }
+
+    let lock = NSLock()
+    var markReadCalls: [String] = []
+    var nextError: Error? = nil
+    var nextOutcome: KmpMarkReadOutcome = .confirmed
+
+    func markRead(cascadeId: String, instanceUuidOverride: String?) async throws -> KmpMarkReadOutcome {
+        let (err, ret): (Error?, KmpMarkReadOutcome) = lock.withLock {
+            markReadCalls.append(cascadeId)
+            return (nextError, nextOutcome)
+        }
+        if let err { throw err }
+        return ret
+    }
+
+    func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
+        throw AntigravityRPCError.invalidEndpoint
+    }
+    func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult {
+        throw AntigravityRPCError.invalidEndpoint
+    }
+    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+        HostReachabilityProbeResult(latencyMs: 0, availableRelayInstances: [], activeRelayInstance: nil, isSelectedHostOnline: false, isCloudReachable: false)
+    }
+    func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult {
+        KmpFederatedSyncResult(workspaces: [], summaries: [], cloudProjects: [], cloudWarmingUp: false, availableRelayInstances: [], succeededInstanceUuids: [], cloudSucceeded: false, latencyMs: 0)
+    }
+    func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+    func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "new-id" }
+    func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
+        KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+    }
+    func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload {
+        throw AntigravityRPCError.interactionRejected
+    }
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async throws {}
+    func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+    func onBackground() {}
+    func onForeground() async {}
+    func disconnectAndClearCredentials() async {}
+}
+
+@Suite("LiveQueue, Late-Tap Guard & MarkRead Parity")
+struct LiveQueueAndMarkReadParityTests {
+    private let baseNow = Date(timeIntervalSince1970: 1_750_000_000)
+
+    private func makeSummary(
+        id: String,
+        status: CortexStepStatus = .done,
+        isUnread: Bool = false,
+        isArchived: Bool = false,
+        updatedAtOffset: TimeInterval = -60,
+        isBackgroundWorking: Bool = false,
+        hasRunningSubagents: Bool = false,
+        waitingStepIndex: Int? = nil,
+        stepCount: Int = 5,
+        hostName: String = "studio-box"
+    ) -> CascadeSummary {
+        CascadeSummary(
+            cascadeId: id,
+            title: "Task \(id)",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///workspace/sample-repo",
+            branchName: "main",
+            status: status,
+            stepCount: stepCount,
+            currentStepIndex: waitingStepIndex ?? 4,
+            totalSteps: stepCount,
+            updatedAt: baseNow.addingTimeInterval(updatedAtOffset),
+            isArchived: isArchived,
+            isUnread: isUnread,
+            originInstanceUuid: "host-1",
+            originHostName: hostName,
+            pendingWaitingSteps: waitingStepIndex.map { idx in
+                [CascadeStep(cascadeId: id, stepIndex: idx, type: .runCommand, status: .waiting)]
+            } ?? [],
+            notFullyIdle: isBackgroundWorking,
+            hasRunningSubagents: hasRunningSubagents,
+            hasAuthoritativeAnnotations: true
+        )
+    }
+
+    @Test("Orders groups needsYou -> running -> failed -> unread, newest first, excludes archived")
+    func ordersGroupsAndExcludesArchived() {
+        let summaries = [
+            makeSummary(id: "unread-old", status: .done, isUnread: true, updatedAtOffset: -20),
+            makeSummary(id: "unread-new", status: .done, isUnread: true, updatedAtOffset: -5),
+            makeSummary(id: "failed-old", status: .error, isUnread: true, updatedAtOffset: -30),
+            makeSummary(id: "failed-new", status: .error, isUnread: true, updatedAtOffset: -10),
+            makeSummary(id: "running-old", status: .inProgress, updatedAtOffset: -40),
+            makeSummary(id: "running-bg", status: .done, updatedAtOffset: -8, isBackgroundWorking: true),
+            makeSummary(id: "needs-old", status: .waiting, updatedAtOffset: -15, waitingStepIndex: 3),
+            makeSummary(id: "needs-new", status: .blocked, updatedAtOffset: -2, waitingStepIndex: 4),
+            makeSummary(id: "archived-wait", status: .waiting, isArchived: true, updatedAtOffset: -1),
+            makeSummary(id: "read-done", status: .done, isUnread: false, updatedAtOffset: -1),
+        ]
+
+        let state = LiveQueue.update(
+            previous: LiveQueueState(),
+            summaries: summaries,
+            isHostOnline: { _ in true },
+            now: baseNow
+        )
+
+        #expect(state.items.map(\.cascadeId) == [
+            "needs-new",
+            "needs-old",
+            "running-bg",
+            "running-old",
+            "failed-new",
+            "failed-old",
+            "unread-new",
+            "unread-old",
+        ])
+        #expect(state.items[0].group == .needsYou)
+        #expect(state.items[2].group == .running)
+        #expect(state.items[4].group == .failed)
+        #expect(state.items[6].group == .unread)
+        #expect(state.front?.cascadeId == "needs-new")
+        #expect(state.focus?.cascadeId == "needs-new")
+    }
+
+    @Test("Caps 10 conversations at 9")
+    func capsTenAtNine() {
+        let summaries = (1...10).map { i in
+            makeSummary(id: "conv-\(i)", status: .done, isUnread: true, updatedAtOffset: -Double(11 - i))
+        }
+        let state = LiveQueue.update(previous: LiveQueueState(), summaries: summaries, isHostOnline: { _ in true }, now: baseNow)
+        #expect(state.count == 9)
+        #expect(state.items.first?.cascadeId == "conv-10")
+        #expect(state.items.last?.cascadeId == "conv-2")
+        #expect(!state.items.contains { $0.cascadeId == "conv-1" })
+    }
+
+    @Test("next() wraps around and leaves every isUnread untouched")
+    func nextWrapsAndLeavesIsUnreadUntouched() {
+        let summaries = [
+            makeSummary(id: "c1", status: .inProgress, isUnread: false, updatedAtOffset: -1),
+            makeSummary(id: "c2", status: .error, isUnread: true, updatedAtOffset: -2),
+            makeSummary(id: "c3", status: .done, isUnread: true, updatedAtOffset: -3),
+        ]
+        var state = LiveQueue.update(previous: LiveQueueState(), summaries: summaries, isHostOnline: { _ in true }, now: baseNow)
+        #expect(state.focus?.cascadeId == "c1")
+
+        state = LiveQueue.next(state: state, now: baseNow.addingTimeInterval(1))
+        #expect(state.focus?.cascadeId == "c2")
+        #expect(state.lastTapAt == baseNow.addingTimeInterval(1))
+        #expect(state.shownAt == baseNow.addingTimeInterval(1))
+
+        state = LiveQueue.next(state: state, now: baseNow.addingTimeInterval(2))
+        #expect(state.focus?.cascadeId == "c3")
+
+        state = LiveQueue.next(state: state, now: baseNow.addingTimeInterval(3))
+        #expect(state.focus?.cascadeId == "c1")
+
+        #expect(state.items.map(\.isUnread) == [false, true, true])
+    }
+
+    @Test("Removal of first, middle, last, and only item takes over properly")
+    func removalTakeover() {
+        let s1 = makeSummary(id: "a", status: .done, isUnread: true, updatedAtOffset: -1)
+        let s2 = makeSummary(id: "b", status: .done, isUnread: true, updatedAtOffset: -2)
+        let s3 = makeSummary(id: "c", status: .done, isUnread: true, updatedAtOffset: -3)
+
+        let initial = LiveQueue.update(previous: LiveQueueState(), summaries: [s1, s2, s3], isHostOnline: { _ in true }, now: baseNow)
+        #expect(initial.focus?.cascadeId == "a")
+
+        // Remove first -> second takes over
+        let afterFirst = LiveQueue.update(previous: initial, summaries: [s2, s3], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(1))
+        #expect(afterFirst.focus?.cascadeId == "b")
+
+        // Remove middle -> third takes over
+        let onMiddle = LiveQueue.next(state: initial, now: baseNow.addingTimeInterval(0.5))
+        #expect(onMiddle.focus?.cascadeId == "b")
+        let afterMiddle = LiveQueue.update(previous: onMiddle, summaries: [s1, s3], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(1))
+        #expect(afterMiddle.focus?.cascadeId == "c")
+
+        // Remove last -> first takes over
+        let onLast = LiveQueue.next(state: onMiddle, now: baseNow.addingTimeInterval(0.8))
+        #expect(onLast.focus?.cascadeId == "c")
+        let afterLast = LiveQueue.update(previous: onLast, summaries: [s1, s2], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(1.2))
+        #expect(afterLast.focus?.cascadeId == "a")
+
+        // Remove only -> empty and nil focus
+        let single = LiveQueue.update(previous: LiveQueueState(), summaries: [s1], isHostOnline: { _ in true }, now: baseNow)
+        let afterOnly = LiveQueue.update(previous: single, summaries: [], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(1))
+        #expect(afterOnly.isEmpty)
+        #expect(afterOnly.focus == nil)
+        #expect(afterOnly.focusCascadeId == nil)
+    }
+
+    @Test("New ask takes focus once while on unread card; non-ask joins without moving focus")
+    func newAskTakesFocusOnce() {
+        let run1 = makeSummary(id: "r1", status: .inProgress, updatedAtOffset: -2)
+        let unread1 = makeSummary(id: "u1", status: .done, isUnread: true, updatedAtOffset: -5)
+
+        var state = LiveQueue.update(previous: LiveQueueState(), summaries: [run1, unread1], isHostOnline: { _ in true }, now: baseNow)
+        state = LiveQueue.next(state: state, now: baseNow.addingTimeInterval(1))
+        #expect(state.focus?.cascadeId == "u1")
+
+        // New running item joins without moving focus away from u1
+        let run2 = makeSummary(id: "r2", status: .inProgress, updatedAtOffset: -1)
+        state = LiveQueue.update(previous: state, summaries: [run1, run2, unread1], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(2))
+        #expect(state.focus?.cascadeId == "u1")
+        #expect(state.front?.cascadeId == "r2")
+
+        // New ask takes focus once
+        let ask1 = makeSummary(id: "ask1", status: .waiting, updatedAtOffset: 0, waitingStepIndex: 7)
+        state = LiveQueue.update(previous: state, summaries: [ask1, run1, run2, unread1], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(3))
+        #expect(state.focus?.cascadeId == "ask1")
+
+        // User flips away; subsequent update with same ask does not steal focus again
+        state = LiveQueue.next(state: state, now: baseNow.addingTimeInterval(4))
+        #expect(state.focus?.cascadeId == "r2")
+        state = LiveQueue.update(previous: state, summaries: [ask1, run1, run2, unread1], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(5))
+        #expect(state.focus?.cascadeId == "r2")
+    }
+
+    @Test("Offline host includes failed and unread, excludes needsYou and running; 25h excluded vs <24h included")
+    func offlineHostAnd24HourWindow() {
+        let summaries = [
+            makeSummary(id: "wait-off", status: .waiting, updatedAtOffset: -1),
+            makeSummary(id: "run-off", status: .inProgress, updatedAtOffset: -2),
+            makeSummary(id: "fail-23h", status: .error, isUnread: true, updatedAtOffset: -23 * 3600),
+            makeSummary(id: "fail-25h", status: .error, isUnread: true, updatedAtOffset: -25 * 3600),
+            makeSummary(id: "unread-23h", status: .done, isUnread: true, updatedAtOffset: -23 * 3600),
+            makeSummary(id: "unread-25h", status: .done, isUnread: true, updatedAtOffset: -25 * 3600),
+        ]
+
+        let state = LiveQueue.update(previous: LiveQueueState(), summaries: summaries, isHostOnline: { _ in false }, now: baseNow)
+        #expect(state.items.map(\.cascadeId) == ["fail-23h", "unread-23h"])
+    }
+
+    @Test("10-second tap timeout returns focus to front")
+    func tenSecondTapTimeout() {
+        let run1 = makeSummary(id: "r1", status: .inProgress, updatedAtOffset: -1)
+        let unread1 = makeSummary(id: "u1", status: .done, isUnread: true, updatedAtOffset: -2)
+
+        var state = LiveQueue.update(previous: LiveQueueState(), summaries: [run1, unread1], isHostOnline: { _ in true }, now: baseNow)
+        state = LiveQueue.next(state: state, now: baseNow.addingTimeInterval(1))
+        #expect(state.focus?.cascadeId == "u1")
+
+        // At +9.9 s since tap: still on u1
+        state = LiveQueue.update(previous: state, summaries: [run1, unread1], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(10.9))
+        #expect(state.focus?.cascadeId == "u1")
+
+        // At +10.0 s since tap: resets to front (r1)
+        state = LiveQueue.update(previous: state, summaries: [run1, unread1], isHostOnline: { _ in true }, now: baseNow.addingTimeInterval(11.0))
+        #expect(state.focus?.cascadeId == "r1")
+        #expect(state.lastTapAt == nil)
+    }
+
+    @Test("Disk persistence round-trip and cold-start advanceNext in LiveQueueSnapshotStore")
+    func diskPersistenceRoundTrip() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("live-queue-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let initial = LiveQueue.update(
+            previous: LiveQueueState(),
+            summaries: [
+                makeSummary(id: "ask1", status: .waiting, updatedAtOffset: -1, waitingStepIndex: 5),
+                makeSummary(id: "u1", status: .done, isUnread: true, updatedAtOffset: -2),
+            ],
+            isHostOnline: { _ in true },
+            now: baseNow
+        )
+
+        #expect(LiveQueueSnapshotStore.save(initial, storageDirectory: tempDir))
+        let loaded = LiveQueueSnapshotStore.load(storageDirectory: tempDir)
+        #expect(loaded == initial)
+
+        let advanced = LiveQueueSnapshotStore.advanceNext(
+            now: baseNow.addingTimeInterval(1.5),
+            storageDirectory: tempDir
+        )
+        #expect(advanced?.focus?.cascadeId == "u1")
+        #expect(LiveQueueSnapshotStore.load(storageDirectory: tempDir)?.focus?.cascadeId == "u1")
+
+        LiveQueueSnapshotStore.clear(storageDirectory: tempDir)
+        #expect(LiveQueueSnapshotStore.load(storageDirectory: tempDir) == nil)
+    }
+
+    @Test("Late-tap guard: 0.3s rejected, 0.8s accepted, next accepted at 0.1s, answered ask rejected")
+    func lateTapGuardBehavior() {
+        let shownAt = baseNow
+        let waitingItem = LiveQueueItem(
+            cascadeId: "ask1",
+            title: "Approve command",
+            group: .needsYou,
+            status: .waiting,
+            pendingApprovalStepIndex: 7
+        )
+
+        // 0.3s rejected for allow, deny, stop, markRead
+        for kind in [LiveQueueActionKind.allow, .deny, .stop, .markRead] {
+            let action = LiveQueueAction(kind: kind, cascadeId: "ask1", stepIndex: 7, shownAt: shownAt)
+            let result = LiveActionGuard.evaluate(action: action, currentItem: waitingItem, now: shownAt.addingTimeInterval(0.3))
+            #expect(result == .rejected(.lateTapTooSoon))
+        }
+
+        // 0.8s accepted
+        let allowAction = LiveQueueAction(kind: .allow, cascadeId: "ask1", stepIndex: 7, shownAt: shownAt)
+        #expect(LiveActionGuard.evaluate(action: allowAction, currentItem: waitingItem, now: shownAt.addingTimeInterval(0.8)) == .accepted)
+
+        // next accepted at 0.1s
+        let nextAction = LiveQueueAction(kind: .next, cascadeId: "ask1", shownAt: shownAt)
+        #expect(LiveActionGuard.evaluate(action: nextAction, currentItem: waitingItem, now: shownAt.addingTimeInterval(0.1)) == .accepted)
+
+        // allow/deny rejected when ask was answered elsewhere
+        var answeredItem = waitingItem
+        answeredItem.group = .running
+        answeredItem.status = .inProgress
+        #expect(LiveActionGuard.evaluate(action: allowAction, currentItem: answeredItem, now: shownAt.addingTimeInterval(1.0)) == .rejected(.askNoLongerWaiting))
+
+        let denyAction = LiveQueueAction(kind: .deny, cascadeId: "ask1", stepIndex: 7, shownAt: shownAt)
+        #expect(LiveActionGuard.evaluate(action: denyAction, currentItem: nil, now: shownAt.addingTimeInterval(1.0)) == .rejected(.askNoLongerWaiting))
+
+        // step mismatch rejected
+        let staleStepAction = LiveQueueAction(kind: .allow, cascadeId: "ask1", stepIndex: 6, shownAt: shownAt)
+        #expect(LiveActionGuard.evaluate(action: staleStepAction, currentItem: waitingItem, now: shownAt.addingTimeInterval(1.0)) == .rejected(.stepMismatch))
+    }
+
+    @MainActor
+    @Test("markRead is idempotent, offline-sticky across restarts, drops on newer reply, and reverts only on explicit host refusal")
+    func markReadEndToEndParity() async {
+        let prefs = InMemoryPrefsForMarkReadTests()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mark-read-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let host = RemoteHostInstance(
+            instanceId: "host-1",
+            hostname: "studio-box",
+            version: "2.4.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https" + "://localhost:42100")!,
+            isOnline: true,
+            latencyMs: 12,
+            certificateFingerprintSHA256: "SHA256:TEST"
+        )
+        let engine = MockKmpMarkReadEngine()
+        let store1 = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [makeSummary(id: "cid-1", status: .done, isUnread: true, updatedAtOffset: -10, stepCount: 5)],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: prefs,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store1.isLiveBackendConnected = false
+        store1.isDeviceNetworkReachable = true
+
+        var clearedNotifications: [String] = []
+        store1.onMarkReadNotificationClear = { cid in clearedNotifications.append(cid) }
+
+        // 1. Calling twice offline stays read (idempotent) and fires notification clear hook
+        let firstMark = await store1.markRead("cid-1", now: baseNow)
+        #expect(firstMark == true)
+        #expect(store1.summaries.first?.isUnread == false)
+        let secondMark = await store1.markRead("cid-1", now: baseNow.addingTimeInterval(0.5))
+        #expect(secondMark == true)
+        #expect(store1.summaries.first?.isUnread == false)
+        #expect(clearedNotifications == ["cid-1", "cid-1"])
+        #expect(store1.pendingMarkReadSnapshot().count == 1)
+
+        // 2. Incoming stale summary with isUnread=true is still overridden to read
+        let staleIncoming = makeSummary(id: "cid-1", status: .done, isUnread: true, updatedAtOffset: -10, stepCount: 5)
+        let resolvedWhileOffline = store1.resolveMergedUnreadState(
+            cascadeId: "cid-1",
+            fallbackUnread: true,
+            incoming: staleIncoming,
+            now: baseNow.addingTimeInterval(60)
+        )
+        #expect(resolvedWhileOffline == false)
+
+        // 3. Survives app restart (new store instance reading same preferencesStore)
+        let store2 = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [staleIncoming],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: prefs,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        #expect(store2.pendingMarkReadSnapshot().count == 1)
+        #expect(store2.summaries.first?.isUnread == false)
+
+        // 4. Timeout error on reconnect keeps conversation read and keeps pending record
+        store2.isLiveBackendConnected = true
+        engine.nextError = AntigravityRPCError.httpError(statusCode: 504, body: "gateway timeout")
+        let flushedOnTimeout = await store2.flushPendingMarkReadRecords()
+        #expect(flushedOnTimeout == 0)
+        #expect(store2.summaries.first?.isUnread == false)
+        #expect(store2.pendingMarkReadSnapshot().count == 1)
+
+        // 4b. KMP returning .queuedPending (offline/transient inside KMP) retains Swift's pending record
+        engine.nextError = nil
+        engine.nextOutcome = .queuedPending
+        let queuedFlush = await store2.flushPendingMarkReadRecords()
+        #expect(queuedFlush == 0)
+        #expect(store2.summaries.first?.isUnread == false)
+        #expect(store2.pendingMarkReadSnapshot().count == 1)
+        let queuedDirect = await store2.markRead("cid-1", now: baseNow.addingTimeInterval(2))
+        #expect(queuedDirect == true)
+        #expect(store2.summaries.first?.isUnread == false)
+        #expect(store2.pendingMarkReadSnapshot().count == 1)
+
+        // 5. Reconnect succeeds (.confirmed) -> flushes and drops pending record
+        engine.nextOutcome = .confirmed
+        let flushedOnSuccess = await store2.flushPendingMarkReadRecords()
+        #expect(flushedOnSuccess == 1)
+        #expect(store2.pendingMarkReadSnapshot().isEmpty)
+
+        // 6. Newer reply drops pending record and restores unread
+        store2.isLiveBackendConnected = false
+        store2.summaries[0].isUnread = true
+        let offlineAgain = await store2.markRead("cid-1", now: baseNow)
+        #expect(offlineAgain == true)
+        #expect(store2.pendingMarkReadSnapshot().count == 1)
+        let newerReply = makeSummary(id: "cid-1", status: .done, isUnread: true, updatedAtOffset: 15, stepCount: 6)
+        let resolvedAfterReply = store2.resolveMergedUnreadState(
+            cascadeId: "cid-1",
+            fallbackUnread: true,
+            incoming: newerReply,
+            now: baseNow.addingTimeInterval(20)
+        )
+        #expect(resolvedAfterReply == true)
+        #expect(store2.pendingMarkReadSnapshot().isEmpty)
+
+        // 7. Explicit host refusal (403) reverts to unread, drops pending record, and emits no error banner/toast
+        store2.isLiveBackendConnected = true
+        engine.nextError = AntigravityRPCError.unauthorized("permission denied")
+        let refusedResult = await store2.markRead("cid-1", now: baseNow, emitErrors: false)
+        #expect(refusedResult == false)
+        #expect(store2.summaries.first?.isUnread == true)
+        #expect(store2.pendingMarkReadSnapshot().isEmpty)
+        #expect(store2.compatibilityNoticeText == nil)
+        #expect(store2.currentActionFeedback == nil)
+
+        // Classification sanity checks
+        #expect(AntigravitySessionStore.isExplicitHostRefusalForMarkRead(AntigravityRPCError.unauthorized("403")) == true)
+        #expect(AntigravitySessionStore.isExplicitHostRefusalForMarkRead(AntigravityRPCError.httpError(statusCode: 400, body: "bad")) == true)
+        #expect(AntigravitySessionStore.isExplicitHostRefusalForMarkRead(AntigravityRPCError.httpError(statusCode: 408, body: "timeout")) == false)
+        #expect(AntigravitySessionStore.isExplicitHostRefusalForMarkRead(AntigravityRPCError.httpError(statusCode: 503, body: "offline")) == false)
+    }
+
+    @MainActor
+    @Test("PendingMarkReadRecord supersession detects newer reply when phone clock is ahead of server clock")
+    func markReadClockSkewSupersession() async {
+        // Server baseline updatedAt = baseNow - 600s, phone clock is 5 minutes ahead (markedAt = baseNow),
+        // newer server reply arrives at baseNow - 500s (still < markedAt, but > baselineUpdatedAt).
+        let serverBaseline = baseNow.addingTimeInterval(-600)
+        let phoneMarkedAt = baseNow
+        let baselineSummary = makeSummary(id: "cid-skew", status: .done, isUnread: true, updatedAtOffset: -600, stepCount: 5)
+        let newerServerSummary = makeSummary(id: "cid-skew", status: .done, isUnread: true, updatedAtOffset: -500, stepCount: 5)
+        let postMarkSummary = makeSummary(id: "cid-skew-zero", status: .done, isUnread: true, updatedAtOffset: 1, stepCount: 5)
+
+        let record = PendingMarkReadRecord(
+            cascadeId: "cid-skew",
+            markedAt: phoneMarkedAt,
+            baselineUpdatedAt: serverBaseline,
+            baselineStepCount: 5
+        )
+        #expect(record.isSuperseded(by: newerServerSummary) == true)
+        #expect(record.isSuperseded(by: baselineSummary) == false)
+
+        // When baselineUpdatedAt is absent (epoch 0), fall back to markedAt
+        let fallbackRecord = PendingMarkReadRecord(
+            cascadeId: "cid-skew-zero",
+            markedAt: phoneMarkedAt,
+            baselineUpdatedAt: Date(timeIntervalSince1970: 0),
+            baselineStepCount: 5
+        )
+        #expect(fallbackRecord.isSuperseded(by: newerServerSummary) == false)
+        #expect(fallbackRecord.isSuperseded(by: postMarkSummary) == true)
+
+        // End-to-end store check
+        let prefs = InMemoryPrefsForMarkReadTests()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mark-read-skew-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let host = RemoteHostInstance(
+            instanceId: "host-1",
+            hostname: "studio-box",
+            version: "2.4.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https" + "://localhost:42100")!,
+            isOnline: true,
+            latencyMs: 12,
+            certificateFingerprintSHA256: "SHA256:TEST"
+        )
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [baselineSummary],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: prefs,
+            kmpEngine: MockKmpMarkReadEngine(),
+            createInitialRPCClient: false
+        )
+        store.isLiveBackendConnected = false
+        let marked = await store.markRead("cid-skew", now: phoneMarkedAt)
+        #expect(marked == true)
+        #expect(store.pendingMarkReadSnapshot().count == 1)
+
+        let mergedUnread = store.resolveMergedUnreadState(
+            cascadeId: "cid-skew",
+            fallbackUnread: true,
+            incoming: newerServerSummary,
+            now: phoneMarkedAt.addingTimeInterval(10)
+        )
+        #expect(mergedUnread == true)
+        #expect(store.pendingMarkReadSnapshot().isEmpty)
+    }
+
+    @MainActor
+    @Test("Cold-start host shard hydration preserves offline markRead")
+    func coldStartShardHydrationPreservesOfflineMarkRead() async {
+        let prefs = InMemoryPrefsForMarkReadTests()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mark-read-shard-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let host = RemoteHostInstance(
+            instanceId: "host-1",
+            hostname: "studio-box",
+            version: "2.4.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https" + "://localhost:42100")!,
+            isOnline: true,
+            latencyMs: 12,
+            certificateFingerprintSHA256: "SHA256:TEST"
+        )
+        let unreadSummary = makeSummary(id: "cid-shard", status: .done, isUnread: true, updatedAtOffset: -30, stepCount: 5)
+        let projectionStore = LocalProjectionStore(storageDirectory: tempDir)
+        let hostKey = AntigravitySessionStore.projectionHostKey(
+            isCloud: false,
+            instanceId: "host-1",
+            hostname: "studio-box",
+            fallbackHostId: "host-1",
+            fallbackHostName: "studio-box"
+        )
+
+        // Seed shard on disk with unread=true
+        await projectionStore.saveHostProjection(
+            HostProjectionSnapshot(
+                hostKey: hostKey,
+                instanceId: "host-1",
+                hostname: "studio-box",
+                isCloud: false,
+                summaries: [unreadSummary],
+                projects: [],
+                updatedAt: baseNow.addingTimeInterval(-30)
+            )
+        )
+
+        // Session 1 marks read while offline (persists pending record + updated shard)
+        let store1 = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [unreadSummary],
+            projectionStore: projectionStore,
+            preferencesStore: prefs,
+            kmpEngine: MockKmpMarkReadEngine(),
+            createInitialRPCClient: false
+        )
+        store1.isLiveBackendConnected = false
+        let marked = await store1.markRead("cid-shard", now: baseNow)
+        #expect(marked == true)
+        #expect(store1.summaries.first?.isUnread == false)
+
+        // Verify the host shard on disk was updated to isUnread == false
+        let persistedShard = await projectionStore.loadHostProjection(hostKey: hostKey)
+        #expect(persistedShard?.summaries.first(where: { $0.cascadeId == "cid-shard" })?.isUnread == false)
+
+        // Even if the shard on disk still held an older unread=true copy, cold-start hydration
+        // must apply pendingMarkReadRecords via resolveMergedUnreadState.
+        await projectionStore.saveHostProjection(
+            HostProjectionSnapshot(
+                hostKey: hostKey,
+                instanceId: "host-1",
+                hostname: "studio-box",
+                isCloud: false,
+                summaries: [unreadSummary],
+                projects: [],
+                updatedAt: baseNow.addingTimeInterval(-20)
+            )
+        )
+
+        let coldStore = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [],
+            projectionStore: projectionStore,
+            preferencesStore: prefs,
+            kmpEngine: MockKmpMarkReadEngine(),
+            createInitialRPCClient: false
+        )
+        await coldStore.hydratePersistedHostProjectionsIfNeeded()
+        #expect(coldStore.summaries.first(where: { $0.cascadeId == "cid-shard" })?.isUnread == false)
+        #expect(coldStore.pendingMarkReadSnapshot().count == 1)
+    }
+}

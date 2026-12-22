@@ -1643,6 +1643,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var lastProactiveCloudRenewalCheckAt: Date = .distantPast
     internal var pendingPinOverrideByCascadeId: [String: PendingPinOverride] = [:]
     internal var pendingUnreadOverrideByCascadeId: [String: PendingUnreadOverride] = [:]
+    internal var pendingMarkReadByCascadeId: [String: PendingMarkReadRecord] = [:]
+    @ObservationIgnored public var onMarkReadNotificationClear: (@MainActor (String) -> Void)? = nil
     @ObservationIgnored internal var unreadBatchWriteGeneration: Int = 0
     internal var kmpSummaryStreamTask: Task<Void, Never>? = nil
     internal var kmpLiveChatStreamTask: Task<Void, Never>? = nil
@@ -4640,6 +4642,22 @@ public final class AntigravitySessionStore {
             self.harvestEmbedResources(from: stepList)
         }
         self.recordKnownCloudIds(from: summaries)
+        self.reloadPendingMarkReadsFromPreferences()
+        if !self.pendingMarkReadByCascadeId.isEmpty && !self.summaries.isEmpty {
+            self.summaries = self.summaries.map { summary in
+                let resolvedUnread = self.resolveMergedUnreadState(
+                    cascadeId: summary.cascadeId,
+                    fallbackUnread: summary.isUnread,
+                    incoming: summary
+                )
+                if resolvedUnread != summary.isUnread {
+                    var copy = summary
+                    copy.isUnread = resolvedUnread
+                    return copy
+                }
+                return summary
+            }
+        }
         kmpEngine?.setAutoPinOnMessage(displayOptions.autoPinOnMessage)
     }
 
@@ -4947,12 +4965,365 @@ public final class AntigravitySessionStore {
         }
     }
 
+    private static let pendingMarkReadPrefKey = "antigravity.pending_mark_read.v1"
+
+    internal func reloadPendingMarkReadsFromPreferences() {
+        guard let raw = preferencesStore.string(forKey: Self.pendingMarkReadPrefKey),
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([PendingMarkReadRecord].self, from: data) else {
+            pendingMarkReadByCascadeId = [:]
+            return
+        }
+        var map: [String: PendingMarkReadRecord] = [:]
+        for record in decoded where !record.cascadeId.isEmpty {
+            map[record.cascadeId] = record
+        }
+        pendingMarkReadByCascadeId = map
+    }
+
+    private func persistPendingMarkReads() {
+        let records = Array(pendingMarkReadByCascadeId.values)
+        if records.isEmpty {
+            preferencesStore.set(nil, forKey: Self.pendingMarkReadPrefKey)
+        } else if let data = try? JSONEncoder().encode(records),
+                  let encoded = String(data: data, encoding: .utf8) {
+            preferencesStore.set(encoded, forKey: Self.pendingMarkReadPrefKey)
+        }
+        let storeRef = projectionStore
+        Task { await storeRef.savePendingMarkReadRecords(records) }
+    }
+
+    public func pendingMarkReadSnapshot() -> [PendingMarkReadRecord] {
+        Array(pendingMarkReadByCascadeId.values)
+    }
+
+    internal func recordPendingMarkRead(_ record: PendingMarkReadRecord) {
+        guard !record.cascadeId.isEmpty else { return }
+        let existingKeys = pendingMarkReadByCascadeId.keys.filter {
+            $0 == record.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0, record.cascadeId)
+        }
+        for key in existingKeys {
+            pendingMarkReadByCascadeId.removeValue(forKey: key)
+        }
+        pendingMarkReadByCascadeId[record.cascadeId] = record
+        persistPendingMarkReads()
+    }
+
+    internal func clearAllPendingMarkReadsOnDisconnect() {
+        pendingMarkReadByCascadeId.removeAll()
+        preferencesStore.set(nil, forKey: Self.pendingMarkReadPrefKey)
+    }
+
+    internal func clearPendingMarkRead(cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        let keysToRemove = pendingMarkReadByCascadeId.keys.filter {
+            $0 == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
+        }
+        guard !keysToRemove.isEmpty else { return }
+        for key in keysToRemove {
+            pendingMarkReadByCascadeId.removeValue(forKey: key)
+        }
+        persistPendingMarkReads()
+    }
+
+    /// Classifies whether a mark-read write error represents an explicit host refusal
+    /// (permission, capability unsupported, or non-transient 4xx rejection) rather than
+    /// a network timeout, offline state, or connection loss.
+    public static func isExplicitHostRefusalForMarkRead(_ error: Error) -> Bool {
+        if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) { return false }
+        if let rpcErr = error as? AntigravityRPCError {
+            switch rpcErr {
+            case .unauthorized, .interactionRejected, .interactionRejectedDetail:
+                return true
+            case .httpError(let statusCode, _):
+                if ProtocolCompatibilityEngine.isMethodUnimplementedError(rpcErr) {
+                    return true
+                }
+                return (400...499).contains(statusCode) && statusCode != 408 && statusCode != 429
+            case .invalidEndpoint, .decodingError:
+                return false
+            }
+        }
+        if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            return true
+        }
+        if isBackendOfflineError(error) { return false }
+        return false
+    }
+
+    @discardableResult
+    internal func applyPendingMarkReadLocally(
+        cascadeId: String,
+        now: Date = Date(),
+        instanceUuidOverride: String? = nil
+    ) -> PendingMarkReadRecord {
+        let idx = summaries.firstIndex(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let existing = idx.map { summaries[$0] }
+        let priorRecord: PendingMarkReadRecord? = pendingMarkReadByCascadeId[cascadeId]
+            ?? pendingMarkReadByCascadeId.first(where: {
+                AntigravityCloudDetector.matchesCascadeIdentifier($0.key, cascadeId)
+            })?.value
+        let baselineUpdatedAt = max(
+            existing?.updatedAt ?? Date(timeIntervalSince1970: 0),
+            priorRecord?.baselineUpdatedAt ?? Date(timeIntervalSince1970: 0)
+        )
+        let baselineStepCount = max(existing?.stepCount ?? 0, priorRecord?.baselineStepCount ?? 0)
+        let canonicalId = existing?.cascadeId ?? cascadeId
+        let record = PendingMarkReadRecord(
+            cascadeId: canonicalId,
+            markedAt: max(now, priorRecord?.markedAt ?? Date(timeIntervalSince1970: 0)),
+            baselineUpdatedAt: baselineUpdatedAt,
+            baselineStepCount: baselineStepCount,
+            instanceUuidOverride: instanceUuidOverride ?? existing?.originInstanceUuid ?? priorRecord?.instanceUuidOverride
+        )
+        recordPendingMarkRead(record)
+        clearPendingUnreadOverride(cascadeId: canonicalId)
+        let viewedAt = max(now, baselineUpdatedAt)
+        locallyViewedAtByCascadeId[canonicalId] = viewedAt
+        if let idx {
+            summaries[idx].isUnread = false
+            summaries[idx].lastUserViewTime = viewedAt
+            if hasPairedBackend || isLiveBackendConnected {
+                summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                    status: summaries[idx].status,
+                    stepCount: summaries[idx].stepCount,
+                    isUnread: false
+                )
+            }
+        }
+        return record
+    }
+
+    internal func revertMarkReadToUnread(cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        clearPendingMarkRead(cascadeId: cascadeId)
+        clearPendingUnreadOverride(cascadeId: cascadeId)
+        locallyViewedAtByCascadeId.removeValue(forKey: cascadeId)
+        if let idx = summaries.firstIndex(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        }) {
+            summaries[idx].isUnread = true
+            let shifted = max(946_685_000.0, summaries[idx].updatedAt.timeIntervalSince1970 - 60.0)
+            summaries[idx].lastUserViewTime = Date(timeIntervalSince1970: shifted)
+            if hasPairedBackend || isLiveBackendConnected {
+                summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                    status: summaries[idx].status,
+                    stepCount: summaries[idx].stepCount,
+                    isUnread: true
+                )
+            }
+        }
+    }
+
+    /// Idempotently marks `cascadeId` as read (`isUnread = false`). Never toggles back to unread.
+    ///
+    /// Persists a durable pending mark-read record that survives syncs and app restarts until the
+    /// host confirms the write, a newer reply arrives, or the host explicitly refuses the write.
+    /// Network timeouts and offline states keep the conversation read and retry on next reconnect.
+    @discardableResult
+    public func markRead(
+        _ cascadeId: String,
+        instanceUuidOverride: String? = nil,
+        now: Date = Date(),
+        emitErrors: Bool = false
+    ) async -> Bool {
+        let trimmed = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let record = applyPendingMarkReadLocally(
+            cascadeId: trimmed,
+            now: now,
+            instanceUuidOverride: instanceUuidOverride
+        )
+        onMarkReadNotificationClear?(record.cascadeId)
+        let existing = summaries.first(where: {
+            $0.cascadeId == record.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, record.cascadeId)
+        })
+        await projectionStore.saveProjectedSummaries(summaries)
+        if let existing, !isVerificationMode {
+            let hostKey = Self.projectionHostKey(
+                isCloud: existing.isCloud,
+                instanceId: existing.originInstanceUuid,
+                hostname: existing.originHostName,
+                fallbackHostId: activeHost.instanceId,
+                fallbackHostName: activeHost.hostname
+            )
+            await persistHostProjections(refreshedHostKeys: [hostKey])
+        }
+        guard !isVerificationMode, !record.cascadeId.hasPrefix("cas-") else { return true }
+
+        let canReachBackend = isDeviceNetworkReachable
+            && !isNetworkingSuspended
+            && (isLiveBackendConnected || (existing?.isCloud == true && isCloudOnline))
+        guard canReachBackend else { return true }
+
+        do {
+            if let engineRef = kmpEngine, engineRef.supportsNativePinSync {
+                let outcome = try await engineRef.markRead(
+                    cascadeId: record.cascadeId,
+                    instanceUuidOverride: record.instanceUuidOverride
+                )
+                switch outcome {
+                case .confirmed:
+                    clearPendingMarkRead(cascadeId: record.cascadeId)
+                    return true
+                case .queuedPending:
+                    // KMP kept the write queued (offline or transient timeout): preserve Swift's pending record too.
+                    return true
+                case .refused:
+                    revertMarkReadToUnread(cascadeId: record.cascadeId)
+                    await projectionStore.saveProjectedSummaries(summaries)
+                    if let existing {
+                        let hostKey = Self.projectionHostKey(
+                            isCloud: existing.isCloud,
+                            instanceId: existing.originInstanceUuid,
+                            hostname: existing.originHostName,
+                            fallbackHostId: activeHost.instanceId,
+                            fallbackHostName: activeHost.hostname
+                        )
+                        await persistHostProjections(refreshedHostKeys: [hostKey])
+                    }
+                    return false
+                }
+            } else if let activeClient = rpcClient {
+                try await activeClient.setCascadeUnread(
+                    cascadeId: record.cascadeId,
+                    isUnread: false,
+                    updatedAt: record.baselineUpdatedAt.timeIntervalSince1970 > 0 ? record.baselineUpdatedAt : nil,
+                    instanceUuidOverride: record.instanceUuidOverride
+                )
+                clearPendingMarkRead(cascadeId: record.cascadeId)
+                return true
+            } else {
+                return true
+            }
+        } catch {
+            if Self.isExplicitHostRefusalForMarkRead(error) {
+                revertMarkReadToUnread(cascadeId: record.cascadeId)
+                await projectionStore.saveProjectedSummaries(summaries)
+                if let existing {
+                    let hostKey = Self.projectionHostKey(
+                        isCloud: existing.isCloud,
+                        instanceId: existing.originInstanceUuid,
+                        hostname: existing.originHostName,
+                        fallbackHostId: activeHost.instanceId,
+                        fallbackHostName: activeHost.hostname
+                    )
+                    await persistHostProjections(refreshedHostKeys: [hostKey])
+                }
+                if emitErrors {
+                    await handleLiveCapabilityWriteError(
+                        error,
+                        capability: .conversationAnnotations,
+                        fallbackActionLabel: "Marking conversation read"
+                    )
+                }
+                return false
+            }
+            // Transient/offline/timeout error: keep pending record persisted for next reconnect.
+            return true
+        }
+    }
+
+    /// Flushes persisted offline mark-read records once a backend connection is available.
+    @discardableResult
+    public func flushPendingMarkReadRecords() async -> Int {
+        guard !isVerificationMode, isDeviceNetworkReachable, !isNetworkingSuspended else { return 0 }
+        let pending = pendingMarkReadSnapshot()
+        guard !pending.isEmpty else { return 0 }
+
+        var flushedCount = 0
+        for record in pending {
+            let existing = summaries.first(where: {
+                $0.cascadeId == record.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, record.cascadeId)
+            })
+            if let existing, record.isSuperseded(by: existing) {
+                clearPendingMarkRead(cascadeId: record.cascadeId)
+                continue
+            }
+            let canReachForRecord = isLiveBackendConnected || (existing?.isCloud == true && isCloudOnline)
+            guard canReachForRecord else { continue }
+            do {
+                if let engineRef = kmpEngine, engineRef.supportsNativePinSync {
+                    let outcome = try await engineRef.markRead(
+                        cascadeId: record.cascadeId,
+                        instanceUuidOverride: record.instanceUuidOverride ?? existing?.originInstanceUuid
+                    )
+                    switch outcome {
+                    case .confirmed:
+                        clearPendingMarkRead(cascadeId: record.cascadeId)
+                        flushedCount += 1
+                    case .queuedPending:
+                        // Still pending in KMP (offline or timeout): keep persisted for next reconnect.
+                        break
+                    case .refused:
+                        revertMarkReadToUnread(cascadeId: record.cascadeId)
+                        await projectionStore.saveProjectedSummaries(summaries)
+                        if let existing {
+                            let hostKey = Self.projectionHostKey(
+                                isCloud: existing.isCloud,
+                                instanceId: existing.originInstanceUuid,
+                                hostname: existing.originHostName,
+                                fallbackHostId: activeHost.instanceId,
+                                fallbackHostName: activeHost.hostname
+                            )
+                            await persistHostProjections(refreshedHostKeys: [hostKey])
+                        }
+                    }
+                } else if let activeClient = rpcClient {
+                    try await activeClient.setCascadeUnread(
+                        cascadeId: record.cascadeId,
+                        isUnread: false,
+                        updatedAt: record.baselineUpdatedAt.timeIntervalSince1970 > 0 ? record.baselineUpdatedAt : nil,
+                        instanceUuidOverride: record.instanceUuidOverride ?? existing?.originInstanceUuid
+                    )
+                    clearPendingMarkRead(cascadeId: record.cascadeId)
+                    flushedCount += 1
+                }
+            } catch {
+                if Self.isExplicitHostRefusalForMarkRead(error) {
+                    revertMarkReadToUnread(cascadeId: record.cascadeId)
+                    await projectionStore.saveProjectedSummaries(summaries)
+                    if let existing {
+                        let hostKey = Self.projectionHostKey(
+                            isCloud: existing.isCloud,
+                            instanceId: existing.originInstanceUuid,
+                            hostname: existing.originHostName,
+                            fallbackHostId: activeHost.instanceId,
+                            fallbackHostName: activeHost.hostname
+                        )
+                        await persistHostProjections(refreshedHostKeys: [hostKey])
+                    }
+                }
+                // Transient/offline errors leave the record persisted for the next reconnect.
+            }
+        }
+        return flushedCount
+    }
+
     internal func resolveMergedUnreadState(
         cascadeId: String,
         fallbackUnread: Bool,
         incoming: CascadeSummary,
         now: Date = Date()
     ) -> Bool {
+        if !pendingMarkReadByCascadeId.isEmpty {
+            let matchedKey: String? = pendingMarkReadByCascadeId[cascadeId] != nil
+                ? cascadeId
+                : pendingMarkReadByCascadeId.keys.first(where: {
+                    AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
+                })
+            if let matchedKey, let record = pendingMarkReadByCascadeId[matchedKey] {
+                if record.isSuperseded(by: incoming) {
+                    clearPendingMarkRead(cascadeId: matchedKey)
+                    return incoming.isUnread ? true : fallbackUnread
+                } else {
+                    return false
+                }
+            }
+        }
         if !pendingUnreadOverrideByCascadeId.isEmpty {
             let matchedKey: String? = pendingUnreadOverrideByCascadeId[cascadeId] != nil
                 ? cascadeId
