@@ -435,6 +435,29 @@ def check_ios_source(rel_path: str, text: str) -> list[Violation]:
                     max_lines=120,
                     start_char_offset=label_match.start() + 1,
                 )
+                label_lines = [
+                    _strip_line_comment(lines[lbl_idx])
+                    for lbl_idx in range(content_end + 1, label_end + 1)
+                ]
+                label_blob = "\n".join(label_lines)
+                if "PocketIonGlassHostPillLabel" in label_blob and re.search(
+                    r"maxWidth\s*:\s*\.infinity", label_blob
+                ):
+                    rule_id = "ios-menu-stretched-glass-pill"
+                    if not _is_allowed(lines, content_end + 1, rule_id):
+                        violations.append(
+                            Violation(
+                                rule_id=rule_id,
+                                file=rel_path,
+                                line=content_end + 2,
+                                message=(
+                                    "Do not pair `PocketIonGlassHostPillLabel` with `maxWidth: .infinity` "
+                                    "inside a SwiftUI `Menu` `label:`; iOS 26+ stretches the Liquid Glass "
+                                    "capsule to fill the anchor width. Render the compact pill outside "
+                                    "`Menu`'s `label:` (e.g., via `.background(alignment: .center)`)."
+                                ),
+                            )
+                        )
                 for lbl_idx in range(content_end + 1, label_end + 1):
                     lbl_code = _strip_line_comment(lines[lbl_idx])
                     if IOS_DYNAMIC_ID_MODIFIER_RE.search(lbl_code):
@@ -668,6 +691,18 @@ def run_self_test() -> int:
         "Menu {\n    Button(\"A\") {}\n} label: {\n    Text(title)\n}\n.accessibilityIdentifier(\"menu-pill\")\n",
     )
     assert len(v6_ok) == 0, v6_ok
+
+    v6_stretched_pill = check_ios_source(
+        "apps/ios/App/Home.swift",
+        "Menu {\n    Button(\"A\") {}\n} label: {\n    PocketIonGlassHostPillLabel(hostName: title)\n        .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)\n}\n",
+    )
+    assert len(v6_stretched_pill) == 1 and v6_stretched_pill[0].rule_id == "ios-menu-stretched-glass-pill", v6_stretched_pill
+
+    v6_decoupled_pill = check_ios_source(
+        "apps/ios/App/Home.swift",
+        "Menu {\n    Button(\"A\") {}\n} label: {\n    Color.clear\n        .frame(minWidth: 0, maxWidth: .infinity)\n}\n.background(alignment: .center) {\n    PocketIonGlassHostPillLabel(hostName: title, isInteractive: false)\n}\n",
+    )
+    assert len(v6_decoupled_pill) == 0, v6_decoupled_pill
 
     # 7. iOS Menu synchronous heavy store selection vs deferred helper.
     v7 = check_ios_source(

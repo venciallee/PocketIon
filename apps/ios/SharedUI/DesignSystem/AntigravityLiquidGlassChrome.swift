@@ -275,27 +275,32 @@ public struct AntigravityGlassCapsuleButton: View {
 // MARK: - Board 002 Floating Glass Top-Bar Pills (Host Selector & Diff Counter)
 
 /// Reusable `40pt` floating Liquid Glass host-selector pill (`● MacBook Pro ⌄`) matching Board 002.
-/// Designed to sit cleanly inside a SwiftUI `Menu` label (stable anchor, zero internal `.id(...)`,
-/// and no structural view-type swaps when toggling `isLoading`).
+/// Zero internal `.id(...)` and no structural view-type swaps when toggling `isLoading`.
+/// When pairing with a fixed-width center-slot `Menu` anchor, render this view outside the `Menu`
+/// `label:` (e.g., in `.background(alignment: .center)` with `isInteractive: false` and
+/// `.allowsHitTesting(false)`) so iOS 26+ never stretches the Liquid Glass capsule to fill the anchor.
 public struct PocketIonGlassHostPillLabel: View {
     public var hostName: String
     public var statusSlot: PocketIonAccentSlot
     public var showsChevron: Bool
     public var height: CGFloat
     public var isLoading: Bool
+    public var isInteractive: Bool
 
     public init(
         hostName: String,
         statusSlot: PocketIonAccentSlot = .emerald,
         showsChevron: Bool = true,
         height: CGFloat = PocketIonMetrics.GlassControl.hostPillHeight,
-        isLoading: Bool = false
+        isLoading: Bool = false,
+        isInteractive: Bool = true
     ) {
         self.hostName = hostName
         self.statusSlot = statusSlot
         self.showsChevron = showsChevron
         self.height = height
         self.isLoading = isLoading
+        self.isInteractive = isInteractive
     }
 
     public var body: some View {
@@ -335,7 +340,7 @@ public struct PocketIonGlassHostPillLabel: View {
         }
         .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
         .frame(height: height)
-        .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+        .antigravityLiquidGlass(in: Capsule(), isInteractive: isInteractive)
         .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
         .contentShape(Capsule())
     }

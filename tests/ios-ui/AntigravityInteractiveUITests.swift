@@ -4321,6 +4321,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" },
             "Host switcher pill must reach Online before opening menu"
         )
+        XCTAssertEqual(
+            hostPill.label,
+            "Mac",
+            "Host switcher pill must preserve live accessibility label while keeping anchor decoupled from visual capsule"
+        )
         XCTAssertLessThanOrEqual(
             sidebarButton.frame.maxX,
             hostPill.frame.minX + 1.0,
@@ -4349,6 +4354,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Offline" },
             "Host switcher pill must update to Offline while menu is open"
         )
+        XCTAssertEqual(
+            hostPill.label,
+            "Mac · Offline",
+            "Host switcher pill accessibility label must update to Offline while menu is open"
+        )
         // Wait for UIKit's post-layout menu pass (previously shifted by -ΔW/2 = -29.67pt).
         let reconnectOption = app.buttons["Reconnect Mac"].firstMatch
         XCTAssertTrue(reconnectOption.waitForExistence(timeout: 5), "Menu must switch to Reconnect action when offline")
@@ -4370,6 +4380,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
             // Reconnect waits on the offline probe backoff; this test asserts menu anchoring, not recovery latency.
             waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
             "Host switcher pill must recover to Online while menu is open"
+        )
+        XCTAssertEqual(
+            hostPill.label,
+            "Mac",
+            "Host switcher pill accessibility label must recover to Online while menu is open"
         )
         let recoveredFrame = allHostsOption.frame
         XCTAssertLessThanOrEqual(

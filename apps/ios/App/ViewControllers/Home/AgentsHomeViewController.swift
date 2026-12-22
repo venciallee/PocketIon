@@ -2057,18 +2057,30 @@ private struct HomeHostSwitcherMenuView: View {
             // Keep the `Menu` anchor's horizontal origin and width fixed to the top bar's
             // center slot so live pill text changes ("All Hosts" ↔ "All Hosts · Syncing/Offline")
             // never shift `anchor.frame.origin.x` and drag UIKit's open `UIMenu` left/right.
+            Color.clear
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .frame(height: PocketIonMetrics.minTouchTargetPt)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(hostSwitcherLabelText)
+        .accessibilityIdentifier("host-switcher-pill")
+        .accessibilityValue(hostSwitcherAccessibilityValue)
+        .background(alignment: .center) {
+            // Render the visual Liquid Glass capsule outside `Menu`'s `label:` so iOS 26+
+            // keeps the pill compact around its text instead of stretching it across the
+            // full center-slot anchor width.
             PocketIonGlassHostPillLabel(
                 hostName: hostSwitcherLabelText,
                 statusSlot: hostSwitcherAccentSlot,
                 showsChevron: true,
                 height: 40,
-                isLoading: isConnectingToHost || store.isSwitchingHost || store.isVerifyingSelectedHost
+                isLoading: isConnectingToHost || store.isSwitchingHost || store.isVerifyingSelectedHost,
+                isInteractive: false
             )
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("host-switcher-pill")
-        .accessibilityValue(hostSwitcherAccessibilityValue)
         .task(id: "\(colorScheme == .dark)-\(Int((displayScale * 10).rounded()))") {
             #if canImport(UIKit)
             let isDark = (colorScheme == .dark)
