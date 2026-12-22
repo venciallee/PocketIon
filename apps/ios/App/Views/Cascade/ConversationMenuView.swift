@@ -46,6 +46,7 @@ public struct ConversationMenuView: View {
     }
 
     public var body: some View {
+        let _ = MenuExperiment.noteBuild(groups)
         ForEach(groups) { group in
             Section {
                 ForEach(group.items) { item in

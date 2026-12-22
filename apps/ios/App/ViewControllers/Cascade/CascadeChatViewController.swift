@@ -4662,19 +4662,7 @@ public struct CascadeChatViewController: View {
 
             if !duoLayout.usesVerticalSystemBar {
                 if activePendingDraft == nil || hasPersistedConversation {
-                    Menu {
-                        chatOverflowMenuActions
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Circle())
-                    }
+                    experimentMenuButton
                     .buttonStyle(.plain)
                     .accessibilityLabel(lang.t("Session menu", "会话菜单"))
                     .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
@@ -4708,6 +4696,35 @@ public struct CascadeChatViewController: View {
             return (max(0, stepAdds), max(0, stepDels))
         }
         return (max(0, store.totalDiffAdditions), max(0, store.totalDiffDeletions))
+    }
+
+    @ViewBuilder
+    private var experimentMenuButton: some View {
+        switch MenuExperiment.arm {
+        case "legacy":
+            Menu {
+                legacyChatOverflowMenuActions
+                    .onAppear { MenuExperiment.log("appear") }
+                    .onDisappear { MenuExperiment.log("disappear") }
+            } label: {
+                MenuExperimentLabel()
+            }
+        case "button", "freeze":
+            MenuExperimentButton(
+                snapshot: chatOverflowMenuSnapshot,
+                onSelect: performChatOverflowMenuAction,
+                freeze: MenuExperiment.arm == "freeze"
+            )
+            .equatable()
+        default:
+            Menu {
+                chatOverflowMenuActions
+                    .onAppear { MenuExperiment.log("appear") }
+                    .onDisappear { MenuExperiment.log("disappear") }
+            } label: {
+                MenuExperimentLabel()
+            }
+        }
     }
 
     private var chatOverflowMenuSnapshot: ChatOverflowMenuSnapshot {
@@ -4746,6 +4763,7 @@ public struct CascadeChatViewController: View {
         forkTarget: ForkConversationTarget?,
         on menu: ChatOverflowMenuSnapshot
     ) {
+        MenuExperiment.log("action \(item.rawValue)")
         switch item {
         case .overview:
             AntigravityHaptics.selection()
@@ -4780,6 +4798,84 @@ public struct CascadeChatViewController: View {
         case .stop, .unreadToggle:
             break // Home list only; never built for `.chat`.
         }
+    }
+
+    @ViewBuilder
+    private var legacyChatOverflowMenuActions: some View {
+        let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
+        let diffCounts = resolvedMenuDiffCounts(isLiveOrPaired: isLiveOrPaired)
+        let navTitle = activePendingDraft?.title
+            ?? store.activeSummary.map { store.displayTitle(for: $0) }
+            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
+        let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
+        let hasPersistedConversation = !targetCascadeId.isEmpty
+        let hasWorkspace: Bool = {
+            if let ws = activeProjectWorkspace?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return true
+            }
+            if let ws = store.activeSummary?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return true
+            }
+            return false
+        }()
+        let forkStep = latestForkableStepForMenu
+        let forkTargets = ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace)
+        let menuGroups = ConversationMenuModel.build(
+            surface: .chat,
+            conversation: store.activeSummary,
+            host: store.activeHost,
+            isRunningOverride: store.isCascadeStreamingForDisplay,
+            additionsOverride: diffCounts.additions,
+            deletionsOverride: diffCounts.deletions,
+            hasForkableStep: forkStep != nil,
+            forkTargets: forkTargets,
+            isPersistedOverride: hasPersistedConversation,
+            showOverview: activePendingDraft == nil
+        )
+
+        ConversationMenuView(
+            groups: menuGroups,
+            isChinese: lang == .zhHans,
+            onOverview: {
+                AntigravityHaptics.selection()
+                store.presentedSheet = .conversationOverview
+            },
+            onPinToggle: {
+                AntigravityHaptics.selection()
+                guard !targetCascadeId.isEmpty else { return }
+                store.togglePinCascade(targetCascadeId)
+            },
+            onRename: {
+                renameDraftTitle = navTitle
+                isRenameAlertPresented = true
+            },
+            onFork: { target in
+                guard let forkStep, !store.isForkingConversation else { return }
+                store.forkConversation(fromStep: forkStep, target: target)
+            },
+            onBackgroundTasks: {
+                AntigravityHaptics.selection()
+                store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+            },
+            onCopyID: {
+                MenuExperiment.log("action copyID")
+                guard !targetCascadeId.isEmpty else { return }
+                #if canImport(UIKit)
+                UIPasteboard.general.string = targetCascadeId
+                #endif
+                AntigravityHaptics.selection()
+                store.notifyConversationIdCopied(targetCascadeId)
+            },
+            onArchiveToggle: {
+                AntigravityHaptics.selection()
+                guard !targetCascadeId.isEmpty else { return }
+                let isArchived = store.activeSummary?.isArchived ?? false
+                store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
+            },
+            onDelete: {
+                isDeleteAlertPresented = true
+            }
+        )
     }
 
     // MARK: - Above-Composer Status Strip
