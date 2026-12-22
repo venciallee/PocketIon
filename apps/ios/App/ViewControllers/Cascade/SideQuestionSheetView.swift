@@ -223,7 +223,7 @@ public struct SideQuestionSheetView: View {
                 text: $draftText,
                 axis: .vertical
             )
-            .lineLimit(1...4)
+            .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
             .pocketIonFont(.subhead, maxPointSize: 18)
             .foregroundStyle(AntigravityTheme.inkReading)
             .disabled(isLiveDesktopUnsupported)

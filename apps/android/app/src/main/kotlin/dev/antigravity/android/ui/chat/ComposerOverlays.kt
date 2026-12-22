@@ -1,6 +1,5 @@
 package dev.antigravity.android.ui.chat
 
-import android.content.res.Configuration
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
@@ -9,7 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -28,14 +27,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
@@ -44,17 +41,15 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,15 +57,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -259,7 +260,14 @@ fun SlashMenuOverlayScreen(
                     )
                     .padding(vertical = 8.dp),
             ) {
-                SlashSectionHeader(title = tr("Commands", "命令"))
+                Text(
+                    text = tr("Commands and skills", "命令与技能"),
+                    style = style.typography.secondary.copy(fontSize = 14.sp),
+                    color = colors.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                )
 
                 actionItems.forEachIndexed { idx, (cmd, desc) ->
                     Row(
@@ -300,28 +308,22 @@ fun SlashMenuOverlayScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Text(
+                            text = tr("Command", "命令"),
+                            style = style.typography.secondary.copy(fontSize = 13.5.sp),
+                            color = colors.inkMuted,
+                            maxLines = 1,
+                        )
                     }
                 }
 
                 if (skillItems.isNotEmpty()) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        color = colors.subtleDivider,
-                    )
-
-                    SlashSectionHeader(
-                        title = if (!activeWorkspaceName.isNullOrBlank()) {
-                            tr("Skills · $activeWorkspaceName", "技能 · $activeWorkspaceName")
-                        } else {
-                            tr("Skills", "技能")
-                        },
-                    )
-
-                    skillItems.forEach { (cmd, desc) ->
+                    skillItems.forEachIndexed { idx, (cmd, desc) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 56.dp)
+                                .background(if (actionItems.isEmpty() && idx == 0) highlightWash else Color.Transparent)
                                 .clickable { onSelectCommand(cmd) }
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                                 .testTag("slash-skill-${cmd.removePrefix("/")}"),
@@ -355,6 +357,12 @@ fun SlashMenuOverlayScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            Text(
+                                text = tr("Skill", "技能"),
+                                style = style.typography.secondary.copy(fontSize = 13.5.sp),
+                                color = colors.inkMuted,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
@@ -364,13 +372,14 @@ fun SlashMenuOverlayScreen(
 }
 
 /**
- * Board 059 (`059_Android_命令.html`): Floating, categorized `/` Slash Command & Skill
- * autocomplete card shared across Android `AgentsHomeScreen` and `CascadeChatScreen`.
+ * PocketIon UE v4 (`v2-ds-composer-budget`, `v2-ios-composer-slash`, `v2-and-composer-mention`):
+ * Floating `/` Slash Command & Skill autocomplete card shared across Android `AgentsHomeScreen`
+ * and `CascadeChatScreen`.
  *
- * - `r16` `surfacePopover` container with zero noisy top chrome bar
- * - Lightweight `Commands` and `Skills · <project>` section headers
- * - `56dp` rows with `40×40dp r12` 7-slot semantic [PocketIonLeadingIconBox], `15sp` mono command,
- *   and `13sp` secondary subtitle.
+ * - `r16` `surfacePopover` container anchored 8 dp above the composer, growing upward up to 8 dp under the top bar
+ * - Single muted hint line (`"Commands and skills"`), no section headers, no dividers, no close button
+ * - `56dp` rows with `PocketIonLeadingIconBox`, `15.5sp` mono command, one muted line, and right-aligned kind
+ *   (`Command`, `Skill`, or `PocketIon`); first row highlighted and selected on Return; swipe down to dismiss.
  */
 @Composable
 fun SlashCommandAutocompletePopup(
@@ -378,102 +387,120 @@ fun SlashCommandAutocompletePopup(
     onSelectCommand: (SlashCommandItem) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    maxHeight: Dp = 308.dp,
+    maxHeight: Dp = 480.dp,
     projectName: String? = null,
+    onTopCommandChanged: ((SlashCommandItem?) -> Unit)? = null,
 ) {
     if (commands.isEmpty()) return
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredProjectName = projectName
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val lang = LocalAppLanguage.current
-    val actionCommands = remember(commands) { commands.filterNot { it.isSkillSection || it.isPocketIonSection } }
-    val skillCommands = remember(commands) { commands.filter { it.isSkillSection } }
-    val pocketIonCommands = remember(commands) { commands.filter { it.isPocketIonSection } }
-    val firstCommandId = actionCommands.firstOrNull()?.id ?: skillCommands.firstOrNull()?.id ?: pocketIonCommands.firstOrNull()?.id
-    @Suppress("UNUSED_VARIABLE")
-    val dismissCallback = onDismiss
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 44.dp.toPx() }
+    val orderedCommands = remember(commands) {
+        val actions = commands.filterNot { it.isSkillSection || it.isPocketIonSection }
+        val skills = commands.filter { it.isSkillSection }
+        val pocketIon = commands.filter { it.isPocketIonSection }
+        actions + skills + pocketIon
+    }
+    val firstCommand = orderedCommands.firstOrNull()
+    LaunchedEffect(firstCommand?.id) {
+        onTopCommandChanged?.invoke(firstCommand)
+    }
+
+    val listState = rememberLazyListState()
+    var overscrollPullDownPx by remember { mutableFloatStateOf(0f) }
+    val swipeDownNestedScroll = remember(listState, dismissThresholdPx, onDismiss) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f && overscrollPullDownPx > 0f) {
+                    overscrollPullDownPx = 0f
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput &&
+                    available.y > 0f &&
+                    listState.firstVisibleItemIndex == 0 &&
+                    listState.firstVisibleItemScrollOffset == 0
+                ) {
+                    overscrollPullDownPx += available.y
+                    if (overscrollPullDownPx >= dismissThresholdPx) {
+                        overscrollPullDownPx = 0f
+                        onDismiss()
+                    }
+                } else if (available.y <= 0f) {
+                    overscrollPullDownPx = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     AntigravityMaterialElevatedPopupSurface(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeight)
             .testTag("composer-slash-popup"),
         cornerRadius = style.radii.lg16,
         containerColor = colors.surfacePopover,
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp, max = maxHeight),
-            contentPadding = PaddingValues(vertical = 6.dp),
-        ) {
-            if (actionCommands.isNotEmpty()) {
-                item(key = "slash-section-actions") {
-                    SlashSectionHeader(title = tr("Commands", "命令"))
-                }
-                items(
-                    items = actionCommands,
-                    key = { "action-${it.id}" },
-                ) { cmd ->
-                    SlashCommandAutocompleteRow(
-                        cmd = cmd,
-                        isHighlighted = cmd.id == firstCommandId,
-                        lang = lang,
-                        onClick = { onSelectCommand(cmd) },
-                    )
-                }
-            }
-
-            if (skillCommands.isNotEmpty()) {
-                if (actionCommands.isNotEmpty()) {
-                    item(key = "slash-section-divider") {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            color = colors.subtleDivider,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            var headerDragY by remember { mutableFloatStateOf(0f) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(dismissThresholdPx, onDismiss) {
+                        detectVerticalDragGestures(
+                            onDragStart = { headerDragY = 0f },
+                            onDragEnd = { headerDragY = 0f },
+                            onDragCancel = { headerDragY = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                if (dragAmount > 0f) {
+                                    headerDragY += dragAmount
+                                    if (headerDragY >= dismissThresholdPx * 0.7f) {
+                                        headerDragY = 0f
+                                        onDismiss()
+                                    }
+                                }
+                            },
                         )
                     }
-                }
-                item(key = "slash-section-skills") {
-                    SlashSectionHeader(
-                        title = if (!projectName.isNullOrBlank()) {
-                            tr("Skills · $projectName", "技能 · $projectName")
-                        } else {
-                            tr("Skills", "技能")
-                        },
-                    )
-                }
-                items(
-                    items = skillCommands,
-                    key = { "skill-${it.id}" },
-                ) { cmd ->
-                    SlashCommandAutocompleteRow(
-                        cmd = cmd,
-                        isHighlighted = cmd.id == firstCommandId,
-                        lang = lang,
-                        onClick = { onSelectCommand(cmd) },
-                    )
-                }
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)
+                    .testTag("composer-slash-hint"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = tr("Commands and skills", "命令与技能"),
+                    style = style.typography.secondary.copy(fontSize = 14.sp),
+                    color = colors.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
-            if (pocketIonCommands.isNotEmpty()) {
-                if (actionCommands.isNotEmpty() || skillCommands.isNotEmpty()) {
-                    item(key = "slash-section-pocketion-divider") {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            color = colors.subtleDivider,
-                        )
-                    }
-                }
-                item(key = "slash-section-pocketion") {
-                    SlashSectionHeader(
-                        title = tr("PocketIon · Not sent to the agent", "PocketIon · 不会发送给代理"),
-                    )
-                }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .nestedScroll(swipeDownNestedScroll),
+                contentPadding = PaddingValues(bottom = 8.dp),
+            ) {
                 items(
-                    items = pocketIonCommands,
-                    key = { "pocketion-${it.id}" },
+                    items = orderedCommands,
+                    key = { "slash-${it.id}" },
                 ) { cmd ->
                     SlashCommandAutocompleteRow(
                         cmd = cmd,
-                        isHighlighted = cmd.id == firstCommandId,
+                        isHighlighted = cmd.id == firstCommand?.id,
                         lang = lang,
                         onClick = { onSelectCommand(cmd) },
                     )
@@ -481,23 +508,6 @@ fun SlashCommandAutocompletePopup(
             }
         }
     }
-}
-
-@Composable
-private fun SlashSectionHeader(title: String) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Text(
-        text = title,
-        style = style.typography.secondary.copy(
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-        ),
-        color = colors.inkSecondary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-    )
 }
 
 @Composable
@@ -509,8 +519,17 @@ private fun SlashCommandAutocompleteRow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val slot = slashCommandAccentSlot(cmd.command, isSkill = cmd.isSkillSection)
+    val slot = if (cmd.isPocketIonSection) {
+        PocketIonAccentSlot.NEUTRAL
+    } else {
+        slashCommandAccentSlot(cmd.command, isSkill = cmd.isSkillSection)
+    }
     val highlightWash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
+    val kindLabel = when {
+        cmd.isPocketIonSection -> "PocketIon"
+        cmd.isSkillSection -> tr("Skill", "技能")
+        else -> tr("Command", "命令")
+    }
 
     Row(
         modifier = Modifier
@@ -540,7 +559,7 @@ private fun SlashCommandAutocompleteRow(
                     text = cmd.command,
                     style = style.typography.rowTitle.copy(
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Medium,
                     ),
                     color = colors.inkReading,
@@ -563,41 +582,25 @@ private fun SlashCommandAutocompleteRow(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
                         )
                     }
-                } else if (!cmd.scopeLabel.isNullOrBlank()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                    ) {
-                        Text(
-                            text = localizedScopeLabel(cmd.scopeLabel.orEmpty(), lang),
-                            style = style.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkSecondary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
-                        )
-                    }
                 }
             }
 
             Text(
                 text = localizedSlashSummary(cmd, lang),
-                style = style.typography.secondary,
+                style = style.typography.secondary.copy(fontSize = 13.5.sp),
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
 
-private fun localizedScopeLabel(scope: String, lang: AppLanguage): String = when (scope.lowercase()) {
-    "workspace", "project" -> if (lang.isChinese) "项目" else "Project"
-    "global" -> if (lang.isChinese) "全局" else "Global"
-    "plugin" -> if (lang.isChinese) "插件" else "Plugin"
-    "built-in" -> if (lang.isChinese) "内置" else "Built-in"
-    else -> scope
+        Text(
+            text = kindLabel,
+            style = style.typography.secondary.copy(fontSize = 13.5.sp),
+            color = colors.inkMuted,
+            maxLines = 1,
+        )
+    }
 }
 
 private fun localizedSlashSummary(cmd: SlashCommandItem, lang: AppLanguage): String {
@@ -632,14 +635,16 @@ private fun localizedSlashSummary(cmd: SlashCommandItem, lang: AppLanguage): Str
 }
 
 /**
- * Board 058 (`058_Android_文件提及.html`): Floating, categorized `@` Mention Context autocomplete
- * card shared across Android `AgentsHomeScreen` and `CascadeChatScreen`.
+ * PocketIon UE v4 (`v2-ds-composer-budget`, `v2-and-composer-mention`):
+ * Floating `@` Mention Context autocomplete card shared across Android `AgentsHomeScreen`
+ * and `CascadeChatScreen`.
  *
- * - `r16` `surfacePopover` container with clean header (`Files matching “query”`, optional
- *   `↑↓ · return` hint ONLY when a hardware keyboard is attached)
- * - `56dp` rows with `40×40dp r12` MIT [AntigravityFileIcon] (`ANDROID_ROW_BOX`) or 7-slot
- *   [PocketIonLeadingIconBox], bolded query match highlight, `13sp` directory path subtitle,
- *   first-row selection wash, and trailing chevron on folders.
+ * - `r16` `surfacePopover` container anchored 8 dp above the composer, growing upward up to 8 dp under the top bar
+ * - Single muted hint line (`"Search files, conversations, rules, plugins"` + spinner while host searches),
+ *   no title, no close button, no filter pills, no section headers
+ * - Plain-word host problem notice with Retry (never raw `"HTTP 503: ..."`)
+ * - `56dp` rows with icon, `16sp` title (mono for file names), one muted line, and right-aligned kind
+ *   (`File`, `Folder`, `Conversation`, `Rule`, `Plugin`); first row highlighted and selected on Return; swipe down to dismiss.
  */
 @Composable
 fun MentionAutocompletePopup(
@@ -649,26 +654,29 @@ fun MentionAutocompletePopup(
     isSearchingHostFiles: Boolean,
     hostSearchUnsupportedMessage: String?,
     hostSearchErrorMessage: String? = null,
-    activeBrowseFilter: MentionBrowseCategory?,
-    onSelectBrowseFilter: (MentionBrowseCategory?) -> Unit,
+    activeBrowseFilter: MentionBrowseCategory? = null,
+    onSelectBrowseFilter: ((MentionBrowseCategory?) -> Unit)? = null,
     onSelectCandidate: (ContextCandidateItem) -> Unit,
     onDismiss: () -> Unit,
     isGoogleDriveEnabled: Boolean = false,
     onSelectGoogleDrive: (() -> Unit)? = null,
     onRetryHostSearch: (() -> Unit)? = null,
+    hostDisplayName: String? = null,
+    onTopCandidateChanged: ((ContextCandidateItem?) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    maxHeight: Dp = 308.dp,
+    maxHeight: Dp = 480.dp,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredBrowseFilter = activeBrowseFilter
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredSelectBrowseFilter = onSelectBrowseFilter
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val hasHardwareKeyboard = LocalConfiguration.current.keyboard != Configuration.KEYBOARD_NOKEYS
-    @Suppress("UNUSED_VARIABLE")
-    val dismissCallback = onDismiss
+    val lang = LocalAppLanguage.current
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 44.dp.toPx() }
 
-    val browseCategories = remember(isCloudSession) {
-        MentionContextEngine.browseCategories(isCloudSession)
-    }
-    val showsGoogleDriveRow = remember(isCloudSession, isGoogleDriveEnabled, onSelectGoogleDrive, query, activeBrowseFilter) {
+    val showsGoogleDriveRow = remember(isCloudSession, isGoogleDriveEnabled, onSelectGoogleDrive, query) {
         if (isCloudSession || !isGoogleDriveEnabled || onSelectGoogleDrive == null) {
             false
         } else {
@@ -676,186 +684,209 @@ fun MentionAutocompletePopup(
             if (q.isNotEmpty()) {
                 "drive".startsWith(q) || "gdrive".startsWith(q) || "google drive".contains(q)
             } else {
-                activeBrowseFilter == null || activeBrowseFilter == MentionBrowseCategory.PLUGINS
+                true
             }
         }
     }
-    val recentFiles = remember(candidates) {
-        candidates.filter {
-            it.isRecent && (it.category == ContextCandidateCategory.FILES || it.category == ContextCandidateCategory.FOLDER)
+    val orderedCandidates = remember(candidates, query) {
+        if (query.isNotBlank()) {
+            candidates
+        } else {
+            val recentFiles = candidates.filter {
+                it.isRecent && (it.category == ContextCandidateCategory.FILES || it.category == ContextCandidateCategory.FOLDER)
+            }
+            val otherFiles = candidates.filter {
+                !it.isRecent && (it.category == ContextCandidateCategory.FILES || it.category == ContextCandidateCategory.FOLDER)
+            }
+            val conversations = candidates.filter { it.category == ContextCandidateCategory.MENTIONS }
+            val rules = candidates.filter { it.category == ContextCandidateCategory.RULES }
+            val plugins = candidates.filter { it.category == ContextCandidateCategory.PLUGINS }
+            val others = candidates.filter {
+                it.category != ContextCandidateCategory.FILES &&
+                    it.category != ContextCandidateCategory.FOLDER &&
+                    it.category != ContextCandidateCategory.MENTIONS &&
+                    it.category != ContextCandidateCategory.RULES &&
+                    it.category != ContextCandidateCategory.PLUGINS
+            }
+            recentFiles + otherFiles + conversations + rules + plugins + others
         }
     }
-    val otherFiles = remember(candidates) {
-        candidates.filter {
-            !it.isRecent && (it.category == ContextCandidateCategory.FILES || it.category == ContextCandidateCategory.FOLDER)
-        }
-    }
-    val rules = remember(candidates) {
-        candidates.filter { it.category == ContextCandidateCategory.RULES }
-    }
-    val conversations = remember(candidates) {
-        candidates.filter { it.category == ContextCandidateCategory.MENTIONS }
-    }
-    val plugins = remember(candidates) {
-        candidates.filter { it.category == ContextCandidateCategory.PLUGINS }
-    }
-    val firstCandidateId = remember(recentFiles, otherFiles, rules, conversations, plugins) {
-        recentFiles.firstOrNull()?.id
-            ?: otherFiles.firstOrNull()?.id
-            ?: rules.firstOrNull()?.id
-            ?: conversations.firstOrNull()?.id
-            ?: plugins.firstOrNull()?.id
+    val firstCandidate = orderedCandidates.firstOrNull()
+    LaunchedEffect(firstCandidate?.id) {
+        onTopCandidateChanged?.invoke(firstCandidate)
     }
 
-    val headerLabel = when {
-        query.isNotBlank() && isCloudSession -> tr("Matching “$query”", "匹配 “$query”")
-        query.isNotBlank() -> tr("Files matching “$query”", "匹配 “$query” 的文件")
-        isCloudSession -> tr("Mention (Cloud)", "引用上下文（云端）")
-        else -> tr("Mention context", "引用上下文")
+    val hostNotice = remember(isCloudSession, hostDisplayName, hostSearchUnsupportedMessage, hostSearchErrorMessage, lang) {
+        if (isCloudSession) {
+            null
+        } else {
+            MentionContextEngine.formatHostNotice(
+                hostDisplayName = hostDisplayName,
+                unsupportedMessage = hostSearchUnsupportedMessage,
+                errorMessage = hostSearchErrorMessage,
+                language = lang,
+            )
+        }
+    }
+
+    val listState = rememberLazyListState()
+    var overscrollPullDownPx by remember { mutableFloatStateOf(0f) }
+    val swipeDownNestedScroll = remember(listState, dismissThresholdPx, onDismiss) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f && overscrollPullDownPx > 0f) {
+                    overscrollPullDownPx = 0f
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput &&
+                    available.y > 0f &&
+                    listState.firstVisibleItemIndex == 0 &&
+                    listState.firstVisibleItemScrollOffset == 0
+                ) {
+                    overscrollPullDownPx += available.y
+                    if (overscrollPullDownPx >= dismissThresholdPx) {
+                        overscrollPullDownPx = 0f
+                        onDismiss()
+                    }
+                } else if (available.y <= 0f) {
+                    overscrollPullDownPx = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    var headerDragY by remember { mutableFloatStateOf(0f) }
+    val headerSwipeModifier = Modifier.pointerInput(dismissThresholdPx, onDismiss) {
+        detectVerticalDragGestures(
+            onDragStart = { headerDragY = 0f },
+            onDragEnd = { headerDragY = 0f },
+            onDragCancel = { headerDragY = 0f },
+            onVerticalDrag = { _, dragAmount ->
+                if (dragAmount > 0f) {
+                    headerDragY += dragAmount
+                    if (headerDragY >= dismissThresholdPx * 0.7f) {
+                        headerDragY = 0f
+                        onDismiss()
+                    }
+                }
+            },
+        )
     }
 
     AntigravityMaterialElevatedPopupSurface(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeight)
             .testTag("composer-mention-popup"),
         cornerRadius = style.radii.lg16,
         containerColor = colors.surfacePopover,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Board 058 streamlined header row
+            // Single muted hint line (no title, no close button, no filter pills)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                    .then(headerSwipeModifier)
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)
+                    .testTag("composer-mention-hint"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = headerLabel,
-                    style = style.typography.secondary.copy(
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = colors.inkSecondary,
+                    text = if (isCloudSession) {
+                        tr("Search conversations and rules", "搜索对话和规则")
+                    } else {
+                        tr("Search files, conversations, rules, plugins", "搜索文件、对话、规则、插件")
+                    },
+                    style = style.typography.secondary.copy(fontSize = 14.sp),
+                    color = colors.inkMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                 )
                 if (isSearchingHostFiles) {
                     PocketIonBrandRingSpinner(size = 12.dp)
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                if (hasHardwareKeyboard) {
-                    Text(
-                        text = "↑↓ · return",
-                        style = style.typography.mono12.copy(fontSize = 11.5.sp),
-                        color = colors.inkMuted,
-                    )
-                }
             }
 
-            // Browse category filter pills (shown when bare `@` is typed)
-            if (query.isEmpty()) {
+            if (hostNotice != null) {
+                val hostBannerTag = if (hostNotice.isUnsupported) {
+                    "mention-host-unsupported-banner"
+                } else {
+                    "mention-host-error-banner"
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    MentionBrowseFilterChip(
-                        label = tr("All", "全部"),
-                        selected = activeBrowseFilter == null,
-                        onClick = { onSelectBrowseFilter(null) },
-                        testTag = "mention-filter-all",
-                    )
-                    for (cat in browseCategories) {
-                        MentionBrowseFilterChip(
-                            label = when (cat) {
-                                MentionBrowseCategory.RULES -> tr("Rules", "规则")
-                                MentionBrowseCategory.CONVERSATIONS -> tr("Conversations", "对话")
-                                MentionBrowseCategory.PLUGINS -> tr("Plugins", "插件")
-                            },
-                            selected = activeBrowseFilter == cat,
-                            onClick = { onSelectBrowseFilter(if (activeBrowseFilter == cat) null else cat) },
-                            testTag = "mention-filter-${cat.name.lowercase()}",
-                        )
-                    }
-                }
-            }
-
-            val hostBannerMessage = hostSearchUnsupportedMessage?.takeIf { it.isNotBlank() }
-                ?: hostSearchErrorMessage?.takeIf { it.isNotBlank() }
-            val hostBannerTag = if (!hostSearchUnsupportedMessage.isNullOrBlank()) {
-                "mention-host-unsupported-banner"
-            } else {
-                "mention-host-error-banner"
-            }
-            if (!hostBannerMessage.isNullOrBlank() && !isCloudSession) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.slotAmber.copy(alpha = 0.12f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .then(headerSwipeModifier)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.slotAmber.copy(alpha = if (colors.isDark) 0.14f else 0.10f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                         .testTag(hostBannerTag),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = null,
-                        tint = colors.slotAmber,
-                        modifier = Modifier.size(14.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.slotAmber),
                     )
                     Text(
-                        text = hostBannerMessage,
-                        style = style.typography.labelMedium,
+                        text = hostNotice.message,
+                        style = style.typography.secondary.copy(fontSize = 13.5.sp),
                         color = colors.inkReading,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (hostBannerTag == "mention-host-error-banner" &&
+                    if (hostNotice.isRetryable &&
                         onRetryHostSearch != null &&
                         !isSearchingHostFiles
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.slotIonBlue.copy(alpha = 0.14f),
+                        Text(
+                            text = tr("Retry", "重试"),
+                            style = style.typography.secondary.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colors.inkReading,
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(onClick = onRetryHostSearch)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button, onClick = onRetryHostSearch)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .testTag("mention-host-retry-button"),
-                        ) {
-                            Text(
-                                text = tr("Retry", "重试"),
-                                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.slotIonBlueText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
+                        )
                     }
                 }
             }
 
-            if (candidates.isEmpty() && !showsGoogleDriveRow) {
+            if (orderedCandidates.isEmpty() && !showsGoogleDriveRow) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .then(headerSwipeModifier)
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp),
                 ) {
                     Text(
                         text = when {
                             isSearchingHostFiles -> tr("Searching workspace files…", "正在搜索主机文件…")
                             isCloudSession -> tr(
-                                "No matching rules or conversations. Cloud sessions support Rules and Conversations only.",
-                                "未找到匹配的规则或对话。云端对话仅支持引用规则与对话。",
+                                "No matching conversations or rules",
+                                "未找到匹配的对话或规则",
                             )
                             else -> tr(
-                                "No matching files, rules, conversations, or plugins.",
-                                "未找到匹配的文件、规则、对话或插件。",
+                                "No matching files, conversations, rules, or plugins",
+                                "未找到匹配的文件、对话、规则或插件",
                             )
                         },
                         style = style.typography.secondary,
@@ -863,95 +894,34 @@ fun MentionAutocompletePopup(
                     )
                 }
             } else {
-                val listState = rememberLazyListState()
-                val topCandidateKey = firstCandidateId.orEmpty()
-                LaunchedEffect(query, activeBrowseFilter, topCandidateKey) {
+                val topCandidateKey = firstCandidate?.id.orEmpty()
+                LaunchedEffect(query, topCandidateKey) {
                     listState.scrollToItem(0)
                 }
-                val showFileSectionHeaders = query.isEmpty() && (recentFiles.isNotEmpty() || rules.isNotEmpty() || conversations.isNotEmpty() || plugins.isNotEmpty())
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = maxHeight),
-                    contentPadding = PaddingValues(bottom = 6.dp),
+                        .weight(1f, fill = false)
+                        .nestedScroll(swipeDownNestedScroll),
+                    contentPadding = PaddingValues(bottom = 8.dp),
                 ) {
-                    if (recentFiles.isNotEmpty()) {
-                        if (showFileSectionHeaders) {
-                            item(key = "mention-sec-recent") {
-                                MentionSectionHeader(tr("Recently opened", "最近打开"))
-                            }
-                        }
-                        itemsIndexed(recentFiles, key = { _, it -> "recent-${it.id}" }) { _, item ->
-                            MentionCandidateRow(
-                                item = item,
-                                query = query,
-                                isHighlighted = item.id == firstCandidateId,
-                                onClick = { onSelectCandidate(item) },
-                            )
-                        }
-                    }
-                    if (otherFiles.isNotEmpty()) {
-                        if (showFileSectionHeaders) {
-                            item(key = "mention-sec-files") {
-                                MentionSectionHeader(tr("Files", "文件"))
-                            }
-                        }
-                        itemsIndexed(otherFiles, key = { _, it -> "file-${it.id}" }) { _, item ->
-                            MentionCandidateRow(
-                                item = item,
-                                query = query,
-                                isHighlighted = item.id == firstCandidateId,
-                                onClick = { onSelectCandidate(item) },
-                            )
-                        }
-                    }
-                    if (rules.isNotEmpty()) {
-                        item(key = "mention-sec-rules") {
-                            MentionSectionHeader(tr("Rules", "规则"))
-                        }
-                        items(rules, key = { "rule-${it.id}" }) { item ->
-                            MentionCandidateRow(
-                                item = item,
-                                query = query,
-                                isHighlighted = item.id == firstCandidateId,
-                                onClick = { onSelectCandidate(item) },
-                            )
-                        }
-                    }
-                    if (conversations.isNotEmpty()) {
-                        item(key = "mention-sec-convs") {
-                            MentionSectionHeader(tr("Conversations", "对话"))
-                        }
-                        items(conversations, key = { "conv-${it.id}" }) { item ->
-                            MentionCandidateRow(
-                                item = item,
-                                query = query,
-                                isHighlighted = item.id == firstCandidateId,
-                                onClick = { onSelectCandidate(item) },
-                            )
-                        }
-                    }
-                    if (plugins.isNotEmpty()) {
-                        item(key = "mention-sec-plugins") {
-                            MentionSectionHeader(tr("Plugins", "插件"))
-                        }
-                        items(plugins, key = { "plugin-${it.id}" }) { item ->
-                            MentionCandidateRow(
-                                item = item,
-                                query = query,
-                                isHighlighted = item.id == firstCandidateId,
-                                onClick = { onSelectCandidate(item) },
-                            )
-                        }
+                    items(
+                        items = orderedCandidates,
+                        key = { "mention-${it.id}" },
+                    ) { item ->
+                        MentionCandidateRow(
+                            item = item,
+                            query = query,
+                            isHighlighted = item.id == firstCandidate?.id,
+                            onClick = { onSelectCandidate(item) },
+                        )
                     }
                     if (showsGoogleDriveRow && onSelectGoogleDrive != null) {
-                        item(key = "mention-sec-integrations") {
-                            MentionSectionHeader(tr("Integrations", "扩展集成"))
-                        }
                         item(key = "mention-row-google-drive") {
                             MentionGoogleDriveRow(
                                 isEnabled = isGoogleDriveEnabled,
+                                isHighlighted = orderedCandidates.isEmpty(),
                                 onClick = onSelectGoogleDrive,
                             )
                         }
@@ -960,52 +930,6 @@ fun MentionAutocompletePopup(
             }
         }
     }
-}
-
-@Composable
-private fun MentionBrowseFilterChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) colors.slotIonBlue.copy(alpha = 0.16f) else colors.tonalButtonBackground,
-        border = if (selected) {
-            BorderStroke(1.dp, colors.slotIonBlue.copy(alpha = 0.42f))
-        } else {
-            null
-        },
-        modifier = Modifier.testTag(testTag),
-    ) {
-        Text(
-            text = label,
-            style = style.typography.labelMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = if (selected) colors.slotIonBlueText else colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-    }
-}
-
-@Composable
-private fun MentionSectionHeader(title: String) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Text(
-        text = title,
-        style = style.typography.secondary.copy(
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-        ),
-        color = colors.inkMuted,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-    )
 }
 
 private fun buildHighlightedMatchText(
@@ -1041,13 +965,22 @@ private fun MentionCandidateRow(
     val colors = style.colors
     val isFolder = item.category == ContextCandidateCategory.FOLDER
     val isFileOrFolder = item.category == ContextCandidateCategory.FILES || isFolder
-    val isMono = isFileOrFolder || item.category == ContextCandidateCategory.RULES
+    val isMono = isFileOrFolder
     val highlightWash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
     val highlightedTitle = remember(item.title, query, colors.inkReading) {
         buildHighlightedMatchText(item.title, query, colors.inkReading)
     }
     val resolvedSubtitle = item.subtitle.ifBlank {
-        if (isFolder) tr("folder", "文件夹") else ""
+        if (isFolder) tr("Folder", "文件夹") else ""
+    }
+    val kindLabel = when (item.category) {
+        ContextCandidateCategory.FILES -> tr("File", "文件")
+        ContextCandidateCategory.FOLDER -> tr("Folder", "文件夹")
+        ContextCandidateCategory.MENTIONS -> tr("Conversation", "对话")
+        ContextCandidateCategory.RULES -> tr("Rule", "规则")
+        ContextCandidateCategory.PLUGINS, ContextCandidateCategory.DRIVE -> tr("Plugin", "插件")
+        ContextCandidateCategory.ACTIONS -> tr("Command", "命令")
+        ContextCandidateCategory.SKILLS -> tr("Skill", "技能")
     }
 
     Row(
@@ -1059,35 +992,43 @@ private fun MentionCandidateRow(
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("mention-row-${item.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (isFileOrFolder) {
-            AntigravityFileIcon(
-                path = item.subtitle.ifBlank { item.title },
-                isDirectory = isFolder,
-                size = 20.dp,
-                container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-            )
-        } else {
-            val (icon, slot) = when (item.category) {
-                ContextCandidateCategory.RULES -> Icons.Rounded.Gavel to PocketIonAccentSlot.AMBER
-                ContextCandidateCategory.PLUGINS -> Icons.Rounded.Extension to PocketIonAccentSlot.VIOLET
-                else -> Icons.Rounded.ChatBubbleOutline to PocketIonAccentSlot.ION_BLUE
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isFileOrFolder) {
+                AntigravityFileIcon(
+                    path = item.subtitle.ifBlank { item.title },
+                    isDirectory = isFolder,
+                    size = 20.dp,
+                    container = AntigravityFileIconContainer.BARE,
+                )
+            } else {
+                val (icon, tint) = when (item.category) {
+                    ContextCandidateCategory.RULES -> Icons.Rounded.Description to colors.inkSecondary
+                    ContextCandidateCategory.PLUGINS -> Icons.Rounded.Extension to colors.slotCyan
+                    ContextCandidateCategory.DRIVE -> Icons.Rounded.CloudQueue to colors.slotIonBlue
+                    else -> Icons.Rounded.ChatBubbleOutline to colors.inkSecondary
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
             }
-            PocketIonLeadingIconBox(
-                icon = icon,
-                slot = slot,
-            )
         }
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = highlightedTitle,
                 style = style.typography.rowTitle.copy(
-                    fontSize = 15.sp,
+                    fontSize = if (isMono) 15.5.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     fontFamily = if (isMono) FontFamily.Monospace else FontFamily.Default,
                 ),
@@ -1098,7 +1039,7 @@ private fun MentionCandidateRow(
             if (resolvedSubtitle.isNotBlank()) {
                 Text(
                     text = resolvedSubtitle,
-                    style = style.typography.secondary,
+                    style = style.typography.secondary.copy(fontSize = 13.5.sp),
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1106,46 +1047,54 @@ private fun MentionCandidateRow(
             }
         }
 
-        if (isFolder) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = colors.inkMuted,
-                modifier = Modifier.size(18.dp),
-            )
-        }
+        Text(
+            text = kindLabel,
+            style = style.typography.secondary.copy(fontSize = 13.5.sp),
+            color = colors.inkMuted,
+            maxLines = 1,
+        )
     }
 }
 
 @Composable
 private fun MentionGoogleDriveRow(
     isEnabled: Boolean,
+    isHighlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val highlightWash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
+            .background(if (isHighlighted) highlightWash else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("mention-row-google-drive"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        PocketIonLeadingIconBox(
-            icon = Icons.Rounded.CloudQueue,
-            slot = if (isEnabled) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.NEUTRAL,
-        )
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CloudQueue,
+                contentDescription = null,
+                tint = if (isEnabled) colors.slotIonBlue else colors.inkSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = tr("Google Drive", "Google Drive"),
                 style = style.typography.rowTitle.copy(
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 color = if (isEnabled) colors.inkReading else colors.inkSecondary,
@@ -1154,26 +1103,28 @@ private fun MentionGoogleDriveRow(
             )
             Text(
                 text = if (isEnabled) {
-                    tr("Search files with @drive: or paste Drive links", "使用 @drive: 搜索文件或直接粘贴 Drive 链接")
+                    tr("Search files with @drive: or paste Drive links", "使用 @drive: 搜索文件或粘贴 Drive 链接")
                 } else {
                     tr(
-                        "Install or enable the Google Drive plugin in Customizations to search with @drive:",
-                        "在自定义中安装并启用 Google Drive 插件后即可使用 @drive:",
+                        "Enable Google Drive plugin in Customizations",
+                        "在自定义中启用 Google Drive 插件",
                     )
                 },
-                style = style.typography.secondary,
-                color = colors.inkMuted,
-                maxLines = 2,
+                style = style.typography.secondary.copy(fontSize = 13.5.sp),
+                color = colors.inkSecondary,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (!isEnabled) {
-            Text(
-                text = tr("Set up", "去配置"),
-                style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.slotIonBlueText,
-            )
-        }
+        Text(
+            text = if (isEnabled) tr("Plugin", "插件") else tr("Set up", "去配置"),
+            style = style.typography.secondary.copy(
+                fontSize = 13.5.sp,
+                fontWeight = if (isEnabled) FontWeight.Normal else FontWeight.SemiBold,
+            ),
+            color = if (isEnabled) colors.inkMuted else colors.slotIonBlueText,
+            maxLines = 1,
+        )
     }
 }
 

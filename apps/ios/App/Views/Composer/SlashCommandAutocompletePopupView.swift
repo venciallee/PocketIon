@@ -1,31 +1,35 @@
 import SwiftUI
 import AntigravityData
 
-/// Floating, categorized `/` Slash Command & Skill autocomplete card aligned with
-/// Antigravity 2.0 Web (`antigravity.google.com`) and `docs/ue/ios/ios-slash.png`.
+/// Floating `/` Slash Command & Skill autocomplete card aligned with PocketIon UE v4
+/// (`v2-ds-composer-budget`, `v2-ios-composer-slash`).
 ///
 /// Key layout invariants:
-/// - Hosted in a parent `ZStack(alignment: .bottom)` above the composer card so it NEVER gets
-///   trapped inside the Home project/branch card or crushed by the hero greeting + software keyboard.
-/// - Computes explicit bounded height (`min(contentHeight, maxHeight)`) so SwiftUI's `ScrollView`
-///   never collapses to a single clipped row, while scrolling smoothly across all matching commands
-///   and dynamically discovered workspace/global/plugin skills.
+/// - Anchored 8 pt above the docked composer, growing upward to fit its rows up to 8 pt under the top bar.
+/// - No section headers, no dividers, no close button: one muted hint line (`"Commands and skills"`)
+///   and each row states its kind on the right (`Command`, `Skill`, or `PocketIon`).
+/// - First row is highlighted and selected on Return; swipe down to dismiss.
 public struct SlashCommandAutocompletePopupView: View {
     public var commands: [SlashCommandItem]
     public var workspaceName: String?
     public var language: AppLanguage
     public var maxHeight: CGFloat
     public var onSelect: (SlashCommandItem) -> Void
+    public var onTopCommandChanged: ((SlashCommandItem?) -> Void)?
     public var onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var measuredChromeHeight: CGFloat = 0
+    @State private var measuredContentHeight: CGFloat = 0
+    @State private var hasTriggeredOverscrollDismiss: Bool = false
 
     public init(
         commands: [SlashCommandItem],
         workspaceName: String? = nil,
         language: AppLanguage,
-        maxHeight: CGFloat = 340,
+        maxHeight: CGFloat = 480,
         onSelect: @escaping (SlashCommandItem) -> Void,
+        onTopCommandChanged: ((SlashCommandItem?) -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.commands = commands
@@ -33,150 +37,103 @@ public struct SlashCommandAutocompletePopupView: View {
         self.language = language
         self.maxHeight = maxHeight
         self.onSelect = onSelect
+        self.onTopCommandChanged = onTopCommandChanged
         self.onDismiss = onDismiss
     }
 
-    private func estimatedContentHeight(actionCount: Int, skillCount: Int, pocketIonCount: Int) -> CGFloat {
-        // Vertical ScrollView padding (12pt) + section headers + 52pt per row + 2pt spacing.
-        var total: CGFloat = 14
-        var itemCount = 0
-        if actionCount > 0 {
-            total += 28
-            total += CGFloat(actionCount) * 52
-            itemCount += 1 + actionCount
-        }
-        if skillCount > 0 {
-            if actionCount > 0 {
-                total += 9
-                itemCount += 1
-            }
-            total += 28
-            total += CGFloat(skillCount) * 52
-            itemCount += 1 + skillCount
-        }
-        if pocketIonCount > 0 {
-            if actionCount > 0 || skillCount > 0 {
-                total += 9
-                itemCount += 1
-            }
-            total += 28
-            total += CGFloat(pocketIonCount) * 52
-            itemCount += 1 + pocketIonCount
-        }
-        if itemCount > 1 {
-            total += CGFloat(itemCount - 1) * PocketIonSpacing.s2
-        }
-        return max(72, total)
+    private var orderedCommands: [SlashCommandItem] {
+        let actionCommands = commands.filter { !$0.isSkillSection && !$0.isPocketIonSection }
+        let skillCommands = commands.filter { $0.isSkillSection }
+        let pocketIonCommands = commands.filter { $0.isPocketIonSection }
+        return actionCommands + skillCommands + pocketIonCommands
     }
 
-    private func resolvedScrollHeight(actionCount: Int, skillCount: Int, pocketIonCount: Int) -> CGFloat {
-        let desired = estimatedContentHeight(
-            actionCount: actionCount,
-            skillCount: skillCount,
-            pocketIonCount: pocketIonCount
-        )
-        return min(desired, max(72, maxHeight))
+    private var estimatedChromeHeight: CGFloat { 34 }
+
+    private func estimatedContentHeight(rowCount: Int) -> CGFloat {
+        max(56, 12 + CGFloat(rowCount) * 52)
     }
 
-    private var skillsSectionTitle: String {
-        if let workspaceName, !workspaceName.isEmpty {
-            return language.t("Skills · \(workspaceName)", "技能 · \(workspaceName)")
-        }
-        return language.t("Skills", "技能")
+    private func resolvedScrollHeight(rowCount: Int) -> CGFloat {
+        let chromeHeight = measuredChromeHeight > 1 ? measuredChromeHeight : estimatedChromeHeight
+        let availableScroll = max(56, maxHeight - chromeHeight)
+        let desired = measuredContentHeight > 1 ? measuredContentHeight : estimatedContentHeight(rowCount: rowCount)
+        return min(desired, availableScroll)
     }
 
     private var highlightedRowFill: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.08)
-            : Color.black.opacity(0.05)
+            ? Color.white.opacity(0.07)
+            : Color.black.opacity(0.07)
+    }
+
+    private var swipeDownDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 18, coordinateSpace: .local)
+            .onEnded { value in
+                if value.translation.height > 28 && value.translation.height > abs(value.translation.width) {
+                    onDismiss()
+                }
+            }
     }
 
     public var body: some View {
-        let actionCommands = commands.filter { !$0.isSkillSection && !$0.isPocketIonSection }
-        let skillCommands = commands.filter { $0.isSkillSection }
-        let pocketIonCommands = commands.filter { $0.isPocketIonSection }
-        let firstCommandId = actionCommands.first?.id ?? skillCommands.first?.id ?? pocketIonCommands.first?.id
-        let scrollHeight = resolvedScrollHeight(
-            actionCount: actionCommands.count,
-            skillCount: skillCommands.count,
-            pocketIonCount: pocketIonCommands.count
-        )
+        let items = orderedCommands
+        let firstCommand = items.first
 
-        ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                if !actionCommands.isEmpty {
-                    sectionHeader(
-                        language.t("Commands", "快捷指令"),
-                        showsDismiss: true
-                    )
-                    ForEach(actionCommands) { cmd in
-                        commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                Text(language.t("Commands and skills", "命令与技能"))
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: PocketIonSpacing.s4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            .contentShape(Rectangle())
+            .gesture(swipeDownDismissGesture)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                if newHeight > 1, abs(measuredChromeHeight - newHeight) > 1 {
+                    measuredChromeHeight = newHeight
+                }
+            }
+            .accessibilityIdentifier("composer-slash-hint")
+
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                    ForEach(items) { cmd in
+                        commandRow(cmd, isHighlighted: cmd.id == firstCommand?.id)
                     }
                 }
-
-                if !skillCommands.isEmpty {
-                    if !actionCommands.isEmpty {
-                        PocketIonInsetDivider(leadingInset: PocketIonSpacing.s10, trailingInset: PocketIonSpacing.s10)
-                            .padding(.vertical, PocketIonSpacing.s4)
-                    }
-                    sectionHeader(
-                        skillsSectionTitle,
-                        showsDismiss: actionCommands.isEmpty
-                    )
-                    ForEach(skillCommands) { cmd in
-                        commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
-                    }
-                }
-
-                if !pocketIonCommands.isEmpty {
-                    if !actionCommands.isEmpty || !skillCommands.isEmpty {
-                        PocketIonInsetDivider(leadingInset: PocketIonSpacing.s10, trailingInset: PocketIonSpacing.s10)
-                            .padding(.vertical, PocketIonSpacing.s4)
-                    }
-                    sectionHeader(
-                        language.t("PocketIon · Not sent to the agent", "PocketIon · 不会发送给代理"),
-                        showsDismiss: actionCommands.isEmpty && skillCommands.isEmpty
-                    )
-                    ForEach(pocketIonCommands) { cmd in
-                        commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
+                .padding(.horizontal, PocketIonSpacing.s6)
+                .padding(.bottom, PocketIonSpacing.s6)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                    if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
+                        measuredContentHeight = newHeight
                     }
                 }
             }
-            .padding(PocketIonSpacing.s6)
+            .frame(height: resolvedScrollHeight(rowCount: items.count))
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y < -44
+            } action: { _, pulledPastTop in
+                if pulledPastTop && !hasTriggeredOverscrollDismiss {
+                    hasTriggeredOverscrollDismiss = true
+                    onDismiss()
+                } else if !pulledPastTop && hasTriggeredOverscrollDismiss {
+                    hasTriggeredOverscrollDismiss = false
+                }
+            }
+            .antigravitySoftVerticalScrollEdges()
         }
-        .frame(height: scrollHeight)
-        .antigravitySoftVerticalScrollEdges()
         .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.menu)
+        .onChange(of: firstCommand?.id, initial: true) { _, _ in
+            onTopCommandChanged?(firstCommand)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-slash-popup")
-    }
-
-    private func sectionHeader(_ title: String, showsDismiss: Bool) -> some View {
-        HStack(spacing: PocketIonSpacing.s8) {
-            Text(title)
-                .pocketIonFont(.caption1, maxPointSize: 14)
-                .fontWeight(.semibold)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
-
-            Spacer(minLength: PocketIonSpacing.s4)
-
-            if showsDismiss {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(language.t("Dismiss slash commands", "关闭快捷指令列表"))
-                .accessibilityIdentifier("composer-slash-dismiss")
-            }
-        }
-        .padding(.horizontal, PocketIonSpacing.s10)
-        .padding(.top, PocketIonSpacing.s4)
-        .padding(.bottom, PocketIonSpacing.s2)
     }
 
     private func commandRow(_ cmd: SlashCommandItem, isHighlighted: Bool) -> some View {
@@ -190,11 +147,10 @@ public struct SlashCommandAutocompletePopupView: View {
                     slot: accentSlot(for: cmd)
                 )
 
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: PocketIonSpacing.s6) {
                         Text(cmd.command)
-                            .pocketIonFont(.mono, maxPointSize: 16)
-                            .fontWeight(.semibold)
+                            .font(.system(size: 15, weight: .medium, design: .monospaced))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
 
@@ -204,27 +160,26 @@ public struct SlashCommandAutocompletePopupView: View {
                                 foreground: PocketIonAccentSlot.ionBlue.textColor,
                                 background: PocketIonAccentSlot.ionBlue.softCarrierFill
                             )
-                        } else if let scope = cmd.scopeLabel, !scope.isEmpty {
-                            badgePill(
-                                title: localizedScope(scope),
-                                foreground: AntigravityTheme.inkSecondary,
-                                background: AntigravityTheme.surfaceWell
-                            )
                         }
                     }
 
                     Text(localizedSummary(for: cmd))
-                        .pocketIonFont(.caption1, maxPointSize: 14)
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: PocketIonSpacing.s4)
+                Text(localizedKind(for: cmd))
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .padding(.horizontal, PocketIonSpacing.s10)
-            .padding(.vertical, PocketIonSpacing.s6)
-            .frame(minHeight: 48, alignment: .leading)
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.vertical, 5)
+            .frame(minHeight: 50, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(isHighlighted ? highlightedRowFill : Color.clear)
@@ -235,22 +190,38 @@ public struct SlashCommandAutocompletePopupView: View {
         .accessibilityIdentifier("composer-slash-item-\(cmd.command.dropFirst())")
     }
 
+    private func localizedKind(for cmd: SlashCommandItem) -> String {
+        if cmd.isPocketIonSection {
+            return "PocketIon"
+        }
+        if cmd.isSkillSection {
+            return language.t("Skill", "技能")
+        }
+        return language.t("Command", "命令")
+    }
+
     private func accentSlot(for cmd: SlashCommandItem) -> PocketIonAccentSlot {
+        if cmd.isPocketIonSection {
+            return .neutral
+        }
+        if cmd.isSkillSection {
+            return .cyan
+        }
         switch cmd.command.lowercased() {
         case "/plan", "/model":
             return .ionBlue
-        case "/swarm", "/teamwork", "/boost", "/grill-me", "/generative_ui":
+        case "/btw", "/swarm", "/teamwork", "/boost", "/grill-me", "/generative_ui":
             return .violet
-        case "/compact", "/browser", "/run-workflow", "/btw", "/feedback":
-            return .cyan
+        case "/review", "/learn", "/browser", "/new", "/clear", "/conversations":
+            return .emerald
+        case "/compact":
+            return .neutral
         case "/schedule", "/goal", "/automation":
             return .amber
-        case "/learn", "/new", "/clear", "/conversations":
-            return .emerald
         case "/permissions":
             return .coral
         default:
-            return cmd.isSkillSection ? .violet : .ionBlue
+            return .ionBlue
         }
     }
 
@@ -263,16 +234,6 @@ public struct SlashCommandAutocompletePopupView: View {
             .padding(.vertical, PocketIonSpacing.s2)
             .background(background, in: Capsule())
             .fixedSize()
-    }
-
-    private func localizedScope(_ scope: String) -> String {
-        switch scope.lowercased() {
-        case "workspace", "project": return language.t("Project", "项目")
-        case "global": return language.t("Global", "全局")
-        case "plugin": return language.t("Plugin", "插件")
-        case "built-in": return language.t("Built-in", "内置")
-        default: return scope
-        }
     }
 
     private func localizedSummary(for cmd: SlashCommandItem) -> String {

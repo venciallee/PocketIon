@@ -3162,6 +3162,62 @@
       "y": 2430,
       "title": "Android · 长按行 → 同一份菜单",
       "page": "v2"
+    },
+    "v2-ds-composer-budget.dc.html": {
+      "h": 1660,
+      "w": 1720,
+      "x": 62600,
+      "y": 0,
+      "title": "v4 · 输入框：把屏幕还给内容（@ / 列表 + 一行输入框）",
+      "page": "v2"
+    },
+    "v2-ios-composer-mention-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 62600,
+      "y": 1760,
+      "title": "iOS · @ 列表贴着一行输入框（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-composer-mention.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 63070,
+      "y": 1760,
+      "title": "iOS · @ 列表（深色）",
+      "page": "v2"
+    },
+    "v2-ios-composer-offline-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 63540,
+      "y": 1760,
+      "title": "iOS · 主机离线时的 @ 列表（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-composer-slash.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 64010,
+      "y": 1760,
+      "title": "iOS · 对话里的 / 列表",
+      "page": "v2"
+    },
+    "v2-ios-composer-idle-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 64480,
+      "y": 1760,
+      "title": "iOS · 键盘弹起未输入（浅色）",
+      "page": "v2"
+    },
+    "v2-and-composer-mention.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 64950,
+      "y": 1760,
+      "title": "Android · @ 列表 + 一行输入框",
+      "page": "v2"
     }
   },
   "createdOnFiles": {
@@ -3816,7 +3872,14 @@
     "v2-ios-menu-chat.dc.html",
     "v2-ios-menu-home-light.dc.html",
     "v2-and-menu-chat.dc.html",
-    "v2-and-menu-home.dc.html"
+    "v2-and-menu-home.dc.html",
+    "v2-ds-composer-budget.dc.html",
+    "v2-ios-composer-mention-light.dc.html",
+    "v2-ios-composer-mention.dc.html",
+    "v2-ios-composer-offline-light.dc.html",
+    "v2-ios-composer-slash.dc.html",
+    "v2-ios-composer-idle-light.dc.html",
+    "v2-and-composer-mention.dc.html"
   ],
   "pages": [
     {

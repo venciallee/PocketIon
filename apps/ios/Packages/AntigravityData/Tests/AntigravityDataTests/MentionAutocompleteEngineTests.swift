@@ -172,6 +172,83 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertFalse(MentionAutocompleteEngine.hasGoogleDrivePluginEnabled(in: [unrelated]))
     }
 
+    func testFormatHostNoticePlainWordsAndNeverLeaksRawHttp() {
+        let offlineEn = MentionAutocompleteEngine.formatHostNotice(
+            hostDisplayName: "Offline · MacBook Pro.local",
+            unsupportedMessage: nil,
+            errorMessage: "HTTP 503: Selected Antigravity Desktop host is offline",
+            language: .english
+        )
+        XCTAssertNotNil(offlineEn)
+        XCTAssertEqual(offlineEn?.message, "MacBook Pro is offline · files and rules aren’t searchable")
+        XCTAssertEqual(offlineEn?.isRetryable, true)
+        XCTAssertEqual(offlineEn?.isUnsupported, false)
+        XCTAssertFalse(offlineEn?.message.contains("HTTP") == true)
+        XCTAssertFalse(offlineEn?.message.contains("503") == true)
+
+        let offlineZh = MentionAutocompleteEngine.formatHostNotice(
+            hostDisplayName: "MacBook Pro",
+            unsupportedMessage: nil,
+            errorMessage: "HTTP 503: Selected Antigravity Desktop host is offline",
+            language: .zhHans
+        )
+        XCTAssertEqual(offlineZh?.message, "MacBook Pro 已离线 · 无法搜索文件和规则")
+        XCTAssertEqual(offlineZh?.isRetryable, true)
+
+        let unsupportedEn = MentionAutocompleteEngine.formatHostNotice(
+            hostDisplayName: "MacBook Pro",
+            unsupportedMessage: "SearchWorkspaceFiles UNIMPLEMENTED (404)",
+            errorMessage: nil,
+            language: .english
+        )
+        XCTAssertEqual(unsupportedEn?.message, "Update Antigravity on MacBook Pro to search files")
+        XCTAssertEqual(unsupportedEn?.isRetryable, false)
+        XCTAssertEqual(unsupportedEn?.isUnsupported, true)
+
+        let genericErr = MentionAutocompleteEngine.formatHostNotice(
+            hostDisplayName: "MacBook Pro",
+            unsupportedMessage: nil,
+            errorMessage: "HTTP 500: internal rpc timeout",
+            language: .english
+        )
+        XCTAssertEqual(genericErr?.message, "Couldn’t search files on MacBook Pro")
+        XCTAssertEqual(genericErr?.isRetryable, true)
+        XCTAssertFalse(genericErr?.message.contains("500") == true)
+
+        XCTAssertNil(
+            MentionAutocompleteEngine.formatHostNotice(
+                hostDisplayName: "MacBook Pro",
+                unsupportedMessage: nil,
+                errorMessage: nil,
+                language: .english
+            )
+        )
+    }
+
+    func testAutocompleteReturnInsertionAndCleanConversationSubtitles() {
+        XCTAssertTrue(MentionAutocompleteEngine.isAutocompleteReturnInsertion(previous: "@rate", updated: "@rate\n"))
+        XCTAssertTrue(MentionAutocompleteEngine.isAutocompleteReturnInsertion(previous: "/pl", updated: "/pl\n"))
+        XCTAssertFalse(MentionAutocompleteEngine.isAutocompleteReturnInsertion(previous: "@rate", updated: "@rate\nmore"))
+        XCTAssertFalse(MentionAutocompleteEngine.isAutocompleteReturnInsertion(previous: "@rate", updated: "@rat"))
+
+        let conv = CascadeSummary(
+            cascadeId: "cas-sub-1",
+            title: "Add rate limiter",
+            projectSlug: "ledger-svc",
+            workspaceUri: "file:///Users/dev/ledger-svc",
+            status: .done,
+            stepCount: 4,
+            relativeTimeLabel: "2h ago"
+        )
+        let built = MentionAutocompleteEngine.buildCandidates(
+            query: "",
+            isCloudSession: false,
+            conversations: [conv]
+        )
+        let row = built.first(where: { $0.id == "conv:cas-sub-1" })
+        XCTAssertEqual(row?.subtitle, "ledger-svc · 2h ago")
+    }
+
     func testMentionJsonAndProtobufRoundTripAndCloudOnePlatformEncoding() {
         // 1. JSON step decoder extracts file, mention (rule/conversation/plugin), and codeQuote chips
         let stepJson: JSONValue = .object([

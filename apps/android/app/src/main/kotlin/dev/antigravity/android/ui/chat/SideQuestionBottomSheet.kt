@@ -282,7 +282,7 @@ fun SideQuestionBottomSheet(
                         value = draft,
                         onValueChange = { if (!isLiveDesktopUnsupported) draft = it },
                         enabled = !isLiveDesktopUnsupported,
-                        maxLines = 3,
+                        maxLines = 6,
                         textStyle = style.typography.bodyLarge.copy(
                             color = colors.inkReading,
                         ),

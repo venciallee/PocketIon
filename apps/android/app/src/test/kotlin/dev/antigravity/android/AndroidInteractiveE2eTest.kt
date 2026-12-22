@@ -1026,31 +1026,37 @@ class AndroidInteractiveE2eTest {
         }
 
         composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
-        // Focus first so the two-state composer expands before measuring branch-picker stability on "@"
+        // Focus first so the two-state composer expands before measuring composer stability on "@"
         composeRule.onNodeWithTag("home-composer-input").performClick()
         composeRule.waitForIdle()
-        val branchBoundsBefore = composeRule.onNodeWithTag("home-branch-picker").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("home-branch-picker").assertIsDisplayed()
+        val composerBoundsBefore = composeRule.onNodeWithTag("home-composer-shell").fetchSemanticsNode().boundsInRoot
 
-        // Typing "@" opens floating mention popup ABOVE home-composer-card (never pushing branch picker up)
-        // and hides the needs-approval banner so the two never overlap.
+        // UE v4 (`v2-ds-composer-budget`): typing "@" steps project/branch chips aside so the list
+        // anchors 8dp above home-composer-shell without moving the composer, and hides the banner.
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-branch-picker").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-project-picker").assertDoesNotExist()
 
-        val branchBoundsAfter = composeRule.onNodeWithTag("home-branch-picker").fetchSemanticsNode().boundsInRoot
+        val composerBoundsAfter = composeRule.onNodeWithTag("home-composer-shell").fetchSemanticsNode().boundsInRoot
         val mentionPopupBounds = composeRule.onNodeWithTag("composer-mention-popup").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Floating @ mention popup (bottom=${mentionPopupBounds.bottom}) must stay above branch selector (top=${branchBoundsAfter.top})",
-            mentionPopupBounds.bottom <= branchBoundsAfter.top + 4f,
+            "Floating @ mention popup (bottom=${mentionPopupBounds.bottom}) must stay above composer (top=${composerBoundsAfter.top})",
+            mentionPopupBounds.bottom <= composerBoundsAfter.top + 4f,
         )
         assertTrue(
-            "Typing '@' must not push home-branch-picker upward (before=${branchBoundsBefore.top}, after=${branchBoundsAfter.top})",
-            kotlin.math.abs(branchBoundsAfter.top - branchBoundsBefore.top) <= 4f,
+            "Typing '@' must not shift composer vertically (before=${composerBoundsBefore.bottom}, after=${composerBoundsAfter.bottom})",
+            kotlin.math.abs(composerBoundsAfter.bottom - composerBoundsBefore.bottom) <= 4f,
         )
 
-        // Clearing input closes popup and restores needs-approval banner cleanly
+        // Clearing input closes popup and restores project/branch chips and needs-approval banner cleanly
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-mention-popup").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-branch-picker").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
     }
 
@@ -7500,22 +7506,25 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Focus first so two-state composer expands, then bare `/` floats above branch picker without shifting it
+        // 1. Focus first so two-state composer expands; bare `/` steps project/branch chips aside
+        // and anchors directly above home-composer-shell without moving the composer
         composeRule.onNodeWithTag("home-composer-input").performClick()
         composeRule.waitForIdle()
-        val branchBoundsBefore = composeRule.onNodeWithTag("home-branch-picker").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("home-branch-picker").assertIsDisplayed()
+        val composerBoundsBefore = composeRule.onNodeWithTag("home-composer-shell").fetchSemanticsNode().boundsInRoot
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("home-branch-picker").assertDoesNotExist()
         val slashBounds = composeRule.onNodeWithTag("composer-slash-popup").fetchSemanticsNode().boundsInRoot
-        val branchBoundsAfter = composeRule.onNodeWithTag("home-branch-picker").fetchSemanticsNode().boundsInRoot
+        val composerBoundsAfter = composeRule.onNodeWithTag("home-composer-shell").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Floating / popup (bottom=${slashBounds.bottom}) must sit above home-branch-picker (top=${branchBoundsAfter.top})",
-            slashBounds.bottom <= branchBoundsAfter.top + 4f,
+            "Floating / popup (bottom=${slashBounds.bottom}) must sit above composer (top=${composerBoundsAfter.top})",
+            slashBounds.bottom <= composerBoundsAfter.top + 4f,
         )
         assertTrue(
-            "Typing '/' must not shift home-branch-picker upward",
-            kotlin.math.abs(branchBoundsAfter.top - branchBoundsBefore.top) <= 4f,
+            "Typing '/' must not shift composer vertically",
+            kotlin.math.abs(composerBoundsAfter.bottom - composerBoundsBefore.bottom) <= 4f,
         )
         composeRule.onNodeWithTag("composer-slash-item-plan").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("composer-slash-item-compact").fetchSemanticsNodes().size)
@@ -7924,10 +7933,14 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("composer-mention-popup").assertDoesNotExist()
 
-            // 3. Bare `@` on Local Home triggers SearchWorkspaceFiles and shows all 4 browse filter pills + sections
+            // 3. Bare `@` on Local Home triggers SearchWorkspaceFiles, steps project/branch chips aside,
+            // shows muted hint line (no filter pills), and lets user pick AGENTS.md directly
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
+            composeRule.onNodeWithTag("composer-mention-hint").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("home-project-picker").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("All").fetchSemanticsNodes().size)
             try {
                 composeRule.waitUntil(timeoutMillis = 8_000L) {
                     searchHits.get() >= 1
@@ -7960,16 +7973,11 @@ class AndroidInteractiveE2eTest {
                     err,
                 )
             }
-            composeRule.onNodeWithTag("mention-filter-all").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-rules").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-conversations").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-plugins").assertIsDisplayed()
 
-            // Filter by Rules -> select AGENTS.md -> attaches RULE_MENTION chip
-            composeRule.onNodeWithTag("mention-filter-rules").performClick()
-            composeRule.waitForIdle()
+            // Select AGENTS.md directly from the unified flat list -> attaches RULE_MENTION chip and restores project chips
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-project-picker").assertIsDisplayed()
             assertTrue(
                 coordinator.workspaceStore.state.value.attachedComposerChips.any {
                     it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.RULE_MENTION && it.label == "@rule:AGENTS.md"
@@ -8124,9 +8132,8 @@ class AndroidInteractiveE2eTest {
             coordinator.chatStore.setDraftInputText("@")
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-rules").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-conversations").assertIsDisplayed()
-            assertEquals(0, composeRule.onAllNodesWithTag("mention-filter-plugins").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("composer-mention-hint").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("mention-row-plugin:plugin-github").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("mention-row-file:middleware/ratelimit.go").fetchSemanticsNodes().size)
             assertEquals("Cloud session must never invoke SearchWorkspaceFiles", hitsBeforeCloud, searchHits.get())
 
@@ -10059,11 +10066,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("ctx-menu-mentions").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-plugins").performClick()
-            composeRule.waitForIdle()
             assertEquals(0, composeRule.onAllNodesWithTag("mention-row-google-drive").fetchSemanticsNodes().size)
-            composeRule.onNodeWithTag("mention-filter-conversations").performClick()
-            composeRule.waitForIdle()
             composeRule.onNodeWithTag("mention-row-conv:cas-existing-auth").performClick()
             composeRule.waitForIdle()
             assertTrue(
@@ -10121,12 +10124,10 @@ class AndroidInteractiveE2eTest {
                 "Enabled Google Drive plugin must insert @drive: into composer draft, got: ${coordinator.chatState.value.draftInputText}",
                 coordinator.chatState.value.draftInputText.contains("@drive:"),
             )
-            // Enabled Google Drive also appears in '@' MentionAutocompletePopup under Plugins filter
-            coordinator.chatStore.setDraftInputText("@")
+            // Enabled Google Drive also appears in '@' MentionAutocompletePopup
+            coordinator.chatStore.setDraftInputText("@drive")
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-plugins").performClick()
-            composeRule.waitForIdle()
             composeRule.onNodeWithTag("mention-row-google-drive").assertIsDisplayed()
             coordinator.chatStore.setDraftInputText("")
             composeRule.waitForIdle()

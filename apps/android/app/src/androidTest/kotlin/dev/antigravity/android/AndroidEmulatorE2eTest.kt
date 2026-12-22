@@ -101,13 +101,9 @@ class AndroidEmulatorE2eTest {
 
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithTag("mention-filter-rules").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
-            composeRule.onNodeWithTag("mention-filter-rules").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("mention-row-rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
+            composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()

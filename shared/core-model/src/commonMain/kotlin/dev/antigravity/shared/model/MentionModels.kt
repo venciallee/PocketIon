@@ -71,7 +71,93 @@ public data class WorkspaceFileSearchResult(
  *   (grouped into Recently opened + Files) alongside Rules, Conversations, and Plugins.
  * - Cloud sessions (`/remote`): only Rules and Conversations are shown (host files & plugins excluded).
  */
+/**
+ * Plain-word host problem notice displayed inside the `@` autocomplete list (`v2-ios-composer-offline-light`).
+ * Never leaks raw HTTP/RPC strings (such as `"HTTP 503: Selected Antigravity Desktop host is offline"`).
+ */
+public data class MentionHostNotice(
+    val message: String,
+    val isRetryable: Boolean,
+    val isUnsupported: Boolean,
+)
+
 public object MentionContextEngine {
+
+    /**
+     * Translates raw host search errors/unsupported states into one quiet, plain-word line for the `@` list.
+     */
+    public fun formatHostNotice(
+        hostDisplayName: String?,
+        unsupportedMessage: String?,
+        errorMessage: String?,
+        language: AppLanguage,
+    ): MentionHostNotice? {
+        val cleanedHost = DeviceGroupingHelper.cleanDeviceLabel(hostDisplayName, fallback = "")
+        val isZh = language.isChinese
+
+        val unsupported = unsupportedMessage?.trim().orEmpty()
+        if (unsupported.isNotEmpty()) {
+            val msg = if (cleanedHost.isEmpty()) {
+                if (isZh) "当前主机暂不支持文件搜索" else "This host doesn’t support file search yet"
+            } else {
+                if (isZh) {
+                    "更新 $cleanedHost 上的 Antigravity 以搜索文件"
+                } else {
+                    "Update Antigravity on $cleanedHost to search files"
+                }
+            }
+            return MentionHostNotice(message = msg, isRetryable = false, isUnsupported = true)
+        }
+
+        val err = errorMessage?.trim().orEmpty()
+        if (err.isNotEmpty()) {
+            val lower = err.lowercase()
+            val isOffline = lower.contains("offline") ||
+                lower.contains("503") ||
+                lower.contains("not_registered") ||
+                lower.contains("not registered") ||
+                lower.contains("unreachable") ||
+                lower.contains("disconnected") ||
+                lower.contains("not connected") ||
+                lower.contains("离线") ||
+                lower.contains("未连接")
+            val msg = if (isOffline) {
+                if (cleanedHost.isEmpty()) {
+                    if (isZh) {
+                        "主机已离线 · 无法搜索文件和规则"
+                    } else {
+                        "Host is offline · files and rules aren’t searchable"
+                    }
+                } else {
+                    if (isZh) {
+                        "$cleanedHost 已离线 · 无法搜索文件和规则"
+                    } else {
+                        "$cleanedHost is offline · files and rules aren’t searchable"
+                    }
+                }
+            } else {
+                if (cleanedHost.isEmpty()) {
+                    if (isZh) "暂时无法搜索主机文件" else "Couldn’t search host files"
+                } else {
+                    if (isZh) "暂时无法搜索 $cleanedHost 上的文件" else "Couldn’t search files on $cleanedHost"
+                }
+            }
+            return MentionHostNotice(message = msg, isRetryable = true, isUnsupported = false)
+        }
+
+        return null
+    }
+
+    /**
+     * Returns true when the user pressed Return at the end of the active draft while an autocomplete
+     * list is open (a single trailing newline appended to [previous]), so the composer selects the
+     * highlighted first item instead of inserting a literal newline.
+     */
+    public fun isAutocompleteReturnInsertion(previous: String, updated: String): Boolean {
+        return updated.length == previous.length + 1 &&
+            updated.startsWith(previous) &&
+            updated.endsWith('\n')
+    }
 
     /**
      * Detects an active trailing `@token` in [draft].
@@ -212,7 +298,7 @@ public object MentionContextEngine {
                         id = "file:$normPath",
                         category = category,
                         title = title,
-                        subtitle = if (file.isRecent) "Recently opened · $dirSubtitle" else dirSubtitle,
+                        subtitle = dirSubtitle,
                         chipLabel = "@$title",
                         targetUri = file.uri.ifBlank { resolveFileUri(normPath, workspaceUri) },
                         isRecent = file.isRecent,
@@ -267,12 +353,14 @@ public object MentionContextEngine {
             for (summary in eligibleSummaries) {
                 val title = summary.title.trim()
                 if (title.isEmpty()) continue
-                val sub = buildString {
-                    append("Conversation")
-                    if (summary.projectSlug.isNotBlank()) {
-                        append(" · ")
-                        append(summary.projectSlug)
-                    }
+                val projectPart = summary.projectSlug.trim()
+                val showProject = projectPart.isNotEmpty() && !AntigravityCloudDetector.isNoProjectSlug(projectPart)
+                val timePart = summary.relativeTimeLabel.trim()
+                val sub = when {
+                    showProject && timePart.isNotEmpty() -> "$projectPart · $timePart"
+                    showProject -> projectPart
+                    timePart.isNotEmpty() -> timePart
+                    else -> ""
                 }
                 addCandidate(
                     ContextCandidateItem(

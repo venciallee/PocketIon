@@ -180,4 +180,83 @@ class MentionContextEngineTest {
         assertFalse(MentionContextEngine.isGoogleDrivePlugin(unrelated))
         assertFalse(MentionContextEngine.hasGoogleDrivePluginEnabled(listOf(unrelated)))
     }
+
+    @Test
+    fun formatHostNotice_plainWordsAndNeverLeaksRawHttp() {
+        val offlineEn = MentionContextEngine.formatHostNotice(
+            hostDisplayName = "Offline · MacBook Pro.local",
+            unsupportedMessage = null,
+            errorMessage = "HTTP 503: Selected Antigravity Desktop host is offline",
+            language = AppLanguage.ENGLISH,
+        )
+        assertNotNull(offlineEn)
+        assertEquals("MacBook Pro is offline · files and rules aren’t searchable", offlineEn.message)
+        assertTrue(offlineEn.isRetryable)
+        assertFalse(offlineEn.isUnsupported)
+        assertFalse(offlineEn.message.contains("HTTP"))
+        assertFalse(offlineEn.message.contains("503"))
+
+        val offlineZh = MentionContextEngine.formatHostNotice(
+            hostDisplayName = "MacBook Pro",
+            unsupportedMessage = null,
+            errorMessage = "HTTP 503: Selected Antigravity Desktop host is offline",
+            language = AppLanguage.ZH_HANS,
+        )
+        assertEquals("MacBook Pro 已离线 · 无法搜索文件和规则", offlineZh?.message)
+        assertTrue(offlineZh?.isRetryable == true)
+
+        val unsupportedEn = MentionContextEngine.formatHostNotice(
+            hostDisplayName = "MacBook Pro",
+            unsupportedMessage = "SearchWorkspaceFiles UNIMPLEMENTED (404)",
+            errorMessage = null,
+            language = AppLanguage.ENGLISH,
+        )
+        assertEquals("Update Antigravity on MacBook Pro to search files", unsupportedEn?.message)
+        assertFalse(unsupportedEn?.isRetryable == true)
+        assertTrue(unsupportedEn?.isUnsupported == true)
+
+        val genericErr = MentionContextEngine.formatHostNotice(
+            hostDisplayName = "MacBook Pro",
+            unsupportedMessage = null,
+            errorMessage = "HTTP 500: internal rpc timeout",
+            language = AppLanguage.ENGLISH,
+        )
+        assertEquals("Couldn’t search files on MacBook Pro", genericErr?.message)
+        assertTrue(genericErr?.isRetryable == true)
+        assertFalse(genericErr?.message?.contains("500") == true)
+
+        assertNull(
+            MentionContextEngine.formatHostNotice(
+                hostDisplayName = "MacBook Pro",
+                unsupportedMessage = null,
+                errorMessage = null,
+                language = AppLanguage.ENGLISH,
+            ),
+        )
+    }
+
+    @Test
+    fun autocompleteReturnInsertionAndCleanConversationSubtitles() {
+        assertTrue(MentionContextEngine.isAutocompleteReturnInsertion("@rate", "@rate\n"))
+        assertTrue(MentionContextEngine.isAutocompleteReturnInsertion("/pl", "/pl\n"))
+        assertFalse(MentionContextEngine.isAutocompleteReturnInsertion("@rate", "@rate\nmore"))
+        assertFalse(MentionContextEngine.isAutocompleteReturnInsertion("@rate", "@rat"))
+
+        val conv = CascadeSummary(
+            cascadeId = "cas-sub-1",
+            title = "Add rate limiter",
+            workspaceUri = "file:///Users/dev/ledger-svc",
+            projectSlug = "ledger-svc",
+            status = CortexStepStatus.DONE,
+            stepCount = 4,
+            relativeTimeLabel = "2h ago",
+        )
+        val built = MentionContextEngine.buildCandidates(
+            query = "",
+            isCloudSession = false,
+            conversations = listOf(conv),
+        )
+        val row = built.firstOrNull { it.id == "conv:cas-sub-1" }
+        assertEquals("ledger-svc · 2h ago", row?.subtitle)
+    }
 }

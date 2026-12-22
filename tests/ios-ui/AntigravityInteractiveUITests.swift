@@ -2417,7 +2417,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         attachScreenshot(named: "04a_Live_Composer_Idle_Claude_Style")
 
-        // 3. Typing `@` on Home must float Mention Context ABOVE the project/branch header without pushing branch info upward
+        // 3. UE v4: Typing `@` on Home steps project/branch chips aside so Mention Context anchors
+        // directly above the composer without shifting it, filling the room up to the top bar.
         let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(composerInput.waitForExistence(timeout: 5))
         let branchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
@@ -2427,7 +2428,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         composerInput.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        let branchMinYBeforeMention = branchSelector.frame.minY
+        let composerMaxYBeforeMention = composerInput.frame.maxY
 
         composerInput.typeText("@")
         let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
@@ -2435,21 +2436,29 @@ final class AntigravityInteractiveUITests: XCTestCase {
             mentionPopup.waitForExistence(timeout: 5),
             "Typing '@' in Home composer must present floating composer-mention-popup"
         )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4),
+            "UE v4 mention popup must show muted hint line instead of title/filter pills"
+        )
+        XCTAssertTrue(
+            waitForNonExistence(branchSelector, timeout: 3),
+            "Project/branch chips must step aside while @ mention list is open"
+        )
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         let mentionFrame = mentionPopup.frame
-        let branchFrameAfterMention = branchSelector.frame
+        let composerFrameAfterMention = composerInput.frame
         let topBarMaxY = hostSwitcherPill.frame.maxY
         attachScreenshot(named: "04a3_Live_Home_Mention_Popup_Above_Branch")
 
         XCTAssertLessThanOrEqual(
             mentionFrame.maxY,
-            branchFrameAfterMention.minY + 4,
-            "Floating @ mention popup (maxY=\(mentionFrame.maxY)) must sit above home-branch-selector (minY=\(branchFrameAfterMention.minY)) instead of pushing branch info upward"
+            composerFrameAfterMention.minY + 14,
+            "Floating @ mention popup (maxY=\(mentionFrame.maxY)) must anchor above composer (minY=\(composerFrameAfterMention.minY))"
         )
         XCTAssertLessThanOrEqual(
-            abs(branchFrameAfterMention.minY - branchMinYBeforeMention),
+            abs(composerFrameAfterMention.maxY - composerMaxYBeforeMention),
             12,
-            "Typing '@' must not push home-branch-selector upward (before=\(branchMinYBeforeMention), after=\(branchFrameAfterMention.minY))"
+            "Typing '@' must not shift composer vertically (before=\(composerMaxYBeforeMention), after=\(composerFrameAfterMention.maxY))"
         )
         XCTAssertGreaterThanOrEqual(
             mentionFrame.minY,
@@ -2457,14 +2466,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Floating @ mention popup (minY=\(mentionFrame.minY)) must stay below top navigation bar (maxY=\(topBarMaxY))"
         )
 
-        let mentionDismiss = app.buttons["composer-mention-dismiss"].firstMatch
-        XCTAssertTrue(mentionDismiss.waitForExistence(timeout: 4))
-        mentionDismiss.tap()
+        composerInput.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertTrue(
             waitForNonExistence(mentionPopup, timeout: 4),
-            "Tapping dismiss on @ mention popup must close it cleanly"
+            "Deleting '@' trigger must close mention popup cleanly"
         )
-        composerInput.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(
+            branchSelector.waitForExistence(timeout: 4),
+            "Project/branch chips must return once @ mention list closes"
+        )
 
         // 4. Typing enables Send button and dispatches StartCascade + SendUserCascadeMessage
         composerInput.typeText("Verify live Simulator tap and send")
@@ -3012,9 +3022,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         focusComposerInput(composerInput, in: app)
         composerInput.typeText("@")
         XCTAssertTrue(mentionPopup.waitForExistence(timeout: 5), "Typing '@' on Cloud Home must open mention popup")
-        XCTAssertTrue(app.buttons["mention-filter-rules"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-filter-conversations"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.buttons["mention-filter-plugins"].exists, "Cloud Home project must hide Plugins filter pill")
+        XCTAssertTrue(app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["mention-row-rule:AGENTS.md"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["mention-row-plugin:plugin-github"].exists, "Cloud Home project must hide Plugins")
         XCTAssertEqual(
             server.searchWorkspaceFilesCount(),
             searchCountOnCloudHomeBefore,
@@ -3045,19 +3055,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Home composer toolbar must stay visible above the software keyboard"
             )
         }
-        let branchMinYBeforeSlash = branchSelector.frame.minY
+        let composerMaxYBeforeSlash = composerInput.frame.maxY
         composerInput.typeText("/")
         XCTAssertTrue(slashPopup.waitForExistence(timeout: 5), "Typing '/' on Home must open floating composer-slash-popup")
+        XCTAssertTrue(app.descendants(matching: .any)["composer-slash-hint"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(waitForNonExistence(branchSelector, timeout: 3), "Project/branch chips must step aside while / list is open")
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         XCTAssertLessThanOrEqual(
             slashPopup.frame.maxY,
-            branchSelector.frame.minY + 4,
-            "Floating / slash popup must stay above home-branch-selector"
+            composerInput.frame.minY + 14,
+            "Floating / slash popup must anchor above composer"
         )
         XCTAssertLessThanOrEqual(
-            abs(branchSelector.frame.minY - branchMinYBeforeSlash),
+            abs(composerInput.frame.maxY - composerMaxYBeforeSlash),
             12,
-            "Typing '/' must not shift home-branch-selector upward"
+            "Typing '/' must not shift composer vertically"
         )
         XCTAssertGreaterThanOrEqual(
             slashPopup.frame.minY,
@@ -3069,11 +3081,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertFalse(app.buttons["composer-slash-item-new"].exists, "/new must be hidden on Home new conversation")
         attachScreenshot(named: "07a_Live_Home_Slash_Popup")
 
-        // Dismiss button closes slash popup cleanly
-        let slashDismiss = app.buttons["composer-slash-dismiss"].firstMatch
-        XCTAssertTrue(slashDismiss.waitForExistence(timeout: 4))
-        slashDismiss.tap()
-        XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4), "Dismiss button must close slash popup")
+        // Deleting '/' trigger closes slash popup cleanly and restores project/branch chips
+        composerInput.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4), "Deleting '/' trigger must close slash popup")
+        XCTAssertTrue(branchSelector.waitForExistence(timeout: 4), "Project/branch chips must return once / list closes")
 
         // Enabled custom skill `/go-testing` is visible while disabled `/hidden-skill` is excluded
         clearComposerText(composerInput)
@@ -3141,21 +3152,17 @@ final class AntigravityInteractiveUITests: XCTestCase {
         grillRow.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4), "Selecting /grill-me must append trailing space and close slash popup")
 
-        // Now type `@` right after `/plan /grill-me ` -> opens floating Mention Context above Home branch bar
+        // Now type `@` right after `/plan /grill-me ` -> opens floating Mention Context directly above composer
         composerInput.typeText("@")
         XCTAssertTrue(mentionPopup.waitForExistence(timeout: 5), "Typing '@' after '/plan /grill-me ' must open floating mention popup")
-        XCTAssertTrue(app.buttons["mention-filter-all"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-filter-rules"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-filter-conversations"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-filter-plugins"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4))
         let fileRow = app.buttons["mention-row-file:internal/tag/manager.go"].firstMatch
         XCTAssertTrue(fileRow.waitForExistence(timeout: 6), "Bare '@' on Local Desktop must load Recently opened file via SearchWorkspaceFiles")
         attachScreenshot(named: "07b_Live_Home_Mention_Browse_And_Files")
 
-        // Tap Rules filter pill -> select AGENTS.md -> attaches `@rule:AGENTS.md` chip
-        app.buttons["mention-filter-rules"].firstMatch.tap()
+        // Select workspace rule AGENTS.md directly from the unified flat list -> attaches `@rule:AGENTS.md` chip
         let ruleRow = app.buttons["mention-row-rule:AGENTS.md"].firstMatch
-        XCTAssertTrue(ruleRow.waitForExistence(timeout: 4), "Filtering by Rules must display workspace rule AGENTS.md")
+        XCTAssertTrue(ruleRow.waitForExistence(timeout: 4), "Unified mention list must display workspace rule AGENTS.md")
         ruleRow.tap()
         XCTAssertTrue(app.buttons["composer-chip-@rule:AGENTS.md"].waitForExistence(timeout: 4), "Selecting rule must attach @rule:AGENTS.md chip")
 
@@ -3346,9 +3353,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         clearComposerText(chatInput)
         chatInput.typeText("@")
         XCTAssertTrue(mentionPopup.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-filter-rules"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-filter-conversations"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.buttons["mention-filter-plugins"].exists, "Cloud session must hide Plugins filter pill")
+        XCTAssertTrue(app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["mention-row-plugin:plugin-github"].exists, "Cloud session must hide Plugins")
         XCTAssertFalse(app.buttons["mention-row-file:internal/tag/manager.go"].exists, "Cloud session must never display host files")
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         XCTAssertEqual(
@@ -3471,8 +3477,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Unsupported Desktop SearchWorkspaceFiles must display explicit mention-host-unsupported-banner"
         )
         XCTAssertTrue(
-            app.buttons["mention-filter-rules"].waitForExistence(timeout: 4),
-            "Bare '@' on unsupported host must preserve Rules browse filter pill (input=\(String(describing: chatInput.value)))"
+            app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4),
+            "Bare '@' on unsupported host must preserve hint line (input=\(String(describing: chatInput.value)))"
         )
         XCTAssertTrue(
             app.buttons["mention-row-rule:AGENTS.md"].waitForExistence(timeout: 4),
@@ -4004,13 +4010,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         app.buttons[PocketIonAccessibilityID.AddContext.mentions].tap()
         let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
         XCTAssertTrue(mentionPopup.waitForExistence(timeout: 6), "Tapping Mentions must open live floating @ mention popup")
-        app.buttons["mention-filter-plugins"].firstMatch.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         XCTAssertFalse(
             app.buttons["mention-row-google-drive"].exists,
             "Desktop @ mention popup must hide unconfigured Google Drive row when plugin is not enabled"
         )
-        app.buttons["mention-filter-conversations"].firstMatch.tap()
         let convRow = app.buttons["mention-row-conv:cid-arch-research"].firstMatch
         XCTAssertTrue(convRow.waitForExistence(timeout: 5), "Live @ mention popup must list real conversation candidates")
         convRow.tap()

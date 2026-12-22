@@ -80,9 +80,100 @@ public struct WorkspaceFileSearchResult: Codable, Sendable, Equatable {
     }
 }
 
+/// Plain-word host problem notice displayed inside the `@` autocomplete list (`v2-ios-composer-offline-light`).
+/// Never leaks raw HTTP/RPC strings (such as `"HTTP 503: Selected Antigravity Desktop host is offline"`).
+public struct MentionHostNotice: Sendable, Equatable {
+    public let message: String
+    public let isRetryable: Bool
+    public let isUnsupported: Bool
+
+    public init(message: String, isRetryable: Bool, isUnsupported: Bool) {
+        self.message = message
+        self.isRetryable = isRetryable
+        self.isUnsupported = isUnsupported
+    }
+}
+
 /// Pure-Swift `@` mention parser, candidate builder, typo-tolerant ranker, and typed attachment mapper.
 /// Mirrors `dev.antigravity.shared.model.MentionContextEngine` 1:1.
 public enum MentionAutocompleteEngine: Sendable {
+
+    /// Translates raw host search errors/unsupported states into one quiet, plain-word line for the `@` list.
+    public static func formatHostNotice(
+        hostDisplayName: String?,
+        unsupportedMessage: String?,
+        errorMessage: String?,
+        language: AppLanguage
+    ) -> MentionHostNotice? {
+        let cleanedHost = DeviceGroupingHelper.cleanDeviceLabel(hostDisplayName, fallback: "")
+        let isZh = language == .zhHans
+
+        if let unsupported = unsupportedMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !unsupported.isEmpty {
+            let msg: String
+            if cleanedHost.isEmpty {
+                msg = isZh
+                    ? "当前主机暂不支持文件搜索"
+                    : "This host doesn’t support file search yet"
+            } else {
+                msg = isZh
+                    ? "更新 \(cleanedHost) 上的 Antigravity 以搜索文件"
+                    : "Update Antigravity on \(cleanedHost) to search files"
+            }
+            return MentionHostNotice(message: msg, isRetryable: false, isUnsupported: true)
+        }
+
+        if let err = errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !err.isEmpty {
+            let lower = err.lowercased()
+            let isOffline = lower.contains("offline")
+                || lower.contains("503")
+                || lower.contains("not_registered")
+                || lower.contains("not registered")
+                || lower.contains("unreachable")
+                || lower.contains("disconnected")
+                || lower.contains("not connected")
+                || lower.contains("离线")
+                || lower.contains("未连接")
+            let msg: String
+            if isOffline {
+                if cleanedHost.isEmpty {
+                    msg = isZh
+                        ? "主机已离线 · 无法搜索文件和规则"
+                        : "Host is offline · files and rules aren’t searchable"
+                } else {
+                    msg = isZh
+                        ? "\(cleanedHost) 已离线 · 无法搜索文件和规则"
+                        : "\(cleanedHost) is offline · files and rules aren’t searchable"
+                }
+            } else {
+                if cleanedHost.isEmpty {
+                    msg = isZh
+                        ? "暂时无法搜索主机文件"
+                        : "Couldn’t search host files"
+                } else {
+                    msg = isZh
+                        ? "暂时无法搜索 \(cleanedHost) 上的文件"
+                        : "Couldn’t search files on \(cleanedHost)"
+                }
+            }
+            return MentionHostNotice(message: msg, isRetryable: true, isUnsupported: false)
+        }
+
+        return nil
+    }
+
+    /// Returns true when the user pressed Return at the end of the active draft while an autocomplete
+    /// list is open (a single trailing newline appended to `previous`), so the composer selects the
+    /// highlighted first item instead of inserting a literal newline.
+    public static func isAutocompleteReturnInsertion(previous: String, updated: String) -> Bool {
+        guard updated.count == previous.count + 1,
+              updated.hasPrefix(previous),
+              updated.hasSuffix("\n") else {
+            return false
+        }
+        return true
+    }
 
     public static func activeMentionContext(in draft: String) -> MentionMatchContext? {
         guard !draft.isEmpty, let lastChar = draft.last, !lastChar.isWhitespace else {
@@ -205,7 +296,7 @@ public enum MentionAutocompleteEngine: Sendable {
                         id: "file:\(normPath)",
                         category: category,
                         title: title,
-                        subtitle: file.isRecent ? "Recently opened · \(dirSubtitle)" : dirSubtitle,
+                        subtitle: dirSubtitle,
                         chipLabel: "@\(title)",
                         targetUri: file.uri.isEmpty ? resolveFileUri(normPath, workspaceUri: workspaceUri) : file.uri,
                         isRecent: file.isRecent
@@ -259,7 +350,17 @@ public enum MentionAutocompleteEngine: Sendable {
                 .prefix(24)
             for summary in eligible {
                 let title = summary.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                let sub = summary.projectSlug.isEmpty ? "Conversation" : "Conversation · \(summary.projectSlug)"
+                let projectPart = summary.projectSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+                let showProject = !projectPart.isEmpty && !AntigravityCloudDetector.isNoProjectSlug(projectPart)
+                let timePart = summary.relativeTimeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sub: String = {
+                    switch (showProject, !timePart.isEmpty) {
+                    case (true, true): return "\(projectPart) · \(timePart)"
+                    case (true, false): return projectPart
+                    case (false, true): return timePart
+                    case (false, false): return ""
+                    }
+                }()
                 addCandidate(
                     ContextCandidateItem(
                         id: "conv:\(summary.cascadeId)",

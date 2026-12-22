@@ -2,14 +2,21 @@ package dev.antigravity.android
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.MentionAutocompletePopup
 import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
+import dev.antigravity.shared.model.ContextCandidateCategory
+import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.SemanticIcon
 import dev.antigravity.shared.model.SlashCommandCategory
 import dev.antigravity.shared.model.SlashCommandItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,8 +24,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Verifies Android slash autocomplete popup renders desktop-installed skills (`/gemini-app`,
- * `/generative_ui`, `/codex-computer-use`) and applies mid-message `/` selections cleanly.
+ * Verifies Android v4 composer autocomplete popups (`v2-ds-composer-budget`, `v2-and-composer-mention`):
+ * - `/` renders hint line, right-aligned kind labels (`Command` / `Skill` / `PocketIon`), desktop skills,
+ *   and mid-message selection.
+ * - `@` renders hint line (no filter pills), right-aligned kind labels, and plain-word host offline notice
+ *   with Retry (never raw `"HTTP 503: ..."`).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -74,6 +84,7 @@ class SlashSkillPopupAndMidMessageUiTest {
         )
         assertEquals(listOf("/gemini-app"), matches.map { it.command })
 
+        var topObserved: SlashCommandItem? = null
         composeRule.setContent {
             AntigravityTheme(darkTheme = true) {
                 SlashCommandAutocompletePopup(
@@ -82,17 +93,77 @@ class SlashSkillPopupAndMidMessageUiTest {
                     onSelectCommand = { selected ->
                         draft = SlashCommandItem.applySelection(selected, draft)
                     },
+                    onTopCommandChanged = { topObserved = it },
                     onDismiss = {},
                 )
             }
         }
 
         composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-hint").assertIsDisplayed()
+        composeRule.onNodeWithText("Commands and skills").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-item-gemini-app").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-item-generative_ui").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-item-codex-computer-use").assertIsDisplayed()
+        assertEquals("/gemini-app", topObserved?.command)
+        assertTrue(composeRule.onAllNodesWithText("Skill").fetchSemanticsNodes().size >= 3)
 
         composeRule.onNodeWithTag("composer-slash-item-gemini-app").performClick()
         assertEquals("check /gemini-app ", draft)
+    }
+
+    @Test
+    fun mentionPopupShowsPlainOfflineNoticeKindLabelsAndNoFilterPills() {
+        var retried = false
+        var topObserved: ContextCandidateItem? = null
+        val candidates = listOf(
+            ContextCandidateItem(
+                id = "conv:cas-1",
+                category = ContextCandidateCategory.MENTIONS,
+                title = "Add rate limiter",
+                subtitle = "ledger-svc · 2h ago",
+                chipLabel = "@Add rate limiter",
+                targetUri = "cas-1",
+            ),
+            ContextCandidateItem(
+                id = "plugin:github",
+                category = ContextCandidateCategory.PLUGINS,
+                title = "GitHub",
+                subtitle = "Issues, pull requests",
+                chipLabel = "@GitHub",
+                targetUri = "plugin://github",
+            ),
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                MentionAutocompletePopup(
+                    query = "",
+                    candidates = candidates,
+                    isCloudSession = false,
+                    isSearchingHostFiles = false,
+                    hostSearchUnsupportedMessage = null,
+                    hostSearchErrorMessage = "HTTP 503: Selected Antigravity Desktop host is offline",
+                    hostDisplayName = "MacBook Pro",
+                    onSelectCandidate = {},
+                    onDismiss = {},
+                    onRetryHostSearch = { retried = true },
+                    onTopCandidateChanged = { topObserved = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-mention-hint").assertIsDisplayed()
+        composeRule.onNodeWithText("Search files, conversations, rules, plugins").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("All").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("HTTP 503", substring = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("mention-host-error-banner").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro is offline · files and rules aren’t searchable").assertIsDisplayed()
+        composeRule.onNodeWithTag("mention-host-retry-button").assertIsDisplayed().performClick()
+        assertTrue(retried)
+        composeRule.onNodeWithText("Conversation").assertIsDisplayed()
+        composeRule.onNodeWithText("Plugin").assertIsDisplayed()
+        assertEquals("conv:cas-1", topObserved?.id)
     }
 }

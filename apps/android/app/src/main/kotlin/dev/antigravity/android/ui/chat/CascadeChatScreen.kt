@@ -23,11 +23,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -1139,6 +1146,12 @@ fun CascadeChatScreen(
     var isSlashPopupDismissed by remember(activeCascadeId) { mutableStateOf(false) }
     var isSlashPopupForced by remember(activeCascadeId) { mutableStateOf(false) }
     var isMentionPopupDismissed by remember(activeCascadeId) { mutableStateOf(false) }
+    var isChatAutocompleteVisible by remember(activeCascadeId) { mutableStateOf(false) }
+    val chatAutocompleteActionHolder = remember(activeCascadeId) {
+        object {
+            var selectHighlighted: (() -> Boolean)? = null
+        }
+    }
     var mentionBrowseFilter by remember(activeCascadeId) { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
     var mentionHostSearchResult by remember(activeCascadeId) { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
     var isSearchingMentionHostFiles by remember(activeCascadeId) { mutableStateOf(false) }
@@ -2314,8 +2327,8 @@ fun CascadeChatScreen(
                     )
                 }
 
-                // Draft Project & Target Device Selector Bar (Automations "Create with Prompt")
-                if (activePendingDraft != null) {
+                // Draft Project & Target Device Selector Bar (step aside while @ or / list is open)
+                if (activePendingDraft != null && !isChatAutocompleteVisible) {
                     val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
                     DraftTargetSelectorBar(
                         draft = activePendingDraft,
@@ -2332,7 +2345,7 @@ fun CascadeChatScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
-                            .padding(top = 12.dp, bottom = 2.dp),
+                            .padding(top = 10.dp, bottom = 8.dp),
                     )
                 }
 
@@ -2449,7 +2462,10 @@ fun CascadeChatScreen(
                     onSendWithStrategy = { overrideStrategy ->
                         submitComposerDraft(overrideStrategy)
                     },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    onSelectHighlightedAutocomplete = {
+                        chatAutocompleteActionHolder.selectHighlighted?.invoke() == true
+                    },
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp),
                 )
             }
         },
@@ -3378,7 +3394,7 @@ fun CascadeChatScreen(
             lastFloatingPillTag = activeFloatingPillTag
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -3390,6 +3406,7 @@ fun CascadeChatScreen(
                 )
                 .testTag("chat-pull-refresh"),
         ) {
+            val chatCanvasHeight = maxHeight
             val isNoInternet = isNoInternetTopLevel
             val isBrandNewEmpty = isBrandNewEmptyTopLevel
             val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
@@ -3441,6 +3458,12 @@ fun CascadeChatScreen(
                 }
             }
             val isChatAutocompleteOpen = chatSlashMatches.isNotEmpty() || chatMentionContext != null
+            LaunchedEffect(isChatAutocompleteOpen) {
+                isChatAutocompleteVisible = isChatAutocompleteOpen
+                if (!isChatAutocompleteOpen) {
+                    chatAutocompleteActionHolder.selectHighlighted = null
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -5984,7 +6007,7 @@ fun CascadeChatScreen(
                     workspaceUri = effectiveMentionWorkspaceUri,
                     hostSearchFiles = mentionHostSearchResult.files,
                     activeCascadeId = activeCascadeId,
-                    browseFilter = if (ctx.query.isEmpty()) mentionBrowseFilter else null,
+                    browseFilter = null,
                 )
             }
 
@@ -6006,68 +6029,117 @@ fun CascadeChatScreen(
                 )
             }
 
-            if (chatSlashMatches.isNotEmpty()) {
-                SlashCommandAutocompletePopup(
-                    commands = chatSlashMatches,
-                    projectName = displayHeaderProject,
-                    onSelectCommand = { cmd ->
-                        isSlashPopupForced = false
-                        if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
-                            val updated = SlashCommandItem.applySelection(cmd, localDraftText)
+            if (isChatAutocompleteOpen) {
+                val chatPopupMaxHeight = (chatCanvasHeight - 16.dp).coerceAtLeast(120.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (chatSlashMatches.isNotEmpty()) {
+                                isSlashPopupDismissed = true
+                                isSlashPopupForced = false
+                            } else {
+                                isMentionPopupDismissed = true
+                            }
+                        }
+                        .testTag("chat-autocomplete-dismiss-backdrop"),
+                )
+
+                if (chatSlashMatches.isNotEmpty()) {
+                    SlashCommandAutocompletePopup(
+                        commands = chatSlashMatches,
+                        projectName = displayHeaderProject,
+                        maxHeight = chatPopupMaxHeight,
+                        onSelectCommand = { cmd ->
+                            isSlashPopupForced = false
+                            if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
+                                val updated = SlashCommandItem.applySelection(cmd, localDraftText)
+                                localDraftText = updated
+                                coordinator.chatStore.setDraftInputText(updated)
+                            }
+                        },
+                        onTopCommandChanged = { topCmd ->
+                            chatAutocompleteActionHolder.selectHighlighted = topCmd?.let { cmd ->
+                                {
+                                    isSlashPopupForced = false
+                                    if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
+                                        val updated = SlashCommandItem.applySelection(cmd, localDraftText)
+                                        localDraftText = updated
+                                        coordinator.chatStore.setDraftInputText(updated)
+                                    }
+                                    true
+                                }
+                            }
+                        },
+                        onDismiss = {
+                            isSlashPopupDismissed = true
+                            isSlashPopupForced = false
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                } else if (chatMentionContext != null) {
+                    MentionAutocompletePopup(
+                        query = chatMentionContext.query,
+                        candidates = chatMentionCandidates,
+                        isCloudSession = resolvedIsCloud,
+                        isSearchingHostFiles = isSearchingMentionHostFiles,
+                        hostSearchUnsupportedMessage = mentionHostSearchResult.unsupportedMessage,
+                        hostSearchErrorMessage = mentionHostSearchResult.errorMessage,
+                        hostDisplayName = cleanHostLabel,
+                        maxHeight = chatPopupMaxHeight,
+                        onRetryHostSearch = { mentionSearchRetryNonce += 1 },
+                        onSelectCandidate = { candidate ->
+                            val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
+                                candidate = candidate,
+                                workspaceUri = effectiveMentionWorkspaceUri,
+                            )
+                            coordinator.workspaceStore.addComposerChip(chip)
+                            val updated = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
                             localDraftText = updated
                             coordinator.chatStore.setDraftInputText(updated)
-                        }
-                    },
-                    onDismiss = {
-                        isSlashPopupDismissed = true
-                        isSlashPopupForced = false
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            } else if (chatMentionContext != null) {
-                MentionAutocompletePopup(
-                    query = chatMentionContext.query,
-                    candidates = chatMentionCandidates,
-                    isCloudSession = resolvedIsCloud,
-                    isSearchingHostFiles = isSearchingMentionHostFiles,
-                    hostSearchUnsupportedMessage = mentionHostSearchResult.unsupportedMessage,
-                    hostSearchErrorMessage = mentionHostSearchResult.errorMessage,
-                    onRetryHostSearch = { mentionSearchRetryNonce += 1 },
-                    activeBrowseFilter = mentionBrowseFilter,
-                    onSelectBrowseFilter = { mentionBrowseFilter = it },
-                    onSelectCandidate = { candidate ->
-                        val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
-                            candidate = candidate,
-                            workspaceUri = effectiveMentionWorkspaceUri,
-                        )
-                        coordinator.workspaceStore.addComposerChip(chip)
-                        val updated = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
-                        localDraftText = updated
-                        coordinator.chatStore.setDraftInputText(updated)
-                    },
-                    isGoogleDriveEnabled = isGoogleDriveEnabled,
-                    onSelectGoogleDrive = {
-                        if (isGoogleDriveEnabled) {
-                            val base = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
-                            val nextDraft = dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
-                                base,
-                                token = "@drive:",
-                            )
-                            localDraftText = nextDraft
-                            coordinator.chatStore.setDraftInputText(nextDraft)
-                            isMentionPopupDismissed = false
-                        } else {
-                            isMentionPopupDismissed = true
-                            onOpenCustomizations()
-                        }
-                    },
-                    onDismiss = { isMentionPopupDismissed = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+                        },
+                        isGoogleDriveEnabled = isGoogleDriveEnabled,
+                        onSelectGoogleDrive = {
+                            if (isGoogleDriveEnabled) {
+                                val base = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
+                                val nextDraft = dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
+                                    base,
+                                    token = "@drive:",
+                                )
+                                localDraftText = nextDraft
+                                coordinator.chatStore.setDraftInputText(nextDraft)
+                                isMentionPopupDismissed = false
+                            } else {
+                                isMentionPopupDismissed = true
+                                onOpenCustomizations()
+                            }
+                        },
+                        onTopCandidateChanged = { topCandidate ->
+                            chatAutocompleteActionHolder.selectHighlighted = topCandidate?.let { candidate ->
+                                {
+                                    val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
+                                        candidate = candidate,
+                                        workspaceUri = effectiveMentionWorkspaceUri,
+                                    )
+                                    coordinator.workspaceStore.addComposerChip(chip)
+                                    val updated = dev.antigravity.shared.model.MentionContextEngine.applySelection(localDraftText)
+                                    localDraftText = updated
+                                    coordinator.chatStore.setDraftInputText(updated)
+                                    true
+                                }
+                            }
+                        },
+                        onDismiss = { isMentionPopupDismissed = true },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -6707,6 +6779,7 @@ private fun ChatComposerCard(
     onOpenVoice: () -> Unit,
     onStop: () -> Unit = {},
     onSendWithStrategy: (MessageDeliveryStrategy?) -> Unit,
+    onSelectHighlightedAutocomplete: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -6925,11 +6998,11 @@ private fun ChatComposerCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
+                        .defaultMinSize(minHeight = if (isComposerExpanded) 32.dp else 56.dp)
                         .padding(
                             start = if (isComposerExpanded) 18.dp else 4.dp,
                             end = if (isComposerExpanded) 18.dp else 4.dp,
-                            top = if (isComposerExpanded) 10.dp else 0.dp,
+                            top = if (isComposerExpanded) 12.dp else 0.dp,
                             bottom = if (isComposerExpanded) 4.dp else 0.dp,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
@@ -6974,10 +7047,20 @@ private fun ChatComposerCard(
                             .padding(vertical = if (isComposerExpanded) 2.dp else 0.dp),
                         contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                     ) {
-                        val inputMinHeight = if (isComposerExpanded) 48.dp else 40.dp
+                        val inputMinHeight = if (isComposerExpanded) 28.dp else 40.dp
                         BasicTextField(
                             value = draftText,
-                            onValueChange = onDraftChange,
+                            onValueChange = { updated ->
+                                if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
+                                        previous = draftText,
+                                        updated = updated,
+                                    ) &&
+                                    onSelectHighlightedAutocomplete?.invoke() == true
+                                ) {
+                                    return@BasicTextField
+                                }
+                                onDraftChange(updated)
+                            },
                             textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
                             visualTransformation = chatSlashVisual,
                             cursorBrush = SolidColor(colors.slotIonBlue),
@@ -6987,6 +7070,16 @@ private fun ChatComposerCard(
                                 .defaultMinSize(minHeight = inputMinHeight)
                                 .focusRequester(inputFocusRequester)
                                 .onFocusChanged { isInputFocused = it.isFocused }
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.type == KeyEventType.KeyDown &&
+                                        (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                        onSelectHighlightedAutocomplete?.invoke() == true
+                                    ) {
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
                                 .testTag("composer-text-input"),
                             decorationBox = { innerTextField ->
                                 Box(
@@ -7060,8 +7153,8 @@ private fun ChatComposerCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                             .height(style.metrics.minTouchTarget)
-                            .padding(horizontal = 4.dp)
                             .alpha(expandedToolbarAlpha),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

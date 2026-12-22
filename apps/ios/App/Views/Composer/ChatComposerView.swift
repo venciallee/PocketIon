@@ -74,10 +74,13 @@ public struct ChatComposerView: View {
     public var onCancelQueuedEdit: (() -> Void)?
     public var onSubmitApprovalFeedback: ((String) -> Void)?
     public var onSubmitQuestionAnswer: ((String) -> Void)?
+    public var onSelectHighlightedAutocomplete: (() -> Bool)?
     @FocusState private var isInputFocused: Bool
 
     @State private var attachedChipLabels: [String]
     @State private var draftMessageText: String
+    @State private var standaloneTopSlashCommand: SlashCommandItem? = nil
+    @State private var standaloneTopMentionCandidate: ContextCandidateItem? = nil
     @State private var activeModalSheet: ComposerModalSheet? = nil
     @State private var isShowingPhotoPicker: Bool = false
     @State private var isShowingFileImporter: Bool = false
@@ -120,7 +123,8 @@ public struct ChatComposerView: View {
         onUnsendQueuedEdit: (() -> Void)? = nil,
         onCancelQueuedEdit: (() -> Void)? = nil,
         onSubmitApprovalFeedback: ((String) -> Void)? = nil,
-        onSubmitQuestionAnswer: ((String) -> Void)? = nil
+        onSubmitQuestionAnswer: ((String) -> Void)? = nil,
+        onSelectHighlightedAutocomplete: (() -> Bool)? = nil
     ) {
         self.store = store
         self.placeholderOverride = placeholderOverride
@@ -145,6 +149,7 @@ public struct ChatComposerView: View {
         self.onCancelQueuedEdit = onCancelQueuedEdit
         self.onSubmitApprovalFeedback = onSubmitApprovalFeedback
         self.onSubmitQuestionAnswer = onSubmitQuestionAnswer
+        self.onSelectHighlightedAutocomplete = onSelectHighlightedAutocomplete
         if isHomeComposer || !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected {
             self._attachedChipLabels = State(initialValue: isHomeComposer ? [] : store.composerAttachments.map(\.label))
             self._draftMessageText = State(initialValue: externalDraftText?.wrappedValue ?? (isHomeComposer ? store.homeDraftText : store.composerDraftText))
@@ -156,6 +161,34 @@ public struct ChatComposerView: View {
 
     private var currentDraftText: String {
         externalDraftText?.wrappedValue ?? draftMessageText
+    }
+
+    private func trySelectHighlightedAutocomplete() -> Bool {
+        if let onSelectHighlightedAutocomplete, onSelectHighlightedAutocomplete() {
+            return true
+        }
+        if presentsInlineSlashPopup, let cmd = standaloneTopSlashCommand, !activeSlashCommands.isEmpty {
+            handleSlashCommandSelection(cmd)
+            return true
+        }
+        if presentsInlineMentionPopup, activeMentionContext != nil, let candidate = standaloneTopMentionCandidate {
+            let chip = MentionAutocompleteEngine.toAttachmentChip(
+                candidate: candidate,
+                workspaceUri: activeMentionWorkspaceUri
+            )
+            withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
+                if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
+                    store.composerAttachments.append(chip)
+                }
+                if !attachedChipLabels.contains(chip.label) {
+                    attachedChipLabels.append(chip.label)
+                }
+            }
+            let updated = MentionAutocompleteEngine.applySelection(toDraft: currentDraftText)
+            setCurrentDraftText(updated)
+            return true
+        }
+        return false
     }
 
     private func setCurrentDraftText(_ newValue: String) {
@@ -479,9 +512,12 @@ public struct ChatComposerView: View {
                     commands: activeSlashCommands,
                     workspaceName: activeWorkspaceShortName,
                     language: lang,
-                    maxHeight: 280,
+                    maxHeight: 360,
                     onSelect: { cmd in
                         handleSlashCommandSelection(cmd)
+                    },
+                    onTopCommandChanged: { top in
+                        standaloneTopSlashCommand = top
                     },
                     onDismiss: {
                         store.isSlashPopupDismissedManually = true
@@ -500,7 +536,7 @@ public struct ChatComposerView: View {
                     workspaceUri: activeMentionWorkspaceUri,
                     instanceUuidOverride: activeMentionInstanceUuidOverride,
                     language: lang,
-                    maxHeight: 280,
+                    maxHeight: 360,
                     onSelectCandidate: { candidate in
                         let chip = MentionAutocompleteEngine.toAttachmentChip(
                             candidate: candidate,
@@ -529,6 +565,9 @@ public struct ChatComposerView: View {
                             dismissComposerKeyboard()
                             store.openGlobalCustomizations()
                         }
+                    },
+                    onTopCandidateChanged: { top in
+                        standaloneTopMentionCandidate = top
                     },
                     onDismiss: {
                         isMentionPopupDismissed = true
@@ -688,12 +727,18 @@ public struct ChatComposerView: View {
                                 text: Binding(
                                     get: { currentDraftText },
                                     set: { newValue in
+                                        if MentionAutocompleteEngine.isAutocompleteReturnInsertion(
+                                            previous: currentDraftText,
+                                            updated: newValue
+                                        ), trySelectHighlightedAutocomplete() {
+                                            return
+                                        }
                                         setCurrentDraftText(newValue)
                                     }
                                 ),
                                 axis: .vertical
                             )
-                            .lineLimit(expandedTextInput ? 2...6 : 1...6)
+                            .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
                             .font(.system(size: 16))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .focused($isInputFocused)
@@ -709,6 +754,9 @@ public struct ChatComposerView: View {
                                 }
                             }
                             .onSubmit {
+                                if trySelectHighlightedAutocomplete() {
+                                    return
+                                }
                                 if isEditingQueuedMessage {
                                     confirmQueuedMessageEdit()
                                 } else {
@@ -716,7 +764,7 @@ public struct ChatComposerView: View {
                                 }
                             }
                             .padding(.horizontal, expanded ? PocketIonSpacing.s6 : PocketIonSpacing.s4)
-                            .padding(.vertical, expandedTextInput ? PocketIonSpacing.s6 : (expanded ? PocketIonSpacing.s4 : PocketIonSpacing.s8))
+                            .padding(.vertical, expandedTextInput ? 3 : (expanded ? 2 : PocketIonSpacing.s8))
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(AntigravityTheme.inkReading.opacity(voiceEditHandoffHighlight ? 0.10 : 0.0))
@@ -736,7 +784,7 @@ public struct ChatComposerView: View {
                         }
                         .frame(
                             maxWidth: .infinity,
-                            minHeight: expandedTextInput ? 48 : (expanded ? 36 : 40),
+                            minHeight: expandedTextInput ? 28 : (expanded ? 28 : 40),
                             alignment: expanded ? .topLeading : .leading
                         )
                         .background {
@@ -754,7 +802,7 @@ public struct ChatComposerView: View {
                             composerTrailingActionSlot(isExpanded: false)
                         }
                     }
-                    .frame(minHeight: expandedTextInput ? 48 : (expanded ? 36 : 42))
+                    .frame(minHeight: expandedTextInput ? 28 : (expanded ? 28 : 42))
 
                     // Expanded Bottom Row: Voice Bar (`× | waveform | 0:07 | ■`) OR Expanded Toolbar (`+ · ModelChip · Spacer · action`)
                     if isVoiceActive {
@@ -794,9 +842,9 @@ public struct ChatComposerView: View {
                         ? EdgeInsets(top: PocketIonSpacing.s10, leading: PocketIonSpacing.s10, bottom: PocketIonSpacing.s10, trailing: PocketIonSpacing.s10)
                         : (expanded
                             ? EdgeInsets(
-                                top: PocketIonSpacing.s12,
+                                top: PocketIonSpacing.s10,
                                 leading: PocketIonMetrics.Composer.expandedInnerPadding,
-                                bottom: PocketIonMetrics.Composer.expandedInnerPadding,
+                                bottom: PocketIonSpacing.s8,
                                 trailing: PocketIonMetrics.Composer.expandedInnerPadding
                             )
                             : EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 5))

@@ -18,6 +18,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -676,6 +681,11 @@ fun AgentsHomeScreen(
     var isSearchingMentionHostFiles by remember { mutableStateOf(false) }
     var mentionSearchRetryNonce by remember { mutableStateOf(0) }
     var homeComposerHeightPx by remember { mutableIntStateOf(0) }
+    val homeAutocompleteActionHolder = remember {
+        object {
+            var selectHighlighted: (() -> Boolean)? = null
+        }
+    }
     val density = LocalDensity.current
     val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
         dev.antigravity.shared.model.MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
@@ -742,6 +752,12 @@ fun AgentsHomeScreen(
             null
         } else {
             dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(draftText)
+        }
+    }
+    val isHomeAutocompleteOpen = homeSlashMatches.isNotEmpty() || homeMentionContext != null
+    LaunchedEffect(isHomeAutocompleteOpen) {
+        if (!isHomeAutocompleteOpen) {
+            homeAutocompleteActionHolder.selectHighlighted = null
         }
     }
 
@@ -1538,11 +1554,12 @@ fun AgentsHomeScreen(
                 }
             }
 
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
+                    val homeOverlayCanvasHeight = maxHeight
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
                         val hasBothHomeLists = showNeedsApprovalBanner && approvalCount > 0 && runningSummaries.isNotEmpty()
@@ -2069,9 +2086,8 @@ fun AgentsHomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = spacing.s12)
-                                .padding(horizontal = 14.dp)
-                                .padding(bottom = 14.dp)
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 8.dp)
                                 .onSizeChanged { size ->
                                     if (size.height > 0 && homeComposerHeightPx != size.height) {
                                         homeComposerHeightPx = size.height
@@ -2080,7 +2096,8 @@ fun AgentsHomeScreen(
                                 .testTag("home-composer-card"),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                        // Top project + branch lightweight capsules (no outer box-in-box wrapper)
+                        // Top project + branch lightweight capsules (step aside while @ or / list is open)
+                        if (!isHomeAutocompleteOpen) {
                         HomeSelectorPillRow(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2089,7 +2106,7 @@ fun AgentsHomeScreen(
                                         reducedMotion = style.reducedMotion,
                                     ),
                                 )
-                                .padding(horizontal = 2.dp),
+                                .padding(top = spacing.s8, start = 2.dp, end = 2.dp),
                             spacing = 8.dp,
                         ) {
                             Box {
@@ -2430,8 +2447,9 @@ fun AgentsHomeScreen(
                                 }
                             }
                         }
+                        }
 
-                        // Two-state Android 16 Material 3 Expressive Home Composer (`v2-ds-composer-model`)
+                        // Two-state Android 16 Material 3 Expressive Home Composer (`v2-ds-composer-budget`)
                         val homeInputFocusRequester = remember { FocusRequester() }
                         var isHomeInputFocused by remember { mutableStateOf(false) }
                         var homeEditHandoffHighlight by remember { mutableStateOf(false) }
@@ -2658,11 +2676,11 @@ fun AgentsHomeScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .defaultMinSize(minHeight = 56.dp)
+                                                .defaultMinSize(minHeight = if (isHomeComposerExpanded) 32.dp else 56.dp)
                                                 .padding(
                                                     start = if (isHomeComposerExpanded) 18.dp else 4.dp,
                                                     end = if (isHomeComposerExpanded) 18.dp else 4.dp,
-                                                    top = if (isHomeComposerExpanded) 10.dp else 0.dp,
+                                                    top = if (isHomeComposerExpanded) 12.dp else 0.dp,
                                                     bottom = if (isHomeComposerExpanded) 4.dp else 0.dp,
                                                 ),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -2710,10 +2728,19 @@ fun AgentsHomeScreen(
                                                     .padding(vertical = if (isHomeComposerExpanded) 2.dp else 0.dp),
                                                 contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                                             ) {
-                                                val homeInputMinHeight = if (isHomeComposerExpanded) 48.dp else 40.dp
+                                                val homeInputMinHeight = if (isHomeComposerExpanded) 28.dp else 40.dp
                                                 BasicTextField(
                                                     value = draftText,
                                                     onValueChange = { updated ->
+                                                        if (isHomeAutocompleteOpen &&
+                                                            dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
+                                                                previous = draftText,
+                                                                updated = updated,
+                                                            ) &&
+                                                            homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
+                                                        ) {
+                                                            return@BasicTextField
+                                                        }
                                                         voiceController.handleUserDraftChanged(updated)
                                                         updateHomeDraft(updated)
                                                         isSlashPopupDismissed = false
@@ -2725,6 +2752,17 @@ fun AgentsHomeScreen(
                                                         .defaultMinSize(minHeight = homeInputMinHeight)
                                                         .focusRequester(homeInputFocusRequester)
                                                         .onFocusChanged { isHomeInputFocused = it.isFocused }
+                                                        .onPreviewKeyEvent { keyEvent ->
+                                                            if (isHomeAutocompleteOpen &&
+                                                                keyEvent.type == KeyEventType.KeyDown &&
+                                                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                                                homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
+                                                            ) {
+                                                                true
+                                                            } else {
+                                                                false
+                                                            }
+                                                        }
                                                         .testTag("home-composer-input"),
                                                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                                                         fontSize = 16.sp,
@@ -2805,8 +2843,8 @@ fun AgentsHomeScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                                                     .height(style.metrics.minTouchTarget)
-                                                    .padding(horizontal = 4.dp)
                                                     .alpha(homeToolbarAlpha),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2998,81 +3036,131 @@ fun AgentsHomeScreen(
                             workspaceUri = selectedProject?.workspaceUri.orEmpty(),
                             hostSearchFiles = mentionHostSearchResult.files,
                             activeCascadeId = "",
-                            browseFilter = if (ctx.query.isEmpty()) mentionBrowseFilter else null,
+                            browseFilter = null,
                         )
                     }
 
-                    // Floating `/` Slash Command & Skill or `@` Mention Autocomplete directly above home-composer-card
-                    if (homeSlashMatches.isNotEmpty()) {
-                        val composerOffsetDp = with(density) { homeComposerHeightPx.toDp() }.coerceAtLeast(148.dp)
-                        SlashCommandAutocompletePopup(
-                            commands = homeSlashMatches,
-                            onSelectCommand = { cmd ->
-                                isSlashPopupForced = false
-                                if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {
-                                    updateHomeDraft(SlashCommandItem.applySelection(cmd, draftText))
-                                }
-                            },
-                            onDismiss = {
-                                isSlashPopupDismissed = true
-                                isSlashPopupForced = false
-                            },
+                    val effectiveHomeHostDisplayName = selectedProject?.hostName?.takeIf { it.isNotBlank() }
+                        ?: (hostScope as? AgentsHostFilterScope.LocalHost)?.name?.takeIf { it.isNotBlank() }
+                        ?: connectionState.activeHost?.hostname
+
+                    // Floating `/` Slash Command & Skill or `@` Mention Autocomplete anchored 8dp above the composer
+                    if (isHomeAutocompleteOpen) {
+                        val composerOffsetDp = with(density) { homeComposerHeightPx.toDp() }.coerceAtLeast(100.dp)
+                        val homePopupMaxHeight = (homeOverlayCanvasHeight - composerOffsetDp - 16.dp).coerceAtLeast(120.dp)
+
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(
-                                    start = 14.dp,
-                                    end = 14.dp,
-                                    top = 8.dp,
-                                    bottom = composerOffsetDp + 22.dp,
-                                ),
+                                .fillMaxSize()
+                                .padding(bottom = composerOffsetDp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    if (homeSlashMatches.isNotEmpty()) {
+                                        isSlashPopupDismissed = true
+                                        isSlashPopupForced = false
+                                    } else {
+                                        isMentionPopupDismissed = true
+                                    }
+                                }
+                                .testTag("home-autocomplete-dismiss-backdrop"),
                         )
-                    } else if (homeMentionContext != null) {
-                        val composerOffsetDp = with(density) { homeComposerHeightPx.toDp() }.coerceAtLeast(148.dp)
-                        MentionAutocompletePopup(
-                            query = homeMentionContext.query,
-                            candidates = homeMentionCandidates,
-                            isCloudSession = isSelectedProjectCloud,
-                            isSearchingHostFiles = isSearchingMentionHostFiles,
-                            hostSearchUnsupportedMessage = mentionHostSearchResult.unsupportedMessage,
-                            hostSearchErrorMessage = mentionHostSearchResult.errorMessage,
-                            activeBrowseFilter = mentionBrowseFilter,
-                            onSelectBrowseFilter = { mentionBrowseFilter = it },
-                            onSelectCandidate = { candidate ->
-                                val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
-                                    candidate = candidate,
-                                    workspaceUri = selectedProject?.workspaceUri.orEmpty(),
-                                )
-                                coordinator.workspaceStore.addComposerChip(chip)
-                                updateHomeDraft(dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText))
-                            },
-                            isGoogleDriveEnabled = isGoogleDriveEnabled,
-                            onSelectGoogleDrive = {
-                                if (isGoogleDriveEnabled) {
-                                    val base = dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText)
-                                    updateHomeDraft(
-                                        dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
-                                            base,
-                                            token = "@drive:",
-                                        ),
+
+                        if (homeSlashMatches.isNotEmpty()) {
+                            SlashCommandAutocompletePopup(
+                                commands = homeSlashMatches,
+                                maxHeight = homePopupMaxHeight,
+                                onSelectCommand = { cmd ->
+                                    isSlashPopupForced = false
+                                    if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {
+                                        updateHomeDraft(SlashCommandItem.applySelection(cmd, draftText))
+                                    }
+                                },
+                                onTopCommandChanged = { topCmd ->
+                                    homeAutocompleteActionHolder.selectHighlighted = topCmd?.let { cmd ->
+                                        {
+                                            isSlashPopupForced = false
+                                            if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {
+                                                updateHomeDraft(SlashCommandItem.applySelection(cmd, draftText))
+                                            }
+                                            true
+                                        }
+                                    }
+                                },
+                                onDismiss = {
+                                    isSlashPopupDismissed = true
+                                    isSlashPopupForced = false
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = 8.dp,
+                                        bottom = composerOffsetDp + 8.dp,
+                                    ),
+                            )
+                        } else if (homeMentionContext != null) {
+                            MentionAutocompletePopup(
+                                query = homeMentionContext.query,
+                                candidates = homeMentionCandidates,
+                                isCloudSession = isSelectedProjectCloud,
+                                isSearchingHostFiles = isSearchingMentionHostFiles,
+                                hostSearchUnsupportedMessage = mentionHostSearchResult.unsupportedMessage,
+                                hostSearchErrorMessage = mentionHostSearchResult.errorMessage,
+                                hostDisplayName = effectiveHomeHostDisplayName,
+                                maxHeight = homePopupMaxHeight,
+                                onSelectCandidate = { candidate ->
+                                    val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
+                                        candidate = candidate,
+                                        workspaceUri = selectedProject?.workspaceUri.orEmpty(),
                                     )
-                                    isMentionPopupDismissed = false
-                                } else {
-                                    isMentionPopupDismissed = true
-                                    keyboardController?.hide()
-                                    onOpenCustomizations()
-                                }
-                            },
-                            onDismiss = { isMentionPopupDismissed = true },
-                            onRetryHostSearch = { mentionSearchRetryNonce += 1 },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(
-                                    start = 14.dp,
-                                    end = 14.dp,
-                                    top = 8.dp,
-                                    bottom = composerOffsetDp + 22.dp,
-                                ),
-                        )
+                                    coordinator.workspaceStore.addComposerChip(chip)
+                                    updateHomeDraft(dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText))
+                                },
+                                isGoogleDriveEnabled = isGoogleDriveEnabled,
+                                onSelectGoogleDrive = {
+                                    if (isGoogleDriveEnabled) {
+                                        val base = dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText)
+                                        updateHomeDraft(
+                                            dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
+                                                base,
+                                                token = "@drive:",
+                                            ),
+                                        )
+                                        isMentionPopupDismissed = false
+                                    } else {
+                                        isMentionPopupDismissed = true
+                                        keyboardController?.hide()
+                                        onOpenCustomizations()
+                                    }
+                                },
+                                onTopCandidateChanged = { topCandidate ->
+                                    homeAutocompleteActionHolder.selectHighlighted = topCandidate?.let { candidate ->
+                                        {
+                                            val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
+                                                candidate = candidate,
+                                                workspaceUri = selectedProject?.workspaceUri.orEmpty(),
+                                            )
+                                            coordinator.workspaceStore.addComposerChip(chip)
+                                            updateHomeDraft(dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText))
+                                            true
+                                        }
+                                    }
+                                },
+                                onDismiss = { isMentionPopupDismissed = true },
+                                onRetryHostSearch = { mentionSearchRetryNonce += 1 },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = 8.dp,
+                                        bottom = composerOffsetDp + 8.dp,
+                                    ),
+                            )
+                        }
                     }
             }
         }
