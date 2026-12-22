@@ -615,17 +615,19 @@ def main() -> int:
             t_warm = time.monotonic()
             print("  [WARM] Launching the Watch app once through XCUITest before the suite", flush=True)
             try:
-                proc = subprocess.run(
+                # Streamed, so the log survives a timeout and an xcodebuild that lingers after
+                # `** TEST SUCCEEDED **` is stopped instead of waiting out the full 420 s.
+                _stream_command(
                     warm_cmd,
-                    cwd=repo_root,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    timeout=420,
-                    check=False,
+                    repo_root,
+                    out_dir / "watch-uitests-warmup.log",
+                    timeout_sec=420,
+                    finish_grace_sec=5,
+                    watch_test_markers=True,
                 )
-                (out_dir / "watch-uitests-warmup.log").write_text(proc.stdout or "", encoding="utf-8")
-                outcome = "ok" if proc.returncode == 0 else f"exit {proc.returncode} (ignored)"
+                outcome = "ok"
+            except subprocess.CalledProcessError as exc:
+                outcome = f"exit {exc.returncode} (ignored)"
             except subprocess.TimeoutExpired:
                 outcome = "timed out after 420 s (ignored)"
             print(f"  [WARM] XCUITest warm-up launch: {outcome} in {round(time.monotonic() - t_warm, 1)}s", flush=True)

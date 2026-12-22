@@ -646,8 +646,10 @@ public class AntigravityCoreCoordinator(
     private val backgroundAutomationsSyncIntervalMs: Long = 120_000L
     private var lastSlashCommandsSyncMs: Long = 0L
     private var lastSlashCommandsScopeKey: String? = null
+    private var lastSlashCommandsIncomplete: Boolean = false
     private var lastSlashCommandsFailedSyncMs: Long = 0L
     private var lastSlashCommandsFailedScopeKey: String? = null
+    private var lastSlashCommandsFailedUserInitiated: Boolean = false
 
     private fun scheduleQuietBackgroundAutomationsRefresh(force: Boolean = false) {
         if (!enablePostConnectHydration || isVerificationMode) return
@@ -1396,6 +1398,7 @@ public class AntigravityCoreCoordinator(
 
         hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
         val catchUpConcurrency = Semaphore(2)
+        val transientFailures = MutableStateFlow<Map<String, String>>(emptyMap())
         val verifiedCount = coroutineScope {
             plan.map { item ->
                 async(workDispatcher) {
@@ -1495,13 +1498,17 @@ public class AntigravityCoreCoordinator(
                                 succeeded = false,
                                 failureReason = failLabel,
                             )
-                            hostSyncHealthTracker.recordSyncFailure(
-                                hostId = itemHost,
-                                reason = failLabel,
-                                isTunnelUnavailable = isTunnel,
-                                isAuthInvalidated = isAuth,
-                                generation = generation,
-                            )
+                            if (isAuth || isTunnel) {
+                                hostSyncHealthTracker.recordSyncFailure(
+                                    hostId = itemHost,
+                                    reason = failLabel,
+                                    isTunnelUnavailable = isTunnel,
+                                    isAuthInvalidated = isAuth,
+                                    generation = generation,
+                                )
+                            } else {
+                                transientFailures.update { it + (itemHost to failLabel) }
+                            }
                             0
                         }
                     }
@@ -1509,16 +1516,26 @@ public class AntigravityCoreCoordinator(
             }.awaitAll().sum()
         }
 
-        val remainingQueued = approvalSyncCoordinator.state.value.conversationsByKey.values.count {
+        val remaining = approvalSyncCoordinator.state.value.conversationsByKey.values.filter {
             it.hostId == resolvedHostId &&
                 (it.catchUpState == ConversationCatchUpState.QUEUED || it.catchUpState == ConversationCatchUpState.FAILED)
         }
-        if (verifiedCount > 0) {
+        val remainingQueued = remaining.size
+        if (verifiedCount == 0) {
+            // Several reads failing in one pass are one failed attempt, not proof that the host is down.
+            transientFailures.value.forEach { (failedHost, failLabel) ->
+                hostSyncHealthTracker.recordSyncFailure(hostId = failedHost, reason = failLabel, generation = generation)
+            }
+        } else {
+            // A conversation that failed once is retried on its own; it counts against the host only if it fails again.
+            val unverifiedCount = remaining.count {
+                it.catchUpState == ConversationCatchUpState.QUEUED || it.consecutiveFailures >= 2
+            }
             hostSyncHealthTracker.recordApprovalVerified(
                 hostId = resolvedHostId,
                 fromCache = false,
-                pendingCatchUpCount = remainingQueued,
-                staleConversationCount = remainingQueued,
+                pendingCatchUpCount = unverifiedCount,
+                staleConversationCount = unverifiedCount,
                 generation = generation,
             )
             if (remainingQueued > 0 && plan.size >= maxItems) {
@@ -1712,8 +1729,9 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Returns `true` when the active `/` catalog is missing/empty or was fetched for a different
-     * host/workspace scope than the caller's current selection.
+     * Returns `true` when the active `/` catalog is missing/empty, was fetched for a different
+     * host/workspace scope, had an incomplete primary discovery (`GetSlashCommands` or
+     * `GetAllSkills` failed), or exceeded the 60s freshness window.
      */
     public fun needsSlashCommandsRefresh(
         workspaceUris: List<String> = emptyList(),
@@ -1726,8 +1744,14 @@ public class AntigravityCoreCoordinator(
             workspaceUris = workspaceUris,
             instanceUuidOverride = instanceUuidOverride,
         )
-        return lastSlashCommandsScopeKey != scopeKey
+        if (lastSlashCommandsScopeKey != scopeKey) return true
+        if (lastSlashCommandsIncomplete) return true
+        val nowMs = currentTimeMillis()
+        return lastSlashCommandsSyncMs <= 0L || (nowMs - lastSlashCommandsSyncMs) >= 60_000L
     }
+
+    /** Returns `true` when the most recent slash-command fetch had a partial primary RPC failure. */
+    public fun isLastSlashCommandsFetchIncomplete(): Boolean = lastSlashCommandsIncomplete
 
     /**
      * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
@@ -1740,6 +1764,23 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String? = null,
         force: Boolean = false,
         userInitiated: Boolean = false,
+    ): List<SlashCommandItem>? = refreshSlashCommandsWithProgress(
+        workspaceUris = workspaceUris,
+        cascadeId = cascadeId,
+        instanceUuidOverride = instanceUuidOverride,
+        force = force,
+        userInitiated = userInitiated,
+        onPartialCommands = null,
+    )
+
+    @Throws(Throwable::class)
+    public suspend fun refreshSlashCommandsWithProgress(
+        workspaceUris: List<String> = emptyList(),
+        cascadeId: String? = null,
+        instanceUuidOverride: String? = null,
+        force: Boolean = false,
+        userInitiated: Boolean = false,
+        onPartialCommands: ((List<SlashCommandItem>) -> Unit)? = null,
     ): List<SlashCommandItem>? {
         if (isVerificationMode) return null
         val client = connectionStore.activeClient() ?: return settingsStore.state.value.liveSlashCommands
@@ -1754,45 +1795,80 @@ public class AntigravityCoreCoordinator(
         val hasHydratedCurrent = !settingsStore.state.value.liveSlashCommands.isNullOrEmpty()
         if (!force &&
             hasHydratedCurrent &&
+            !lastSlashCommandsIncomplete &&
             lastSlashCommandsScopeKey == scopeKey &&
             lastSlashCommandsSyncMs > 0L &&
             (nowMs - lastSlashCommandsSyncMs) < 60_000L
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
+        // Never let a background failure's cooldown block an explicit interactive `/` open.
+        val cooldownApplies = !userInitiated || lastSlashCommandsFailedUserInitiated
         val failureCooldownMs = if (userInitiated) 1_500L else 5_000L
         if (!force &&
+            cooldownApplies &&
             lastSlashCommandsFailedScopeKey == scopeKey &&
             lastSlashCommandsFailedSyncMs > 0L &&
             (nowMs - lastSlashCommandsFailedSyncMs) < failureCooldownMs
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
-        return withContext(workDispatcher) {
-            val fetched = client.fetchSlashCommands(
-                workspaceUris = cleanedUris,
-                cascadeId = cascadeId,
-                instanceUuidOverride = instanceUuidOverride,
-                userInitiated = userInitiated,
-            )
-            val usable = fetched?.takeIf { it.isNotEmpty() }
-            if (usable != null && targetHostKey.isNotBlank()) {
-                cachedSlashCommandsByHostId.update { it + (targetHostKey to usable) }
-            }
-            if (hostSwitchGeneration == capturedGen) {
-                val completedAt = currentTimeMillis()
-                if (usable != null) {
-                    lastSlashCommandsScopeKey = scopeKey
-                    lastSlashCommandsSyncMs = completedAt
-                    lastSlashCommandsFailedScopeKey = null
-                    lastSlashCommandsFailedSyncMs = 0L
-                    settingsStore.setLiveSlashCommands(usable)
-                } else {
-                    lastSlashCommandsFailedScopeKey = scopeKey
-                    lastSlashCommandsFailedSyncMs = completedAt
+        if (hostSwitchGeneration == capturedGen) {
+            settingsStore.setRefreshingSlashCommands(true)
+        }
+        return try {
+            withContext(workDispatcher) {
+                val sanitizedCascadeId = cascadeId?.trim()?.takeIf {
+                    it.isNotEmpty() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
                 }
+                val result = client.fetchSlashCommandsDetailed(
+                    workspaceUris = cleanedUris,
+                    cascadeId = sanitizedCascadeId,
+                    instanceUuidOverride = instanceUuidOverride,
+                    userInitiated = userInitiated,
+                    onPartialCommands = { partial ->
+                        if (partial.isNotEmpty() && hostSwitchGeneration == capturedGen) {
+                            if (targetHostKey.isNotBlank()) {
+                                cachedSlashCommandsByHostId.update { it + (targetHostKey to partial) }
+                            }
+                            settingsStore.setLiveSlashCommands(partial)
+                            onPartialCommands?.invoke(partial)
+                        }
+                    },
+                )
+                val usable = result.commands?.takeIf { it.isNotEmpty() }
+                if (usable != null && targetHostKey.isNotBlank()) {
+                    cachedSlashCommandsByHostId.update { it + (targetHostKey to usable) }
+                }
+                if (hostSwitchGeneration == capturedGen) {
+                    val completedAt = currentTimeMillis()
+                    if (usable != null) {
+                        lastSlashCommandsScopeKey = scopeKey
+                        lastSlashCommandsSyncMs = completedAt
+                        lastSlashCommandsIncomplete = result.hasPartialPrimaryFailure
+                        if (result.hasPartialPrimaryFailure) {
+                            lastSlashCommandsFailedScopeKey = scopeKey
+                            lastSlashCommandsFailedSyncMs = completedAt
+                            lastSlashCommandsFailedUserInitiated = userInitiated
+                        } else {
+                            lastSlashCommandsFailedScopeKey = null
+                            lastSlashCommandsFailedSyncMs = 0L
+                            lastSlashCommandsFailedUserInitiated = false
+                        }
+                        settingsStore.setLiveSlashCommands(usable)
+                    } else {
+                        lastSlashCommandsIncomplete = true
+                        lastSlashCommandsFailedScopeKey = scopeKey
+                        lastSlashCommandsFailedSyncMs = completedAt
+                        lastSlashCommandsFailedUserInitiated = userInitiated
+                    }
+                }
+                usable
             }
-            usable
+        } finally {
+            if (hostSwitchGeneration == capturedGen) {
+                settingsStore.setRefreshingSlashCommands(false)
+            }
         }
     }
 
@@ -11221,8 +11297,10 @@ public class AntigravityCoreCoordinator(
         settingsStore.setLiveSlashCommands(cachedSlashes)
         if (cachedSlashes == null) {
             lastSlashCommandsScopeKey = null
+            lastSlashCommandsIncomplete = false
             lastSlashCommandsFailedScopeKey = null
             lastSlashCommandsFailedSyncMs = 0L
+            lastSlashCommandsFailedUserInitiated = false
         }
         if (targetScope is AgentsHostFilterScope.LocalHost) {
             val cachedPerms = cachedPermissionsByHostId.value[targetHostId]
@@ -13529,8 +13607,10 @@ public class AntigravityCoreCoordinator(
         cachedSlashCommandsByHostId.value = emptyMap()
         lastSlashCommandsScopeKey = null
         lastSlashCommandsSyncMs = 0L
+        lastSlashCommandsIncomplete = false
         lastSlashCommandsFailedScopeKey = null
         lastSlashCommandsFailedSyncMs = 0L
+        lastSlashCommandsFailedUserInitiated = false
         cachedPermissionsByHostId.value = emptyMap()
         deviceSwitchTelemetry.clear()
         stopForegroundConnectivityLoop()

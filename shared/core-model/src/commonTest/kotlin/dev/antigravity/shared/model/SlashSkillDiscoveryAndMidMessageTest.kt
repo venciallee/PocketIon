@@ -114,6 +114,12 @@ class SlashSkillDiscoveryAndMidMessageTest {
                 path = "/Users/dev/repo/.agents/skills/internal-hidden-skill/SKILL.md",
                 disableSlashCommand = true,
             ),
+            SkillSummary(
+                name = "switched-off",
+                description = "Disabled skill",
+                scope = "Workspace",
+                isEnabled = false,
+            ),
         )
 
         val commands = SlashCommandItem.commands(
@@ -134,6 +140,7 @@ class SlashSkillDiscoveryAndMidMessageTest {
         assertEquals("SLASH_COMMAND_TYPE_SKILL", genUi.slashCommandType)
 
         assertFalse(commands.any { it.command == "/internal-hidden-skill" })
+        assertFalse(commands.any { it.command == "/switched-off" })
     }
 
     @Test

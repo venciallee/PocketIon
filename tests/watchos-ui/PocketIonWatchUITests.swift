@@ -459,8 +459,8 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(appLow.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
 
         let showDetails = appLow.buttons["watch.approval.showDetails"]
-        XCTAssertTrue(ensureVisible(showDetails, in: appLow, maxSwipes: 2))
-        showDetails.tap()
+        XCTAssertTrue(showDetails.waitForExistence(timeout: 5))
+        tapClearOfDock(showDetails, dock: appLow.buttons["watch.approval.deny"], in: appLow)
 
         let detailsDone = appLow.buttons["watch.approval.detailsDone"]
         XCTAssertTrue(detailsDone.waitForExistence(timeout: 6))
@@ -481,7 +481,8 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(appLow.staticTexts["watch.approval.title"].waitForExistence(timeout: 6))
         XCTAssertTrue(appLow.buttons["watch.approval.voiceConfirm"].waitForExistence(timeout: 4))
         let alwaysAllowBtn = appLow.buttons["watch.approval.alwaysAllow"]
-        tapScrollingIfNeeded(alwaysAllowBtn, in: appLow)
+        XCTAssertTrue(alwaysAllowBtn.waitForExistence(timeout: 5))
+        tapClearOfDock(alwaysAllowBtn, dock: appLow.buttons["watch.approval.deny"], in: appLow)
         XCTAssertTrue(appLow.staticTexts["Agents"].waitForExistence(timeout: 6))
 
         // 2. High-risk command: Show details available, Always allow & Voice auto-confirm strictly hidden
@@ -490,5 +491,68 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(appHigh.buttons["watch.approval.showDetails"].waitForExistence(timeout: 5))
         XCTAssertFalse(appHigh.buttons["watch.approval.alwaysAllow"].exists)
         XCTAssertFalse(appHigh.buttons["watch.approval.voiceConfirm"].exists)
+    }
+
+    // MARK: - WTC-18: Watch v4 Frame Layout & Snapshot Verification (Clock Band + Control Row Non-Overlap)
+
+    func testWTC18_AllScenesFrameLayoutNoClockOrControlRowOverlap() {
+        let scenes = [
+            "W01_SESSIONS",
+            "W02_DEVICES",
+            "W03_CHAT_STREAM",
+            "W04_ARTIFACT_SUMMARY",
+            "W05_CHANGED_FILES_COMPACT",
+            "W06_CHANGED_FILES_GROUPED",
+            "W07_VOICE_INPUT",
+            "W08_APPROVAL_NOTIFICATION",
+        ]
+
+        for scene in scenes {
+            let app = launchWatchApp(verifyScene: scene)
+            let controlRow = app.otherElements["watch.frame.controlRow"]
+            XCTAssertTrue(
+                controlRow.waitForExistence(timeout: 8),
+                "Scene \(scene) must render pinned WatchFrame control row"
+            )
+
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "layout-\(scene)"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+
+            let controlFrame = controlRow.frame
+            XCTAssertGreaterThanOrEqual(
+                controlFrame.minY,
+                24,
+                "Scene \(scene) control row minY (\(controlFrame.minY)) overlaps top clock band"
+            )
+
+            let pageTitle = app.staticTexts["watch.frame.pageTitle"]
+            XCTAssertTrue(
+                pageTitle.waitForExistence(timeout: 6),
+                "Scene \(scene) must render clock-band pageTitle"
+            )
+            XCTAssertLessThanOrEqual(
+                pageTitle.frame.maxY,
+                controlFrame.minY + 2,
+                "Scene \(scene) page title maxY (\(pageTitle.frame.maxY)) overlaps control row minY (\(controlFrame.minY))"
+            )
+            XCTAssertLessThanOrEqual(
+                pageTitle.frame.maxX,
+                app.frame.width - 44,
+                "Scene \(scene) page title maxX (\(pageTitle.frame.maxX)) overlaps system clock (width \(app.frame.width))"
+            )
+
+            let body = app.otherElements["watch.frame.body"]
+            XCTAssertTrue(
+                body.waitForExistence(timeout: 6),
+                "Scene \(scene) must render WatchFrame body container"
+            )
+            XCTAssertGreaterThanOrEqual(
+                body.frame.minY,
+                controlFrame.maxY - 2,
+                "Scene \(scene) body content minY (\(body.frame.minY)) overlaps pinned control row maxY (\(controlFrame.maxY))"
+            )
+        }
     }
 }

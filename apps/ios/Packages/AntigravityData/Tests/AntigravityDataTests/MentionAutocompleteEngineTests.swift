@@ -15,6 +15,7 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertFalse(mid?.isBareTrigger == true)
 
         XCTAssertNil(MentionAutocompleteEngine.activeMentionContext(in: "dev@example.com"))
+        XCTAssertNil(MentionAutocompleteEngine.activeMentionContext(in: "contact dev@example.com"))
         XCTAssertNil(MentionAutocompleteEngine.activeMentionContext(in: "check @read "))
         XCTAssertNil(MentionAutocompleteEngine.activeMentionContext(in: "plain message"))
     }

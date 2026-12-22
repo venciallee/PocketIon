@@ -297,4 +297,105 @@ class SlashCommandSendHydrationDomainTest {
             assertEquals(3, skillCalls)
         }
     }
+
+    @Test
+    fun partialPrimaryFailureDoesNotLockOutNeedsRefreshAndInteractiveRetryBypassesBackgroundCooldown() = runTest {
+        var failSkills = true
+        var skillCalls = 0
+
+        val engine = MockEngine { req ->
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/GetWorkspaceInfos") -> respond(
+                    content = """{"workspaces":[{"workspaceUri":"file:///Users/dev/repo-a","displayName":"repo-a"}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                    content = """{"trajectorySummaries":{}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/GetSlashCommands") -> respond(
+                    content = """{"commands":[{"info":{"name":"plan","type":"SLASH_COMMAND_TYPE_SYSTEM"},"description":"Draft plan"}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/GetAllSkills") -> {
+                    skillCalls += 1
+                    if (failSkills) {
+                        respond("timeout", HttpStatusCode.GatewayTimeout)
+                    } else {
+                        respond(
+                            content = """{"skills":[{"name":"mobile-use","description":"Operate simulators","path":"/Users/dev/.gemini/config/plugins/mobile-use/skills/mobile-use/SKILL.md"}]}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                }
+                path.endsWith("/GetAllPlugins") -> respond(
+                    content = """{"plugins":[]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/GetAllWorkflows") -> respond("""{"workflows":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                path.endsWith("/ListMcpPrompts") -> respond("""{"prompts":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                else -> respond("""{}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+
+        val secrets = InMemorySecretStore()
+        secrets.saveCredentials(
+            SavedBackendCredentials(
+                endpointUrlString = "https://127.0.0.1:42100",
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                hostname = "demo-mac",
+                csrfToken = "test-csrf",
+            ),
+        )
+        val coordinator = AntigravityCoreCoordinator(
+            secretStore = secrets,
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            enablePostConnectHydration = false,
+            clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                AntigravityKmpRpcClient(
+                    host = host,
+                    csrfToken = csrf,
+                    sessionCookie = cookie,
+                    authUser = authUser,
+                    resolvedInstanceUuid = resolvedUuid,
+                    relayApiKey = relayApiKey,
+                    tlsConfig = tlsConfig,
+                    httpClientOverride = HttpClient(engine),
+                )
+            },
+        )
+        coordinator.restoreSavedSession(startSummaryStream = false)
+
+        // 1. Background connect fetch gets `/plan` while `GetAllSkills` fails -> must keep `needsSlashCommandsRefresh == true`.
+        val partial = coordinator.refreshSlashCommands(
+            workspaceUris = listOf("file:///Users/dev/repo-a"),
+            force = false,
+            userInitiated = false,
+        )
+        assertEquals(listOf("/plan"), partial?.map { it.command })
+        assertTrue(coordinator.isLastSlashCommandsFetchIncomplete())
+        assertTrue(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-a")))
+
+        // 2. Immediate interactive `/` open (within background failure cooldown) must bypass cooldown and hydrate `/mobile-use`.
+        failSkills = false
+        val recovered = coordinator.refreshSlashCommands(
+            workspaceUris = listOf("file:///Users/dev/repo-a"),
+            force = false,
+            userInitiated = true,
+        )
+        assertNotNull(recovered)
+        assertTrue(recovered.any { it.command == "/mobile-use" })
+        assertFalse(coordinator.isLastSlashCommandsFetchIncomplete())
+        assertFalse(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-a")))
+        assertFalse(coordinator.settingsStore.state.value.isRefreshingSlashCommands)
+        assertEquals(2, skillCalls)
+    }
 }

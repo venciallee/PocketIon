@@ -136,6 +136,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -701,7 +702,7 @@ fun CascadeChatScreen(
 
     val rawTitle = activePendingDraft?.title
         ?: activeSummary?.let { coordinator.displayTitleForSummary(it) }
-        ?: if (isLiveOrPaired) tr("Conversation", "对话") else "Add rate limiter"
+        ?: if (coordinator.isVerificationMode) "Add rate limiter" else tr("Conversation", "对话")
     val headerTitle = if (rawTitle == "Add rate limiter to /transfers") "Add rate limiter" else rawTitle
     val rawHostLabel = activePendingDraft?.originHostName
         ?: activeSummary?.originHostName
@@ -768,7 +769,7 @@ fun CascadeChatScreen(
     }
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
-        ?: if (isLiveOrPaired) dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME else "ledger-svc"
+        ?: if (coordinator.isVerificationMode) "ledger-svc" else dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
     val rawHeaderProject = activePendingDraft?.projectName ?: activeSummary?.projectSlug ?: fallbackProjectSlug
     val displayHeaderProject = dev.antigravity.shared.model.AntigravityCloudDetector.displayProjectLabel(
         rawSlug = rawHeaderProject,
@@ -1502,8 +1503,16 @@ fun CascadeChatScreen(
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
     val isUncachedOfflineEmptyTopLevel = !isBrandNewEmptyTopLevel && chatState.activeSteps.isEmpty()
+    var activeLongTextPresentation by remember(activeCascadeId) {
+        mutableStateOf<LongTextViewerPresentation?>(null)
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
+    CompositionLocalProvider(
+        LocalOpenLongTextViewer provides { presentation ->
+            activeLongTextPresentation = presentation
+        },
+    ) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -2111,7 +2120,7 @@ fun CascadeChatScreen(
                     val clipboardManager = LocalClipboardManager.current
                     DesktopCompatBanner(
                         assessment = compatAssessment,
-                        hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+                        hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
                         lang = LocalAppLanguage.current,
                         onOpenGuide = { showCompatGuideSheet = true },
                         onRetry = {
@@ -6132,7 +6141,9 @@ fun CascadeChatScreen(
                     try {
                         coordinator.refreshSlashCommands(
                             workspaceUris = wsUris,
-                            cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
+                            cascadeId = activeCascadeId.takeIf {
+                                it.isNotBlank() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+                            },
                             instanceUuidOverride = effectiveMentionOriginUuid,
                             force = false,
                             userInitiated = true,
@@ -6239,10 +6250,43 @@ fun CascadeChatScreen(
                 )
 
                 if (chatSlashMatches.isNotEmpty()) {
+                    val hasActiveChatSlashQuery = !isSlashPopupForced &&
+                        !SlashCommandItem.activeSlashContext(localDraftText)?.query.isNullOrEmpty()
+                    val canRetryChatSlash = !resolvedIsCloud &&
+                        !coordinator.isVerificationMode &&
+                        connectionState.isConnected &&
+                        !settingsState.isRefreshingSlashCommands &&
+                        (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
                     SlashCommandAutocompletePopup(
                         commands = chatSlashMatches,
                         projectName = displayHeaderProject,
                         maxHeight = chatPopupMaxHeight,
+                        hasActiveQuery = hasActiveChatSlashQuery,
+                        isLoading = !resolvedIsCloud && settingsState.isRefreshingSlashCommands,
+                        onRetry = if (canRetryChatSlash) {
+                            {
+                                val wsUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
+                                val cleanCid = activeCascadeId.takeIf {
+                                    it.isNotBlank() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+                                }
+                                scope.launch {
+                                    try {
+                                        coordinator.refreshSlashCommands(
+                                            workspaceUris = wsUris,
+                                            cascadeId = cleanCid,
+                                            instanceUuidOverride = effectiveMentionOriginUuid,
+                                            force = true,
+                                            userInitiated = true,
+                                        )
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
                         onSelectCommand = { cmd ->
                             isSlashPopupForced = false
                             if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
@@ -6730,13 +6774,20 @@ fun CascadeChatScreen(
         }
         DesktopCompatUpdateGuideSheet(
             assessment = compatSheetAssessment,
-            hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+            hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端"),
             appVersion = BuildConfig.VERSION_NAME,
             lang = LocalAppLanguage.current,
             onDismiss = { showCompatGuideSheet = false },
             onRetryCheck = {
                 scope.launch { coordinator.reconnectNow() }
             },
+        )
+    }
+    }
+    activeLongTextPresentation?.let { presentation ->
+        LongTextViewerOverlay(
+            presentation = presentation,
+            onDismiss = { activeLongTextPresentation = null },
         )
     }
     }
@@ -7055,7 +7106,7 @@ private fun ChatComposerCard(
     )
     val showStopAction = !isEditingQueuedMessage && !hasContent && isCascadeStreaming && !isSendBlocked
     val showExternalActionButton = isEditingQueuedMessage || hasContent || showStopAction
-    val expandedToolbarAlpha by animateFloatAsState(
+    val expandedToolbarAlphaState = animateFloatAsState(
         targetValue = if (isComposerExpanded) 1f else 0f,
         animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
             expanding = isComposerExpanded,
@@ -7064,7 +7115,7 @@ private fun ChatComposerCard(
         label = "chat-composer-toolbar-alpha",
     )
 
-    val editHighlightBg by animateColorAsState(
+    val editHighlightBgState = animateColorAsState(
         targetValue = if (editHandoffHighlight) {
             colors.slotIonBlue.copy(alpha = 0.14f)
         } else {
@@ -7255,7 +7306,7 @@ private fun ChatComposerCard(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(style.radii.sm8))
-                            .background(editHighlightBg)
+                            .drawBehind { drawRect(editHighlightBgState.value) }
                             .padding(vertical = if (isComposerExpanded) 2.dp else 0.dp),
                         contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                     ) {
@@ -7367,7 +7418,7 @@ private fun ChatComposerCard(
                             .fillMaxWidth()
                             .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                             .height(style.metrics.minTouchTarget)
-                            .alpha(expandedToolbarAlpha),
+                            .graphicsLayer { alpha = expandedToolbarAlphaState.value },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {

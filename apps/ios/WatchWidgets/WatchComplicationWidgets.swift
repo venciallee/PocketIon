@@ -172,9 +172,9 @@ public struct WatchComplicationProvider: TimelineProvider {
     }
 
     public func getSnapshot(in context: Context, completion: @escaping (WatchComplicationEntry) -> Void) {
-        let snap = context.isPreview
+        let snap: WatchCompanionSnapshot? = context.isPreview
             ? WatchVerificationFixtures.makeSnapshot(for: .sessions)
-            : (WatchComplicationSnapshotStore.load() ?? WatchVerificationFixtures.makeSnapshot(for: .sessions))
+            : WatchComplicationSnapshotStore.load()
         completion(WatchComplicationEntry(date: Date(), snapshot: snap, isPreview: context.isPreview))
     }
 

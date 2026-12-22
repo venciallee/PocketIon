@@ -166,4 +166,63 @@ class SlashSkillPopupAndMidMessageUiTest {
         composeRule.onNodeWithText("Plugin").assertIsDisplayed()
         assertEquals("conv:cas-1", topObserved?.id)
     }
+
+    @Test
+    fun slashPopupPreservesQueryRelevanceRankingForSkillsAndShowsRetry() {
+        val liveCatalog = listOf(
+            SlashCommandItem(
+                command = "/goal",
+                title = "Autonomous Goal Loop",
+                summary = "Keep working autonomously until complete",
+                icon = SemanticIcon.COMMAND_GOAL,
+                category = SlashCommandCategory.FEATURED,
+            ),
+            SlashCommandItem(
+                command = "/teamwork",
+                title = "Collaborative Agent Team",
+                summary = "Tackle large projects with a team of autonomous agents",
+                icon = SemanticIcon.COMMAND_TEAMWORK,
+                category = SlashCommandCategory.FEATURED,
+            ),
+            SlashCommandItem(
+                command = "/mobile-use",
+                title = "mobile-use",
+                summary = "Operate iOS and Android simulators",
+                icon = SemanticIcon.COMMAND_CUSTOM_SKILL,
+                category = SlashCommandCategory.CUSTOM_SKILL,
+                scopeLabel = "Plugin",
+                slashCommandType = "SLASH_COMMAND_TYPE_SKILL",
+                definitionPath = "/Users/dev/.gemini/config/plugins/mobile-use/skills/mobile-use/SKILL.md",
+                wireName = "mobile-use",
+            ),
+        )
+        val filtered = SlashCommandItem.filterForDraft(
+            draft = "用 /mo",
+            isRemoteAgent = false,
+            liveCommands = liveCatalog,
+        )
+        assertEquals("/mobile-use", filtered.first().command)
+
+        var topObserved: SlashCommandItem? = null
+        var retried = false
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                SlashCommandAutocompletePopup(
+                    commands = filtered,
+                    hasActiveQuery = true,
+                    isLoading = false,
+                    onRetry = { retried = true },
+                    onSelectCommand = {},
+                    onTopCommandChanged = { topObserved = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        // Prefix-matched `/mobile-use` (Skill) must remain row #1 ahead of summary-matched `/goal` (Command).
+        assertEquals("/mobile-use", topObserved?.command)
+        composeRule.onNodeWithTag("composer-slash-item-mobile-use").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-retry").assertIsDisplayed().performClick()
+        assertTrue(retried)
+    }
 }

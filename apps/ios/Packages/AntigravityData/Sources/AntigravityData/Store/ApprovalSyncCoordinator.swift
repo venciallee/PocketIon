@@ -405,8 +405,10 @@ public final class HostSyncHealthTracker: @unchecked Sendable {
         reason: String,
         isTunnelUnavailable: Bool = false,
         isAuthInvalidated: Bool = false,
+        now: Date? = nil,
         generation: Int64? = nil
     ) {
+        let ts = now ?? clock()
         let key = normalize(hostId)
         lock.lock()
         defer { lock.unlock() }
@@ -419,11 +421,11 @@ public final class HostSyncHealthTracker: @unchecked Sendable {
             current.transportState = .unavailable
             current.syncState = .unavailable
             current.streamHealthy = false
-        } else {
-            if current.consecutiveSyncFailures >= 2 {
-                current.transportState = .degraded
-            }
+        } else if current.consecutiveSyncFailures >= 2 {
+            current.transportState = .degraded
             current.syncState = current.streamHealthy ? .stale : .degraded
+        } else {
+            current.syncState = syncStateAfterFirstFailure(current, now: ts)
         }
         hostsById[key] = current
     }
@@ -461,6 +463,17 @@ public final class HostSyncHealthTracker: @unchecked Sendable {
     /// Read-only projection for rendering. Do not insert an offline host on a cache miss.
     internal func displayState(for snapshot: HostSyncHealth, hasRunning: Bool) -> HostBusinessSyncState {
         computeSyncStateLocked(snapshot, now: clock(), hasRunningConversations: hasRunning)
+    }
+
+    /// One failed background read says little about the host, so keep judging it by its other evidence.
+    /// A second failure in a row marks it delayed.
+    private func syncStateAfterFirstFailure(_ health: HostSyncHealth, now: Date) -> HostBusinessSyncState {
+        if health.lastStreamFrameAt != nil && !health.streamHealthy { return .degraded }
+        if health.lastSummaryVerifiedAt == nil && health.lastApprovalVerifiedAt == nil { return .unknown }
+        // The sync attempt is over, so never report syncing from here.
+        var settled = health
+        settled.syncState = .stale
+        return computeSyncStateLocked(settled, now: now, hasRunningConversations: true)
     }
 
     private func computeSyncStateLocked(

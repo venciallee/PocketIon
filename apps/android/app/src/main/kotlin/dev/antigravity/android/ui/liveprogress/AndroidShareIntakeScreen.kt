@@ -171,12 +171,13 @@ fun AndroidShareIntakeScreen(
         mutableStateOf(selectedProject?.defaultBranchName ?: "main")
     }
 
-    val hostLabel = remember(hostScope, connectionState.activeHost) {
+    val desktopFallback = tr("Desktop", "桌面端")
+    val hostLabel = remember(hostScope, connectionState.activeHost, desktopFallback) {
         when (hostScope) {
-            is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { "MacBook Pro" }
+            is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { desktopFallback }
             is AgentsHostFilterScope.AntigravityCloud -> "Antigravity Cloud"
             is AgentsHostFilterScope.AllHosts ->
-                connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: "MacBook Pro"
+                connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: desktopFallback
         }
     }
     val projectLabel = selectedProject?.name?.takeIf { it.isNotBlank() }

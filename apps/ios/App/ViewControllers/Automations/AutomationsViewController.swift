@@ -1202,10 +1202,14 @@ public struct AutomationsViewController: View {
     private func createInlineAutomation() {
         let trimmed = quickPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = trimmed.isEmpty ? "Weekday morning summary" : trimmed
+        let projectLabel = store.selectedProject?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let subtitle = projectLabel.isEmpty
+            ? "Weekdays at 9:00 AM"
+            : "Weekdays at 9:00 AM · \(projectLabel)"
         let newCard = ScheduledAutomationCardModel(
             id: "auto-\(scheduledAutomations.count + 1)",
             title: title,
-            subtitle: "Weekdays at 9:00 AM · ledger-svc",
+            subtitle: subtitle,
             nextRunText: "Tomorrow, 09:00",
             lastRunText: "Scheduled · Ready",
             needsReview: false,
@@ -1381,7 +1385,7 @@ private struct AutomationEditorSheetView: View {
 
     private var activeHostDisplayName: String {
         let trimmed = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? lang.t("MacBook Pro", "本地主机") : trimmed
+        return trimmed.isEmpty ? lang.t("Desktop", "桌面端") : trimmed
     }
 
     private var targetDisplayLabel: String {

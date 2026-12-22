@@ -67,7 +67,7 @@ public data class WorkspaceAndAutomationState(
     public val displayOptions: AgentDisplayOptions = AgentDisplayOptions(),
     public val collapsedProjectIds: Set<String> = emptySet(),
     public val pinnedProjectIds: Set<String> = emptySet(),
-    public val selectedProjectId: String = "ledger-svc",
+    public val selectedProjectId: String = "",
     public val newProjectDraft: NewProjectDraft = NewProjectDraft(),
     public val isLoadingAutomations: Boolean = false,
     public val cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState(),
@@ -105,7 +105,7 @@ public class WorkspaceAndAutomationStore(
             pinnedProjectIds = loadPersistedPinnedProjectIds(preferencesStore),
             selectedProjectId = persistedSelectedProjectByScope[SCOPE_KEY_ALL]
                 ?: persistedSelectedProjectByScope[SCOPE_KEY_LAST]
-                ?: "ledger-svc",
+                ?: "",
         ),
     )
     public val state: StateFlow<WorkspaceAndAutomationState> = _state.asStateFlow()
@@ -965,7 +965,7 @@ public class WorkspaceAndAutomationStore(
     public suspend fun createAutomationFromPrompt(
         client: AntigravityKmpRpcClient?,
         prompt: String,
-        projectSlug: String = "ledger-svc",
+        projectSlug: String = "",
     ): AutomationItem? {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return null

@@ -784,6 +784,15 @@ public protocol AntigravityKmpEnginePort: Sendable {
         userInitiated: Bool
     ) async throws -> [SlashCommandItem]?
 
+    /// Progressive & diagnostic variant returning partial primary-failure state and streaming partial updates.
+    func fetchSlashCommandsDetailed(
+        workspaceUris: [String],
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        userInitiated: Bool,
+        onPartialCommands: (@Sendable ([SlashCommandItem]) -> Void)?
+    ) async throws -> AntigravityRPCClient.SlashCommandDiscoveryResult
+
     /// Toggles an installed plugin's enabled state on hosts supporting `TogglePlugin`.
     func togglePlugin(
         pluginId: String,
@@ -970,6 +979,25 @@ public extension AntigravityKmpEnginePort {
             workspaceUris: workspaceUris,
             cascadeId: cascadeId,
             instanceUuidOverride: instanceUuidOverride
+        )
+    }
+    func fetchSlashCommandsDetailed(
+        workspaceUris: [String],
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        userInitiated: Bool,
+        onPartialCommands: (@Sendable ([SlashCommandItem]) -> Void)?
+    ) async throws -> AntigravityRPCClient.SlashCommandDiscoveryResult {
+        _ = onPartialCommands
+        let cmds = try await fetchSlashCommands(
+            workspaceUris: workspaceUris,
+            cascadeId: cascadeId,
+            instanceUuidOverride: instanceUuidOverride,
+            userInitiated: userInitiated
+        )
+        return AntigravityRPCClient.SlashCommandDiscoveryResult(
+            commands: cmds,
+            hasPartialPrimaryFailure: cmds == nil
         )
     }
     func togglePlugin(

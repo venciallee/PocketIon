@@ -81,10 +81,12 @@ public struct UserPromptContextBubbleView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityOpenImagePreview) private var parentOpenImagePreview
+    @Environment(\.antigravityOpenLongText) private var parentOpenLongText
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
     @State private var didCopyPrompt: Bool = false
     @State private var isConfirmingRevert: Bool = false
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
+    @State private var localLongTextPresentation: LongTextPresentation? = nil
     @State private var attachedArtifactURI: String? = nil
 
     public init(
@@ -213,13 +215,21 @@ public struct UserPromptContextBubbleView: View {
         }
     }
 
+    private func openLongText(_ presentation: LongTextPresentation) {
+        if let parentOpenLongText {
+            parentOpenLongText(presentation)
+        } else {
+            localLongTextPresentation = presentation
+        }
+    }
+
     public var body: some View {
         let base = bubbleContent
             .onChange(of: stepIndex) { _, _ in
                 if didCopyPrompt { didCopyPrompt = false }
                 if isConfirmingRevert { isConfirmingRevert = false }
             }
-        if onRequestRevert != nil && parentOpenImagePreview != nil && parentInspectArtifact != nil {
+        if onRequestRevert != nil && parentOpenImagePreview != nil && parentInspectArtifact != nil && parentOpenLongText != nil {
             // Fast path inside `CascadeChatViewController`: all modals are hoisted to one root host
             // so scrolling through dozens of user bubbles registers zero per-cell presentation anchors.
             base
@@ -270,6 +280,29 @@ public struct UserPromptContextBubbleView: View {
                         }
                     #endif
                 }
+                .background {
+                    #if os(iOS)
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                        .fullScreenCover(item: $localLongTextPresentation) { presentation in
+                            LongTextViewerView(
+                                card: presentation.card,
+                                store: store,
+                                onClose: { localLongTextPresentation = nil }
+                            )
+                        }
+                    #else
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                        .sheet(item: $localLongTextPresentation) { presentation in
+                            LongTextViewerView(
+                                card: presentation.card,
+                                store: store,
+                                onClose: { localLongTextPresentation = nil }
+                            )
+                        }
+                    #endif
+                }
                 .sheet(
                     isPresented: Binding(
                         get: { attachedArtifactURI != nil },
@@ -291,16 +324,24 @@ public struct UserPromptContextBubbleView: View {
             topTrailingRadius: 20,
             style: .continuous
         )
+        let isDimmed = isFailedSend || isQueuedInOutbox
+        let bubbleOpacity: Double = isDimmed ? 0.70 : 1.0
         let imageMedia = attachedMedia.filter(\.isImage)
         let nonImageMedia = attachedMedia.filter { !$0.isImage && $0.uri?.isEmpty == false }
         let handledMediaLabelsLower = Set((imageMedia + nonImageMedia).map { $0.label.lowercased() })
         let rawRemainingContextChips = contextChips.filter { !handledMediaLabelsLower.contains($0.lowercased()) }
-        let parsedPrompt = UserPromptCapsuleParser.parse(
+        let longTextSplit = LongText.split(
             promptText: promptText,
-            attachedMentions: rawRemainingContextChips,
-            userInputItems: userInputItems
+            userInputItems: userInputItems,
+            limit: LongTextDeviceThreshold.lineLimit
         )
-        let hasTextBubbleBody = !(promptText?.isEmpty ?? true)
+        let effectiveBubbleText = longTextSplit.bubblePromptText
+        let parsedPrompt = UserPromptCapsuleParser.parse(
+            promptText: effectiveBubbleText,
+            attachedMentions: rawRemainingContextChips,
+            userInputItems: longTextSplit.bubbleUserInputItems
+        )
+        let hasTextBubbleBody = !(effectiveBubbleText?.isEmpty ?? true)
             || !parsedPrompt.segments.isEmpty
             || !parsedPrompt.remainingChips.isEmpty
 
@@ -391,19 +432,34 @@ public struct UserPromptContextBubbleView: View {
                     }
                 }
 
+                if longTextSplit.hasCards {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        ForEach(longTextSplit.cards) { card in
+                            let sourceId = "longtext-step-\(stepIndex ?? -1)-\(card.index)"
+                            LongTextCardView(
+                                card: card,
+                                sourceId: sourceId,
+                                opacity: bubbleOpacity,
+                                lang: lang
+                            ) {
+                                openLongText(LongTextPresentation(sourceId: sourceId, card: card))
+                            }
+                            .equatable()
+                        }
+                    }
+                }
+
                 if hasTextBubbleBody {
-                    let isDimmed = isFailedSend || isQueuedInOutbox
-                    let bubbleOpacity: Double = isDimmed ? 0.70 : 1.0
                     VStack(alignment: .leading, spacing: 7) {
                         if parsedPrompt.hasInlineCapsules {
                             UserPromptInlineTextView(
                                 parsed: parsedPrompt,
                                 foregroundOpacity: bubbleOpacity
                             )
-                        } else if let promptText, !promptText.isEmpty {
-                            if Self.isPlainSingleParagraphText(promptText) {
+                        } else if let effectiveBubbleText, !effectiveBubbleText.isEmpty {
+                            if Self.isPlainSingleParagraphText(effectiveBubbleText) {
                                 SafeChunkedPlainTextView(
-                                    text: promptText,
+                                    text: effectiveBubbleText,
                                     font: .system(size: MarkdownRenderVariant.userBubble.baseFontSize),
                                     color: isDimmed
                                         ? MarkdownRenderVariant.userBubble.textColor.opacity(bubbleOpacity)
@@ -413,7 +469,7 @@ public struct UserPromptContextBubbleView: View {
                                 )
                             } else {
                                 AntigravityMarkdownView(
-                                    markdown: promptText,
+                                    markdown: effectiveBubbleText,
                                     variant: .userBubble,
                                     store: store,
                                     foregroundOpacity: bubbleOpacity

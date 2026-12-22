@@ -320,7 +320,7 @@ fun AutomationsScreen(
             coordinator.workspaceStore.createAutomationFromPrompt(
                 client = null,
                 prompt = text,
-                projectSlug = "ledger-svc",
+                projectSlug = workspaceState.selectedProjectId,
             )
         }
     }
@@ -2120,7 +2120,8 @@ fun AutomationEditScreen(
         }
     }
 
-    val boundHostName = remember(automation, connectionState) {
+    val desktopFallback = tr("Desktop", "桌面端")
+    val boundHostName = remember(automation, connectionState, desktopFallback) {
         val originUuid = automation?.originInstanceUuid?.trim().orEmpty()
         val resolved = if (originUuid.isNotEmpty()) {
             connectionState.availableRelayInstances
@@ -2130,7 +2131,7 @@ fun AutomationEditScreen(
         } else null
         resolved
             ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
-            ?: "MacBook Pro"
+            ?: desktopFallback
     }
 
     var name by remember(automationId) { mutableStateOf(automation?.title ?: "") }
@@ -2151,7 +2152,7 @@ fun AutomationEditScreen(
     val projectChoices = remember(workspaceState.projects, projectSlug) {
         val names = workspaceState.projects.map { it.name }.filter { it.isNotBlank() }.distinct()
         when {
-            names.isEmpty() -> listOf("ledger-svc", "web-console")
+            names.isEmpty() -> if (projectSlug.isNotBlank()) listOf(projectSlug) else emptyList()
             projectSlug in names -> names
             projectSlug.isBlank() -> names
             else -> listOf(projectSlug) + names

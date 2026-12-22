@@ -459,8 +459,8 @@ fun AgentsHomeScreen(
         isExplicitNoProjectSelected -> tr("No Project", "无项目")
         selectedProject != null -> selectedProject.name
         isShowingProjectLoadingPlaceholder -> tr("Loading...", "加载中…")
-        !coordinator.isVerificationMode -> tr("No Project", "无项目")
-        else -> "ledger-svc"
+        coordinator.isVerificationMode -> "ledger-svc"
+        else -> tr("No Project", "无项目")
     }
     val isSelectedProjectCloud = selectedProject?.let { it.runtime == ProjectRuntimeTarget.CLOUD }
         ?: (hostScope is AgentsHostFilterScope.AntigravityCloud ||
@@ -2726,7 +2726,7 @@ fun AgentsHomeScreen(
                             workflowCommand = composerWorkflowCommand,
                         )
                         val isHomeRimElevated = isHomeComposerExpanded || voiceController.isVoiceSessionUiActive
-                        val homeEditHighlightBg by animateColorAsState(
+                        val homeEditHighlightBgState = animateColorAsState(
                             targetValue = if (homeEditHandoffHighlight) {
                                 colors.inkReading.copy(alpha = 0.12f)
                             } else {
@@ -2746,7 +2746,7 @@ fun AgentsHomeScreen(
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border-width",
                         )
-                        val homeToolbarAlpha by animateFloatAsState(
+                        val homeToolbarAlphaState = animateFloatAsState(
                             targetValue = if (isHomeComposerExpanded) 1f else 0f,
                             animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
                                 expanding = isHomeComposerExpanded,
@@ -2986,7 +2986,7 @@ fun AgentsHomeScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(style.radii.sm8))
-                                                    .background(homeEditHighlightBg)
+                                                    .drawBehind { drawRect(homeEditHighlightBgState.value) }
                                                     .padding(vertical = if (isHomeComposerExpanded) 2.dp else 0.dp),
                                                 contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                                             ) {
@@ -3107,7 +3107,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                                                     .height(style.metrics.minTouchTarget)
-                                                    .alpha(homeToolbarAlpha),
+                                                    .graphicsLayer { alpha = homeToolbarAlphaState.value },
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
@@ -3330,9 +3330,39 @@ fun AgentsHomeScreen(
                         )
 
                         if (homeSlashMatches.isNotEmpty()) {
+                            val hasActiveHomeSlashQuery = !isSlashPopupForced &&
+                                !SlashCommandItem.activeSlashContext(draftText)?.query.isNullOrEmpty()
+                            val canRetryHomeSlash = !isSelectedProjectCloud &&
+                                !coordinator.isVerificationMode &&
+                                connectionState.isConnected &&
+                                !settingsState.isRefreshingSlashCommands &&
+                                (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
                             SlashCommandAutocompletePopup(
                                 commands = homeSlashMatches,
                                 maxHeight = homePopupMaxHeight,
+                                hasActiveQuery = hasActiveHomeSlashQuery,
+                                isLoading = !isSelectedProjectCloud && settingsState.isRefreshingSlashCommands,
+                                onRetry = if (canRetryHomeSlash) {
+                                    {
+                                        val wsUris = selectedProject?.workspaceUri?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
+                                        val hostOverride = selectedProject?.originInstanceUuid
+                                        scope.launch {
+                                            try {
+                                                coordinator.refreshSlashCommands(
+                                                    workspaceUris = wsUris,
+                                                    instanceUuidOverride = hostOverride,
+                                                    force = true,
+                                                    userInitiated = true,
+                                                )
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                                 onSelectCommand = { cmd ->
                                     isSlashPopupForced = false
                                     if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {

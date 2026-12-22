@@ -63,7 +63,7 @@ def chat_queued(state='queued'):
     else:
         tail = f'<span style="display: flex; align-items: center; gap: 4px; {F13}; color: {SOFT}">{ic("clock", 11, CORAL, 2.4)}<span style="color: {CORAL}; {B}">Not sent</span>·<span style="color: {INK}; {B}">Send again</span></span>'
     mine = bubble('Use the system accent color', True) + f'<span style="align-self: flex-end">{tail}</span>'
-    return frame('Dark mode', back(), REPLY(), words(status(ring(14, 2 / 5, '#808288', TRK, prompt=False), 'Cached · 8m ago') + say('Swapping hard-coded colors for tokens.', 3) + mine))
+    return frame('Dark mode', back(), REPLY(), words(status(ring(14, 2 / 5, '#808288', TRK, prompt=False), 'Cached · 8m ago') + say('Swapping hard-coded colors for tokens.') + mine))
 
 
 if __name__ == '__main__':

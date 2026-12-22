@@ -184,6 +184,40 @@ class AndroidPerfRegressionTest {
         )
     }
 
+    @Test
+    fun perfS7ComposerFocusRiseAndDismiss() {
+        assumeTrue("Opt-in perf suite (-Dpocketion.perf.run=true)", isPerfRunEnabled)
+
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+            )
+        }
+        composeRule.waitForIdle()
+
+        val startNs = System.nanoTime()
+        repeat(3) {
+            composeRule.onNodeWithTag("home-composer-input").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-model-picker").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-greeting").performClick()
+            composeRule.waitForIdle()
+        }
+        val roundTripMs = (System.nanoTime() - startNs) / 1_000_000.0
+        emitMetric(
+            metric = "composerFocusRiseRoundTripMs",
+            scenario = "S7",
+            value = roundTripMs,
+            unit = "ms",
+        )
+        assertTrue(
+            "Composer focus rise/dismiss round-trip exceeded Robolectric safety cap (4000ms): $roundTripMs ms",
+            roundTripMs < 4000.0,
+        )
+    }
+
     private fun emitMetric(
         metric: String,
         scenario: String,

@@ -23,18 +23,16 @@
   },
   "designTokens": {
     "colors": {
-      "canvas": "#000000",
-      "card": "#1C1C1F",
-      "cardOffline": "#121214",
-      "cardSelectedDevice": "#1A2435",
-      "cardWorthALook": "#1E1A14",
-      "elevatedButton": "#26262B",
-      "topChromeCircle": "#292929",
-      "accentPeriwinkle": "#8DB8FF",
-      "inkOnPeriwinkle": "#0A1A33",
+      "ink": "#F4F5F6",
+      "soft": "#9A9CA2",
+      "platter": "rgba(255,255,255,0.11)",
+      "glass": "rgba(255,255,255,0.10)->rgba(255,255,255,0.04)",
+      "backdrop": "#1E2433->#0B0D12->#000000",
       "amber": "#F2B866",
       "emerald": "#6FD8A6",
-      "coralRed": "#F59595"
+      "coral": "#F48A81",
+      "blue": "#8EB4FF",
+      "v2InkOnPrimaryCTA": "#08090A"
     }
   },
   "states": [

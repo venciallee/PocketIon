@@ -39,7 +39,7 @@ public struct ActionFeedbackAction: Sendable, Equatable, Hashable, Identifiable 
 public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
     public static let pendingSpinnerDelayMilliseconds: UInt64 = 600
     public static let autoDismissNoActionMilliseconds: UInt64 = 2000
-    public static let autoDismissWithActionMilliseconds: UInt64 = 4000
+    public static let autoDismissWithActionMilliseconds: UInt64 = 8000
 
     public let id: String
     public let kind: ActionFeedbackKind

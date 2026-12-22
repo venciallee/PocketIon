@@ -69,7 +69,7 @@ public struct CustomizationsSettingsView: View {
 
     public init(
         store: AntigravitySessionStore,
-        projectName: String = "ledger-svc",
+        projectName: String = "",
         onBack: (() -> Void)? = nil
     ) {
         self.store = store
@@ -100,7 +100,7 @@ public struct CustomizationsSettingsView: View {
         case .global:
             return activeHostLabel ?? lang.t("Workspace", "工作区")
         case .project(_, let projectName, _, _, _):
-            return projectName.isEmpty ? "ledger-svc" : projectName
+            return projectName.isEmpty ? lang.t("No project", "无项目") : projectName
         }
     }
 

@@ -1421,7 +1421,7 @@ public struct RemotePairingViewController: View {
         let onlineDesktop = store.resolveOnlineDesktopTargetForPermissions()
         let isHostOnlineForSync = !isLivePaired || onlineDesktop != nil
         let isUpdating = store.isSyncingPermissions || (isRemoteTab ? store.isUpdatingRemotePermission : store.isUpdatingLocalPermission)
-        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? (store.activeHost.hostname.isEmpty ? "MacBook Pro" : store.activeHost.hostname)
+        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? (store.activeHost.hostname.isEmpty ? lang.t("Desktop", "桌面端") : store.activeHost.hostname)
 
         let topSubtitle: String = {
             if isLivePaired && !isHostOnlineForSync {

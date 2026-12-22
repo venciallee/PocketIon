@@ -326,6 +326,12 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
                 isEnabled: true,
                 path: "/Users/dev/repo/.agents/skills/internal-hidden/SKILL.md",
                 disableSlashCommand: true
+            ),
+            SkillSummary(
+                name: "switched-off",
+                description: "Disabled skill",
+                scope: "Workspace",
+                isEnabled: false
             )
         ]
 
@@ -336,6 +342,7 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         XCTAssertEqual(geminiCmd?.definitionPath, "/Users/dev/.gemini/config/skills/gemini-app/SKILL.md")
         XCTAssertEqual(geminiCmd?.wireName, "gemini-app")
         XCTAssertFalse(cmds.contains(where: { $0.command == "/internal-hidden" }))
+        XCTAssertFalse(cmds.contains(where: { $0.command == "/switched-off" }))
 
         // Existing built-in base command (/generative_ui) is enriched with path/type/wireName from customSkills
         let genUiCmd = cmds.first(where: { $0.command == "/generative_ui" })
@@ -381,6 +388,7 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
 
         // Paths and URLs must NEVER trigger
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "apps/ios/App"))
+        XCTAssertNil(SlashCommandItem.activeSlashContext(in: "fix apps/ios/App"))
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "/Users/dev/foo"))
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "open /Users/dev/foo"))
         XCTAssertNil(SlashCommandItem.activeSlashContext(in: "//comment"))
@@ -1118,5 +1126,126 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         XCTAssertEqual(interactive?.map(\.command), ["/codex-computer-use"])
         let callsAfterInteractive = lock.withLock { proxyCalls }
         XCTAssertGreaterThanOrEqual(callsAfterInteractive, 1)
+    }
+
+    @MainActor
+    func testProgressiveSlashDiscoveryPluginFallbackAndPartialFailureRetry() async throws {
+        let client = makeDirectClient(hostId: "host-partial", hostname: "DevMac-Partial")
+        let lock = NSLock()
+        nonisolated(unsafe) var failSkills = true
+        nonisolated(unsafe) var capturedSlashBody: String? = nil
+        nonisolated(unsafe) var partialSnapshots: [[String]] = []
+
+        DesktopSkillsMockURLProtocol.setHandler { request in
+            let path = request.url?.path ?? ""
+            lock.lock()
+            let shouldFailSkills = failSkills
+            lock.unlock()
+
+            if path.hasSuffix("/GetSlashCommands") {
+                let bodyText = String(data: DesktopSkillsMockURLProtocol.readBody(from: request), encoding: .utf8) ?? ""
+                lock.lock()
+                capturedSlashBody = bodyText
+                lock.unlock()
+                return try self.jsonResponse([
+                    "commands": [
+                        [
+                            "info": ["name": "plan", "type": "SLASH_COMMAND_TYPE_SYSTEM"],
+                            "description": "Draft plan"
+                        ]
+                    ]
+                ], for: request)
+            }
+            if path.hasSuffix("/GetAllSkills") {
+                if shouldFailSkills {
+                    let resp = HTTPURLResponse(url: request.url!, statusCode: 504, httpVersion: nil, headerFields: nil)!
+                    return (resp, Data("timeout".utf8))
+                }
+                return try self.jsonResponse([
+                    "skills": [
+                        [
+                            "name": "mobile-use",
+                            "description": "Operate iOS and Android simulators",
+                            "path": "/Users/dev/.gemini/config/plugins/mobile-use/skills/mobile-use/SKILL.md"
+                        ]
+                    ]
+                ], for: request)
+            }
+            if path.hasSuffix("/GetAllPlugins") {
+                return try self.jsonResponse([
+                    "plugins": [
+                        [
+                            "id": "mobile-use",
+                            "name": "mobile-use",
+                            "isEnabled": true,
+                            "skills": [
+                                [
+                                    "name": "mobile-use",
+                                    "description": "Operate iOS and Android simulators",
+                                    "path": "/Users/dev/.gemini/config/plugins/mobile-use/skills/mobile-use/SKILL.md"
+                                ]
+                            ]
+                        ]
+                    ]
+                ], for: request)
+            }
+            if path.hasSuffix("/GetAllWorkflows") {
+                return try self.jsonResponse(["workflows": []], for: request)
+            }
+            if path.hasSuffix("/ListMcpPrompts") {
+                return try self.jsonResponse(["prompts": []], for: request)
+            }
+            return try self.jsonResponse([:], for: request)
+        }
+
+        // 1. Direct detailed fetch strips temp `cas-...` ID, sends `cascadeConfig`, emits partial `/plan`,
+        //    falls back to `GetAllPlugins` for `/mobile-use`, and flags `hasPartialPrimaryFailure = true`.
+        let partialCallback: @Sendable ([SlashCommandItem]) -> Void = { partial in
+            lock.lock()
+            partialSnapshots.append(partial.map(\.command))
+            lock.unlock()
+        }
+        let detailed = try await client.fetchSlashCommandsDetailed(
+            workspaceUris: ["file:///Users/dev/repo"],
+            cascadeId: "cas-local-temp-1",
+            userInitiated: true,
+            onPartialCommands: partialCallback
+        )
+        let slashBody = lock.withLock { capturedSlashBody ?? "" }
+        let observedPartials = lock.withLock { partialSnapshots }
+        XCTAssertFalse(slashBody.contains("cas-local-temp-1"))
+        XCTAssertTrue(slashBody.contains("cascadeConfig"))
+        XCTAssertTrue(observedPartials.contains { $0.contains("/plan") })
+        XCTAssertTrue(detailed.hasPartialPrimaryFailure)
+        XCTAssertTrue(detailed.commands?.contains(where: { $0.command == "/mobile-use" }) == true)
+
+        // 2. Store partial failure keeps `needsSlashCommandsRefresh == true`, and interactive retry bypasses
+        //    background failure cooldown immediately without needing `force: true`.
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = RemoteHostInstance(
+            instanceId: "host-partial",
+            hostname: "DevMac-Partial",
+            channel: .directHost,
+            endpointURL: URL(string: "https://127.0.0.1:4242")!,
+            isOnline: true
+        )
+        store.rpcClient = client
+        store.liveSlashCommands = nil
+        store.cachedSlashCommandsByHostId.removeAll()
+
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo"], force: false, userInitiated: false)
+        XCTAssertTrue(store.lastSlashCommandsIncomplete)
+        XCTAssertTrue(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo"]))
+        XCTAssertFalse(store.isRefreshingSlashCommands)
+
+        lock.withLock { failSkills = false }
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo"], force: false, userInitiated: true)
+        XCTAssertFalse(store.lastSlashCommandsIncomplete)
+        XCTAssertFalse(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo"]))
+        XCTAssertTrue(store.liveSlashCommands?.contains(where: { $0.command == "/mobile-use" }) == true)
+        XCTAssertFalse(store.isRefreshingSlashCommands)
     }
 }
