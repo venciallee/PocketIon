@@ -584,10 +584,6 @@ def main() -> None:
     parser.add_argument("--head", default=None, help="Git head ref when using --mode auto")
     args = parser.parse_args()
 
-    # THROWAWAY experiment override (reverted before the PR).
-    args.plan, args.mode, args.release = None, "scoped", False
-    args.only_testing, args.screens, args.skip_live_rpc = ["testMenuDiag1LegacyQuiet,testMenuDiag2LegacyOff,testMenuDiag3LegacyTick,testMenuDiag4LegacyStream,testMenuDiag5ContentTick,testMenuDiag6ContentStream,testMenuDiag7ButtonStream,testMenuDiag8ButtonFlip,testMenuDiag9FreezeFlip"], "none", True
-
     if args.release:
         args.mode = "release"
 
@@ -595,7 +591,6 @@ def main() -> None:
     ir = json.loads((repo_root / "specs" / "esdd-ir.json").read_text(encoding="utf-8"))
     all_state_ids = [s["id"] for s in ir["states"]]
     cfg = _resolve_execution_config(args, repo_root, all_state_ids)
-    cfg["runWatchOSSim"] = False
     total_xcuitests = cfg["totalXcuitests"]
     total_screens = len(all_state_ids)
 
@@ -846,15 +841,7 @@ def main() -> None:
             "CODE_SIGNING_REQUIRED=NO",
             "AD_HOC_CODE_SIGNING_ALLOWED=YES",
         ]
-        try:
-            _stream_command(uitest_cmd, repo_root, out_dir / "uitests.log")
-        finally:
-            print("=== [MENUDIAG] app log ===", flush=True)
-            subprocess.run(
-                ["xcrun", "simctl", "spawn", udid, "log", "show", "--last", "60m", "--style", "compact",
-                 "--predicate", 'eventMessage CONTAINS "[MENUDIAG]"'],
-                check=False,
-            )
+        _stream_command(uitest_cmd, repo_root, out_dir / "uitests.log")
         timings["xcuitests"] = round(time.monotonic() - t_uitest, 2)
         print(f"  [PASS] Real XCUITest Suite ({test_desc}) succeeded in {timings['xcuitests']}s.", flush=True)
     else:
