@@ -1451,61 +1451,96 @@ public struct AgentsHomeViewController: View {
         let canApprove = section == .waiting
             && isCurrentHostOnline
             && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 1
-        return VStack(spacing: 12) {
-            HStack {
-                Text("\(title) · \(rows.count)").font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-                Spacer()
-                if section == .waiting && (canApprove || isBatchApproving) {
-                    Button(lang.t("Approve all", "全部批准")) { triggerOneTapApproveAll(rows) }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                        .disabled(isBatchApproving || !canApprove)
-                        .accessibilityIdentifier("btn-approve-all-sheet")
-                } else if section == .unread && !rows.isEmpty {
-                    Button(lang.t("Mark all read", "全部标为已读")) {
-                        AntigravityHaptics.selection()
-                        store.markHomeUnreadAsReadWithUndo(rows)
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    .accessibilityIdentifier("btn-mark-all-read-sheet")
-                }
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark", diameter: 40, iconSize: 15, iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: closeId,
-                    action: { activeHomeSheet = nil }
-                )
-            }
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows, id: \.cascadeId) { summary in
-                        Group {
-                            switch section {
-                            case .waiting:
-                                homeNeedsYouRowContainer(summary: summary, isFirst: false, isAnimated: !store.isVerificationMode)
-                            case .unread:
-                                homeUnreadRow(summary, inSheet: true)
-                            case .running:
-                                homeRunningRow(summary, isAnimated: !store.isVerificationMode)
+        let showsApproveAll = section == .waiting && (canApprove || isBatchApproving)
+        let showsMarkAllRead = section == .unread && !rows.isEmpty
+        let hasBatchAction = showsApproveAll || showsMarkAllRead
+        let headerChromeHeight: CGFloat = 68
+        let footerChromeHeight: CGFloat = hasBatchAction ? 68 : 0
+        let estimatedContentHeight = listContentHeight > 0
+            ? listContentHeight
+            : CGFloat(max(rows.count, 1)) * 68 + 24
+        let preferredSheetHeight = estimatedContentHeight + headerChromeHeight + footerChromeHeight
+
+        return VStack(spacing: 0) {
+            PocketIonSheetHeaderBar(
+                title: "\(title) · \(rows.count)",
+                closeAccessibilityLabel: lang.t("Close", "关闭"),
+                closeAccessibilityIdentifier: closeId,
+                horizontalPadding: PocketIonSpacing.s16,
+                onClose: { activeHomeSheet = nil }
+            )
+            .padding(.top, PocketIonSpacing.s14)
+            .padding(.bottom, PocketIonSpacing.s10)
+
+            ScrollView(.vertical, showsIndicators: true) {
+                PocketIonSheetNestedCard {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows, id: \.cascadeId) { summary in
+                            Group {
+                                switch section {
+                                case .waiting:
+                                    homeNeedsYouRowContainer(summary: summary, isFirst: false, isAnimated: !store.isVerificationMode)
+                                case .unread:
+                                    homeUnreadRow(summary, inSheet: true)
+                                case .running:
+                                    homeRunningRow(summary, isAnimated: !store.isVerificationMode)
+                                }
                             }
+                            .transition(.opacity)
+                            if summary.cascadeId != ids.last { PocketIonInsetDivider() }
                         }
-                        .transition(.opacity)
-                        if summary.cascadeId != ids.last { PocketIonInsetDivider() }
                     }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: ids)
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: ids)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s4)
+                .padding(.bottom, hasBatchAction ? PocketIonSpacing.s12 : PocketIonSpacing.s20)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     if height > 0 && abs(height - listContentHeight) > 1 { listContentHeight = height }
                 }
             }
+            .antigravitySoftVerticalScrollEdges()
+
+            if showsApproveAll {
+                PocketIonCapsuleButton(
+                    lang.t("Approve all", "全部批准"),
+                    systemImage: "checkmark",
+                    role: .prominent,
+                    size: .regular,
+                    isFullWidth: true,
+                    isLoading: isBatchApproving,
+                    accessibilityIdentifier: "btn-approve-all-sheet"
+                ) {
+                    triggerOneTapApproveAll(rows)
+                }
+                .disabled(isBatchApproving || !canApprove)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s8)
+                .padding(.bottom, PocketIonSpacing.s16)
+            } else if showsMarkAllRead {
+                PocketIonCapsuleButton(
+                    lang.t("Mark all read", "全部标为已读"),
+                    role: .secondary,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-mark-all-read-sheet"
+                ) {
+                    store.markHomeUnreadAsReadWithUndo(rows)
+                }
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s8)
+                .padding(.bottom, PocketIonSpacing.s16)
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(sheetId)
         .onChange(of: ids, initial: true) { _, new in
             if new.isEmpty { activeHomeSheet = nil }
             else if new != homeListOrder { homeListOrder = new }
         }
-        .pocketIonModalSheetPresentation(preset: .custom([.height((listContentHeight > 0 ? listContentHeight : CGFloat(rows.count) * 68) + 88), .large]))
+        .pocketIonModalSheetPresentation(preset: .custom([.height(preferredSheetHeight), .large]))
     }
 
     // MARK: - Isolated Home Composer & Autocomplete Subviews (kept out of root `body`)
