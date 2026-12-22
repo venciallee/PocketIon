@@ -44,13 +44,18 @@ import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -4389,7 +4394,9 @@ class CoreDomainStoreTest {
                 }
             }
 
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val coordinator = AntigravityCoreCoordinator(
+                scope = scope,
                 preferencesStore = InMemoryPreferencesStore(),
                 projectionStorage = InMemoryProjectionStorage(),
                 autoPreloadConversations = false,
@@ -4438,9 +4445,14 @@ class CoreDomainStoreTest {
                 "Caught-up IN_PROGRESS PC turn must immediately reflect streaming state on mobile",
             )
 
-            // 3. Backgrounding suspends liveChatStream, and returning to foreground MUST force-sync & resume it
+            // 3. Backgrounding suspends liveChatStream, and returning to foreground MUST force-sync & resume it.
+            // onBackground() cancels the watchdog, but its catch-up sync may still be unwinding, and with the
+            // heartbeat loop off onForeground() leaves the resume to whoever owns an in-flight sync (the Swift
+            // store on iOS). Wait for the cancelled jobs so no sync is in flight when we return.
+            val jobsBeforeBackground = scope.coroutineContext.job.children.toList()
             coordinator.onBackground()
             assertNull(coordinator.activeLiveChatStreamCascadeId)
+            jobsBeforeBackground.filter { it.isCancelled }.joinAll()
             coordinator.onForeground()
             assertEquals(
                 cid,
@@ -4448,6 +4460,7 @@ class CoreDomainStoreTest {
                 "onForeground must resume suspended live chat stream automatically",
             )
             coordinator.close()
+            scope.cancel()
         }
     }
 
