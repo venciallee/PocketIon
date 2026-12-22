@@ -91,6 +91,7 @@ public struct ChatComposerView: View {
     @State private var mediaErrorMessage: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var viewingPastedTextChip: ComposerAttachmentChip? = nil
+    @State private var lastPastedCard: (text: String, at: Date)? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
     @State private var voiceBaselineDraft: String = ""
@@ -211,6 +212,24 @@ public struct ChatComposerView: View {
             }
             if isStandaloneSlashPopupForced {
                 isStandaloneSlashPopupForced = false
+            }
+        }
+    }
+
+    private func addPastedTextCard(_ text: String) {
+        // TextField can report one paste twice in a row; the repeat must not add a second card.
+        let now = Date()
+        if let last = lastPastedCard, last.text == text, now.timeIntervalSince(last.at) < 0.5 { return }
+        lastPastedCard = (text, now)
+        let chip = ComposerAttachmentChip.pastedText(text: text)
+        withAnimation(
+            reduceMotion
+                ? .easeInOut(duration: 0.2)
+                : .spring(response: 0.35, dampingFraction: 0.86)
+        ) {
+            store.composerAttachments.append(chip)
+            if !attachedChipLabels.contains(chip.label) {
+                attachedChipLabels.append(chip.label)
             }
         }
     }
@@ -762,17 +781,7 @@ public struct ChatComposerView: View {
                                                columns: LongText.defaultColumns,
                                                limit: LongTextDeviceThreshold.lineLimit
                                            ) {
-                                            let chip = ComposerAttachmentChip.pastedText(text: extraction.card.text)
-                                            withAnimation(
-                                                reduceMotion
-                                                    ? .easeInOut(duration: 0.2)
-                                                    : .spring(response: 0.35, dampingFraction: 0.86)
-                                            ) {
-                                                store.composerAttachments.append(chip)
-                                                if !attachedChipLabels.contains(chip.label) {
-                                                    attachedChipLabels.append(chip.label)
-                                                }
-                                            }
+                                            addPastedTextCard(extraction.card.text)
                                             let targetRemaining = extraction.remainingText
                                             if targetRemaining == currentDraftText {
                                                 setCurrentDraftText(targetRemaining + "\u{200B}")
