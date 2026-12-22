@@ -269,7 +269,7 @@ public struct AntigravityScrollToBottomButton: View {
                     .foregroundStyle(isExpandedBadge ? AntigravityTheme.accentPeriwinkle : iconTint)
             }
             .padding(.horizontal, isExpandedBadge ? 13 : 0)
-            .frame(minWidth: diameter, height: diameter)
+            .frame(minWidth: diameter, minHeight: diameter, maxHeight: diameter)
             .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
             .frame(
                 minWidth: AntigravityTheme.minTouchTargetPt,
