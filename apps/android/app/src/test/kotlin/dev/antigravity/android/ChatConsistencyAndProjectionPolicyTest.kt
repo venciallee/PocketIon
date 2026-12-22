@@ -32,6 +32,7 @@ import dev.antigravity.android.ui.chat.resolveContiguousFloorAfterEarlierPage
 import dev.antigravity.android.ui.chat.resolveEffectiveDisplayItems
 import dev.antigravity.android.ui.chat.resolveHistoryPaginationTopState
 import dev.antigravity.android.ui.chat.resolveNextAutoScrollPinnedState
+import dev.antigravity.android.ui.chat.shouldOpenDemoChatAtInlineApproval
 import dev.antigravity.android.ui.chat.shouldSnapListToBottomOnTailFollow
 import dev.antigravity.shared.domain.HistoryPaginationPhase
 import dev.antigravity.shared.model.CascadeDisplayItem
@@ -1012,5 +1013,13 @@ class ChatConsistencyAndProjectionPolicyTest {
             AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX,
             pill,
         )
+    }
+
+    @Test
+    fun demoChatOpensAtBottomOnlyForAPendingInlineApproval() {
+        assertTrue(shouldOpenDemoChatAtInlineApproval(isVerificationMode = true, hasPendingApproval = true, hasRenderedRows = true))
+        assertFalse(shouldOpenDemoChatAtInlineApproval(isVerificationMode = false, hasPendingApproval = true, hasRenderedRows = true))
+        assertFalse(shouldOpenDemoChatAtInlineApproval(isVerificationMode = true, hasPendingApproval = false, hasRenderedRows = true))
+        assertFalse(shouldOpenDemoChatAtInlineApproval(isVerificationMode = true, hasPendingApproval = true, hasRenderedRows = false))
     }
 }

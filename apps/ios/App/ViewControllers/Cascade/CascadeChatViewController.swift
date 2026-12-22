@@ -2893,6 +2893,9 @@ public struct CascadeChatViewController: View {
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
+                                // The demo approval card is inline (live chats dock it above the composer),
+                                // so open at the bottom to keep the scroll arrow off Deny / Allow.
+                                .defaultScrollAnchor(.bottom, for: .initialOffset)
                                 .antigravitySoftTopScrollEdge(fadeHeight: 24)
                                 .scrollBounceBehavior(.always, axes: .vertical)
                                 .scrollDismissesKeyboard(.interactively)
