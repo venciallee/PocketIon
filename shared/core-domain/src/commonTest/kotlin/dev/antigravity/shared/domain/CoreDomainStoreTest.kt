@@ -7063,7 +7063,7 @@ class CoreDomainStoreTest {
                 coordinator.syncState.value.summaries.first { it.cascadeId == cid }.status,
             )
 
-            // 2. Success sends stepIndex = 1 (userStepIndex - 1), truncates to 0..1, marks idle, and restores prompt to composer
+            // 2. Success sends stepIndex = 1 (userStepIndex - 1), truncates to 0..1, marks idle, and appends prompt without overwriting existing draft
             shouldFail = false
             val ok = coordinator.revertToUserMessage(
                 cascadeId = cid,
@@ -7073,7 +7073,7 @@ class CoreDomainStoreTest {
             assertTrue(ok)
             assertEquals(2, coordinator.chatStore.state.value.stepsByCascadeId[cid]?.size)
             assertEquals(listOf(0, 1), coordinator.chatStore.state.value.stepsByCascadeId[cid]?.map { it.stepIndex })
-            assertEquals("Typo prompt to edit", coordinator.chatStore.state.value.draftInputText)
+            assertEquals("unsent draft\nTypo prompt to edit", coordinator.chatStore.state.value.draftInputText)
             assertEquals(
                 CortexStepStatus.DONE,
                 coordinator.syncState.value.summaries.first { it.cascadeId == cid }.status,

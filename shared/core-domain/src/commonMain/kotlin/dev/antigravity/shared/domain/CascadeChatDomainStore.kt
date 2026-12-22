@@ -2311,6 +2311,7 @@ public class CascadeChatDomainStore(
         var revertedHome = ""
         var revertedDrafts: Map<String, String> = emptyMap()
         var shouldPersistRevertedDraft = false
+        var appliedDraftText: String? = null
         _state.update { prev ->
             val nextDraftText = if (restoredDraftText != null) {
                 val restoredClean = restoredDraftText.trim()
@@ -2322,6 +2323,7 @@ public class CascadeChatDomainStore(
             } else {
                 prev.draftInputText
             }
+            appliedDraftText = nextDraftText
             val updatedDrafts = if (restoredDraftText != null && targetDraftKey.isNotEmpty()) {
                 updateConversationDraftMap(prev.draftsByCascadeId, targetDraftKey, nextDraftText)
             } else {
@@ -2366,7 +2368,7 @@ public class CascadeChatDomainStore(
                 var rollbackDrafts: Map<String, String> = emptyMap()
                 var shouldPersistRollback = false
                 _state.update { prev ->
-                    val shouldRestoreDraft = restoredDraftText != null && prev.draftInputText == restoredDraftText
+                    val shouldRestoreDraft = restoredDraftText != null && prev.draftInputText == appliedDraftText
                     val nextDraft = if (shouldRestoreDraft) previousDraft else prev.draftInputText
                     val updatedDrafts = if (shouldRestoreDraft && targetDraftKey.isNotEmpty()) {
                         updateConversationDraftMap(prev.draftsByCascadeId, targetDraftKey, nextDraft)
