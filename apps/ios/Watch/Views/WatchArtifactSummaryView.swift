@@ -1,9 +1,7 @@
 import SwiftUI
 import AntigravityData
 
-/// Screen `W04_ARTIFACT_SUMMARY`: Watch v2 · Plan / Walkthrough summary (`149_Watch_计划摘要.html`).
-/// Renders the Violet capsule document badge, title + subtitle, `<= 3` concise bullet points,
-/// iPhone Handoff action, and a full-width porcelain white primary CTA (`Proceed` or `See changes`).
+/// Screen `W04_ARTIFACT_SUMMARY`: Watch v4 Plan / Walkthrough summary built on `WatchFrame`, `WatchWords`, `WatchMark`, and `WatchButton`.
 public struct WatchArtifactSummaryView: View {
     @Bindable public var store: WatchAppStore
     public let cascadeId: String
@@ -36,78 +34,94 @@ public struct WatchArtifactSummaryView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: WatchMetrics.detailStackGap) {
-                    WatchTopChromeBar(topInset: WatchMetrics.topSafeInsetCompact) {
-                        WatchGlassCircleButton(
-                            systemName: "chevron.left",
-                            accessibilityLabel: "Back",
-                            accessibilityId: "watch.nav.back",
-                            action: onBack
+        let link = store.linkState(for: session)
+
+        WatchFrame(
+            title: artifact.title,
+            hasBottomDock: true,
+            leftControl: {
+                WatchGlassCircleButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: "Back",
+                    accessibilityId: "watch.nav.back",
+                    action: onBack
+                )
+            },
+            bodyContent: {
+                WatchWords(spacing: WatchMetrics.sibling) {
+                    headerRow
+
+                    VStack(alignment: .leading, spacing: WatchMetrics.pair) {
+                        ForEach(Array(artifact.points.prefix(WatchArtifactSummarySnapshot.maxKeyPoints))) { point in
+                            bulletPointRow(point)
+                        }
+                    }
+
+                    HStack {
+                        Spacer(minLength: 0)
+                        WatchQuietLink(
+                            "Open on iPhone",
+                            systemName: "iphone",
+                            accessibilityId: "watch.artifact.openOnPhone"
+                        ) {
+                            store.openOnPhone(cascadeId: cascadeId, target: .artifact)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, WatchMetrics.pair)
+                }
+            },
+            bottomDock: {
+                if artifact.primaryAction == .proceed {
+                    if link.isBlockedForApproval {
+                        WatchLockedApprovalDock(
+                            linkState: link,
+                            buttonTitle: "Proceed",
+                            accessibilityId: "watch.artifact.proceed"
                         )
-                    }
-
-                    VStack(alignment: .leading, spacing: WatchMetrics.detailStackGap) {
-                        headerRow
-
-                        VStack(alignment: .leading, spacing: WatchMetrics.bulletGap) {
-                            ForEach(Array(artifact.points.prefix(WatchArtifactSummarySnapshot.maxKeyPoints))) { point in
-                                bulletPointRow(point)
-                            }
+                    } else {
+                        WatchButton(
+                            isProceeded ? "Proceeding" : "Proceed",
+                            isConfirmed: isProceeded,
+                            enableDoubleTap: false,
+                            accessibilityId: "watch.artifact.proceed"
+                        ) {
+                            store.proceedPlan(cascadeId: cascadeId, artifact: artifact)
                         }
-                        .padding(.leading, WatchSpacing.xs)
-
-                        HStack {
-                            Spacer(minLength: 0)
-                            WatchSecondaryTextAction(
-                                "Open on iPhone",
-                                systemName: "iphone",
-                                accessibilityId: "watch.artifact.openOnPhone"
-                            ) {
-                                store.openOnPhone(cascadeId: cascadeId, target: .artifact)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.top, WatchSpacing.xs)
+                        .watchPrimaryDoubleTap(enabled: !isProceeded)
                     }
-                    .padding(.horizontal, WatchMetrics.contentHorizontalInset)
-                    .padding(.bottom, WatchMetrics.scrollBottomClearanceWithCTA)
+                } else {
+                    WatchButton(
+                        "See changes",
+                        enableDoubleTap: false,
+                        accessibilityId: "watch.artifact.seeChanges"
+                    ) {
+                        store.navigationPath.append(.changes(cascadeId: cascadeId))
+                    }
+                    .watchPrimaryDoubleTap()
                 }
             }
-            .contentMargins(.vertical, 0, for: .scrollContent)
-            .watchBackdrop()
-
-            bottomActionDock
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .automatic)
+        )
         .onAppear {
             store.advertiseHandoff(cascadeId: cascadeId, target: .artifact)
         }
     }
 
     private var headerRow: some View {
-        HStack(alignment: .center, spacing: WatchMetrics.compactRowGap) {
-            WatchIconBadge(
-                systemName: "doc.text.fill",
-                tone: .violet,
-                size: .standard
-            )
+        HStack(alignment: .center, spacing: WatchMetrics.sibling) {
+            WatchMark.tile("doc.text.fill", tone: artifact.primaryAction == .proceed ? .blue : .neutral)
 
-            VStack(alignment: .leading, spacing: WatchSpacing.xxs) {
+            VStack(alignment: .leading, spacing: WatchMetrics.pair / 2) {
                 Text(artifact.title)
-                    .font(WatchTypography.cardTitle)
-                    .foregroundStyle(WatchTheme.v2InkPrimary)
+                    .watchFont(.read, weight: .semibold)
+                    .foregroundStyle(WatchTheme.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
 
                 if !subtitleText.isEmpty {
                     Text(subtitleText)
-                        .font(WatchTypography.metaCompact)
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .watchFont(.glance)
+                        .foregroundStyle(WatchTheme.soft)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -117,13 +131,13 @@ public struct WatchArtifactSummaryView: View {
     }
 
     private func bulletPointRow(_ point: WatchArtifactPoint) -> some View {
-        HStack(alignment: .top, spacing: WatchSpacing.sm) {
+        HStack(alignment: .top, spacing: WatchMetrics.pair) {
             Text("\u{2022}")
-                .font(WatchTypography.bullet)
-                .foregroundStyle(WatchTheme.v2InkBody)
+                .watchFont(.act)
+                .foregroundStyle(WatchTheme.ink)
 
             renderedPointText(point.spans)
-                .lineSpacing(WatchTypography.bodyLineSpacing)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -133,50 +147,16 @@ public struct WatchArtifactSummaryView: View {
             switch span.kind {
             case .plain:
                 return acc + Text(span.text)
-                    .font(WatchTypography.bullet)
-                    .foregroundStyle(WatchTheme.v2InkBody)
+                    .font(WatchTypography.act)
+                    .foregroundStyle(WatchTheme.ink)
             case .code:
                 return acc + Text(span.text)
-                    .font(WatchTypography.monoFileName)
-                    .foregroundStyle(WatchTheme.v2InkPrimary)
+                    .font(WatchTypography.mono)
+                    .foregroundStyle(WatchTheme.ink)
             case .metricHighlight:
                 return acc + Text(span.text)
-                    .font(WatchTypography.bullet.weight(.semibold))
-                    .foregroundStyle(WatchTheme.slotEmerald)
-            }
-        }
-    }
-
-    private var bottomActionDock: some View {
-        let link = store.linkState(for: session)
-        return WatchBottomActionDock {
-            if artifact.primaryAction == .proceed {
-                if link.isBlockedForApproval {
-                    WatchLockedApprovalDock(
-                        linkState: link,
-                        buttonTitle: "Proceed",
-                        accessibilityId: "watch.artifact.proceed"
-                    )
-                } else {
-                    WatchPrimaryCTAButton(
-                        isProceeded ? "Proceeding" : "Proceed",
-                        isConfirmed: isProceeded,
-                        enableDoubleTap: false,
-                        accessibilityId: "watch.artifact.proceed"
-                    ) {
-                        store.proceedPlan(cascadeId: cascadeId, artifact: artifact)
-                    }
-                    .watchPrimaryDoubleTap(enabled: !isProceeded)
-                }
-            } else {
-                WatchPrimaryCTAButton(
-                    "See changes",
-                    enableDoubleTap: false,
-                    accessibilityId: "watch.artifact.seeChanges"
-                ) {
-                    store.navigationPath.append(.changes(cascadeId: cascadeId))
-                }
-                .watchPrimaryDoubleTap()
+                    .font(WatchTypography.actSemibold)
+                    .foregroundStyle(WatchTheme.emerald)
             }
         }
     }

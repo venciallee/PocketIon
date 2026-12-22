@@ -1,13 +1,7 @@
 import SwiftUI
 import AntigravityData
 
-/// Screen `W07_VOICE_INPUT` (Board `152_Watch_语音` & Motion `159_动效_语音输入`): Watch · 语音输入
-/// Matches Board `152` 1:1 above the fold: centered `"Reply to"` + tappable target session selector,
-/// `40pt` monochrome 11-bar OLED waveform (with Reduce Motion single-bar level meter fallback),
-/// centered quoted transcript (`#D4D6DA` confirmed + `#9A9CA2` tentative tail, honest to Path A capture),
-/// and symmetric `42pt` translucent Cancel (`×`) + filled monochrome Send (`↑`) circular buttons.
-/// Secondary voice engine controls (Stop/Mic, Mute, Speaker TTS, Phase pill) live in a clean
-/// below-the-fold Digital Crown shelf, while `.interrupted` surfaces `Paused` + `Resume` directly in view.
+/// Screen `W07_VOICE_INPUT`: Watch v4 Voice Input built on `WatchFrame`, `WatchWords`, and `WatchMark`.
 public struct WatchVoiceInputView: View {
     @Bindable public var store: WatchAppStore
     public var onDismiss: () -> Void
@@ -35,9 +29,9 @@ public struct WatchVoiceInputView: View {
     private var phaseTone: WatchIconTone {
         switch activePhase {
         case .listening:
-            return store.voiceEngine.isMuted ? .neutral : .ionBlue
+            return store.voiceEngine.isMuted ? .neutral : .blue
         case .thinking:
-            return .ionBlue
+            return .blue
         case .speaking:
             return .emerald
         case .interrupted:
@@ -58,117 +52,143 @@ public struct WatchVoiceInputView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(spacing: WatchSpacing.md) {
-                // Primary 1:1 Above-the-Fold Frame (`152_Watch_语音`)
-                VStack(spacing: 0) {
-                    centeredTargetHeader
-                        .padding(.top, WatchSpacing.lgPlus)
+        WatchFrame(
+            title: store.isVoiceNewTask ? "New task" : "Reply",
+            leftControl: {
+                WatchGlassCircleButton(
+                    systemName: "xmark",
+                    accessibilityLabel: "Cancel",
+                    accessibilityId: "watch.voice.close",
+                    action: onDismiss
+                )
+            },
+            rightControl: {
+                primaryActionControl
+            },
+            bodyContent: {
+                VStack(spacing: WatchMetrics.group) {
+                    WatchWords(spacing: WatchMetrics.sibling) {
+                        targetSelectorHeader
 
-                    Spacer(minLength: WatchSpacing.md)
-
-                    VStack(spacing: WatchSpacing.lg) {
                         if let offlineChip = targetLinkState.voiceQueueChipText {
                             offlineQueueChip(text: offlineChip, symbol: targetLinkState.approvalBlockedSymbolName)
                         } else {
                             stateVisualArea
                         }
+
                         transcriptArea
                     }
-                    .padding(.horizontal, WatchMetrics.contentHorizontalInset)
 
-                    Spacer(minLength: WatchSpacing.md)
-
-                    bottomActionPair
-                        .padding(.bottom, WatchSpacing.lgPlus)
+                    secondaryControlsShelf
+                        .padding(.horizontal, WatchMetrics.shapeEdge)
                 }
-                .frame(maxWidth: .infinity)
-                .containerRelativeFrame(.vertical)
-
-                // Below-the-Fold Path A Voice Controls Shelf (Stop/Mic, Mute, TTS Speaker, Phase Status)
-                secondaryControlsShelf
-                    .padding(.horizontal, WatchMetrics.contentHorizontalInset)
-                    .padding(.bottom, WatchMetrics.scrollBottomClearanceList)
             }
-        }
-        .contentMargins(.vertical, 0, for: .scrollContent)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .watchBackdrop()
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
-        .toolbar(.hidden, for: .automatic)
+        )
     }
 
-    // MARK: - Centered Target Selector (`152`: "Reply to" + "Add rate limiter ⌄")
+    // MARK: - Pinned Primary Send / Resume Control
 
-    private var centeredTargetHeader: some View {
-        VStack(spacing: WatchSpacing.xxs) {
-            Text(store.isVoiceNewTask ? "Start" : "Reply to")
-                .font(WatchTypography.voiceTargetCaption)
-                .foregroundStyle(WatchTheme.v2InkSecondary)
-                .lineLimit(1)
-
+    @ViewBuilder
+    private var primaryActionControl: some View {
+        if activePhase == .interrupted {
             Button {
-                WatchHaptics.click()
-                store.cycleVoiceTargetSession()
+                store.resumeVoiceSession()
             } label: {
-                HStack(spacing: WatchMetrics.bulletGap) {
-                    Text(targetTitle)
-                        .font(WatchTypography.voiceTargetTitle)
-                        .foregroundStyle(WatchTheme.v2InkPrimary)
+                HStack(spacing: WatchMetrics.pair) {
+                    Text("Resume")
+                        .watchFont(.act, weight: .semibold)
                         .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: WatchMetrics.trailingChevronSize, weight: .bold))
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 13, weight: .bold))
                 }
-                .padding(.horizontal, WatchSpacing.sm)
-                .padding(.vertical, WatchSpacing.xxs)
-                .contentShape(Rectangle())
+                .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
+                .padding(.horizontal, WatchMetrics.padding)
+                .frame(height: WatchMetrics.control)
+                .background(Capsule().fill(WatchTheme.ink))
             }
             .buttonStyle(WatchTactileButtonStyle())
-            .accessibilityIdentifier("watch.voice.targetSelector")
+            .watchPrimaryDoubleTap()
+            .accessibilityLabel("Resume")
+            .accessibilityIdentifier("watch.voice.resumeButton")
+        } else {
+            Button {
+                store.submitVoiceReply()
+            } label: {
+                HStack(spacing: WatchMetrics.pair) {
+                    Text("Send")
+                        .watchFont(.act, weight: .semibold)
+                        .lineLimit(1)
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .bold))
+                }
+                .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
+                .padding(.horizontal, WatchMetrics.padding)
+                .frame(height: WatchMetrics.control)
+                .background(Capsule().fill(WatchTheme.ink))
+            }
+            .buttonStyle(WatchTactileButtonStyle())
+            .watchPrimaryDoubleTap()
+            .accessibilityLabel(targetLinkState.isOk ? "Send" : "Send, queues until iPhone is back")
+            .accessibilityIdentifier("watch.voice.sendButton")
         }
-        .padding(.horizontal, WatchMetrics.contentHorizontalInset)
     }
 
-    // MARK: - Offline Queue Chip (`v2-watch-voice-offline`)
+    // MARK: - Target Selector
+
+    private var targetSelectorHeader: some View {
+        Button {
+            store.cycleVoiceTargetSession()
+        } label: {
+            HStack(spacing: WatchMetrics.pair) {
+                Text(store.isVoiceNewTask ? "Start" : "Reply to")
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.soft)
+                Text(targetTitle)
+                    .watchFont(.glance, weight: .semibold)
+                    .foregroundStyle(WatchTheme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(WatchTheme.soft)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WatchTactileButtonStyle())
+        .accessibilityIdentifier("watch.voice.targetSelector")
+    }
 
     private func offlineQueueChip(text: String, symbol: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: WatchMetrics.pair) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(WatchTheme.v2InkSecondary)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(WatchTheme.soft)
             Text(text)
-                .font(WatchTypography.metaCompact)
-                .fontWeight(.semibold)
-                .foregroundStyle(WatchTheme.v2InkSecondary)
+                .watchFont(.glance, weight: .semibold)
+                .foregroundStyle(WatchTheme.soft)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 26)
+        .padding(.horizontal, WatchMetrics.shapeEdge)
+        .frame(height: WatchMetrics.control)
         .background(WatchGlassCapsuleBackground())
         .accessibilityIdentifier("watch.voice.offlineChip")
     }
 
-    // MARK: - Waveform & Path A Phase Visual (`152` + `159`)
+    // MARK: - Waveform & Phase Visual
 
     @ViewBuilder
     private var stateVisualArea: some View {
         switch activePhase {
         case .thinking:
-            HStack(spacing: WatchMetrics.contentStackGap) {
-                WatchProgressRing(
-                    progress: nil,
-                    size: WatchMetrics.markHeaderRingSize,
-                    tint: WatchTheme.v2InkGlyph,
-                    isAnimated: !store.isVerificationMode
-                )
+            HStack(spacing: WatchMetrics.sibling) {
+                WatchMark.progress(nil, size: 18, tint: WatchTheme.ink, isAnimated: !store.isVerificationMode)
                 Text("Thinking")
-                    .font(WatchTypography.cardHeader)
-                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .watchFont(.act, weight: .semibold)
+                    .foregroundStyle(WatchTheme.soft)
             }
-            .frame(height: WatchMetrics.voiceWaveformHeight)
+            .frame(maxWidth: .infinity)
+            .frame(height: WatchMetrics.button)
 
         case .speaking:
             WatchVoiceWaveformView(
@@ -176,20 +196,16 @@ public struct WatchVoiceInputView: View {
                 level: 0.85,
                 isVerificationMode: store.isVerificationMode
             )
+            .frame(maxWidth: .infinity)
 
         case .interrupted:
-            VStack(spacing: WatchSpacing.xs) {
-                WatchStatusPill(
-                    "Paused",
-                    tone: .amber,
-                    systemName: "pause.fill"
-                )
+            VStack(alignment: .leading, spacing: WatchMetrics.pair) {
+                WatchStatusPill("Paused", tone: .amber, systemName: "pause.fill")
                 Text(store.voiceEngine.statusHint ?? "Paused by audio interruption")
-                    .font(WatchTypography.metaCompact)
-                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .watchFont(.glance)
+                    .foregroundStyle(WatchTheme.soft)
                     .lineLimit(1)
             }
-            .frame(minHeight: WatchMetrics.voiceWaveformHeight)
 
         case .listening:
             WatchVoiceWaveformView(
@@ -197,6 +213,7 @@ public struct WatchVoiceInputView: View {
                 level: currentAverageWaveformLevel,
                 isVerificationMode: store.isVerificationMode
             )
+            .frame(maxWidth: .infinity)
 
         case .idle:
             WatchVoiceWaveformView(
@@ -204,34 +221,33 @@ public struct WatchVoiceInputView: View {
                 level: 0.65,
                 isVerificationMode: true
             )
+            .frame(maxWidth: .infinity)
         }
     }
 
-    // MARK: - Centered Quoted Transcript (`152` & `159`, Honest to Path A)
+    // MARK: - Transcript
 
     @ViewBuilder
     private var transcriptArea: some View {
         if store.isVerificationMode || !store.combinedVoiceDraftText.isEmpty {
             (
                 Text("\u{201C}")
-                    .foregroundStyle(WatchTheme.v2InkBody)
+                    .foregroundStyle(WatchTheme.ink)
                 + Text(store.voiceCommittedText)
-                    .foregroundStyle(WatchTheme.v2InkBody)
+                    .foregroundStyle(WatchTheme.ink)
                 + Text(store.voicePartialWord)
-                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .foregroundStyle(WatchTheme.soft)
                 + Text("\u{201D}")
-                    .foregroundStyle(WatchTheme.v2InkBody)
+                    .foregroundStyle(WatchTheme.ink)
             )
-            .font(WatchTypography.voiceTranscript)
-            .lineSpacing(WatchTypography.bodyLineSpacing)
-            .multilineTextAlignment(.center)
+            .watchFont(.read)
+            .lineSpacing(2)
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("watch.voice.transcript")
         } else if activePhase == .listening || activePhase == .thinking {
             Button {
-                WatchHaptics.click()
                 store.launchNativeWatchDictationFallback()
             } label: {
                 Text(
@@ -239,11 +255,10 @@ public struct WatchVoiceInputView: View {
                         ? "Transcribing on iPhone…"
                         : (store.voiceEngine.isMuted ? "Microphone muted" : "Speak your instruction…")
                 )
-                .font(WatchTypography.voiceTranscript)
-                .foregroundStyle(WatchTheme.v2InkSecondary)
-                .multilineTextAlignment(.center)
+                .watchFont(.read)
+                .foregroundStyle(WatchTheme.soft)
                 .lineLimit(2)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(WatchTactileButtonStyle())
             .accessibilityIdentifier("watch.voice.transcript")
@@ -258,85 +273,16 @@ public struct WatchVoiceInputView: View {
                     }
                 )
             )
-            .font(WatchTypography.voiceTranscript)
-            .foregroundStyle(WatchTheme.v2InkPrimary)
-            .multilineTextAlignment(.center)
+            .watchFont(.read)
+            .foregroundStyle(WatchTheme.ink)
             .accessibilityIdentifier("watch.voice.dictationField")
         }
     }
 
-    // MARK: - Symmetric 42pt Bottom Action Pair (`152`: Cancel `×` + Filled Monochrome Send `↑`)
-
-    private var bottomActionPair: some View {
-        HStack(spacing: WatchMetrics.voiceActionGap) {
-            Button {
-                WatchHaptics.click()
-                onDismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: WatchMetrics.voiceCancelIconSize, weight: .semibold))
-                    .foregroundStyle(WatchTheme.v2InkGlyph)
-                    .frame(
-                        width: WatchMetrics.voiceActionDiameter,
-                        height: WatchMetrics.voiceActionDiameter
-                    )
-                    .background(
-                        Circle()
-                            .fill(WatchTheme.platterFill)
-                    )
-            }
-            .buttonStyle(WatchTactileButtonStyle())
-            .accessibilityLabel("Cancel")
-            .accessibilityIdentifier("watch.voice.close")
-
-            if activePhase == .interrupted {
-                Button {
-                    store.resumeVoiceSession()
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: WatchMetrics.voiceSendIconSize, weight: .bold))
-                        .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
-                        .frame(
-                            width: WatchMetrics.voiceActionDiameter,
-                            height: WatchMetrics.voiceActionDiameter
-                        )
-                        .background(
-                            Circle()
-                                .fill(WatchTheme.v2InkPrimary)
-                        )
-                }
-                .buttonStyle(WatchTactileButtonStyle())
-                .watchPrimaryDoubleTap()
-                .accessibilityLabel("Resume")
-                .accessibilityIdentifier("watch.voice.resumeButton")
-            } else {
-                Button {
-                    store.submitVoiceReply()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: WatchMetrics.voiceSendIconSize, weight: .bold))
-                        .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
-                        .frame(
-                            width: WatchMetrics.voiceActionDiameter,
-                            height: WatchMetrics.voiceActionDiameter
-                        )
-                        .background(
-                            Circle()
-                                .fill(WatchTheme.v2InkPrimary)
-                        )
-                }
-                .buttonStyle(WatchTactileButtonStyle())
-                .watchPrimaryDoubleTap()
-                .accessibilityLabel(targetLinkState.isOk ? "Send" : "Send, queues until iPhone is back")
-                .accessibilityIdentifier("watch.voice.sendButton")
-            }
-        }
-    }
-
-    // MARK: - Below-the-Fold Path A Controls Shelf (Digital Crown Scroll)
+    // MARK: - Path A Voice Controls Shelf
 
     private var secondaryControlsShelf: some View {
-        VStack(spacing: WatchMetrics.contentStackGap) {
+        VStack(spacing: WatchMetrics.sibling) {
             WatchStatusPill(
                 activePhase.displayLabel,
                 tone: phaseTone,
@@ -344,23 +290,23 @@ public struct WatchVoiceInputView: View {
                 accessibilityId: "watch.voice.phaseBadge"
             )
 
-            HStack(spacing: WatchMetrics.contentStackGap) {
+            HStack(spacing: WatchMetrics.sibling) {
                 Button {
                     store.toggleVoiceCaptureOrStop()
                 } label: {
                     Group {
                         if activePhase == .listening || store.isVoiceListening {
-                            RoundedRectangle(cornerRadius: WatchMetrics.voiceBarCornerRadius, style: .continuous)
-                                .fill(WatchTheme.v2InkPrimary)
-                                .frame(width: WatchMetrics.badgeCompactIconSize, height: WatchMetrics.badgeCompactIconSize)
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(WatchTheme.ink)
+                                .frame(width: 12, height: 12)
                         } else {
                             Image(systemName: "mic.fill")
-                                .font(.system(size: WatchMetrics.badgeCompactIconSize, weight: .semibold))
-                                .foregroundStyle(WatchTheme.v2InkPrimary)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(WatchTheme.ink)
                         }
                     }
-                    .frame(width: WatchMetrics.compactCTAHeight, height: WatchMetrics.compactCTAHeight)
-                    .background(Circle().fill(WatchTheme.platterFill))
+                    .frame(width: WatchMetrics.control, height: WatchMetrics.control)
+                    .background(Circle().fill(WatchTheme.platter))
                 }
                 .buttonStyle(WatchTactileButtonStyle())
                 .accessibilityLabel(activePhase == .listening ? "Stop recording" : "Start recording")
@@ -370,12 +316,10 @@ public struct WatchVoiceInputView: View {
                     store.toggleVoiceMute()
                 } label: {
                     Image(systemName: store.voiceEngine.isMuted ? "mic.slash" : "mic")
-                        .font(.system(size: WatchMetrics.badgeCompactIconSize, weight: .semibold))
-                        .foregroundStyle(
-                            store.voiceEngine.isMuted ? WatchTheme.slotCoralGlyph : WatchTheme.v2InkPrimary
-                        )
-                        .frame(width: WatchMetrics.compactCTAHeight, height: WatchMetrics.compactCTAHeight)
-                        .background(Circle().fill(WatchTheme.platterFill))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(store.voiceEngine.isMuted ? WatchTheme.coral : WatchTheme.ink)
+                        .frame(width: WatchMetrics.control, height: WatchMetrics.control)
+                        .background(Circle().fill(WatchTheme.platter))
                 }
                 .buttonStyle(WatchTactileButtonStyle())
                 .accessibilityLabel(store.voiceEngine.isMuted ? "Unmute microphone" : "Mute microphone")
@@ -385,14 +329,10 @@ public struct WatchVoiceInputView: View {
                     store.toggleVoiceFeedback()
                 } label: {
                     Image(systemName: store.voiceEngine.isVoiceFeedbackEnabled ? "speaker.wave.2" : "speaker.slash")
-                        .font(.system(size: WatchMetrics.badgeCompactIconSize, weight: .semibold))
-                        .foregroundStyle(
-                            store.voiceEngine.isVoiceFeedbackEnabled
-                                ? WatchTheme.slotIonBlue
-                                : WatchTheme.v2InkSecondary
-                        )
-                        .frame(width: WatchMetrics.compactCTAHeight, height: WatchMetrics.compactCTAHeight)
-                        .background(Circle().fill(WatchTheme.platterFill))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(store.voiceEngine.isVoiceFeedbackEnabled ? WatchTheme.blue : WatchTheme.soft)
+                        .frame(width: WatchMetrics.control, height: WatchMetrics.control)
+                        .background(Circle().fill(WatchTheme.platter))
                 }
                 .buttonStyle(WatchTactileButtonStyle())
                 .accessibilityLabel(
