@@ -8771,8 +8771,22 @@ public class AntigravityCoreCoordinator(
         val knownCount = syncState.value.summaries.firstOrNull {
             it.cascadeId == sourceCascadeId && it.originInstanceUuid == owner
         }?.stepCount ?: 0
+        val isWeakLink = client.isWeakNetworkLink()
+        val checkTotalBudgetMs = if (isWeakLink) 12_000L else 10_000L
+        val firstStageCapMs = if (isWeakLink) 7_000L else 5_500L
+        val checkBudget = OperationDeadlineBudget(
+            kind = OperationDeadlineKind.HISTORY_PAGE_LOAD,
+            totalBudgetMs = checkTotalBudgetMs,
+            singleStageCapMs = firstStageCapMs,
+            uxHintAfterMs = null,
+            clockMs = deadlineClockMs,
+        )
         val canFallbackUnaryTail = !isCloud && knownCount > index && (knownCount - index) <= 16
-        val streamTimeoutMs = if (canFallbackUnaryTail) 6_000L else 10_000L
+        val streamTimeoutMs = if (canFallbackUnaryTail) {
+            checkBudget.nextStageTimeoutMs(firstStageCapMs).coerceAtLeast(1_000L)
+        } else {
+            checkBudget.remainingMs().coerceAtLeast(1_000L)
+        }
         val fetchedSteps = verificationPermits.withPermit {
             try {
                 client.fetchBoundedHistoryPage(
@@ -8795,7 +8809,9 @@ public class AntigravityCoreCoordinator(
             } catch (err: Throwable) {
                 val isOwnerMismatchOrOffline = (err is AntigravityRpcError.HttpError && (err.statusCode == 409 || err.statusCode == 503)) ||
                     ProtocolCompatibilityEngine.isInstanceNotRegisteredError(err)
-                if (!canFallbackUnaryTail || isOwnerMismatchOrOffline) {
+                val targetHostForCircuit = owner ?: if (isCloud) "cloud" else client.host.instanceId
+                val remainingMs = checkBudget.remainingMs()
+                if (!canFallbackUnaryTail || isOwnerMismatchOrOffline || isHostCircuitOpenForTarget(targetHostForCircuit) || remainingMs < 1_500L) {
                     throw err
                 }
                 client.fetchTrajectoryStepsProtobuf(
@@ -8806,7 +8822,8 @@ public class AntigravityCoreCoordinator(
                     allowCrossHostFailover = false,
                     allowNonCriticalRepair = false,
                     repairUnknownSteps = false,
-                    perCallTimeoutMs = 6_000L,
+                    perCallTimeoutMs = remainingMs,
+                    deadlineBudget = checkBudget,
                     requestPriority = SchedulerPriority.P0_INTERACTIVE_CRITICAL,
                     readIntent = DiagnosticReadIntent.REFRESH,
                     confirmedTotalSteps = knownCount,
@@ -8858,17 +8875,52 @@ public class AntigravityCoreCoordinator(
         val original = pendingChecks.value[cascadeId] ?: return
         scope.launch {
             try {
-                if (delayed) delay(1_000)
-                if (isAppInForegroundState.value && pendingChecks.value[cascadeId] === original) {
-                    checkPendingApproval(cascadeId)
+                val isWeak = connectionStore.activeClient()?.isWeakNetworkLink() == true
+                val delaysMs = if (!delayed) {
+                    listOf(0L)
+                } else if (isWeak) {
+                    listOf(2_500L, 6_000L)
+                } else {
+                    listOf(1_500L, 4_500L)
+                }
+                for ((attemptIdx, baseDelayMs) in delaysMs.withIndex()) {
+                    try {
+                        if (baseDelayMs > 0L) {
+                            delay(OperationBudgetPolicy.jitteredDelayMs(baseDelayMs))
+                        }
+                        val conn = connectionStore.state.value
+                        val hostForCircuit = original.host ?: if (original.cloud) "cloud" else conn.activeHost?.instanceId
+                        if (!isAppInForegroundState.value ||
+                            !conn.isDeviceNetworkReachable ||
+                            conn.isNetworkingSuspended ||
+                            pendingChecks.value[cascadeId] !== original ||
+                            (hostForCircuit != null && isHostCircuitOpenForTarget(hostForCircuit))
+                        ) {
+                            return@launch
+                        }
+                        checkPendingApproval(cascadeId)
+                        if (pendingChecks.value[cascadeId] !== original) {
+                            return@launch
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        // Preserve the unresolved gate. Never start another write or an unbounded retry loop.
+                        if (error is AntigravityRpcError.Unauthorized) {
+                            chatStore.setStepLoadError(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
+                            return@launch
+                        }
+                        if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) ||
+                            attemptIdx + 1 >= delaysMs.size
+                        ) {
+                            return@launch
+                        }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: Throwable) {
-                // Preserve the unresolved gate. Do not start another write or an unbounded retry loop.
-                if (error is AntigravityRpcError.Unauthorized) {
-                    chatStore.setStepLoadError(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
-                }
+            } catch (_: Throwable) {
+                // Keep unresolved gate safe on unexpected errors outside per-attempt loop.
             }
         }
     }
@@ -9000,12 +9052,13 @@ public class AntigravityCoreCoordinator(
                             )
                         }
                     }
+                    val freshLiveWindowMs = if (client.isWeakNetworkLink()) 15_000L else 10_000L
                     val expectedStepBeforeRefresh = resolvedStepOverride
                     val isLiveStreamFresh = lastChatFrame?.let { frame ->
                         frame.first == targetCid &&
                             liveChatStreamCascadeId == targetCid &&
                             liveChatStreamJob?.isActive == true &&
-                            (currentTimeMillis() - frame.third) in 0L..10_000L
+                            (currentTimeMillis() - frame.third) in 0L..freshLiveWindowMs
                     } == true
                     if (expectedStepBeforeRefresh != null && !resolvedCloud &&
                         client.channel == RemoteConnectionChannel.CLOUD_RELAY &&
@@ -9020,7 +9073,7 @@ public class AntigravityCoreCoordinator(
                                     cascadeId = targetCid,
                                     stepIndex = resolvedStepIndex,
                                     expectedStep = expectedStepBeforeRefresh,
-                                    maxAgeMs = 10_000L,
+                                    maxAgeMs = freshLiveWindowMs,
                                 )
                             )
                         if (!isCommandFreshlyLiveVerified) {

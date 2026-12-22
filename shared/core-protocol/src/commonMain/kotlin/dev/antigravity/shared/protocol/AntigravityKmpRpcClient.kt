@@ -14295,76 +14295,125 @@ public class AntigravityKmpRpcClient(
             var serverIgnoredBoundsReason: String? = null
             val settleWindowMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 160L else 80L
             val effectiveAttemptTimeoutMs = attemptTimeoutMs.coerceAtLeast(1L)
-            val timedOut = withSafeTimeoutOrNull(effectiveAttemptTimeoutMs) {
-                coroutineScope {
-                    var settleJob: Job? = null
-                    var collectorJob: Job? = null
-                    collectorJob = launch {
-                        try {
-                            subscribeEnvelopeStream(
-                                method = "StreamAgentStateUpdates",
-                                body = body,
-                                instanceUuidOverride = targetUuid,
-                                allowCrossHostFailover = false,
-                            ).collect { frameObj ->
-                                frameJsonBytes += frameObj.toString().length
-                                val decoded = JsonStepAndSummaryDecoder.decodeAgentStateStepsUpdate(
-                                    obj = frameObj,
-                                    cascadeId = cascadeId,
-                                    requestedStartIndex = sliceStart,
-                                )
-                                if (firstFrameDeclaredTotalLength == null && decoded.totalLength != null) {
-                                    firstFrameDeclaredTotalLength = decoded.totalLength
-                                }
-                                if (decoded.hasMainTrajectoryUpdate) sawMainTrajectory = true
-                                if (sliceStart > 0 && decoded.steps.isNotEmpty()) {
-                                    val minIdx = decoded.steps.minOf { it.stepIndex }
-                                    val maxIdx = decoded.steps.maxOf { it.stepIndex }
-                                    val inRequestedCount = decoded.steps.count { it.stepIndex in sliceStart until sliceEnd }
-                                    val isUnboundedFromZeroDump = minIdx == 0 && (
-                                        decoded.steps.size > maxOf(sliceExpectedSpan * 2, sliceExpectedSpan + 32) ||
-                                            inRequestedCount == 0
-                                        )
-                                    val isEntirelyOutOfBounds = inRequestedCount == 0 && maxIdx < sliceStart
-                                    if (isUnboundedFromZeroDump || isEntirelyOutOfBounds) {
-                                        serverIgnoredBoundsReason =
-                                            "Server ignored initialStepsPageBounds [$sliceStart..$sliceEnd) " +
-                                            "(returned [${minIdx}..${maxIdx + 1}), count=${decoded.steps.size}); refusing unbounded fallback"
-                                        settleJob?.cancel()
-                                        throw SnapshotCompleteSignal()
+            val purposeCtx = currentCoroutineContext()[RequestPurposeContext]
+            val streamPageIntent = when {
+                purposeCtx?.purpose == RequestPurpose.APPROVAL_VERIFY || priority == ReadRequestPriority.P0_INTERACTIVE ->
+                    SchedulerTaskIntent.APPROVAL
+                purposeCtx?.purpose == RequestPurpose.APPROVAL_DISCOVERY ->
+                    SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC
+                isSpeculativePreload || priority == ReadRequestPriority.P3_PRELOAD ->
+                    SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD
+                readIntent == DiagnosticReadIntent.OPEN || readIntent == DiagnosticReadIntent.REFRESH ->
+                    SchedulerTaskIntent.OPEN_CHAT_FIRST_SCREEN
+                else ->
+                    SchedulerTaskIntent.USER_PAGE_HISTORY
+            }
+            val streamPageDescriptor = ScheduledTaskDescriptor(
+                intent = streamPageIntent,
+                rpcMethod = "StreamAgentStateUpdates",
+                accountKey = purposeCtx?.targetContext?.accountId ?: "default",
+                hostKey = (targetUuid ?: hostKey).trim().ifEmpty { "default-host" },
+                cascadeId = cascadeId,
+                consumer = "bounded-page-stream",
+                deadlineMs = currentTimeMillis() + remainingPageBudgetMs().coerceAtLeast(1L),
+                generation = purposeCtx?.targetContext?.generation ?: 0L,
+                isSpeculative = isSpeculativePreload || streamPageIntent.isSpeculative,
+            )
+            if (streamPageIntent == SchedulerTaskIntent.APPROVAL ||
+                streamPageIntent == SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC
+            ) {
+                taskScheduler.preemptQueuedSpeculative(
+                    hostKey = streamPageDescriptor.hostKey,
+                    keepCascadeId = cascadeId,
+                )
+            }
+            val timedOut = try {
+                taskScheduler.execute(streamPageDescriptor) { _ ->
+                    val remAfterPermitMs = minOf(effectiveAttemptTimeoutMs, remainingPageBudgetMs())
+                    if (remAfterPermitMs <= 0L) {
+                        operationTrace.recordBudgetExpired()
+                        true
+                    } else {
+                        operationTrace.recordPhysicalHttpAttempt(scheduledViaScheduler = true)
+                        withSafeTimeoutOrNull(remAfterPermitMs) {
+                            coroutineScope {
+                                var settleJob: Job? = null
+                                var collectorJob: Job? = null
+                                collectorJob = launch {
+                                    try {
+                                        subscribeEnvelopeStream(
+                                            method = "StreamAgentStateUpdates",
+                                            body = body,
+                                            instanceUuidOverride = targetUuid,
+                                            allowCrossHostFailover = false,
+                                        ).collect { frameObj ->
+                                            frameJsonBytes += frameObj.toString().length
+                                            val decoded = JsonStepAndSummaryDecoder.decodeAgentStateStepsUpdate(
+                                                obj = frameObj,
+                                                cascadeId = cascadeId,
+                                                requestedStartIndex = sliceStart,
+                                            )
+                                            if (firstFrameDeclaredTotalLength == null && decoded.totalLength != null) {
+                                                firstFrameDeclaredTotalLength = decoded.totalLength
+                                            }
+                                            if (decoded.hasMainTrajectoryUpdate) sawMainTrajectory = true
+                                            if (sliceStart > 0 && decoded.steps.isNotEmpty()) {
+                                                val minIdx = decoded.steps.minOf { it.stepIndex }
+                                                val maxIdx = decoded.steps.maxOf { it.stepIndex }
+                                                val inRequestedCount = decoded.steps.count { it.stepIndex in sliceStart until sliceEnd }
+                                                val isUnboundedFromZeroDump = minIdx == 0 && (
+                                                    decoded.steps.size > maxOf(sliceExpectedSpan * 2, sliceExpectedSpan + 32) ||
+                                                        inRequestedCount == 0
+                                                    )
+                                                val isEntirelyOutOfBounds = inRequestedCount == 0 && maxIdx < sliceStart
+                                                if (isUnboundedFromZeroDump || isEntirelyOutOfBounds) {
+                                                    serverIgnoredBoundsReason =
+                                                        "Server ignored initialStepsPageBounds [$sliceStart..$sliceEnd) " +
+                                                        "(returned [${minIdx}..${maxIdx + 1}), count=${decoded.steps.size}); refusing unbounded fallback"
+                                                    settleJob?.cancel()
+                                                    throw SnapshotCompleteSignal()
+                                                }
+                                            }
+                                            for (step in decoded.steps) {
+                                                if (step.stepIndex in sliceStart until sliceEnd) {
+                                                    stepsByIndex[step.stepIndex] = step
+                                                }
+                                            }
+                                            if (stepsByIndex.size >= sliceExpectedSpan) {
+                                                settleJob?.cancel()
+                                                throw SnapshotCompleteSignal()
+                                            }
+                                            if ((stepsByIndex.isNotEmpty() || sawMainTrajectory) && settleJob == null) {
+                                                val target = collectorJob
+                                                settleJob = launch {
+                                                    delay(settleWindowMs)
+                                                    target?.cancel(SnapshotSettleCancel())
+                                                }
+                                            }
+                                        }
+                                    } catch (_: SnapshotCompleteSignal) {
+                                        // Exact requested slice received or out-of-bounds dump aborted early.
+                                    } catch (_: SnapshotSettleCancel) {
+                                        // Settled after initial page frame.
                                     }
                                 }
-                                for (step in decoded.steps) {
-                                    if (step.stepIndex in sliceStart until sliceEnd) {
-                                        stepsByIndex[step.stepIndex] = step
-                                    }
-                                }
-                                if (stepsByIndex.size >= sliceExpectedSpan) {
+                                try {
+                                    collectorJob.join()
+                                } finally {
                                     settleJob?.cancel()
-                                    throw SnapshotCompleteSignal()
-                                }
-                                if ((stepsByIndex.isNotEmpty() || sawMainTrajectory) && settleJob == null) {
-                                    val target = collectorJob
-                                    settleJob = launch {
-                                        delay(settleWindowMs)
-                                        target?.cancel(SnapshotSettleCancel())
-                                    }
                                 }
                             }
-                        } catch (_: SnapshotCompleteSignal) {
-                            // Exact requested slice received or out-of-bounds dump aborted early.
-                        } catch (_: SnapshotSettleCancel) {
-                            // Settled after initial page frame.
-                        }
-                    }
-                    try {
-                        collectorJob.join()
-                    } finally {
-                        settleJob?.cancel()
+                            true
+                        } == null
                     }
                 }
-                true
-            } == null
+            } catch (e: SchedulerRejectedException) {
+                operationTrace.recordReadRejected()
+                throw AntigravityRpcError.HttpError(
+                    504,
+                    "StreamAgentStateUpdates bounded page [$sliceStart..$sliceEnd) deferred by scheduler (${e.reason.name})",
+                )
+            }
             serverIgnoredBoundsReason?.let { reason ->
                 val nowMs = currentTimeMillis()
                 operationTrace.recordHistoryFetch(isFullHistory = false)
@@ -14562,7 +14611,10 @@ public class AntigravityKmpRpcClient(
                         // Gated single shrink retry strictly inside remaining monotonic budget:
                         // skip immediately on tunnel unavailable, circuit/target degradation, consecutive
                         // lightweight timeouts, speculative preload, non-meaningful shrink, or low remaining budget.
-                        val isShrinkEligibleError = (e is EmptyDeclaredPage || isTransportTimeoutError(e) || isJsonPayloadLimitError(e)) &&
+                        val isSchedulerDeferred = e is AntigravityRpcError.HttpError &&
+                            e.body.contains("deferred by scheduler", ignoreCase = true)
+                        val isShrinkEligibleError = !isSchedulerDeferred &&
+                            (e is EmptyDeclaredPage || isTransportTimeoutError(e) || isJsonPayloadLimitError(e)) &&
                             !ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                         val currentSpan = currentEnd - currentStart
                         val shrunkSpan = maxOf(MIN_SHRUNK_BOUNDED_PAGE_STEPS, currentSpan / 2)

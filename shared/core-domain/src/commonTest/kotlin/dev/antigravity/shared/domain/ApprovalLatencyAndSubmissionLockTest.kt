@@ -1308,4 +1308,100 @@ class ApprovalLatencyAndSubmissionLockTest {
             }
         }
     }
+
+    @Test
+    fun checkApprovalStepRoutesThroughUnifiedSchedulerAndSkipsUnaryFallbackWhenCircuitIsOpen() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-cmd-circuit-guard"
+            val cid = "cas-cmd-circuit-guard"
+            val counterMutex = Mutex()
+            var streamAttempts = 0
+            var unaryAttempts = 0
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        if (method == "StreamAgentStateUpdates") {
+                            counterMutex.withLock { streamAttempts += 1 }
+                        }
+                        respond("Gateway Timeout", HttpStatusCode.GatewayTimeout)
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        when (method) {
+                            "GetCascadeTrajectorySteps" -> {
+                                counterMutex.withLock { unaryAttempts += 1 }
+                                respond("Gateway Timeout", HttpStatusCode.GatewayTimeout)
+                            }
+                            else -> respond(
+                                content = proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                coordinator.conversationSyncStore.upsertSummary(
+                    CascadeSummary(
+                        cascadeId = cid,
+                        title = "Circuit Guard Test",
+                        status = CortexStepStatus.WAITING,
+                        workspaceUri = "file:///Users/dev/demo-repo",
+                        stepCount = 12,
+                        originInstanceUuid = hostUuid,
+                        originHostName = "Demo-Mac",
+                    ),
+                )
+                val execBefore = coordinator.taskScheduler.diagnosticsSnapshot().totalExecuted
+                coordinator.isCircuitOpenOverrideForTesting = { it == hostUuid }
+
+                val err = runCatching {
+                    coordinator.checkApprovalStep(
+                        cascadeId = cid,
+                        sourceCascadeId = cid,
+                        index = 10,
+                        origin = hostUuid,
+                        isCloud = false,
+                    )
+                }.exceptionOrNull()
+
+                assertIs<AntigravityRpcError.HttpError>(err)
+                assertEquals(1, counterMutex.withLock { streamAttempts })
+                assertEquals(
+                    0,
+                    counterMutex.withLock { unaryAttempts },
+                    "Open host circuit must skip unary fallback to prevent retry storms on weak/dead hosts",
+                )
+                val execAfter = coordinator.taskScheduler.diagnosticsSnapshot().totalExecuted
+                assertTrue(
+                    execAfter > execBefore,
+                    "Bounded StreamAgentStateUpdates page must execute through UnifiedTaskNetworkScheduler",
+                )
+            } finally {
+                coordinator.isCircuitOpenOverrideForTesting = null
+                coordinator.close()
+            }
+        }
+    }
 }

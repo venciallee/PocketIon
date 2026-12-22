@@ -185,9 +185,17 @@ extension AntigravitySessionStore {
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-unknown", detail: "host=\(DrawerRefreshJournal.tag(check.owner ?? "")) step=\(step.stepIndex)")
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, self?.pendingApprovalChecks[cid]?.id == check.id else { return }
-            await self?.checkPendingApproval(cid)
+            // Bounded max-2 backoff checks so weak networks settle automatically without a retry storm.
+            for delaySeconds in [1.5, 4.5] {
+                try? await Task.sleep(for: .seconds(delaySeconds))
+                guard !Task.isCancelled,
+                      let self,
+                      !self.isNetworkingSuspended,
+                      self.isDeviceNetworkReachable,
+                      self.pendingApprovalChecks[cid]?.id == check.id else { return }
+                await self.checkPendingApproval(cid)
+                if self.pendingApprovalChecks[cid]?.id != check.id { return }
+            }
         }
     }
 
