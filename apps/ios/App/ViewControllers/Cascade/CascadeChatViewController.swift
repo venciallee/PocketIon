@@ -2883,19 +2883,17 @@ public struct CascadeChatViewController: View {
                                 ScrollView {
                                     VStack(alignment: .leading, spacing: 9) {
                                         staticRateLimiterShowcaseBody
+                                        // The anchor is the bottom clearance itself, so scrolling to it reaches
+                                        // the true end and hides the scroll arrow (else it covers Deny / Allow).
                                         Color.clear
-                                            .frame(height: 1)
+                                            .frame(height: 64)
                                             .id("chat-bottom-anchor")
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.top, effectiveTopInset + 4)
-                                    .padding(.bottom, 64)
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
-                                // The demo approval card is inline (live chats dock it above the composer),
-                                // so open at the bottom to keep the scroll arrow off Deny / Allow.
-                                .defaultScrollAnchor(.bottom, for: .initialOffset)
                                 .antigravitySoftTopScrollEdge(fadeHeight: 24)
                                 .scrollBounceBehavior(.always, axes: .vertical)
                                 .scrollDismissesKeyboard(.interactively)
