@@ -183,6 +183,33 @@ struct ChatSyncTransitionPolicyTests {
         #expect(!ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent: false, isVerificationMode: false))
         #expect(!ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(hasVisibleContent: false, isVerificationMode: false))
         #expect(!ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent: true, isVerificationMode: true))
+
+        // Cold open (empty canvas) must show target pill synchronously without waiting on delayed state.
+        #expect(
+            ChatFloatingPillHysteresisPolicy.effectivePill(
+                targetPill: "Loading conversation...",
+                hysteresisDisplayedPill: nil,
+                hasVisibleContent: false,
+                isVerificationMode: false
+            ) == "Loading conversation..."
+        )
+        // Cached content defers to hysteresis state so fast (<300ms) syncs stay silent.
+        #expect(
+            ChatFloatingPillHysteresisPolicy.effectivePill(
+                targetPill: "Syncing latest messages...",
+                hysteresisDisplayedPill: nil,
+                hasVisibleContent: true,
+                isVerificationMode: false
+            ) == nil
+        )
+        #expect(
+            ChatFloatingPillHysteresisPolicy.effectivePill(
+                targetPill: "Syncing latest messages...",
+                hysteresisDisplayedPill: "Syncing latest messages...",
+                hasVisibleContent: true,
+                isVerificationMode: false
+            ) == "Syncing latest messages..."
+        )
     }
 
     @Test

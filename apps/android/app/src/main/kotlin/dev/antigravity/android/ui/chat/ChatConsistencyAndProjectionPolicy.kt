@@ -833,11 +833,11 @@ internal fun resolveAndroidChatFloatingPillKind(
     if (hasPairedOrConnectedBackend && isSyncingLatestSteps) {
         return AndroidChatFloatingPillKind.SYNCING_LATEST
     }
-    if (isCascadeStreaming || hasPendingWaitingStep) {
-        return AndroidChatFloatingPillKind.NONE
-    }
     if (!hasDisplayItems && (isConnecting || isLoadingInitialChat)) {
         return AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
+    }
+    if (isCascadeStreaming || hasPendingWaitingStep) {
+        return AndroidChatFloatingPillKind.NONE
     }
     if (hasDisplayItems && isLoadingInitialChat && isAwaitingHistoricalPrefix) {
         return AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX

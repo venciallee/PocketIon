@@ -143,7 +143,12 @@ object AppGraph {
                     projectionStorage = storage,
                     scope = appScope,
                     liveCookieProvider = liveCookies,
-                )
+                ).apply {
+                    onMarkReadNotificationClear = { cascadeId ->
+                        dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
+                            .clearAlertNotification(ctx, cascadeId)
+                    }
+                }
             }
         }
     }

@@ -101,6 +101,48 @@ public struct LongTextSplitResult: Sendable, Equatable {
     }
 }
 
+/// Result of extracting a newly pasted long text block from a composer edit delta.
+/// Mirrors `dev.antigravity.shared.model.LongPasteExtraction`.
+public struct LongPasteExtraction: Sendable, Equatable {
+    public let card: LongTextCard
+    public let remainingText: String
+    public let cursorOffset: Int
+
+    public init(
+        card: LongTextCard,
+        remainingText: String,
+        cursorOffset: Int
+    ) {
+        self.card = card
+        self.remainingText = remainingText
+        self.cursorOffset = cursorOffset
+    }
+}
+
+/// Single source of truth for assembling typed text and pasted-text cards into both wire items
+/// and local optimistic/echo prompt text.
+/// Mirrors `dev.antigravity.shared.model.AssembledLongTextPrompt`.
+public struct AssembledLongTextPrompt: Sendable, Equatable {
+    public let fullPromptText: String
+    public let pastedTextItems: [String]
+    public let typedText: String
+    public let orderedTextItems: [UserInputItem]
+
+    public var hasPastedTexts: Bool { !pastedTextItems.isEmpty }
+
+    public init(
+        fullPromptText: String,
+        pastedTextItems: [String],
+        typedText: String,
+        orderedTextItems: [UserInputItem]
+    ) {
+        self.fullPromptText = fullPromptText
+        self.pastedTextItems = pastedTextItems
+        self.typedText = typedText
+        self.orderedTextItems = orderedTextItems
+    }
+}
+
 /// Pure functions (1:1 twin of KMP `dev.antigravity.shared.model.LongText`) for detecting,
 /// summarizing, classifying, and splitting long user messages into compact cards with a
 /// dedicated reading page.
@@ -425,6 +467,131 @@ public enum LongText {
         guard let raw else { return nil }
         let collapsed = collapseWhitespace(raw)
         return collapsed.isEmpty ? nil : collapsed
+    }
+
+    /// Extracts a newly pasted long text block from a single contiguous edit delta between
+    /// `previous` and `updated`.
+    ///
+    /// Only triggers when the inserted substring is multi-character (so typing the `(limit + 1)`-th
+    /// line by hand never creates a card) AND `isLong` returns `true` for the inserted substring.
+    public static func extractLongPaste(
+        previous: String,
+        updated: String,
+        columns: Int = defaultColumns,
+        limit: Int = defaultLimit
+    ) -> LongPasteExtraction? {
+        guard updated != previous, !updated.isEmpty else { return nil }
+
+        let prevUnits = Array(previous.utf16)
+        let updUnits = Array(updated.utf16)
+        let prevLen = prevUnits.count
+        let updLen = updUnits.count
+
+        var prefixLen = 0
+        let minLen = min(prevLen, updLen)
+        while prefixLen < minLen && prevUnits[prefixLen] == updUnits[prefixLen] {
+            prefixLen += 1
+        }
+        if prefixLen > 0 && UTF16.isLeadSurrogate(prevUnits[prefixLen - 1]) {
+            prefixLen -= 1
+        }
+
+        let maxSuffix = min(prevLen - prefixLen, updLen - prefixLen)
+        var suffixLen = 0
+        while suffixLen < maxSuffix &&
+            prevUnits[prevLen - 1 - suffixLen] == updUnits[updLen - 1 - suffixLen] {
+            suffixLen += 1
+        }
+        if suffixLen > 0 && UTF16.isTrailSurrogate(prevUnits[prevLen - suffixLen]) {
+            suffixLen -= 1
+        }
+
+        let insertedEnd = updLen - suffixLen
+        guard insertedEnd > prefixLen else { return nil }
+        let inserted = String(decoding: updUnits[prefixLen..<insertedEnd], as: UTF16.self)
+
+        guard isMultiCharacterInsertion(inserted) else { return nil }
+        guard isLong(inserted, columns: columns, limit: limit) else { return nil }
+
+        let prefixStr = String(decoding: prevUnits[0..<prefixLen], as: UTF16.self)
+        let suffixStr = String(decoding: prevUnits[(prevLen - suffixLen)..<prevLen], as: UTF16.self)
+        let card = makeCard(index: 0, text: inserted, limit: limit)
+        return LongPasteExtraction(
+            card: card,
+            remainingText: prefixStr + suffixStr,
+            cursorOffset: prefixLen
+        )
+    }
+
+    /// Single source of truth for assembling typed text and pasted-text cards into wire text items
+    /// and full prompt text for both encoders and optimistic/echo message construction.
+    public static func assemblePrompt(
+        typedText: String,
+        pastedTexts: [String],
+        limit: Int = defaultLimit
+    ) -> AssembledLongTextPrompt {
+        _ = limit
+        let nonEmptyPastes = pastedTexts.filter { !$0.isEmpty }
+        let trimmedTyped = typedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if nonEmptyPastes.isEmpty {
+            let ordered = trimmedTyped.isEmpty ? [] : [UserInputItem.text(trimmedTyped)]
+            return AssembledLongTextPrompt(
+                fullPromptText: trimmedTyped,
+                pastedTextItems: [],
+                typedText: trimmedTyped,
+                orderedTextItems: ordered
+            )
+        }
+
+        var pastedItems: [String] = []
+        pastedItems.reserveCapacity(nonEmptyPastes.count)
+        var ordered: [UserInputItem] = []
+        ordered.reserveCapacity(nonEmptyPastes.count + 1)
+        var fullPrompt = ""
+
+        for (idx, raw) in nonEmptyPastes.enumerated() {
+            let hasFollowing = idx < nonEmptyPastes.count - 1 || !trimmedTyped.isEmpty
+            let separator: String
+            if !hasFollowing {
+                separator = ""
+            } else if raw.hasSuffix("\n\n") {
+                separator = ""
+            } else if raw.hasSuffix("\n") {
+                separator = "\n"
+            } else {
+                separator = "\n\n"
+            }
+            let itemText = raw + separator
+            pastedItems.append(itemText)
+            ordered.append(UserInputItem.text(itemText))
+            fullPrompt += itemText
+        }
+
+        if !trimmedTyped.isEmpty {
+            ordered.append(UserInputItem.text(trimmedTyped))
+            fullPrompt += trimmedTyped
+        }
+
+        return AssembledLongTextPrompt(
+            fullPromptText: fullPrompt,
+            pastedTextItems: pastedItems,
+            typedText: trimmedTyped,
+            orderedTextItems: ordered
+        )
+    }
+
+    private static func isMultiCharacterInsertion(_ text: String) -> Bool {
+        let units = text.utf16
+        guard units.count >= 2 else { return false }
+        if text == "\r\n" { return false }
+        if units.count == 2 {
+            let first = units[units.startIndex]
+            let second = units[units.index(after: units.startIndex)]
+            if UTF16.isLeadSurrogate(first) && UTF16.isTrailSurrogate(second) {
+                return false
+            }
+        }
+        return true
     }
 
     public static func formatGroupedNumber(_ value: Int) -> String {

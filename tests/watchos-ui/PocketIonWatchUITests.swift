@@ -14,6 +14,7 @@ final class PocketIonWatchUITests: XCTestCase {
         wristLocked: Bool = false,
         voiceInterrupted: Bool = false,
         approvalRisk: String? = nil,
+        approvalCase: String? = nil,
         deepLink: String? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
@@ -29,6 +30,10 @@ final class PocketIonWatchUITests: XCTestCase {
         if let approvalRisk {
             args.append(contentsOf: ["--watch-approval-risk", approvalRisk])
             app.launchEnvironment["POCKETION_WATCH_APPROVAL_RISK"] = approvalRisk
+        }
+        if let approvalCase {
+            args.append(contentsOf: ["--watch-approval-case", approvalCase])
+            app.launchEnvironment["POCKETION_WATCH_APPROVAL_CASE"] = approvalCase
         }
         if let deepLink {
             args.append(contentsOf: ["--watch-deeplink", deepLink])
@@ -451,46 +456,57 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(waitForTextAnywhere("Listening", in: app, timeout: 5))
     }
 
-    // MARK: - WTC-17: Approval Show Details Sheet, Risk-Tiered Always Allow & Guarded Voice Confirm
+    // MARK: - WTC-17: Approval Whole-Command Visibility (`ViewThatFits`) & Post-Action Navigation
 
-    func testWTC17_ApprovalShowDetailsTieredGrantsAndRiskGuard() {
-        // 1. Low-risk test command: Show details sheet + Allow once + Always allow + guarded Say Yes / No
-        let appLow = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalRisk: "low")
-        XCTAssertTrue(appLow.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
+    func testWTC17_ApprovalWholeCommandVisibilityAndNavigation() {
+        // 1. 4-line command: fits on 46mm (shows Hold to allow), omitted on smaller 40-42mm watches
+        let appFourLine = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "four-line")
+        XCTAssertTrue(appFourLine.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
+        XCTAssertTrue(appFourLine.buttons["watch.nav.back"].exists)
+        XCTAssertTrue(appFourLine.buttons["watch.approval.deny"].exists)
+        XCTAssertTrue(appFourLine.buttons["watch.approval.openOnPhone"].exists)
+        XCTAssertFalse(appFourLine.buttons["watch.approval.showDetails"].exists)
+        XCTAssertFalse(appFourLine.buttons["watch.approval.alwaysAllow"].exists)
+        XCTAssertFalse(appFourLine.buttons["watch.approval.voiceConfirm"].exists)
 
-        let showDetails = appLow.buttons["watch.approval.showDetails"]
-        XCTAssertTrue(showDetails.waitForExistence(timeout: 5))
-        tapClearOfDock(showDetails, dock: appLow.buttons["watch.approval.deny"], in: appLow)
-
-        let detailsDone = appLow.buttons["watch.approval.detailsDone"]
-        XCTAssertTrue(detailsDone.waitForExistence(timeout: 6))
-        XCTAssertTrue(
-            appLow.staticTexts["watch.approval.detailsRiskBadge"].waitForExistence(timeout: 4)
-                || waitForTextAnywhere("Low risk", in: appLow, timeout: 4)
-        )
-        XCTAssertTrue(
-            ensureVisible(appLow.staticTexts["watch.approval.detailsCwd"], in: appLow, maxSwipes: 2)
-                || waitForTextAnywhere("/Users/dev/ledger-svc", in: appLow, timeout: 4)
-        )
-        // Scroll back to top if needed so the top-left back button is hittable before tapping.
-        if !detailsDone.isHittable {
-            appLow.swipeDown()
+        let isLargeWatch = appFourLine.frame.height >= 240
+        if isLargeWatch {
+            XCTAssertTrue(
+                appFourLine.buttons["watch.approval.allow"].waitForExistence(timeout: 4),
+                "4-line command must fit and show Hold to allow on 46mm Watch"
+            )
+        } else {
+            XCTAssertFalse(
+                appFourLine.buttons["watch.approval.allow"].exists,
+                "4-line command must hide Hold to allow on smaller 40-42mm Watches where it cannot fit whole"
+            )
         }
-        detailsDone.tap()
 
-        XCTAssertTrue(appLow.staticTexts["watch.approval.title"].waitForExistence(timeout: 6))
-        XCTAssertTrue(appLow.buttons["watch.approval.voiceConfirm"].waitForExistence(timeout: 4))
-        let alwaysAllowBtn = appLow.buttons["watch.approval.alwaysAllow"]
-        XCTAssertTrue(alwaysAllowBtn.waitForExistence(timeout: 5))
-        tapClearOfDock(alwaysAllowBtn, dock: appLow.buttons["watch.approval.deny"], in: appLow)
-        XCTAssertTrue(appLow.staticTexts["Agents"].waitForExistence(timeout: 6))
+        // 2. 5-line command: NEVER shows Hold to allow; shows Deny, On iPhone, and Too long here.
+        let appFiveLine = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "five-line")
+        XCTAssertTrue(appFiveLine.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
+        XCTAssertFalse(appFiveLine.buttons["watch.approval.allow"].exists)
+        XCTAssertTrue(appFiveLine.buttons["watch.approval.deny"].exists)
+        XCTAssertTrue(appFiveLine.buttons["watch.approval.openOnPhone"].exists)
+        XCTAssertTrue(waitForTextAnywhere("Too long here.", in: appFiveLine, timeout: 4))
 
-        // 2. High-risk command: Show details available, Always allow & Voice auto-confirm strictly hidden
-        let appHigh = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalRisk: "high")
-        XCTAssertTrue(appHigh.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
-        XCTAssertTrue(appHigh.buttons["watch.approval.showDetails"].waitForExistence(timeout: 5))
-        XCTAssertFalse(appHigh.buttons["watch.approval.alwaysAllow"].exists)
-        XCTAssertFalse(appHigh.buttons["watch.approval.voiceConfirm"].exists)
+        // 3. Non-command approval: NEVER shows Hold to allow; shows Deny and On iPhone
+        let appNonCommand = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", approvalCase: "non-command")
+        XCTAssertTrue(appNonCommand.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
+        XCTAssertFalse(appNonCommand.buttons["watch.approval.allow"].exists)
+        XCTAssertTrue(appNonCommand.buttons["watch.approval.deny"].exists)
+        XCTAssertTrue(appNonCommand.buttons["watch.approval.openOnPhone"].exists)
+
+        // 4. Deny navigates to the conversation
+        appNonCommand.buttons["watch.approval.deny"].tap()
+        XCTAssertTrue(appNonCommand.buttons["watch.chat.voiceFab"].waitForExistence(timeout: 6))
+        XCTAssertTrue(appNonCommand.staticTexts["Rate limiter"].exists)
+
+        // 5. Allow returns to where you came from (Agents home)
+        let appAllow = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
+        XCTAssertTrue(appAllow.buttons["watch.approval.allow"].waitForExistence(timeout: 8))
+        appAllow.buttons["watch.approval.allow"].tap()
+        XCTAssertTrue(appAllow.staticTexts["Agents"].waitForExistence(timeout: 6))
     }
 
     // MARK: - WTC-18: Watch v4 Frame Layout & Snapshot Verification (Clock Band + Control Row Non-Overlap)
@@ -543,7 +559,7 @@ final class PocketIonWatchUITests: XCTestCase {
                 "Scene \(scene) page title maxX (\(pageTitle.frame.maxX)) overlaps system clock (width \(app.frame.width))"
             )
 
-            let body = app.otherElements["watch.frame.body"]
+            let body = app.descendants(matching: .any)["watch.frame.body"].firstMatch
             XCTAssertTrue(
                 body.waitForExistence(timeout: 6),
                 "Scene \(scene) must render WatchFrame body container"

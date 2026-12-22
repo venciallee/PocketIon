@@ -54,6 +54,15 @@ public enum KmpRpcFallbackReason: String, Sendable, Equatable {
     }
 }
 
+/// Three-state result of `AntigravityKmpEnginePort.markRead(...)` mirroring KMP `MarkReadOutcome`.
+/// Callers must clear Swift's persisted pending mark-read record ONLY on `.confirmed`, keep it
+/// persisted on `.queuedPending`, and revert to unread on `.refused`.
+public enum KmpMarkReadOutcome: String, Sendable, Equatable {
+    case confirmed = "CONFIRMED"
+    case queuedPending = "QUEUED_PENDING"
+    case refused = "REFUSED"
+}
+
 /// Unified 3-clock SmartHeartbeat scheduling decision bridged from Shared KMP `SmartHeartbeatCoordinator`.
 public struct SmartHeartbeatDecisionSnapshot: Sendable, Equatable {
     public let kindLabel: String
@@ -747,6 +756,12 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws
 
+    /// Idempotently marks a conversation read via the shared KMP coordinator.
+    func markRead(
+        cascadeId: String,
+        instanceUuidOverride: String?
+    ) async throws -> KmpMarkReadOutcome
+
     /// Archives or unarchives a conversation via the shared KMP coordinator.
     func setConversationArchived(
         cascadeId: String,
@@ -1039,6 +1054,17 @@ public extension AntigravityKmpEnginePort {
         isUnread: Bool,
         instanceUuidOverride: String?
     ) async throws {}
+    func markRead(
+        cascadeId: String,
+        instanceUuidOverride: String?
+    ) async throws -> KmpMarkReadOutcome {
+        try await setConversationUnread(
+            cascadeId: cascadeId,
+            isUnread: false,
+            instanceUuidOverride: instanceUuidOverride
+        )
+        return .confirmed
+    }
     func setConversationArchived(
         cascadeId: String,
         isArchived: Bool,

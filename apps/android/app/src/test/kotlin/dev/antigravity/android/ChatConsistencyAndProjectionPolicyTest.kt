@@ -1013,4 +1013,76 @@ class ChatConsistencyAndProjectionPolicyTest {
             pill,
         )
     }
+
+    @Test
+    fun coldOpenStreamingConversationWithEmptyItemsShowsLoadingConversationPill() {
+        val coldStreamingPill = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = true,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = true,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = false,
+            hasUnansweredLatestUserTurn = false,
+            isAwaitingHistoricalPrefix = false,
+        )
+        assertEquals(
+            "Cold-opening a running conversation before steps arrive must show Loading conversation rather than flashing empty-history card",
+            AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION,
+            coldStreamingPill,
+        )
+
+        val visibleStreamingPill = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = true,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = true,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = true,
+            hasUnansweredLatestUserTurn = false,
+            isAwaitingHistoricalPrefix = false,
+        )
+        assertEquals(
+            "Once messages are visible, active streaming suppresses the floating loading pill",
+            AndroidChatFloatingPillKind.NONE,
+            visibleStreamingPill,
+        )
+
+        val internalOnlyStreamingLoadedPill = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = false,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = true,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = false,
+            hasUnansweredLatestUserTurn = false,
+            isAwaitingHistoricalPrefix = false,
+        )
+        assertEquals(
+            "Once initial load finished with only internal running steps, live Working indicator owns the state without chat-loading-steps",
+            AndroidChatFloatingPillKind.NONE,
+            internalOnlyStreamingLoadedPill,
+        )
+    }
 }

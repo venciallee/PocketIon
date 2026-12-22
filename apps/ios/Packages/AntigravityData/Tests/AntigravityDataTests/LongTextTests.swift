@@ -201,4 +201,323 @@ final class LongTextTests: XCTestCase {
             "Synthetic log A line 1"
         )
     }
+
+    func testExtractLongPasteHandlesPositionsSelectionAndIgnoresManualTyping() {
+        let longBlock = (1...25).map { "Synthetic paste line \($0)" }.joined(separator: "\n")
+
+        let intoEmpty = LongText.extractLongPaste(
+            previous: "",
+            updated: longBlock,
+            columns: 36,
+            limit: 14
+        )
+        XCTAssertNotNil(intoEmpty)
+        XCTAssertEqual(intoEmpty?.card.text, longBlock)
+        XCTAssertEqual(intoEmpty?.remainingText, "")
+        XCTAssertEqual(intoEmpty?.cursorOffset, 0)
+        XCTAssertEqual(intoEmpty?.card.size, LongTextSize(count: 25, unit: .lines))
+
+        let withBefore = LongText.extractLongPaste(
+            previous: "Check this: ",
+            updated: "Check this: \(longBlock)",
+            columns: 36,
+            limit: 14
+        )
+        XCTAssertNotNil(withBefore)
+        XCTAssertEqual(withBefore?.card.text, longBlock)
+        XCTAssertEqual(withBefore?.remainingText, "Check this: ")
+        XCTAssertEqual(withBefore?.cursorOffset, "Check this: ".utf16.count)
+
+        let withAfter = LongText.extractLongPaste(
+            previous: " please explain",
+            updated: "\(longBlock) please explain",
+            columns: 36,
+            limit: 14
+        )
+        XCTAssertNotNil(withAfter)
+        XCTAssertEqual(withAfter?.card.text, longBlock)
+        XCTAssertEqual(withAfter?.remainingText, " please explain")
+        XCTAssertEqual(withAfter?.cursorOffset, 0)
+
+        let withBoth = LongText.extractLongPaste(
+            previous: "Before  After",
+            updated: "Before \(longBlock) After",
+            columns: 36,
+            limit: 14
+        )
+        XCTAssertNotNil(withBoth)
+        XCTAssertEqual(withBoth?.card.text, longBlock)
+        XCTAssertEqual(withBoth?.remainingText, "Before  After")
+        XCTAssertEqual(withBoth?.cursorOffset, "Before ".utf16.count)
+
+        let replaced = LongText.extractLongPaste(
+            previous: "Start [SELECTED] End",
+            updated: "Start \(longBlock) End",
+            columns: 36,
+            limit: 14
+        )
+        XCTAssertNotNil(replaced)
+        XCTAssertEqual(replaced?.card.text, longBlock)
+        XCTAssertEqual(replaced?.remainingText, "Start  End")
+        XCTAssertEqual(replaced?.cursorOffset, "Start ".utf16.count)
+
+        let atLimit = (1...14).map { "line \($0)" }.joined(separator: "\n")
+        XCTAssertNil(
+            LongText.extractLongPaste(
+                previous: atLimit,
+                updated: "\(atLimit)\n",
+                columns: 36,
+                limit: 14
+            )
+        )
+        XCTAssertNil(
+            LongText.extractLongPaste(
+                previous: "\(atLimit)\n",
+                updated: "\(atLimit)\nx",
+                columns: 36,
+                limit: 14
+            )
+        )
+
+        let shortPaste = (1...5).map { "short \($0)" }.joined(separator: "\n")
+        XCTAssertNil(
+            LongText.extractLongPaste(
+                previous: "",
+                updated: shortPaste,
+                columns: 36,
+                limit: 14
+            )
+        )
+    }
+
+    func testAssemblePromptAndPastedTextChipRoundTrip() {
+        let cardA = (1...25).map { "Card A line \($0)" }.joined(separator: "\n")
+        let cardB = "/plan\n" + (2...25).map { "Card B line \($0)" }.joined(separator: "\n")
+
+        let cardAndWords = LongText.assemblePrompt(
+            typedText: "Summarize this",
+            pastedTexts: [cardA],
+            limit: 14
+        )
+        XCTAssertEqual(cardAndWords.fullPromptText, "\(cardA)\n\nSummarize this")
+        XCTAssertEqual(cardAndWords.pastedTextItems, ["\(cardA)\n\n"])
+        XCTAssertEqual(cardAndWords.typedText, "Summarize this")
+        XCTAssertEqual(cardAndWords.orderedTextItems, [.text("\(cardA)\n\n"), .text("Summarize this")])
+
+        let twoCards = LongText.assemblePrompt(
+            typedText: "",
+            pastedTexts: [cardA, cardB],
+            limit: 14
+        )
+        XCTAssertEqual(twoCards.fullPromptText, "\(cardA)\n\n\(cardB)")
+        XCTAssertEqual(twoCards.pastedTextItems, ["\(cardA)\n\n", cardB])
+        XCTAssertEqual(twoCards.orderedTextItems, [.text("\(cardA)\n\n"), .text(cardB)])
+
+        let sample = "Synthetic Header — 中文 🚀\n" + (2...25).map { "row \($0)" }.joined(separator: "\n")
+        let chip = ComposerAttachmentChip.pastedText(id: "pasted-1", text: sample)
+        XCTAssertEqual(chip.kind, .pastedText)
+        XCTAssertTrue(chip.isPastedText)
+        XCTAssertEqual(chip.mimeType, "text/plain")
+        XCTAssertEqual(chip.label, LongText.title(sample))
+        XCTAssertEqual(chip.decodedPastedText, sample)
+        XCTAssertNil(StepMediaAttachment.fromComposerChip(chip))
+    }
+
+    func testRpcAndDirectOnePlatformEncodersTreatPastedTextAsTextNeverMedia() {
+        let cardA = (1...25).map { "Synthetic log A line \($0)" }.joined(separator: "\n")
+        let cardB = (1...25).map { "Synthetic log B line \($0)" }.joined(separator: "\n")
+        let slashCard = "/plan\n" + (2...25).map { "Do not run slash line \($0)" }.joined(separator: "\n")
+        let chipA = ComposerAttachmentChip.pastedText(id: "p-a", text: cardA)
+        let chipB = ComposerAttachmentChip.pastedText(id: "p-b", text: cardB)
+        let slashChip = ComposerAttachmentChip.pastedText(id: "p-slash", text: slashCard)
+        let img = ComposerAttachmentChip(
+            id: "img-1",
+            kind: .imageScreenshot,
+            label: "sample.png",
+            targetUri: "file:///tmp/sample.png",
+            mimeType: "image/png",
+            inlineBase64Data: "iVBORw0KGgo="
+        )
+
+        let cardAndWords = AntigravityRPCClient.buildUserCascadeMessagePayloadItems(
+            message: "Please summarize",
+            attachments: [chipA]
+        )
+        XCTAssertEqual(cardAndWords.items.count, 2)
+        XCTAssertEqual(cardAndWords.items[0].objectValue?["text"]?.stringValue, "\(cardA)\n\n")
+        XCTAssertEqual(cardAndWords.items[1].objectValue?["text"]?.stringValue, "Please summarize")
+        XCTAssertTrue(cardAndWords.mediaItems.isEmpty)
+
+        let twoCards = AntigravityRPCClient.buildUserCascadeMessagePayloadItems(
+            message: "",
+            attachments: [chipA, chipB]
+        )
+        XCTAssertEqual(twoCards.items.count, 2)
+        XCTAssertEqual(twoCards.items[0].objectValue?["text"]?.stringValue, "\(cardA)\n\n")
+        XCTAssertEqual(twoCards.items[1].objectValue?["text"]?.stringValue, cardB)
+        XCTAssertTrue(twoCards.mediaItems.isEmpty)
+
+        let onlyCard = AntigravityRPCClient.buildUserCascadeMessagePayloadItems(
+            message: "",
+            attachments: [chipA]
+        )
+        XCTAssertEqual(onlyCard.items.count, 1)
+        XCTAssertEqual(onlyCard.items[0].objectValue?["text"]?.stringValue, cardA)
+        XCTAssertFalse(onlyCard.items.contains { ($0.objectValue?["text"]?.stringValue ?? "").localizedCaseInsensitiveContains("Inspect attached context") })
+        XCTAssertTrue(onlyCard.mediaItems.isEmpty)
+
+        let slashEncoded = AntigravityRPCClient.buildUserCascadeMessagePayloadItems(
+            message: "",
+            attachments: [slashChip]
+        )
+        XCTAssertEqual(slashEncoded.items.count, 1)
+        XCTAssertEqual(slashEncoded.items[0].objectValue?["text"]?.stringValue, slashCard)
+        XCTAssertNil(slashEncoded.items[0].objectValue?["item"])
+        XCTAssertTrue(slashEncoded.mediaItems.isEmpty)
+
+        let cardAndPicture = AntigravityRPCClient.buildUserCascadeMessagePayloadItems(
+            message: "Compare",
+            attachments: [chipA, img]
+        )
+        XCTAssertEqual(cardAndPicture.items.count, 2)
+        XCTAssertEqual(cardAndPicture.mediaItems.count, 1)
+        XCTAssertEqual(cardAndPicture.mediaItems[0].objectValue?["mimeType"]?.stringValue, "image/png")
+
+        let directData = DirectOnePlatformCodec.encodeSendUserCascadeMessageRequest(
+            cascadeId: "cas-1",
+            messageText: "Compare",
+            attachments: [chipA, img]
+        )
+        let directText = String(decoding: directData, as: UTF8.self)
+        XCTAssertTrue(directText.contains("Synthetic log A line 1"))
+        XCTAssertTrue(directText.contains("Compare"))
+        XCTAssertTrue(directText.contains("image/png"))
+        XCTAssertFalse(directText.contains("text/plain"))
+        XCTAssertFalse(directText.contains("Inspect attached context"))
+    }
+
+    func testEchoReconciliationMatchesItemsHostJoinedTextHostQueueAndOfflineRestart() {
+        let longLog = (1...25).map { "2026-12-22T10:00:\(String(format: "%02d", $0))Z synthetic worker event \($0)" }.joined(separator: "\n")
+        let typedWords = "Find the root cause"
+        let chip = ComposerAttachmentChip.pastedText(id: "p-1", text: longLog)
+        let assembled = LongText.assemblePrompt(typedText: typedWords, pastedTexts: [longLog])
+        let nonPastedMedia = [chip].compactMap { StepMediaAttachment.fromComposerChip($0) }
+        XCTAssertTrue(nonPastedMedia.isEmpty)
+
+        let optimistic = CascadeStep(
+            cascadeId: "cas-echo-1",
+            stepIndex: 2,
+            type: .userInput,
+            status: .done,
+            userInput: assembled.fullPromptText,
+            userInputItems: assembled.orderedTextItems,
+            attachedMedia: nonPastedMedia,
+            clientMessageId: "client-long-1",
+            isOptimisticLocal: true
+        )
+        let pending = PendingMessageRecord(
+            identity: MessageIdentity(
+                clientMessageId: "client-long-1",
+                cascadeId: "cas-echo-1",
+                createdAtMs: 1_000,
+                sendSequence: 1,
+                localDisplayId: "local-long-1"
+            ),
+            baselineMaxStepIndex: 1,
+            normalizedPrompt: MessageEchoReconciler.normalizePrompt(assembled.fullPromptText),
+            attachmentSignature: AttachmentMatchSignature.fromStep(optimistic),
+            isBrandNewSession: false,
+            deliveryState: .sending,
+            step: optimistic,
+            expiresAt: Date(timeIntervalSince1970: 60)
+        )
+
+        let serverWithItems = CascadeStep(
+            cascadeId: "cas-echo-1",
+            stepIndex: 2,
+            type: .userInput,
+            status: .done,
+            userInput: assembled.fullPromptText,
+            userInputItems: [.text("\(longLog)\n\n"), .text(typedWords)]
+        )
+        let resItems = MessageEchoReconciler.reconcile(
+            cascadeId: "cas-echo-1",
+            confirmedServerSteps: [serverWithItems],
+            pendingMessages: [pending],
+            confirmedMappings: [:],
+            source: .streamDelta,
+            now: Date(timeIntervalSince1970: 2)
+        )
+        XCTAssertEqual(resItems.presentationSteps.count, 1)
+        XCTAssertTrue(resItems.remainingPending.isEmpty)
+        XCTAssertTrue(resItems.newlyConfirmedClientMessageIds.contains("client-long-1"))
+
+        let serverJoinedOnly = CascadeStep(
+            cascadeId: "cas-echo-1",
+            stepIndex: 2,
+            type: .userInput,
+            status: .done,
+            userInput: "\(longLog)\n\(typedWords)",
+            userInputItems: []
+        )
+        let resJoined = MessageEchoReconciler.reconcile(
+            cascadeId: "cas-echo-1",
+            confirmedServerSteps: [serverJoinedOnly],
+            pendingMessages: [pending],
+            confirmedMappings: [:],
+            source: .streamDelta,
+            now: Date(timeIntervalSince1970: 2)
+        )
+        XCTAssertEqual(resJoined.presentationSteps.count, 1)
+        XCTAssertTrue(resJoined.remainingPending.isEmpty)
+        XCTAssertTrue(resJoined.newlyConfirmedClientMessageIds.contains("client-long-1"))
+
+        let cardOnly = LongText.assemblePrompt(typedText: "", pastedTexts: [longLog])
+        let queuedOptimistic = CascadeStep(
+            cascadeId: "cas-queue-1",
+            stepIndex: 4,
+            type: .userInput,
+            status: .pending,
+            userInput: cardOnly.fullPromptText,
+            userInputItems: cardOnly.orderedTextItems,
+            isQueuedInOutbox: true,
+            clientMessageId: "client-queued-card",
+            isOptimisticLocal: true
+        )
+        let queuedPending = PendingMessageRecord(
+            identity: MessageIdentity(
+                clientMessageId: "client-queued-card",
+                cascadeId: "cas-queue-1",
+                createdAtMs: 5_000,
+                sendSequence: 2,
+                localDisplayId: "local-queued-card"
+            ),
+            baselineMaxStepIndex: 3,
+            normalizedPrompt: MessageEchoReconciler.normalizePrompt(cardOnly.fullPromptText),
+            attachmentSignature: AttachmentMatchSignature.fromStep(queuedOptimistic),
+            isBrandNewSession: false,
+            deliveryState: .pending,
+            step: queuedOptimistic,
+            expiresAt: Date(timeIntervalSince1970: 120)
+        )
+        let serverCardOnly = CascadeStep(
+            cascadeId: "cas-queue-1",
+            stepIndex: 4,
+            type: .userInput,
+            status: .done,
+            userInput: longLog,
+            userInputItems: [.text(longLog)]
+        )
+        let resQueued = MessageEchoReconciler.reconcile(
+            cascadeId: "cas-queue-1",
+            confirmedServerSteps: [serverCardOnly],
+            pendingMessages: [queuedPending],
+            confirmedMappings: [:],
+            source: .streamDelta,
+            now: Date(timeIntervalSince1970: 15)
+        )
+        XCTAssertEqual(resQueued.presentationSteps.count, 1)
+        XCTAssertTrue(resQueued.remainingPending.isEmpty)
+        XCTAssertTrue(resQueued.newlyConfirmedClientMessageIds.contains("client-queued-card"))
+    }
 }

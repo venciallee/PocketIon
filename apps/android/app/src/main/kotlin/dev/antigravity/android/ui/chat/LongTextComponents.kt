@@ -346,6 +346,7 @@ fun LongTextViewerOverlay(
     presentation: LongTextViewerPresentation,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onEdit: (() -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -445,6 +446,13 @@ fun LongTextViewerOverlay(
             closeTestTag = "btn-long-text-close",
             copyTestTag = "btn-long-text-copy",
             shareTestTag = "btn-long-text-share",
+            onEdit = onEdit?.let { editAction ->
+                {
+                    onDismiss()
+                    editAction()
+                }
+            },
+            editTestTag = "btn-long-text-edit",
         ) { innerPadding ->
             SelectionContainer {
                 LazyColumn(

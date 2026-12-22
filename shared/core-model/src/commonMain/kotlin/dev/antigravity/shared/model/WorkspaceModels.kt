@@ -3105,6 +3105,20 @@ public data class ComposerAttachmentChip(
         PDF_DOCUMENT,
         VIDEO_CLIP,
         DIFF_QUOTE,
+        PASTED_TEXT,
+    }
+
+    public val isPastedText: Boolean
+        get() = kind == Kind.PASTED_TEXT
+
+    /**
+     * Decodes UTF-8 pasted text stored in [inlinePayload] when [kind] is [Kind.PASTED_TEXT].
+     */
+    public fun decodedPastedText(): String? {
+        if (kind != Kind.PASTED_TEXT) return null
+        val payload = inlinePayload?.takeIf { it.isNotEmpty() } ?: return null
+        val bytes = decodeBase64FlexibleBytes(payload) ?: return null
+        return bytes.decodeToString()
     }
 
     public object KindSerializer : ResilientEnumSerializer<Kind>(
@@ -3112,6 +3126,48 @@ public data class ComposerAttachmentChip(
         entriesProvider = { Kind.entries },
         fallbackProvider = { Kind.FILE_MENTION },
     )
+
+    public companion object {
+        private const val BASE64_ALPHABET =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+        /**
+         * Creates a [ComposerAttachmentChip] representing a long pasted text card.
+         * Stores UTF-8 text as Base64 in [inlinePayload] so drafts, queue, outbox, and KMP-Swift
+         * bridge carry it seamlessly.
+         */
+        public fun pastedText(
+            id: String,
+            text: String,
+        ): ComposerAttachmentChip = ComposerAttachmentChip(
+            id = id,
+            kind = Kind.PASTED_TEXT,
+            label = LongText.title(text),
+            targetUri = "pasted-text://$id",
+            mimeType = "text/plain",
+            inlinePayload = encodeUtf8Base64(text),
+        )
+
+        public fun encodeUtf8Base64(text: String): String {
+            val bytes = text.encodeToByteArray()
+            if (bytes.isEmpty()) return ""
+            val out = StringBuilder(((bytes.size + 2) / 3) * 4)
+            var i = 0
+            while (i < bytes.size) {
+                val b0 = bytes[i].toInt() and 0xFF
+                val hasB1 = i + 1 < bytes.size
+                val hasB2 = i + 2 < bytes.size
+                val b1 = if (hasB1) bytes[i + 1].toInt() and 0xFF else 0
+                val b2 = if (hasB2) bytes[i + 2].toInt() and 0xFF else 0
+                out.append(BASE64_ALPHABET[b0 ushr 2])
+                out.append(BASE64_ALPHABET[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+                out.append(if (hasB1) BASE64_ALPHABET[((b1 and 0x0F) shl 2) or (b2 ushr 6)] else '=')
+                out.append(if (hasB2) BASE64_ALPHABET[b2 and 0x3F] else '=')
+                i += 3
+            }
+            return out.toString()
+        }
+    }
 }
 
 @Serializable

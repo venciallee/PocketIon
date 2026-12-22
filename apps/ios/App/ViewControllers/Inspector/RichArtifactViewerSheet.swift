@@ -29,6 +29,9 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
     public let copyAccessibilityLabel: String
     public let copyAccessibilityIdentifier: String
     public let onCopy: () -> Void
+    public let editAccessibilityLabel: String
+    public let editAccessibilityIdentifier: String
+    public let onEdit: (() -> Void)?
     public let containerAccessibilityIdentifier: String
     @ViewBuilder public let content: () -> Content
 
@@ -48,6 +51,9 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
         copyAccessibilityLabel: String,
         copyAccessibilityIdentifier: String,
         onCopy: @escaping () -> Void,
+        editAccessibilityLabel: String = "Edit",
+        editAccessibilityIdentifier: String = "btn-long-text-edit",
+        onEdit: (() -> Void)? = nil,
         containerAccessibilityIdentifier: String,
         @ViewBuilder content: @escaping () -> Content
     ) {
@@ -66,6 +72,9 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
         self.copyAccessibilityLabel = copyAccessibilityLabel
         self.copyAccessibilityIdentifier = copyAccessibilityIdentifier
         self.onCopy = onCopy
+        self.editAccessibilityLabel = editAccessibilityLabel
+        self.editAccessibilityIdentifier = editAccessibilityIdentifier
+        self.onEdit = onEdit
         self.containerAccessibilityIdentifier = containerAccessibilityIdentifier
         self.content = content
     }
@@ -153,6 +162,18 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
 
     private var floatingBottomActionPill: some View {
         HStack(spacing: PocketIonSpacing.s4) {
+            if let onEdit {
+                PocketIonSheetNestedIconButton(
+                    systemImage: "pencil",
+                    diameter: 40,
+                    iconSize: 16,
+                    iconWeight: .medium,
+                    iconTint: AntigravityTheme.inkReading,
+                    accessibilityLabel: editAccessibilityLabel,
+                    accessibilityIdentifier: editAccessibilityIdentifier,
+                    action: onEdit
+                )
+            }
             PocketIonSheetNestedIconButton(
                 systemImage: didCopy ? "checkmark" : "doc.on.doc",
                 diameter: 40,

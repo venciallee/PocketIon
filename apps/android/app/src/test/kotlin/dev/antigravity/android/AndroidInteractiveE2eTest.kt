@@ -10521,11 +10521,12 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("home-running-item-demo-run-9").assertIsDisplayed()
             composeRule.onNodeWithTag("home-running-item-demo-run-8").assertDoesNotExist()
 
-            // Overflow opens full Unread sheet and closes cleanly.
+            // Overflow opens full Unread sheet (without duplicate Mark all read action) and closes cleanly.
             composeRule.onNodeWithTag("home-unread-overflow").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
             composeRule.onNodeWithTag("sheet-unread-demo-unread-1").assertIsDisplayed()
+            assertEquals(1, composeRule.onAllNodesWithText("Mark all read").fetchSemanticsNodes().size)
             composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-unread-sheet").assertDoesNotExist()

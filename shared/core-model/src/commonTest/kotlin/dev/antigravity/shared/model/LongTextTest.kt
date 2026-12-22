@@ -222,4 +222,153 @@ class LongTextTest {
             LongText.singleLinePreview(promptText = longA, limit = 14),
         )
     }
+
+    @Test
+    fun extractLongPasteHandlesPositionsSelectionAndIgnoresManualTyping() {
+        val longBlock = (1..25).joinToString("\n") { "Synthetic paste line $it" }
+
+        // 1. Empty field -> paste long block
+        val intoEmpty = LongText.extractLongPaste(
+            previous = "",
+            updated = longBlock,
+            columns = 36,
+            limit = 14,
+        )
+        assertTrue(intoEmpty != null)
+        assertEquals(longBlock, intoEmpty.card.text)
+        assertEquals("", intoEmpty.remainingText)
+        assertEquals(0, intoEmpty.cursorOffset)
+        assertEquals(LongTextSize(25, LongTextSizeUnit.LINES), intoEmpty.card.size)
+
+        // 2. Text before paste
+        val withBefore = LongText.extractLongPaste(
+            previous = "Check this: ",
+            updated = "Check this: $longBlock",
+            columns = 36,
+            limit = 14,
+        )
+        assertTrue(withBefore != null)
+        assertEquals(longBlock, withBefore.card.text)
+        assertEquals("Check this: ", withBefore.remainingText)
+        assertEquals("Check this: ".length, withBefore.cursorOffset)
+
+        // 3. Text after paste
+        val withAfter = LongText.extractLongPaste(
+            previous = " please explain",
+            updated = "$longBlock please explain",
+            columns = 36,
+            limit = 14,
+        )
+        assertTrue(withAfter != null)
+        assertEquals(longBlock, withAfter.card.text)
+        assertEquals(" please explain", withAfter.remainingText)
+        assertEquals(0, withAfter.cursorOffset)
+
+        // 4. Both before and after
+        val withBoth = LongText.extractLongPaste(
+            previous = "Before  After",
+            updated = "Before $longBlock After",
+            columns = 36,
+            limit = 14,
+        )
+        assertTrue(withBoth != null)
+        assertEquals(longBlock, withBoth.card.text)
+        assertEquals("Before  After", withBoth.remainingText)
+        assertEquals("Before ".length, withBoth.cursorOffset)
+
+        // 5. Replacing a selected span
+        val replaced = LongText.extractLongPaste(
+            previous = "Start [SELECTED] End",
+            updated = "Start $longBlock End",
+            columns = 36,
+            limit = 14,
+        )
+        assertTrue(replaced != null)
+        assertEquals(longBlock, replaced.card.text)
+        assertEquals("Start  End", replaced.remainingText)
+        assertEquals("Start ".length, replaced.cursorOffset)
+
+        // 6. Typing the (limit + 1)-th newline or single character by hand NEVER triggers a card
+        val atLimit = (1..14).joinToString("\n") { "line $it" }
+        assertNull(
+            LongText.extractLongPaste(
+                previous = atLimit,
+                updated = "$atLimit\n",
+                columns = 36,
+                limit = 14,
+            ),
+        )
+        assertNull(
+            LongText.extractLongPaste(
+                previous = "$atLimit\n",
+                updated = "$atLimit\nx",
+                columns = 36,
+                limit = 14,
+            ),
+        )
+
+        // 7. Short multi-line paste below limit does NOT trigger a card
+        val shortPaste = (1..5).joinToString("\n") { "short $it" }
+        assertNull(
+            LongText.extractLongPaste(
+                previous = "",
+                updated = shortPaste,
+                columns = 36,
+                limit = 14,
+            ),
+        )
+    }
+
+    @Test
+    fun assemblePromptOrdersCardsBeforeTypedTextAndPreservesRawSlashText() {
+        val cardA = (1..25).joinToString("\n") { "Card A line $it" }
+        val cardB = "/plan\n" + (2..25).joinToString("\n") { "Card B line $it" }
+
+        // Card + words
+        val cardAndWords = LongText.assemblePrompt(
+            typedText = "Summarize this",
+            pastedTexts = listOf(cardA),
+            limit = 14,
+        )
+        assertEquals("$cardA\n\nSummarize this", cardAndWords.fullPromptText)
+        assertEquals(listOf("$cardA\n\n"), cardAndWords.pastedTextItems)
+        assertEquals("Summarize this", cardAndWords.typedText)
+        assertEquals(2, cardAndWords.orderedTextItems.size)
+        assertEquals(UserInputItem.text("$cardA\n\n"), cardAndWords.orderedTextItems[0])
+        assertEquals(UserInputItem.text("Summarize this"), cardAndWords.orderedTextItems[1])
+
+        // Two cards, no typed text
+        val twoCards = LongText.assemblePrompt(
+            typedText = "",
+            pastedTexts = listOf(cardA, cardB),
+            limit = 14,
+        )
+        assertEquals("$cardA\n\n$cardB", twoCards.fullPromptText)
+        assertEquals(listOf("$cardA\n\n", cardB), twoCards.pastedTextItems)
+        assertEquals("", twoCards.typedText)
+        assertEquals(2, twoCards.orderedTextItems.size)
+        assertEquals(UserInputItem.text(cardB), twoCards.orderedTextItems[1])
+
+        // Single card only
+        val onlyCard = LongText.assemblePrompt(
+            typedText = "   ",
+            pastedTexts = listOf(cardA),
+            limit = 14,
+        )
+        assertEquals(cardA, onlyCard.fullPromptText)
+        assertEquals(listOf(cardA), onlyCard.pastedTextItems)
+        assertEquals(1, onlyCard.orderedTextItems.size)
+    }
+
+    @Test
+    fun pastedTextChipRoundTripsUtf8AndIsExcludedFromStepMediaAttachments() {
+        val sample = "Synthetic Header — 中文 🚀\n" + (2..25).joinToString("\n") { "row $it" }
+        val chip = ComposerAttachmentChip.pastedText(id = "pasted-1", text = sample)
+        assertEquals(ComposerAttachmentChip.Kind.PASTED_TEXT, chip.kind)
+        assertTrue(chip.isPastedText)
+        assertEquals("text/plain", chip.mimeType)
+        assertEquals(LongText.title(sample), chip.label)
+        assertEquals(sample, chip.decodedPastedText())
+        assertNull(StepMediaAttachment.fromComposerChip(chip))
+    }
 }

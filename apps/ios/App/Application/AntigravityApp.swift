@@ -78,6 +78,9 @@ public struct AntigravityApp: App {
         self._activeShowcaseCase = State(initialValue: showcaseCase)
         self._launchAppearanceOverride = State(initialValue: appearanceOverride)
         if launchCase == nil && showcaseCase == nil && !isSettingsVerify {
+            initialStore.onMarkReadNotificationClear = { cascadeId in
+                NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
+            }
             LiveActivityCoordinator.shared.attach(store: initialStore)
             WatchConnectivityBridge.shared.activateEarly(store: initialStore)
         }

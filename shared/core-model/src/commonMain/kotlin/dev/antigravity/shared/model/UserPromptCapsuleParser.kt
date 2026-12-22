@@ -628,6 +628,7 @@ public object UserPromptCapsuleParser {
             ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
             ComposerAttachmentChip.Kind.AUDIO_CLIP,
             ComposerAttachmentChip.Kind.VIDEO_CLIP,
+            ComposerAttachmentChip.Kind.PASTED_TEXT,
             -> PromptCapsuleKind.FILE
         }
         val cleanLabel = when {

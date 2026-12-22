@@ -643,9 +643,10 @@ extension AntigravitySessionStore {
         verifyRelayEndToEnd: Bool = false,
         targetScope: AgentsHostFilterScope? = nil,
         expectedGeneration: UInt64? = nil,
-        silent: Bool = false
+        silent: Bool = false,
+        allowWhileNetworkingSuspended: Bool = false
     ) async {
-        guard !isNetworkingSuspended else { return }
+        guard allowWhileNetworkingSuspended || !isNetworkingSuspended else { return }
         let generation = expectedGeneration ?? hostSwitchGeneration
         let shouldShowRefreshIndicator = !silent || summaries.isEmpty
         if shouldShowRefreshIndicator {
@@ -658,15 +659,16 @@ extension AntigravitySessionStore {
                 isRefreshingSummaries = (activeRefreshCount > 0)
             }
         }
-        guard let client = rpcClient else { return }
+        guard kmpEngine != nil || rpcClient != nil else { return }
+        let client = rpcClient
 
         backgroundPollCounter += 1
         let isRelay = (activeHost.channel == .cloudRelay)
         let effectiveScope = targetScope ?? selectedHostScope
-        if forceFullSync {
+        if forceFullSync, let client {
             await client.invalidateReadMicroCache()
         }
-        if isRelay && forceFullSync && effectiveScope == .antigravityCloud {
+        if isRelay && forceFullSync && effectiveScope == .antigravityCloud && !isNetworkingSuspended {
             await clearDirectCloudNegativeCacheAndResetClient()
         }
         let syncTimeout: TimeInterval = isRelay ? 14.0 : 6.0
@@ -678,7 +680,7 @@ extension AntigravitySessionStore {
             let probeStartedAt = Date()
             do {
                 let wasOnlineBeforeProbe = isLiveBackendConnected && activeHost.isOnline
-                let shouldDeferSoftOffline = !verifyRelayEndToEnd && wasOnlineBeforeProbe && isDeviceNetworkReachable
+                let shouldDeferSoftOffline = !isNetworkingSuspended && !verifyRelayEndToEnd && wasOnlineBeforeProbe && isDeviceNetworkReachable
                 var probe: HostReachabilityProbeResult
                 if let kmpEngine {
                     probe = try await kmpEngine.probeHostReachability(
@@ -686,15 +688,17 @@ extension AntigravitySessionStore {
                         verifyEndToEnd: verifyRelayEndToEnd,
                         deferOfflineTransition: shouldDeferSoftOffline
                     )
-                } else {
+                } else if let client {
                     probe = try await client.probeHostReachability(
                         timeoutInterval: min(syncTimeout, 10.0),
                         allowCrossHostFallback: allowCrossHostFallback,
                         verifyEndToEnd: verifyRelayEndToEnd,
                         preserveLiveCacheOnOffline: shouldDeferSoftOffline
                     )
+                } else {
+                    return
                 }
-                guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+                guard self.hostSwitchGeneration == generation, (allowWhileNetworkingSuspended || !self.isNetworkingSuspended) else { return }
                 if !probe.isSelectedHostOnline && shouldDeferSoftOffline {
                     recordConnectionDiagnostic(
                         code: "soft-offline-pending",
@@ -716,14 +720,16 @@ extension AntigravitySessionStore {
                             verifyEndToEnd: false,
                             deferOfflineTransition: false
                         )
-                    } else {
+                    } else if let client {
                         probe = try await client.probeHostReachability(
                             timeoutInterval: min(syncTimeout, 10.0),
                             allowCrossHostFallback: allowCrossHostFallback,
                             verifyEndToEnd: false
                         )
+                    } else {
+                        return
                     }
-                    guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+                    guard self.hostSwitchGeneration == generation, (allowWhileNetworkingSuspended || !self.isNetworkingSuspended) else { return }
                     if probe.isSelectedHostOnline {
                         recordConnectionDiagnostic(
                             code: "soft-offline-absorbed",
@@ -742,7 +748,7 @@ extension AntigravitySessionStore {
             } catch is CancellationError {
                 return
             } catch let authErr as AntigravityRPCError {
-                guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+                guard self.hostSwitchGeneration == generation, (allowWhileNetworkingSuspended || !self.isNetworkingSuspended) else { return }
                 if Self.isRelayDiscoveryFailure(authErr) {
                     recordConnectionDiagnostic(code: "relay-discovery-failed", detail: authErr.localizedDescription)
                     return
@@ -769,11 +775,13 @@ extension AntigravitySessionStore {
                             code: "sync-unregistered-soft-defer",
                             detail: "Deferring offline flip on 1-shot INSTANCE_NOT_REGISTERED during sync"
                         )
-                        scheduleBoundedTargetRecheck(
-                            delaySeconds: 1.0,
-                            generation: generation,
-                            reason: "1-shot INSTANCE_NOT_REGISTERED soft defer"
-                        )
+                        if !isNetworkingSuspended {
+                            scheduleBoundedTargetRecheck(
+                                delaySeconds: 1.0,
+                                generation: generation,
+                                reason: "1-shot INSTANCE_NOT_REGISTERED soft defer"
+                            )
+                        }
                         return
                     }
                     markLocalHostOffline(
@@ -801,13 +809,13 @@ extension AntigravitySessionStore {
                             operationStartedAt: probeStartedAt,
                             expectedGeneration: generation
                         )
-                    } else if connectionLifecyclePhase == .connecting && isLiveBackendConnected && activeHost.isOnline {
+                    } else if !isNetworkingSuspended && connectionLifecyclePhase == .connecting && isLiveBackendConnected && activeHost.isOnline {
                         connectionLifecyclePhase = isCascadeStreaming ? .onlineStreaming : .onlineIdle
                     }
                     return
                 }
             } catch {
-                guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+                guard self.hostSwitchGeneration == generation, (allowWhileNetworkingSuspended || !self.isNetworkingSuspended) else { return }
                 recordSwiftTransportFailureSample(error: error, targetHostId: activeHost.instanceId)
                 if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
                     let isRelayAlreadyOnline = activeHost.channel == .cloudRelay
@@ -819,11 +827,13 @@ extension AntigravitySessionStore {
                             code: "sync-unregistered-soft-defer",
                             detail: "Deferring offline flip on 1-shot INSTANCE_NOT_REGISTERED during sync"
                         )
-                        scheduleBoundedTargetRecheck(
-                            delaySeconds: 1.0,
-                            generation: generation,
-                            reason: "1-shot generic INSTANCE_NOT_REGISTERED soft defer"
-                        )
+                        if !isNetworkingSuspended {
+                            scheduleBoundedTargetRecheck(
+                                delaySeconds: 1.0,
+                                generation: generation,
+                                reason: "1-shot generic INSTANCE_NOT_REGISTERED soft defer"
+                            )
+                        }
                         return
                     }
                     markLocalHostOffline(
@@ -914,7 +924,7 @@ extension AntigravitySessionStore {
                     cloudSucceeded: kmpSync.cloudSucceeded,
                     hasMoreCloudPages: kmpSync.hasMoreCloudPages
                 )
-            } else {
+            } else if let client {
                 let raw = try await client.fetchFederatedWorkspacesAndSummaries(
                     timeoutInterval: syncTimeout,
                     lightweightPoll: useLightweight,
@@ -941,10 +951,12 @@ extension AntigravitySessionStore {
                     cloudSucceeded: raw.cloudSucceeded,
                     hasMoreCloudPages: hasMoreCloudPages
                 )
+            } else {
+                return
             }
-            guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+            guard self.hostSwitchGeneration == generation, (allowWhileNetworkingSuspended || !self.isNetworkingSuspended) else { return }
 
-            if isRelay {
+            if isRelay, let client {
                 await recordDirectCloudNegativeCacheIfObserved(from: client)
             }
 
@@ -984,11 +996,13 @@ extension AntigravitySessionStore {
                                 code: "sync-empty-local-soft-defer",
                                 detail: "Deferring offline flip on empty local host sync (failures=\(nextFailures))"
                             )
-                            scheduleBoundedTargetRecheck(
-                                delaySeconds: 1.0,
-                                generation: generation,
-                                reason: "empty local host sync soft defer"
-                            )
+                            if !isNetworkingSuspended {
+                                scheduleBoundedTargetRecheck(
+                                    delaySeconds: 1.0,
+                                    generation: generation,
+                                    reason: "empty local host sync soft defer"
+                                )
+                            }
                         }
                         return
                     }
@@ -1028,7 +1042,9 @@ extension AntigravitySessionStore {
                             isLowPowerMode: isLowPowerModeEnabled
                         )
                         connectionLifecyclePhase = .offlineBackoff(attempt: reconnectAttemptCount, nextRetrySeconds: nextDelay)
-                        ensureOfflineRecoveryLoopRunning()
+                        if !isNetworkingSuspended {
+                            ensureOfflineRecoveryLoopRunning()
+                        }
                     }
                     return
                 }
@@ -1132,7 +1148,7 @@ extension AntigravitySessionStore {
                 }
             }
 
-            if kmpEngine == nil && isRelay && !didRefreshRelayList && federated.availableRelayInstances.isEmpty {
+            if kmpEngine == nil && isRelay && !didRefreshRelayList && federated.availableRelayInstances.isEmpty, let client {
                 let latestInstances = await client.currentCachedRelayInstances()
                 if !latestInstances.isEmpty {
                     syncRelayInstancesToHosts(latestInstances)
@@ -1252,7 +1268,7 @@ extension AntigravitySessionStore {
                 )
                 activeHostResponded = true
             }
-            if activeHostResponded {
+            if activeHostResponded && !isNetworkingSuspended {
                 if hasPairedBackend && (!isLiveBackendConnected || !activeHost.isOnline) {
                     markBackendReconnected()
                 } else if isLiveBackendConnected && activeHost.isOnline {
@@ -1546,7 +1562,7 @@ extension AntigravitySessionStore {
                 if reconciled.projectsChanged {
                     reconcileSelectedProjectForCurrentHostScope()
                 }
-                if shouldResyncActiveCascade && !activeCascadeId.isEmpty {
+                if !isNetworkingSuspended && shouldResyncActiveCascade && !activeCascadeId.isEmpty {
                     syncStepsForCascade(
                         activeCascadeId,
                         pollUntilIdle: activeRoute == .cascadeChat(activeCascadeId)
@@ -1611,8 +1627,10 @@ extension AntigravitySessionStore {
             if !refreshedHostKeys.isEmpty {
                 await persistHostProjections(refreshedHostKeys: refreshedHostKeys)
             }
-            invalidatePreloadCooldowns(forHostKeys: refreshedHostKeys)
-            scheduleConversationPreload()
+            if !isNetworkingSuspended {
+                invalidatePreloadCooldowns(forHostKeys: refreshedHostKeys)
+                scheduleConversationPreload()
+            }
         } catch {
             guard self.hostSwitchGeneration == generation else { return }
             recordSwiftTransportFailureSample(error: error, targetHostId: targetInstanceUuid ?? activeHost.instanceId)
@@ -1667,7 +1685,7 @@ extension AntigravitySessionStore {
             return
         }
 
-        if isLiveBackendConnected && self.hostSwitchGeneration == generation {
+        if !isNetworkingSuspended && isLiveBackendConnected && self.hostSwitchGeneration == generation {
             if includeAutomations {
                 await refreshAutomations(silent: true)
             } else if !automations.isEmpty {

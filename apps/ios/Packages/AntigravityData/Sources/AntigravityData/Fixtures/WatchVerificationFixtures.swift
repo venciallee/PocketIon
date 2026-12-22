@@ -175,11 +175,13 @@ public enum WatchVerificationFixtures {
             commandLine: "vegeta attack -rate=2000/s -duration=30s",
             relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
-            detailSummary: "Load-test staging POST /transfers endpoint at 2,000 req/s for 30 seconds."
+            detailSummary: "Load-test staging POST /transfers endpoint at 2,000 req/s for 30 seconds.",
+            isWholeCommand: true,
+            hostName: "MacBook Pro"
         )
     }
 
-    /// Low-risk read-only / test command approval fixture unlocking `Always allow` and guarded spoken `Yes / No`.
+    /// Low-risk read-only / test command approval fixture.
     public static func makeLowRiskPendingApproval() -> WatchPendingApproval {
         WatchPendingApproval(
             id: "approval-pytest-step4",
@@ -191,11 +193,13 @@ public enum WatchVerificationFixtures {
             commandLine: "pytest tests/test_ratelimit.py -q",
             relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
-            detailSummary: "Run local unit tests for token bucket burst & TTL behavior."
+            detailSummary: "Run local unit tests for token bucket burst & TTL behavior.",
+            isWholeCommand: true,
+            hostName: "MacBook Pro"
         )
     }
 
-    /// High-risk destructive command approval fixture strictly limited to wrist-unlocked `Allow` / `Deny`.
+    /// High-risk destructive command approval fixture.
     public static func makeHighRiskPendingApproval() -> WatchPendingApproval {
         WatchPendingApproval(
             id: "approval-force-push-step6",
@@ -207,7 +211,59 @@ public enum WatchVerificationFixtures {
             commandLine: "rm -rf build/ && git push --force origin staging",
             relativeTimeLabel: "now",
             workingDirectory: "/Users/dev/ledger-svc",
-            detailSummary: "Deletes build output and force-pushes the staging branch."
+            detailSummary: "Deletes build output and force-pushes the staging branch.",
+            isWholeCommand: true,
+            hostName: "MacBook Pro"
+        )
+    }
+
+    /// 4-line whole command fixture that fits above the bottom dock on 46 mm (and overflows on 40–42 mm).
+    public static func makeFourLinePendingApproval() -> WatchPendingApproval {
+        WatchPendingApproval(
+            id: "approval-four-line-step5",
+            cascadeId: rateLimiterCascadeId,
+            cascadeTitle: "Rate limiter",
+            stepIndex: 5,
+            totalSteps: 7,
+            promptTitle: "Run this command?",
+            commandLine: "vegeta attack \\\n  -rate=2000/s \\\n  -duration=30s \\\n  -targets=api.txt",
+            relativeTimeLabel: "now",
+            workingDirectory: "/Users/dev/ledger-svc",
+            isWholeCommand: true,
+            hostName: "MacBook Pro"
+        )
+    }
+
+    /// 5-line whole command fixture that exceeds the viewport above the bottom dock on 46 mm -> Deny + On iPhone only.
+    public static func makeFiveLinePendingApproval() -> WatchPendingApproval {
+        WatchPendingApproval(
+            id: "approval-five-line-step5",
+            cascadeId: upgradeGoCascadeId,
+            cascadeTitle: "Upgrade Go",
+            stepIndex: 5,
+            totalSteps: 7,
+            promptTitle: "Run this command?",
+            commandLine: "cd ledger-svc &&\n  go test ./... -race &&\n  go build ./cmd/api &&\n  docker compose build &&\n  docker compose up -d",
+            relativeTimeLabel: "now",
+            workingDirectory: "/Users/dev/ledger-svc",
+            isWholeCommand: true,
+            hostName: "Mac mini"
+        )
+    }
+
+    /// Non-command approval fixture (e.g. file permission or question) -> never offers Allow on Watch.
+    public static func makeNonCommandPendingApproval() -> WatchPendingApproval {
+        WatchPendingApproval(
+            id: "approval-non-command-step5",
+            cascadeId: rateLimiterCascadeId,
+            cascadeTitle: "Rate limiter",
+            stepIndex: 5,
+            totalSteps: 7,
+            promptTitle: "Allow access to file?",
+            commandLine: "Read /Users/dev/ledger-svc/config/staging.yaml",
+            relativeTimeLabel: "now",
+            isWholeCommand: false,
+            hostName: "MacBook Pro"
         )
     }
 

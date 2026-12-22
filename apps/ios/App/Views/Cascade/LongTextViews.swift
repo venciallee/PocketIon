@@ -40,11 +40,13 @@ public struct LongTextPresentation: Identifiable, Equatable, Sendable {
     public let id: String
     public let sourceId: String
     public let card: LongTextCard
+    public let composerChipId: String?
 
-    public init(sourceId: String, card: LongTextCard) {
+    public init(sourceId: String, card: LongTextCard, composerChipId: String? = nil) {
         self.id = "\(sourceId)-\(card.index)"
         self.sourceId = sourceId
         self.card = card
+        self.composerChipId = composerChipId
     }
 }
 
@@ -329,6 +331,7 @@ public struct LongTextViewerView: View {
     public let card: LongTextCard
     public let store: AntigravitySessionStore?
     public let onClose: () -> Void
+    public let onEdit: (() -> Void)?
 
     @Environment(\.appLanguage) private var lang
     @State private var didCopy: Bool = false
@@ -337,11 +340,13 @@ public struct LongTextViewerView: View {
     public init(
         card: LongTextCard,
         store: AntigravitySessionStore? = nil,
-        onClose: @escaping () -> Void
+        onClose: @escaping () -> Void,
+        onEdit: (() -> Void)? = nil
     ) {
         self.card = card
         self.store = store
         self.onClose = onClose
+        self.onEdit = onEdit
     }
 
     private var isChinese: Bool { lang == .zhHans }
@@ -361,6 +366,9 @@ public struct LongTextViewerView: View {
             copyAccessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
             copyAccessibilityIdentifier: "btn-long-text-copy",
             onCopy: copyExactText,
+            editAccessibilityLabel: lang.t("Edit", "编辑"),
+            editAccessibilityIdentifier: "btn-long-text-edit",
+            onEdit: onEdit,
             containerAccessibilityIdentifier: "sheet-long-text-viewer"
         ) {
             bodyContent
@@ -446,6 +454,7 @@ internal struct LongTextZoomDestinationView: View {
     let namespace: Namespace.ID
     let store: AntigravitySessionStore?
     let onClose: () -> Void
+    var onEdit: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isReducedMotionVisible: Bool = false
@@ -454,7 +463,8 @@ internal struct LongTextZoomDestinationView: View {
         let content = LongTextViewerView(
             card: presentation.card,
             store: store,
-            onClose: onClose
+            onClose: onClose,
+            onEdit: onEdit
         )
 
         if #available(iOS 18.0, *), !reduceMotion {

@@ -174,6 +174,33 @@ class ChatSyncTransitionPolicyTest {
         assertFalse(ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent = false, isVerificationMode = false))
         assertFalse(ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(hasVisibleContent = false, isVerificationMode = false))
         assertFalse(ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent = true, isVerificationMode = true))
+
+        assertEquals(
+            "Loading conversation...",
+            ChatFloatingPillHysteresisPolicy.effectivePill(
+                targetPill = "Loading conversation...",
+                hysteresisDisplayedPill = null,
+                hasVisibleContent = false,
+                isVerificationMode = false,
+            ),
+        )
+        assertNull(
+            ChatFloatingPillHysteresisPolicy.effectivePill(
+                targetPill = "Syncing latest messages...",
+                hysteresisDisplayedPill = null,
+                hasVisibleContent = true,
+                isVerificationMode = false,
+            ),
+        )
+        assertEquals(
+            "Syncing latest messages...",
+            ChatFloatingPillHysteresisPolicy.effectivePill(
+                targetPill = "Syncing latest messages...",
+                hysteresisDisplayedPill = "Syncing latest messages...",
+                hasVisibleContent = true,
+                isVerificationMode = false,
+            ),
+        )
     }
 
     @Test

@@ -544,6 +544,7 @@ public data class StepMediaAttachment(
         }
 
         public fun fromComposerChip(chip: ComposerAttachmentChip, index: Int = 0): StepMediaAttachment? {
+            if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT) return null
             val isImageChip = chip.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT ||
                 chip.mimeType?.startsWith("image/", ignoreCase = true) == true ||
                 hasImageExtension(chip.label)

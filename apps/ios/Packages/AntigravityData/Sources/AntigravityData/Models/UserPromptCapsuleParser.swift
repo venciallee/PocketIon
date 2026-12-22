@@ -736,7 +736,7 @@ public enum UserPromptCapsuleParser {
         switch chip.kind {
         case .conversationMention:
             kind = .conversation
-        case .fileMention, .genericFile, .pdfDocument, .archiveZip, .codeQuote, .imageScreenshot, .audioRecording, .videoClip:
+        case .fileMention, .genericFile, .pdfDocument, .archiveZip, .codeQuote, .imageScreenshot, .audioRecording, .videoClip, .pastedText:
             kind = .file
         case .folder:
             kind = .folder
