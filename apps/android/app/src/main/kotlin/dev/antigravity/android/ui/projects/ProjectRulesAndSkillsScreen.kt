@@ -92,7 +92,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProjectRulesAndSkillsScreen(
     coordinator: AntigravityCoreCoordinator,
-    projectName: String = "ledger-svc",
+    projectName: String = "",
     workspaceUri: String? = null,
     originInstanceUuid: String? = null,
     isCloudProject: Boolean = false,
@@ -277,7 +277,7 @@ fun ProjectRulesAndSkillsScreen(
                         tr("view only", "仅支持查看")
                     }
                     Text(
-                        text = "${projectName.ifBlank { "ledger-svc" }} · $subtitleSuffix",
+                        text = if (projectName.isNotBlank()) "$projectName · $subtitleSuffix" else subtitleSuffix,
                         style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
                         maxLines = 1,

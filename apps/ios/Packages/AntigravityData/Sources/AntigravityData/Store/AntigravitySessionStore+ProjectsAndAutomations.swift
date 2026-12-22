@@ -600,7 +600,7 @@ extension AntigravitySessionStore {
             if let selected = selectedProject?.id, !selected.isEmpty {
                 return selected
             }
-            return "ledger-svc"
+            return isVerificationMode ? "ledger-svc" : AntigravityCloudDetector.noProjectDisplayName
         }()
         let newId = createConversationInProject(slug, title: title, initialPrompt: nil)
         if let branchName, let idx = summaries.firstIndex(where: { $0.cascadeId == newId }) {
@@ -1805,7 +1805,7 @@ extension AntigravitySessionStore {
         if hasPairedBackend || isLiveBackendConnected {
             return "This Computer"
         }
-        return selectedProject?.id ?? "ledger-svc"
+        return selectedProject?.id ?? (isVerificationMode ? "ledger-svc" : "")
     }
 
     /// Refreshes native Antigravity 2.0 Automations via KMP `listAutomations` (or Swift `rpcClient` fallback

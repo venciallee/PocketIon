@@ -499,8 +499,17 @@ extension AntigravitySessionStore {
     public func submitDiffLineComment(sendImmediately: Bool) {
         let trimmed = activeLineCommentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let path = currentDiffFile?.filePath ?? "middleware/ratelimit.go"
-        let line = selectedDiffLineNumber ?? 29
+        let path: String
+        let line: Int
+        if let resolvedPath = currentDiffFile?.filePath, !resolvedPath.isEmpty {
+            path = resolvedPath
+            line = selectedDiffLineNumber ?? 1
+        } else if isVerificationMode {
+            path = "middleware/ratelimit.go"
+            line = selectedDiffLineNumber ?? 29
+        } else {
+            return
+        }
         let comment = DiffLineComment(
             filePath: path,
             lineNumber: line,

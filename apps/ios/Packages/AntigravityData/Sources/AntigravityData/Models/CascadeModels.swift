@@ -4109,7 +4109,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public init(
         cascadeId: String,
         title: String,
-        projectSlug: String = "ledger-svc",
+        projectSlug: String = "",
         workspaceUri: String,
         branchName: String = "main",
         status: CortexStepStatus,
@@ -4234,7 +4234,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
 
         self.cascadeId = cid
         self.title = decodedTitle
-        self.projectSlug = try container.decodeIfPresent(String.self, forKey: .projectSlug) ?? "ledger-svc"
+        self.projectSlug = try container.decodeIfPresent(String.self, forKey: .projectSlug) ?? ""
         self.workspaceUri = wsUri
         self.branchName = try container.decodeIfPresent(String.self, forKey: .branchName) ?? "main"
         self.status = decodedStatus

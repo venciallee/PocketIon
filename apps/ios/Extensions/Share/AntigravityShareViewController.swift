@@ -92,8 +92,8 @@ public struct AntigravityShareSheetView: View {
         sharedText: String,
         sharedURLString: String? = nil,
         sharedFileName: String? = nil,
-        targetHostName: String = "MacBook Pro",
-        targetWorkspaceName: String = "ledger-svc",
+        targetHostName: String = "",
+        targetWorkspaceName: String = "",
         availableTargets: [PocketIonShareTargetOption] = [],
         preferredLanguageCode: String? = nil,
         statusNotice: String? = nil,
@@ -324,7 +324,13 @@ public struct AntigravityShareSheetView: View {
 
     private var destinationSelectorRow: some View {
         let canPickTarget = availableTargets.count > 1
-        let subtitle = "\(targetHostName) · \(t("new conversation", "新会话"))"
+        let displayHost = targetHostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? t("Desktop", "桌面端")
+            : targetHostName
+        let displayWorkspace = targetWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? t("No project", "无项目")
+            : targetWorkspaceName
+        let subtitle = "\(displayHost) · \(t("new conversation", "新会话"))"
         return Button {
             guard canPickTarget else { return }
             AntigravityHaptics.selection()
@@ -336,7 +342,7 @@ public struct AntigravityShareSheetView: View {
                 AntigravityIconBadge(systemName: "folder.fill", slot: .neutral)
 
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    Text(targetWorkspaceName)
+                    Text(displayWorkspace)
                         .pocketIonFont(.rowTitle)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
@@ -416,8 +422,8 @@ public final class AntigravityShareExtensionViewController: UIViewController {
     private var extractedText: String = ""
     private var extractedURL: String? = nil
     private var extractedFileName: String? = nil
-    private var targetHostName: String = "MacBook Pro"
-    private var targetWorkspaceName: String = "ledger-svc"
+    private var targetHostName: String = ""
+    private var targetWorkspaceName: String = ""
     private var availableTargets: [PocketIonShareTargetOption] = []
     private var preferredLanguageCode: String? = nil
     private var statusNotice: String? = nil

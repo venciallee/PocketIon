@@ -4210,7 +4210,7 @@ public object CascadeSummaryTitleResolver {
 public data class CascadeSummary(
     public val cascadeId: String,
     public val title: String,
-    public val projectSlug: String = "ledger-svc",
+    public val projectSlug: String = "",
     public val workspaceUri: String,
     public val branchName: String = "main",
     public val status: CortexStepStatus,

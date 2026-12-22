@@ -73,6 +73,7 @@ PY_COMPILE_FILES = [
     "verification/verify-v233-capabilities.py",
     "verification/verify_compat_guardrails.py",
     "verification/verify_ui_perf_guardrails.py",
+    "verification/verify_no_prod_mock_leak.py",
     "verification/verify_advisory_hygiene.py",
     "verification/verify_doc_hygiene.py",
     "verification/verify-compat-matrix.py",
@@ -396,6 +397,29 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 command="python3 verification/verify_ui_perf_guardrails.py",
                 summary="UI performance guardrails check failed",
                 tail_log=filter_noise_lines(up_out)[-args.tail_lines :],
+            )
+
+    no_mock_leak_path = VERIFICATION_DIR / "verify_no_prod_mock_leak.py"
+    if no_mock_leak_path.exists():
+        nml_st_rc, nml_st_out = run_subprocess([sys.executable, str(no_mock_leak_path), "--self-test"])
+        if nml_st_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 verification/verify_no_prod_mock_leak.py --self-test",
+                summary="verify_no_prod_mock_leak.py --self-test failed",
+                tail_log=filter_noise_lines(nml_st_out)[-args.tail_lines :],
+            )
+        nml_rc, nml_out = run_subprocess([sys.executable, str(no_mock_leak_path)])
+        if nml_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 verification/verify_no_prod_mock_leak.py",
+                summary="Production mock/fixture fallback leak check failed",
+                tail_log=filter_noise_lines(nml_out)[-args.tail_lines :],
             )
 
     doc_hygiene_path = VERIFICATION_DIR / "verify_doc_hygiene.py"

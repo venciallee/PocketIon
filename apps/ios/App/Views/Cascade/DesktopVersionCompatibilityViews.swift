@@ -174,7 +174,7 @@ struct DesktopCompatUpdateGuideSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var resolvedHost: String {
-        hostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "MacBook Pro" : hostName
+        hostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? lang.t("Desktop", "桌面端") : hostName
     }
 
     private var updateSteps: [String] {
