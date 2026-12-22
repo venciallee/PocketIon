@@ -145,10 +145,33 @@ public final class NotificationCoordinator: NSObject {
                 return isZh ? "需要你的审批" : "Approval required"
             }()
             info["promptTitle"] = dynamicPromptTitle
-            info["commandLine"] = waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
-                ?? event.pendingActionPreview
-                ?? summary?.pendingInteractionTitle
-                ?? event.body
+            let wholeCommand: String? = [
+                waitingStep?.runCommand?.proposedCommandLine,
+                waitingStep?.runCommand?.commandLine
+            ]
+            .compactMap { $0 }
+            .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+            if let wholeCommand {
+                info["commandLine"] = wholeCommand
+                info["isWholeCommand"] = true
+            } else {
+                info["commandLine"] = waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) }
+                    ?? event.pendingActionPreview
+                    ?? summary?.pendingInteractionTitle
+                    ?? event.body
+                info["isWholeCommand"] = false
+            }
+            let resolvedHostName: String? = {
+                if summary?.isCloud == true {
+                    return "Cloud"
+                }
+                let candidate = summary?.originHostName ?? activeStore?.activeHost.hostname
+                let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (trimmed?.isEmpty == false) ? trimmed : nil
+            }()
+            if let resolvedHostName {
+                info["hostName"] = resolvedHostName
+            }
             if let cwd = waitingStep?.runCommand?.cwd.trimmingCharacters(in: .whitespacesAndNewlines), !cwd.isEmpty {
                 info["workingDirectory"] = cwd
             }

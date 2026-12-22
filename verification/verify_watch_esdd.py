@@ -223,6 +223,9 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         ("case proceedPlan", "artifact Proceed primary action command"),
         ("var requiresWristUnlockApproval: Bool", "wrist-unlock approval classification"),
         ("var wristVerified: Bool", "wrist-verified wire attestation"),
+        ("var isWholeCommand: Bool?", "whole-command approval flag"),
+        ("var hostName: String?", "approval host name"),
+        ("var canAllowOnWatch: Bool", "Watch allow whole-command gate"),
     ):
         if tok not in models_text:
             errors.append(f"WatchCompanionModels.swift missing {desc} (`{tok}`)")
@@ -264,6 +267,15 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
     if "WatchWristUnlockGuard" not in approval_text:
         errors.append("WatchApprovalNotificationController must enforce WatchWristUnlockGuard on Allow")
 
+    notif_coord_path = repo_root / "apps" / "ios" / "App" / "Services" / "NotificationCoordinator.swift"
+    if not notif_coord_path.is_file():
+        errors.append("Missing apps/ios/App/Services/NotificationCoordinator.swift")
+    else:
+        notif_src = notif_coord_path.read_text(encoding="utf-8", errors="ignore")
+        for tok in ('info["isWholeCommand"]', 'info["hostName"]'):
+            if tok not in notif_src:
+                errors.append(f"NotificationCoordinator.swift missing `{tok}` for Watch whole-command approval gating")
+
     proj_text = (repo_root / "project.yml").read_text(encoding="utf-8")
     for required_tok in (
         "PocketIonWatch:",
@@ -277,7 +289,7 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         if required_tok not in proj_text:
             errors.append(f"project.yml missing required Watch configuration: {required_tok}")
 
-    # 7. Watch v1.2 capabilities: Complications + AppIntents, Path A Voice Engine & STT Bridge, Tiered Approvals
+    # 7. Watch v1.2 & v4 PR 2 capabilities: Complications + AppIntents, Path A Voice Engine & STT Bridge, Whole-Command Approval
     v12_contracts = [
         (
             "apps/ios/WatchWidgets/WatchComplicationWidgets.swift",
@@ -306,8 +318,8 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         ),
         (
             "apps/ios/Watch/Views/WatchApprovalNotificationView.swift",
-            ("watch.approval.showDetails", "watch.approval.alwaysAllow", "watch.approval.voiceConfirm", "WatchApprovalDetailsSheetView"),
-            "W08 Show details, risk-tiered grants & guarded voice confirm",
+            ("ViewThatFits(in: .vertical)", "scrollable: false", "Too long here.", "watch.approval.openOnPhone", "canAllowOnWatch"),
+            "W08 whole-command ViewThatFits approval gate & On iPhone pill",
         ),
     ]
     for rel_path, tokens, label in v12_contracts:
@@ -320,10 +332,21 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         if missing_toks:
             errors.append(f"{rel_path} missing Watch v1.2 symbols ({label}): {missing_toks}")
 
+    for removed_approval_sym in (
+        "WatchApprovalDetailsSheetView",
+        "watch.approval.showDetails",
+        "watch.approval.alwaysAllow",
+        "watch.approval.voiceConfirm",
+        "startApprovalVoiceConfirmation",
+        "voiceCountdownCancelPill",
+    ):
+        if removed_approval_sym in combined_watch_swift:
+            errors.append(f"Removed Watch approval symbol still referenced in apps/ios/Watch/: {removed_approval_sym}")
+
     for v12_test in (
         "testWTC15_ComplicationDeepLinkOpensVoiceNewTask",
         "testWTC16_VoiceAudioInterruptionShowsPausedAndResume",
-        "testWTC17_ApprovalShowDetailsTieredGrantsAndRiskGuard",
+        "testWTC17_ApprovalWholeCommandVisibilityAndNavigation",
     ):
         if v12_test not in uitest_swift:
             errors.append(f"PocketIonWatchUITests.swift missing v1.2 E2E test: {v12_test}")

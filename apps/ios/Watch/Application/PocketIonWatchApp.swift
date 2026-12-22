@@ -47,30 +47,14 @@ public struct WatchRootContainerView: View {
     public var body: some View {
         ZStack(alignment: .bottom) {
             if let approval = store.activeApprovalSheet {
-                let alwaysAllowAction: (@MainActor () -> Void)? = approval.allowsAlwaysAllow
-                    ? { @MainActor in store.approveCommand(approval, scope: .always) }
-                    : nil
-                let voiceConfirmAction: (@MainActor () -> Void)? = approval.allowsVoiceConfirmation
-                    ? { @MainActor in
-                        if store.isApprovalVoiceListening {
-                            store.stopApprovalVoiceConfirmation()
-                        } else {
-                            store.startApprovalVoiceConfirmation(for: approval)
-                        }
-                    }
-                    : nil
                 WatchApprovalNotificationView(
                     approval: approval,
                     linkState: store.linkState(for: approval),
                     snapshotGeneratedAt: store.snapshot.generatedAt,
-                    isVoiceConfirmListening: store.isApprovalVoiceListening,
-                    voiceConfirmCountdownSeconds: store.voiceApprovalCountdownSecondsRemaining,
-                    onAllow: { store.approveCommand(approval, scope: .once) },
-                    onAlwaysAllow: alwaysAllowAction,
+                    onDismiss: { store.activeApprovalSheet = nil },
+                    onAllow: { store.approveCommand(approval) },
                     onDeny: { store.denyCommand(approval) },
-                    onReplyByVoice: { store.replyByVoice(for: approval) },
-                    onStartVoiceConfirm: voiceConfirmAction,
-                    onCancelVoiceCountdown: { store.cancelVoiceApprovalCountdown() }
+                    onReplyByVoice: { store.replyByVoice(for: approval) }
                 )
                 .environment(\.watchOpenOnPhone) { @MainActor in
                     store.openOnPhone(cascadeId: approval.cascadeId, target: .chat)

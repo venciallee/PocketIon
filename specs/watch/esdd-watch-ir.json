@@ -124,6 +124,8 @@
       "referencePng": "specs/watch/reference/W08_APPROVAL_NOTIFICATION.png",
       "swiftView": "WatchApprovalNotificationView",
       "requiredAccessibilityIds": [
+        "watch.nav.back",
+        "watch.approval.openOnPhone",
         "watch.approval.title",
         "watch.approval.command",
         "watch.approval.allow",
@@ -153,7 +155,7 @@
     { "id": "WCLAIM-05", "state": "W05_CHANGED_FILES_COMPACT", "assertion": "Compact changes (<= 5 files AND zero risk items) displays no source code, only A/M/D file rows with one-line summaries and wrist-unlocked Accept all." },
     { "id": "WCLAIM-06", "state": "W06_CHANGED_FILES_GROUPED", "assertion": "Changes with > 5 files OR any risk item display WORTH A LOOK first, fold mechanical edits into GROUPED clusters, hide Accept all, and hand off to iPhone." },
     { "id": "WCLAIM-07", "state": "W07_VOICE_INPUT", "assertion": "Voice input supports creating a New task (from W01 top-right) or replying to existing sessions, with waveform and Double-Tap Send CTA." },
-    { "id": "WCLAIM-08", "state": "W08_APPROVAL_NOTIFICATION", "assertion": "Approval notification displays command context, Double-Tap Allow gated by watchOS wrist-detection unlock, Deny, and Reply by voice." }
+    { "id": "WCLAIM-08", "state": "W08_APPROVAL_NOTIFICATION", "assertion": "Approval screen offers Hold to allow gated by watchOS wrist-detection unlock ONLY when isWholeCommand is true and the entire command fits above the bottom dock via ViewThatFits; otherwise omits Hold to allow and promotes On iPhone to white, with Deny navigating to the conversation and Allow returning." }
   ],
   "testCases": [
     "WTC-01", "WTC-02", "WTC-03", "WTC-04", "WTC-05", "WTC-06",
