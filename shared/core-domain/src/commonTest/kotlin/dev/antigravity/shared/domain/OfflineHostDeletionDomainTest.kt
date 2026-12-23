@@ -1,5 +1,6 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
@@ -31,7 +32,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class OfflineHostDeletionDomainTest {
@@ -112,13 +112,13 @@ class OfflineHostDeletionDomainTest {
             }
             assertTrue(deletedIds.isEmpty())
 
-            // 2. Live backend failure must NOT remove the host locally and must surface errorText
+            // 2. Live backend failure must NOT remove the host locally and must tell the user
             failDelete = true
             assertFailsWith<AntigravityRpcError.HttpError> {
                 coordinator.deleteOfflineHost("uuid-offline")
             }
             assertTrue(coordinator.connectionState.value.availableRelayInstances.any { it.uuid == "uuid-offline" })
-            assertNotNull(coordinator.connectionState.value.errorText)
+            assertEquals(ActionFeedbackTone.ERROR, coordinator.currentActionFeedback.value?.tone)
             assertTrue(coordinator.connectionState.value.deletingHostIds.isEmpty())
 
             // 3. Succeeding DeleteInstance removes host from availableRelayInstances, knownHosts, and storage
