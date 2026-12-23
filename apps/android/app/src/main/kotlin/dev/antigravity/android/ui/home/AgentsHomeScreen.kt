@@ -72,6 +72,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -93,7 +94,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -2493,7 +2493,7 @@ fun AgentsHomeScreen(
                         )
                         val homeComposerShape = RoundedCornerShape(radii.xxl28)
                         val homeBorderColor by animateColorAsState(
-                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.cardBorder,
+                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border",
                         )
@@ -2723,7 +2723,7 @@ fun AgentsHomeScreen(
                                                     Icon(
                                                         imageVector = Icons.Rounded.Add,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkSecondary,
+                                                        tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
                                                     )
                                                     if (activePermissionPreset == AgentPermissionPreset.TURBO) {
@@ -2878,7 +2878,7 @@ fun AgentsHomeScreen(
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Mic,
+                                                            imageVector = Icons.Outlined.Mic,
                                                             contentDescription = tr("Dictate message", "语音听写"),
                                                             tint = colors.inkSecondary,
                                                             modifier = Modifier.size(style.iconSizes.composer),
@@ -2932,7 +2932,7 @@ fun AgentsHomeScreen(
                                                     Icon(
                                                         imageVector = Icons.Rounded.Add,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkSecondary,
+                                                        tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
                                                     )
                                                     if (activePermissionPreset == AgentPermissionPreset.TURBO) {
@@ -2978,7 +2978,7 @@ fun AgentsHomeScreen(
                                                             contentAlignment = Alignment.Center,
                                                         ) {
                                                             Icon(
-                                                                imageVector = Icons.Rounded.Mic,
+                                                                imageVector = Icons.Outlined.Mic,
                                                                 contentDescription = tr("Dictate message", "语音听写"),
                                                                 tint = colors.inkSecondary,
                                                                 modifier = Modifier.size(style.iconSizes.composer),

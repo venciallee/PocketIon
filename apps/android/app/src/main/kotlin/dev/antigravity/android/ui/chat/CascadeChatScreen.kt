@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
@@ -85,7 +86,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
@@ -7371,7 +7371,7 @@ private fun ChatComposerCard(
         label = "chat-voice-edit-handoff",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isComposerExpanded) colors.slotIonBlue else colors.cardBorder,
+        targetValue = if (isComposerExpanded) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
         animationSpec = tween(durationMillis = 160),
         label = "chat-composer-border",
     )
@@ -7533,7 +7533,7 @@ private fun ChatComposerCard(
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = tr("Add context", "添加上下文"),
-                                tint = colors.inkSecondary,
+                                tint = colors.inkReading,
                                 modifier = Modifier.size(style.iconSizes.composer),
                             )
                             if (permissionPreset == AgentPermissionPreset.TURBO) {
@@ -7679,7 +7679,7 @@ private fun ChatComposerCard(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Mic,
+                                    imageVector = Icons.Outlined.Mic,
                                     contentDescription = tr("Dictate message", "语音听写"),
                                     tint = colors.inkSecondary,
                                     modifier = Modifier.size(style.iconSizes.composer),
@@ -7730,7 +7730,7 @@ private fun ChatComposerCard(
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                tint = colors.inkSecondary,
+                                tint = colors.inkReading,
                                 modifier = Modifier.size(style.iconSizes.composer),
                             )
                             if (permissionPreset == AgentPermissionPreset.TURBO) {
@@ -7779,7 +7779,7 @@ private fun ChatComposerCard(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Mic,
+                                        imageVector = Icons.Outlined.Mic,
                                         contentDescription = tr("Dictate message", "语音听写"),
                                         tint = colors.inkSecondary,
                                         modifier = Modifier.size(style.iconSizes.composer),
