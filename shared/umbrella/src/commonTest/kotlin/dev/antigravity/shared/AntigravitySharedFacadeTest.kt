@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AntigravitySharedFacadeTest {
@@ -43,6 +44,67 @@ class AntigravitySharedFacadeTest {
         assertFalse(KmpBridgeHelpers.errorDetailMessage(err).startsWith("HTTP 404:"))
         assertEquals("cancelled", KmpBridgeHelpers.errorKindTag(CancellationException("task cancelled")))
     }
+
+    /** The core compares the step the iOS app hands over with the one the host reads out. */
+    @Test
+    fun testKmpBridgeHelpersKeepWhatAnMcpCallAndAPlainRequestAreFor() {
+        val mcp = interactionStep(kind = "mcp", mcpArgumentsPreview = """{"table":"orders"}""")
+        assertEquals("""{"table":"orders"}""", mcp.mcpToolCall?.argumentsPreview)
+        assertEquals("drop_table", mcp.mcpToolCall?.toolName)
+        assertEquals("invoke_tool", mcp.requestedInteraction?.mcpToolName)
+
+        val input = interactionStep(kind = "sendCommandInput", interactionRawSummary = "Type yes to continue")
+        assertEquals("Type yes to continue", input.requestedInteraction?.rawSummary)
+        assertNull(input.mcpToolCall)
+    }
+
+    private fun interactionStep(
+        kind: String,
+        mcpArgumentsPreview: String? = null,
+        interactionRawSummary: String? = null,
+    ) = KmpBridgeHelpers.makeCascadeStepForInteraction(
+        cascadeId = "cascade-demo",
+        stepIndex = 3,
+        stepTypeRaw = 0,
+        stepStatusRaw = 0,
+        runCommandId = null,
+        runCommandLine = null,
+        runCommandProposed = null,
+        runCommandCwd = null,
+        interactionKindWireKey = kind,
+        interactionRawMemberKey = kind,
+        permAction = null,
+        permTarget = null,
+        permSuggestedPattern = null,
+        permPersistTypeRaw = 1,
+        permReason = null,
+        permPluginName = null,
+        filePermUri = null,
+        filePermIsDirectory = false,
+        filePermBlockReason = null,
+        askQuestionText = null,
+        askQuestionOptions = emptyList(),
+        askQuestionMultiSelect = false,
+        executeUrl = null,
+        executeUrlDomain = null,
+        executeUrlIsRedirect = false,
+        downloadUrl = null,
+        downloadOrigin = null,
+        downloadFileName = null,
+        downloadMimeType = null,
+        downloadDestFolder = null,
+        browserUploadOrigin = null,
+        browserUploadFiles = emptyList(),
+        workflowTitle = null,
+        workflowScript = null,
+        workflowPhases = emptyList(),
+        mcpServerName = "mcp-server".takeIf { kind == "mcp" },
+        mcpToolName = "invoke_tool".takeIf { kind == "mcp" },
+        mcpCallServerName = "demo-db".takeIf { kind == "mcp" },
+        mcpCallToolName = "drop_table".takeIf { kind == "mcp" },
+        mcpArgumentsPreview = mcpArgumentsPreview,
+        interactionRawSummary = interactionRawSummary,
+    )
 
     @Test
     fun testSyncSecretStoreAdapterOffloadsKeychainCallsToIoDispatcher() = runTest {

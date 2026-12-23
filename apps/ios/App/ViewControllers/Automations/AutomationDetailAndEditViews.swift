@@ -12,6 +12,7 @@ public struct AutomationDetailView: View {
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPresentingEditSheet: Bool = false
+    @State private var isLeavingAfterDelete = false
     @State private var isShowingDeleteConfirm: Bool = false
     @State private var isShowingAllRuns: Bool = false
 
@@ -28,9 +29,9 @@ public struct AutomationDetailView: View {
     }
 
     private var resolvedItem: AutomationItem? {
-        if let automationId,
-           let match = store.automations.first(where: { $0.id == automationId }) {
-            return match
+        // Never fall back to a different automation: "Run Now" and "Delete" act on what is shown here.
+        if let automationId {
+            return store.automations.first(where: { $0.id == automationId })
         }
         return store.selectedAutomation
     }
@@ -127,6 +128,7 @@ public struct AutomationDetailView: View {
                             .accessibilityIdentifier("automation-detail-title")
 
                         controlsRow(for: item)
+                        actionFeedback(for: item)
                         metadataCard(for: item)
 
                         Text(displayNextRunCaption(for: item))
@@ -201,6 +203,7 @@ public struct AutomationDetailView: View {
                         },
                         onDeleted: {
                             isPresentingEditSheet = false
+                            isLeavingAfterDelete = true
                             navigateBack()
                         }
                     )
@@ -211,6 +214,7 @@ public struct AutomationDetailView: View {
                     isPresented: $isShowingDeleteConfirm
                 ) {
                     Button(lang.t("Delete", "删除"), role: .destructive) {
+                        isLeavingAfterDelete = true
                         store.deleteAutomation(item.id)
                         navigateBack()
                     }
@@ -223,6 +227,8 @@ public struct AutomationDetailView: View {
                         )
                     )
                 }
+            } else if isLeavingAfterDelete {
+                Color.clear
             } else {
                 VStack(spacing: PocketIonSpacing.s12) {
                     Spacer()
@@ -388,6 +394,44 @@ public struct AutomationDetailView: View {
             }
             .disabled(item.isRunningNow)
         }
+    }
+
+    @ViewBuilder
+    private func actionFeedback(for item: AutomationItem) -> some View {
+        if let error = store.automationActionError(for: item.id), !error.isEmpty {
+            feedbackRow(error, systemImage: "exclamationmark.triangle.fill", slot: .coral)
+                .accessibilityIdentifier("automation-detail-error")
+        } else if item.isAwaitingRunReport {
+            feedbackRow(
+                lang.t(
+                    "The host accepted this run but hasn't reported it yet. It will appear under Runs once it starts.",
+                    "主机已接受本次运行，但尚未上报记录。开始执行后会显示在下方运行记录中。"
+                ),
+                systemImage: "clock.fill",
+                slot: .amber
+            )
+            .accessibilityIdentifier("automation-detail-awaiting-run")
+        }
+    }
+
+    private func feedbackRow(_ text: String, systemImage: String, slot: PocketIonAccentSlot) -> some View {
+        HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
+            Image(systemName: systemImage)
+                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                .foregroundStyle(slot.glyphColor)
+                .accessibilityHidden(true)
+            Text(text)
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(PocketIonSpacing.s12)
+        .background(
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .fill(slot.softCarrierFill)
+        )
+        .accessibilityElement(children: .combine)
     }
 
     private func metadataCard(for item: AutomationItem) -> some View {

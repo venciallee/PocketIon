@@ -517,6 +517,9 @@ public final class LiveActivityCoordinator {
             activeToolAction: activeToolActionText,
             pendingApprovalCommand: (hasPendingCommand && showCommandInIsland) ? pendingCmd : nil,
             pendingApprovalStepIndex: (isWaiting && !isQuestionOnly) ? (pendingWaiting?.stepIndex ?? focusItem.pendingApprovalStepIndex) : nil,
+            pendingApprovalRequestId: (isWaiting && !isQuestionOnly)
+                ? pendingWaiting.map { ApprovalRequestReference(step: $0).encoded }
+                : nil,
             elapsedSeconds: elapsedSeconds,
             additions: focusSummary?.totalAdditions ?? 0,
             deletions: focusSummary?.totalDeletions ?? 0,
@@ -1080,6 +1083,7 @@ public final class LiveActivityCoordinator {
     public func performIntentAction(
         cascadeId: String,
         stepIndex: Int?,
+        requestId: String? = nil,
         shownAtEpochMs: Int64? = nil,
         action: AntigravityActivityAttributes.UserActionKind
     ) async {
@@ -1115,7 +1119,17 @@ public final class LiveActivityCoordinator {
             currentItem: currentItem,
             now: now
         )
-        guard guardResult.isAccepted else { return }
+        if case .rejected(let reason) = guardResult {
+            // An accidental early tap is ignored; a request that changed must not look decided.
+            guard reason != .lateTapTooSoon else { return }
+            await updateLiveActivityAfterIntentAction(
+                cascadeId: trimmedCascadeId,
+                action: action,
+                rpcSucceeded: false,
+                store: await resolveStoreForIntentAction()
+            )
+            return
+        }
 
         let store = await resolveStoreForIntentAction()
         if action == .approve {
@@ -1129,17 +1143,11 @@ public final class LiveActivityCoordinator {
         let rpcSucceeded: Bool
         if let store {
             switch action {
-            case .approve:
-                rpcSucceeded = await store.resolveWaitingApprovalForConversation(
+            case .approve, .deny:
+                rpcSucceeded = await store.resolveShownApproval(
                     trimmedCascadeId,
-                    allow: true,
-                    preferredStepIndex: stepIndex
-                )
-            case .deny:
-                rpcSucceeded = await store.resolveWaitingApprovalForConversation(
-                    trimmedCascadeId,
-                    allow: false,
-                    preferredStepIndex: stepIndex
+                    requestId: requestId,
+                    allow: action == .approve
                 )
             case .stop:
                 rpcSucceeded = await store.cancelCascadeStreamingFromLiveActivity(trimmedCascadeId)

@@ -3186,31 +3186,36 @@ extension AntigravitySessionStore {
     }
 
     /// Resolves a notification quick action (`Allow` / `Deny`) even when steps for `cascadeId`
-    /// have not yet been loaded into memory, falling back to opening the conversation if still unavailable.
+    /// have not yet been loaded into memory.
+    ///
+    /// `requestId` names the request the notification described (see `ApprovalRequestReference`).
+    /// When it is missing, or that request is no longer waiting, nothing is sent: the conversation is
+    /// opened for review and `false` is returned so the caller can tell the user.
+    @discardableResult
     public func resolveNotificationApprovalAction(
         cascadeId: String,
-        stepIndex: Int?,
+        requestId: String?,
         allow: Bool
-    ) async {
+    ) async -> Bool {
         let targetCid = cascadeId.isEmpty ? activeCascadeId : cascadeId
-        guard !targetCid.isEmpty else { return }
-        await ensureBackgroundActionTransportReady(reason: "notification-action")
-        let waitingStep = waitingStep(forCascadeId: targetCid, preferredStepIndex: stepIndex)
-        let resolvedPreferredStepIndex: Int? = (waitingStep != nil)
-            ? (stepIndex ?? waitingStep?.stepIndex)
-            : nil
-        let handled = await resolveWaitingApprovalForConversation(
-            targetCid,
-            allow: allow,
-            preferredStepIndex: resolvedPreferredStepIndex,
-            biometricVerified: allow
-        )
+        guard !targetCid.isEmpty else { return false }
+        var handled = false
+        if requestId != nil {
+            await ensureBackgroundActionTransportReady(reason: "notification-action")
+            handled = await resolveShownApproval(
+                targetCid,
+                requestId: requestId,
+                allow: allow,
+                biometricVerified: allow
+            )
+        }
         if !handled {
             if activeCascadeId != targetCid {
                 selectCascade(targetCid)
             }
             activeRoute = .cascadeChat(targetCid)
         }
+        return handled
     }
 
     /// Returns the most relevant pending waiting step for `cascadeId` from in-memory caches or
@@ -3221,24 +3226,7 @@ extension AntigravitySessionStore {
         forCascadeId cascadeId: String,
         preferredStepIndex: Int? = nil
     ) -> CascadeStep? {
-        let extraWaitings = pendingExtraWaitingSteps(for: cascadeId)
-        let loadedSteps = stepsByCascadeId[cascadeId] ?? []
-        let ignoredOptimistic = unconfirmedOptimisticStepIndices(for: cascadeId)
-        let activeLoadedWaitings = CascadeStep.activeMainWaitingSteps(
-            in: loadedSteps,
-            ignoringStepIndices: ignoredOptimistic
-        )
-        let summaryWaitings = (summaries.first(where: {
-            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
-        })?.pendingWaitingSteps ?? []).filter { ws in
-            ws.isWaitingForUser
-                && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
-                    ws,
-                    in: loadedSteps,
-                    ignoringStepIndices: ignoredOptimistic
-                )
-        }
-
+        let (extraWaitings, activeLoadedWaitings, summaryWaitings) = waitingStepCandidates(forCascadeId: cascadeId)
         if let preferredStepIndex, preferredStepIndex >= 0 {
             if let exactExtra = extraWaitings.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
                 return exactExtra
@@ -3265,6 +3253,38 @@ extension AntigravitySessionStore {
             return fromSummary
         }
         return nil
+    }
+
+    /// The main agent and a subagent can both wait at the same number; then the number identifies neither.
+    private func isWaitingStepAmbiguous(at stepIndex: Int, forCascadeId cascadeId: String) -> Bool {
+        let (extra, loaded, summary) = waitingStepCandidates(forCascadeId: cascadeId)
+        let keys = (extra + loaded + summary)
+            .filter { $0.stepIndex == stepIndex && $0.isWaitingForUser }
+            .map(\.waitingInteractionKey)
+        return Set(keys).count > 1
+    }
+
+    private func waitingStepCandidates(
+        forCascadeId cascadeId: String
+    ) -> (extra: [CascadeStep], loaded: [CascadeStep], summary: [CascadeStep]) {
+        let extraWaitings = pendingExtraWaitingSteps(for: cascadeId)
+        let loadedSteps = stepsByCascadeId[cascadeId] ?? []
+        let ignoredOptimistic = unconfirmedOptimisticStepIndices(for: cascadeId)
+        let activeLoadedWaitings = CascadeStep.activeMainWaitingSteps(
+            in: loadedSteps,
+            ignoringStepIndices: ignoredOptimistic
+        )
+        let summaryWaitings = (summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })?.pendingWaitingSteps ?? []).filter { ws in
+            ws.isWaitingForUser
+                && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                    ws,
+                    in: loadedSteps,
+                    ignoringStepIndices: ignoredOptimistic
+                )
+        }
+        return (extraWaitings, activeLoadedWaitings, summaryWaitings)
     }
 
     /// Returns `true` when the pending waiting interaction for `summary` is a structured question
@@ -3397,6 +3417,98 @@ extension AntigravitySessionStore {
             }
     }
 
+    /// The request a notification for `cascadeId` describes. Its text and its Allow must use the same one.
+    public func newestWaitingStep(forCascadeId cascadeId: String) -> CascadeStep? {
+        pendingWaitingSteps(for: cascadeId).last(where: \.isWaitingForUser)
+            ?? waitingStepCandidates(forCascadeId: cascadeId).summary.last
+    }
+
+    /// Finds the request `requestId` names among the steps already in memory.
+    public func waitingStep(forCascadeId cascadeId: String, requestId: String?) -> CascadeStep? {
+        guard let reference = ApprovalRequestReference(encoded: requestId) else { return nil }
+        let (extra, loaded, summary) = waitingStepCandidates(forCascadeId: cascadeId)
+        return (extra + loaded + summary).first(where: reference.matches)
+    }
+
+    /// Applies a decision taken on a notification, Live Activity or the Watch. `requestId` names the
+    /// request that was shown there (see `ApprovalRequestReference`). When that exact request is no
+    /// longer waiting, nothing else is touched and `false` is returned, so the caller can tell the user.
+    @discardableResult
+    public func resolveShownApproval(
+        _ cascadeId: String,
+        requestId: String?,
+        allow: Bool,
+        biometricVerified: Bool = false,
+        decisionOverride: InteractionDecision? = nil
+    ) async -> Bool {
+        let targetCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetCid.isEmpty, let reference = ApprovalRequestReference(encoded: requestId) else { return false }
+        let summary = summaries.first(where: {
+            $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid)
+        })
+        let resolvedCid = summary?.cascadeId ?? targetCid
+        guard !approvalNeedsCheck(resolvedCid) else { return false }
+        let isLive = isLiveApprovalTarget
+        if isLive && kmpEngine == nil && rpcClient == nil { return false }
+        beginInteractivePriorityRequest()
+        defer { endInteractivePriorityRequest() }
+        var shown = waitingStep(forCascadeId: resolvedCid, requestId: requestId)
+        // One copy that says otherwise means that some copy is old, and only the host knows which. It compares
+        // a command it is sent, but nothing else, so an Allow for anything else asks it first as well.
+        let isCopyEnough = shown.map { !allow || $0.isComparedByHost } ?? false
+        if isLive, !isCopyEnough || hasContradictingCopy(of: reference, cascadeId: resolvedCid) {
+            shown = await readShownApproval(reference, cascadeId: resolvedCid, summary: summary)
+        }
+        guard let shown else { return false }
+        return await submitApprovalDecision(
+            for: shown,
+            cascadeId: resolvedCid,
+            summary: summary,
+            isLive: isLive,
+            allow: allow,
+            biometricVerified: biometricVerified,
+            decisionOverride: decisionOverride,
+            reportsAlreadySettled: true
+        )
+    }
+
+    private func hasContradictingCopy(of reference: ApprovalRequestReference, cascadeId: String) -> Bool {
+        let (extra, loaded, summary) = waitingStepCandidates(forCascadeId: cascadeId)
+        return (extra + loaded + summary).contains(where: reference.isContradicted)
+    }
+
+    internal var isLiveApprovalTarget: Bool {
+        !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+    }
+
+    private func readShownApproval(
+        _ reference: ApprovalRequestReference,
+        cascadeId: String,
+        summary: CascadeSummary?
+    ) async -> CascadeStep? {
+        do {
+            let live = try await readApprovalStep(
+                cascadeId,
+                source: reference.targetCascadeId,
+                index: reference.stepIndex,
+                owner: summary?.originInstanceUuid,
+                cloud: resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
+            )
+            guard let live else { return nil }
+            let step = reference.listed(by: cascadeId, live)
+            if reference.matches(step) { return step }
+            showCurrentRequest(step, cascadeId: cascadeId)
+            return nil
+        } catch {
+            recordExpiredSignIn(error)
+            recordConnectionDiagnostic(
+                code: "approval-check",
+                detail: "step=\(reference.stepIndex) error=\(DrawerRefreshJournal.failure(error))"
+            )
+            return nil
+        }
+    }
+
     /// Resolves a waiting approval for `cascadeId` directly from the Home screen without navigating
     /// into the conversation. Returns `true` if the approval/denial was dispatched, or `false` if
     /// the interaction requires manual reply (e.g. `askQuestion`) or could not be located.
@@ -3418,7 +3530,7 @@ extension AntigravitySessionStore {
 
         guard !approvalNeedsCheck(resolvedCid) else { return false }
         var targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
-        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+        let isLive = isLiveApprovalTarget
         if isLive && kmpEngine == nil && rpcClient == nil {
             return false
         }
@@ -3462,7 +3574,36 @@ extension AntigravitySessionStore {
             }
         }
 
-        if let preferredStepIndex, targetStep?.stepIndex != preferredStepIndex { return false }
+        if let preferredStepIndex {
+            guard targetStep?.stepIndex == preferredStepIndex,
+                  !isWaitingStepAmbiguous(at: preferredStepIndex, forCascadeId: resolvedCid) else {
+                return false
+            }
+        }
+        return await submitApprovalDecision(
+            for: targetStep,
+            cascadeId: resolvedCid,
+            summary: summary,
+            isLive: isLive,
+            allow: allow,
+            biometricVerified: biometricVerified,
+            decisionOverride: decisionOverride,
+            reportsAlreadySettled: false
+        )
+    }
+
+    /// `reportsAlreadySettled` returns `false` when the host settled the request before this decision
+    /// arrived: the decision was not applied, and a surface outside the app has to say so.
+    private func submitApprovalDecision(
+        for targetStep: CascadeStep?,
+        cascadeId resolvedCid: String,
+        summary: CascadeSummary?,
+        isLive: Bool,
+        allow: Bool,
+        biometricVerified: Bool,
+        decisionOverride: InteractionDecision?,
+        reportsAlreadySettled: Bool
+    ) async -> Bool {
         if let step = targetStep {
             let kind = step.effectiveRequestedInteraction?.kind
             if kind == .askQuestion || kind == .elicitation {
@@ -3488,6 +3629,7 @@ extension AntigravitySessionStore {
             }
         }()
         let effectiveAllow = (decision != .reject)
+        if let step = targetStep, allowsUnreadRequest(decision, step: step, cascadeId: resolvedCid) { return false }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: resolvedCid)
 
         let isSubagentTarget = targetStep?.isSubagentWaitingStep == true
@@ -3635,7 +3777,7 @@ extension AntigravitySessionStore {
                     followAfterSending(resolvedCid, pollUntilIdle: false, bypassIdleCache: true)
                 }
                 onWatchCompanionStateDidChange?(true)
-                return true
+                return !reportsAlreadySettled
             }
             if Self.isUncertainApproval(error) {
                 approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: DrawerRefreshJournal.failure(error))
@@ -3644,8 +3786,11 @@ extension AntigravitySessionStore {
             } else {
                 approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: DrawerRefreshJournal.failure(error))
             }
+            // No screen is open to show this, so the app has to know that it must ask for a new sign-in.
+            if reportsAlreadySettled { recordExpiredSignIn(error) }
             // The write never changed the step. A late error must not restore a stale summary.
             approvalFailureByKey[approvalKey] = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            refreshRefusedRequest(step, cascadeId: resolvedCid, summary: summary, after: error)
             return false
         }
     }
@@ -4003,6 +4148,10 @@ extension AntigravitySessionStore {
 
         let approvalKey = Self.approvalStateKey(cascadeId: cid, step: targetStep)
         guard !submittingApprovalKeys.contains(approvalKey) else { return }
+        guard !allowsUnreadRequest(decision, step: targetStep, cascadeId: cid) else {
+            approvalFailureByKey[approvalKey] = "The request has just changed. Read it, then tap Allow again."
+            return
+        }
 
         let previousSummary = summaries.first(where: { $0.cascadeId == cid })
         let effectiveWorkspaceUri = previousSummary?.workspaceUri ?? selectedWorkspaceUri
@@ -4088,6 +4237,7 @@ extension AntigravitySessionStore {
                         uncertain = true
                     } else {
                         interactionError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                        self?.refreshRefusedRequest(targetStep, cascadeId: cid, summary: previousSummary, after: error)
                     }
                 }
                 if usesSwiftApprovalOutbox {
@@ -4164,7 +4314,7 @@ extension AntigravitySessionStore {
                         )
                     }
                     if isRejection && !trimmedFeedback.isEmpty && self.activeCascadeId == cid {
-                        self.sendApprovalRejectionFeedback(trimmedFeedback, attachments: denialFeedbackAttachments)
+                        self.sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments)
                     }
                 }
             }
@@ -4186,19 +4336,20 @@ extension AntigravitySessionStore {
         )
         presentedSheet = nil
         if decision == .reject && !trimmedFeedback.isEmpty {
-            sendApprovalRejectionFeedback(trimmedFeedback, attachments: denialFeedbackAttachments)
+            sendMessageKeepingDraft(trimmedFeedback, attachments: denialFeedbackAttachments)
         }
     }
 
-    private func sendApprovalRejectionFeedback(
-        _ feedback: String,
+    /// Sends `text` without losing what the user is writing in the composer.
+    internal func sendMessageKeepingDraft(
+        _ text: String,
         attachments: [ComposerAttachmentChip] = []
     ) {
         let savedDraft = composerDraftText
         let savedAttachments = composerAttachments
         let savedWorkflow = composerWorkflowCommand
         withSuppressedDraftPersistence {
-            composerDraftText = feedback
+            composerDraftText = text
             composerAttachments = attachments
             composerWorkflowCommand = nil
             _ = sendCurrentDraft(bypassStreamingQueue: true)

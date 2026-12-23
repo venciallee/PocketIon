@@ -165,31 +165,65 @@ extension AntigravitySessionStore {
         return steps
     }
 
-    /// Answers a waiting approval for the Watch. When an earlier press may already have landed it
-    /// reads the result first, and only sends this press if the same request is still waiting.
+    /// Answers the request the Watch showed, named by `requestId`, and no other.
     public func resolveApprovalFromWatch(
         _ cascadeId: String,
+        requestId: String?,
         allow: Bool,
-        preferredStepIndex: Int?,
         decision: InteractionDecision,
         settleDelay: Duration = .seconds(1)
     ) async -> WatchApprovalOutcome {
+        guard let shown = ApprovalRequestReference(encoded: requestId) else { return .notSent }
         let cid = summaryForWatch(cascadeId)?.cascadeId ?? cascadeId
+        return await answerFromWatch(shown, in: cid, settleDelay: settleDelay) {
+            await self.resolveShownApproval(
+                cid,
+                requestId: requestId,
+                allow: allow,
+                biometricVerified: allow,
+                decisionOverride: decision
+            )
+        }
+    }
 
+    /// Goes ahead with a plan. The Watch showed the plan and not the request behind it, so this answers a
+    /// request for a review and never allows an action.
+    public func proceedPlanFromWatch(
+        _ cascadeId: String,
+        preferredStepIndex: Int?,
+        settleDelay: Duration = .seconds(1)
+    ) async -> WatchApprovalOutcome {
+        let cid = summaryForWatch(cascadeId)?.cascadeId ?? cascadeId
+        guard let step = waitingStep(forCascadeId: cid, preferredStepIndex: preferredStepIndex) else { return .notSent }
+        return await answerFromWatch(ApprovalRequestReference(step: step), in: cid, settleDelay: settleDelay) {
+            // Looked up again: an action may have taken its place while an earlier press was read back.
+            guard self.waitingStep(forCascadeId: cid, preferredStepIndex: preferredStepIndex)?.asksOnlyForReview == true else {
+                return false
+            }
+            return await self.resolveWaitingApprovalForConversation(
+                cid,
+                allow: true,
+                preferredStepIndex: preferredStepIndex,
+                biometricVerified: true,
+                decisionOverride: .allowWithFaceID
+            )
+        }
+    }
+
+    /// When an earlier press may already have landed, reads the result first, and only sends this press if
+    /// its request is still waiting.
+    private func answerFromWatch(
+        _ request: ApprovalRequestReference,
+        in cid: String,
+        settleDelay: Duration,
+        send: () async -> Bool
+    ) async -> WatchApprovalOutcome {
         if let earlier = pendingApprovalChecks[cid]?.step {
             if let unread = await readBackApproval(in: cid) { return unread }
             // The earlier press may have been for another request; this one has not been answered then.
-            let isSameRequest = preferredStepIndex == nil || preferredStepIndex == earlier.stepIndex
-            if isSameRequest, !isStillWaiting(earlier, in: cid) { return .alreadySettled }
+            if request.matches(earlier), !isStillWaiting(earlier, in: cid) { return .alreadySettled }
         }
-        let sent = await resolveWaitingApprovalForConversation(
-            cid,
-            allow: allow,
-            preferredStepIndex: preferredStepIndex,
-            biometricVerified: allow,
-            decisionOverride: decision
-        )
-        if sent { return .resolved }
+        if await send() { return .resolved }
         guard let uncertain = pendingApprovalChecks[cid]?.step else { return .notSent }
 
         try? await Task.sleep(for: settleDelay)
@@ -287,8 +321,7 @@ extension AntigravitySessionStore {
     }
 
     private func isStillWaiting(_ step: CascadeStep, in cid: String) -> Bool {
-        waitingStep(forCascadeId: cid, preferredStepIndex: step.stepIndex)?.waitingInteractionKey
-            == step.waitingInteractionKey
+        waitingStep(forCascadeId: cid, requestId: ApprovalRequestReference(step: step).encoded) != nil
     }
 
     /// Reads back approvals whose result is unknown, at most two per Watch refresh.

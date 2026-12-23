@@ -157,8 +157,9 @@ public object LiveQueue {
             val online = isHostOnline(summary)
             val group = classifyGroup(summary = summary, isHostOnline = online, nowEpochMs = nowEpochMs)
                 ?: continue
-            val firstWaitingStep = summary.pendingWaitingSteps.firstOrNull { it.isWaitingForUser }
-                ?: summary.pendingWaitingSteps.firstOrNull()
+            // The card shows the newest request, so its buttons must be checked against that one.
+            val shownWaitingStep = summary.pendingWaitingSteps.lastOrNull { it.isWaitingForUser }
+                ?: summary.pendingWaitingSteps.lastOrNull()
             candidates.add(
                 LiveQueueItem(
                     cascadeId = summary.cascadeId,
@@ -171,9 +172,9 @@ public object LiveQueue {
                     branchName = summary.branchName,
                     currentStepIndex = summary.currentStepIndex,
                     totalSteps = summary.totalSteps,
-                    pendingApprovalStepIndex = firstWaitingStep?.stepIndex,
+                    pendingApprovalStepIndex = shownWaitingStep?.stepIndex,
                     pendingApprovalCommand = summary.pendingInteractionTitle
-                        ?: firstWaitingStep?.let { WaitingInteractionPreviewFormatter.formatPreview(it) },
+                        ?: shownWaitingStep?.let { WaitingInteractionPreviewFormatter.formatPreview(it) },
                     activeToolAction = summary.statusSubtitle,
                     isHostOnline = online,
                     isUnread = summary.isUnread,

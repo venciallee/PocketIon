@@ -195,7 +195,7 @@ struct WatchEarlierHistoryTests {
 struct WatchApprovalSettlementTests {
     private func press(_ fixture: WatchSyncFixture, allow: Bool = true) async -> WatchApprovalOutcome {
         await fixture.store.resolveApprovalFromWatch(
-            fixture.cascadeId, allow: allow, preferredStepIndex: 3,
+            fixture.cascadeId, requestId: fixture.requestId(), allow: allow,
             decision: allow ? .allowWithFaceID : .reject, settleDelay: .zero
         )
     }
@@ -256,10 +256,54 @@ struct WatchApprovalSettlementTests {
         fixture.store.stepsByCascadeId[fixture.cascadeId]?.append(next)
 
         let outcome = await fixture.store.resolveApprovalFromWatch(
-            fixture.cascadeId, allow: true, preferredStepIndex: 5, decision: .allowWithFaceID, settleDelay: .zero
+            fixture.cascadeId, requestId: fixture.requestId(WatchSyncFixture.waitingCommand(at: 5)), allow: true,
+            decision: .allowWithFaceID, settleDelay: .zero
         )
         #expect(outcome == .resolved)
         #expect(await fixture.engine.approvalWrites == 2)
+    }
+
+    @Test("A second press never reaches another command that took the same step", arguments: [false, true])
+    func neverAnswersReplacedRequest(allow: Bool) async throws {
+        let fixture = await WatchSyncFixture(
+            steps: WatchSyncFixture.waitingCommand(), status: .waiting, loadsStepsOnPhone: true
+        )
+        await fixture.engine.failNextApprovalWrite(landing: false)
+        await fixture.engine.failReads(with: .httpError(statusCode: 504, body: "timeout"))
+        #expect(await press(fixture, allow: allow) == .unconfirmed)
+
+        let other = try #require(WatchSyncFixture.waitingCommand(at: 3, "rm -rf build")(fixture.cascadeId).first)
+        await fixture.engine.replaceStep(with: other)
+        await fixture.engine.failReads(with: nil)
+
+        #expect(await press(fixture, allow: allow) == .alreadySettled)
+        #expect(await press(fixture, allow: allow) == .notSent)
+        #expect(await fixture.engine.approvalWrites == 1)
+    }
+
+    @Test("A press that does not name its request is not sent")
+    func refusesUnnamedRequest() async {
+        let fixture = await WatchSyncFixture(
+            steps: WatchSyncFixture.waitingCommand(), status: .waiting, loadsStepsOnPhone: true
+        )
+        let outcome = await fixture.store.resolveApprovalFromWatch(
+            fixture.cascadeId, requestId: nil, allow: true, decision: .allowWithFaceID, settleDelay: .zero
+        )
+        #expect(outcome == .notSent)
+        #expect(await fixture.engine.approvalWrites == 0)
+    }
+
+    @Test("Proceed answers a plan and never runs a command that waits in its place")
+    func proceedAnswersOnlyPlans() async {
+        let plan = await WatchSyncFixture(steps: WatchSyncFixture.waitingPlan(), status: .waiting, loadsStepsOnPhone: true)
+        #expect(await plan.store.proceedPlanFromWatch(plan.cascadeId, preferredStepIndex: 3, settleDelay: .zero) == .resolved)
+        #expect(await plan.engine.approvalWrites == 1)
+
+        let command = await WatchSyncFixture(
+            steps: WatchSyncFixture.waitingCommand(), status: .waiting, loadsStepsOnPhone: true
+        )
+        #expect(await command.store.proceedPlanFromWatch(command.cascadeId, preferredStepIndex: 3, settleDelay: .zero) == .notSent)
+        #expect(await command.engine.approvalWrites == 0)
     }
 
     @Test("An expired sign-in is named instead of checking forever")
@@ -495,7 +539,8 @@ struct WatchReplyTests {
         #expect(fixture.store.activeStepSyncCascadeId == "open-on-phone")
 
         let outcome = await fixture.store.resolveApprovalFromWatch(
-            fixture.cascadeId, allow: true, preferredStepIndex: 3, decision: .allowWithFaceID, settleDelay: .zero
+            fixture.cascadeId, requestId: fixture.requestId(), allow: true,
+            decision: .allowWithFaceID, settleDelay: .zero
         )
 
         #expect(outcome == .resolved)

@@ -51,6 +51,11 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
         serverSteps[step.cascadeId, default: []].append(step)
     }
 
+    /// The host now waits for something else at the same step, as after a rewind.
+    func replaceStep(with step: CascadeStep) {
+        serverSteps[step.cascadeId] = (serverSteps[step.cascadeId] ?? []).map { $0.stepIndex == step.stepIndex ? step : $0 }
+    }
+
     /// The next approval write times out. `landing` says whether the computer still received it.
     func failNextApprovalWrite(landing: Bool) {
         remainingWriteFailures = 1
@@ -336,17 +341,31 @@ struct WatchSyncFixture {
         }
     }
 
-    nonisolated static func waitingCommand(at index: Int = 3) -> (String) -> [CascadeStep] {
+    nonisolated static func waitingCommand(at index: Int = 3, _ line: String = "npm test") -> (String) -> [CascadeStep] {
         { cascadeId in
-            let command = RunCommandPayload(commandId: "c", commandLine: "npm test", proposedCommandLine: "npm test", cwd: "/w")
+            let command = RunCommandPayload(commandId: "c", commandLine: line, proposedCommandLine: line, cwd: "/w")
             return [CascadeStep(
                 cascadeId: cascadeId, stepIndex: index, type: .runCommand, status: .waiting, runCommand: command,
                 requestedInteraction: RequestedInteraction(
                     kind: .runCommand,
-                    runCommand: RunCommandInteractionSpec(proposedCommandLine: "npm test", cwd: "/w")
+                    runCommand: RunCommandInteractionSpec(proposedCommandLine: line, cwd: "/w")
                 )
             )]
         }
+    }
+
+    nonisolated static func waitingPlan(at index: Int = 3) -> (String) -> [CascadeStep] {
+        { cascadeId in
+            [CascadeStep(
+                cascadeId: cascadeId, stepIndex: index, type: .plannerResponse, status: .waiting,
+                plannerResponse: PlannerResponsePayload(response: "Here is the plan")
+            )]
+        }
+    }
+
+    /// The id the Watch got with the request it shows.
+    func requestId(_ steps: (String) -> [CascadeStep] = WatchSyncFixture.waitingCommand()) -> String? {
+        steps(cascadeId).first.map { ApprovalRequestReference(step: $0).encoded }
     }
 
     func waitUntilSent(_ count: Int = 1) async -> [WatchSyncEngineDouble.SentMessage] {
