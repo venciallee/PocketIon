@@ -49,6 +49,9 @@ import dev.antigravity.shared.model.ForkConversationTarget
 /**
  * Unified Material 3 [DropdownMenu] rendered directly from [ConversationMenuModel.build].
  * Used for both Chat `⋮` overflow and Home row long-press.
+ *
+ * Rows are fixed while the menu is open. Live updates add and remove rows (Stop when a turn ends,
+ * Fork once a reply finishes), and a row that moves under a pressed finger loses the tap.
  */
 @Composable
 fun ConversationMenuDropdown(
@@ -71,6 +74,7 @@ fun ConversationMenuDropdown(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     var isForkSubmenuExpanded by remember(expanded) { mutableStateOf(false) }
+    val openGroups = remember(expanded) { groups }
 
     DropdownMenu(
         expanded = expanded,
@@ -86,7 +90,7 @@ fun ConversationMenuDropdown(
             .widthIn(min = 236.dp)
             .testTag(menuTestTag),
     ) {
-        groups.forEachIndexed { groupIndex, group ->
+        openGroups.forEachIndexed { groupIndex, group ->
             if (groupIndex > 0) {
                 HorizontalDivider(
                     color = colors.subtleDivider,
@@ -216,15 +220,15 @@ fun ConversationMenuDropdown(
                             isForkSubmenuExpanded = false
                             onDismissRequest()
                             when (item.id) {
-                                ConversationMenuItemId.STOP -> onStop()
+                                ConversationMenuItemId.STOP -> if (groups.stillOffer(item)) onStop()
                                 ConversationMenuItemId.OVERVIEW -> onOverview()
-                                ConversationMenuItemId.PIN_TOGGLE -> onPinToggle()
-                                ConversationMenuItemId.UNREAD_TOGGLE -> onUnreadToggle()
+                                ConversationMenuItemId.PIN_TOGGLE -> if (groups.stillOffer(item)) onPinToggle()
+                                ConversationMenuItemId.UNREAD_TOGGLE -> if (groups.stillOffer(item)) onUnreadToggle()
                                 ConversationMenuItemId.RENAME -> onRename()
                                 ConversationMenuItemId.FORK -> Unit
                                 ConversationMenuItemId.BACKGROUND_TASKS -> onBackgroundTasks()
                                 ConversationMenuItemId.COPY_ID -> onCopyId()
-                                ConversationMenuItemId.ARCHIVE_TOGGLE -> onArchiveToggle()
+                                ConversationMenuItemId.ARCHIVE_TOGGLE -> if (groups.stillOffer(item)) onArchiveToggle()
                                 ConversationMenuItemId.DELETE -> onDelete()
                             }
                         },
@@ -235,6 +239,13 @@ fun ConversationMenuDropdown(
         }
     }
 }
+
+/**
+ * False once a live update already did what [row] says (pinned elsewhere, turn ended). Running it
+ * then would reverse the toggle, or mark a finished turn as cancelled.
+ */
+private fun List<ConversationMenuGroup>.stillOffer(row: ConversationMenuItem): Boolean =
+    any { group -> group.items.any { it.id == row.id && it.iconKey == row.iconKey } }
 
 private fun ConversationMenuIconKey.toMaterialIcon(): ImageVector = when (this) {
     ConversationMenuIconKey.STOP -> Icons.Rounded.StopCircle

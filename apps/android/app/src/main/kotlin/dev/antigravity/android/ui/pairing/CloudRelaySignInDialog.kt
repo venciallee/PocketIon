@@ -87,6 +87,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import java.util.concurrent.Executors
@@ -595,6 +596,13 @@ fun CloudRelaySignInScreen(
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                @Suppress("DEPRECATION")
+                                allowFileAccessFromFileURLs = false
+                                @Suppress("DEPRECATION")
+                                allowUniversalAccessFromFileURLs = false
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 // Strip `; wv)` token so Google Accounts never blocks embedded login
                                 // with `403 disallowed_useragent`.
                                 userAgentString = sanitizeGoogleOAuthUserAgent(userAgentString)
@@ -607,7 +615,15 @@ fun CloudRelaySignInScreen(
                                     @JavascriptInterface
                                     fun postSignal(kind: String?, apiKey: String?, authUser: String?) {
                                         mainHandler.post {
-                                            val activeUrl = url?.takeIf { it.isNotBlank() } ?: currentUrl
+                                            val liveWebUrl = this@apply.url
+                                            if (!CloudRelayWebNavigationPolicy.isTrustedRelayBridgeUrl(liveWebUrl)) {
+                                                Log.w(
+                                                    CLOUD_RELAY_SIGNIN_LOG_TAG,
+                                                    "Ignored JS bridge signal from untrusted origin host=${runCatching { Uri.parse(liveWebUrl.orEmpty()).host }.getOrNull() ?: "none"}",
+                                                )
+                                                return@post
+                                            }
+                                            val activeUrl = liveWebUrl!!.takeIf { it.isNotBlank() } ?: currentUrl
                                             stateHolder.updateLatestUrl(activeUrl)
                                             stateHolder.onJsSignal(
                                                 kind = kind.orEmpty(),
@@ -628,6 +644,42 @@ fun CloudRelaySignInScreen(
 
                             webChromeClient = WebChromeClient()
                             webViewClient = object : WebViewClient() {
+                                private var lastIntentFallbackUrl: String? = null
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val rawUrl = request?.url?.toString()
+                                    val isMainFrame = request?.isForMainFrame ?: true
+                                    return when (
+                                        val decision = CloudRelayWebNavigationPolicy.decide(
+                                            rawUrl = rawUrl,
+                                            isMainFrame = isMainFrame,
+                                        )
+                                    ) {
+                                        CloudRelayWebNavigationPolicy.Decision.Allow -> false
+                                        CloudRelayWebNavigationPolicy.Decision.Block -> {
+                                            Log.i(
+                                                CLOUD_RELAY_SIGNIN_LOG_TAG,
+                                                "Blocked external-app navigation scheme=${request?.url?.scheme ?: "none"} host=${request?.url?.host ?: "none"} mainFrame=$isMainFrame",
+                                            )
+                                            true
+                                        }
+                                        is CloudRelayWebNavigationPolicy.Decision.LoadFallbackUrl -> {
+                                            if (lastIntentFallbackUrl != decision.url) {
+                                                lastIntentFallbackUrl = decision.url
+                                                Log.i(
+                                                    CLOUD_RELAY_SIGNIN_LOG_TAG,
+                                                    "Redirecting Android intent:// handoff to browser fallback inside WebView",
+                                                )
+                                                view?.loadUrl(decision.url)
+                                            }
+                                            true
+                                        }
+                                    }
+                                }
+
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
                                     cancelPendingAutoRetry()
@@ -673,6 +725,7 @@ fun CloudRelaySignInScreen(
                                     if (loadErrorMeta == null) {
                                         hasCommittedPage = true
                                         autoRetryGate.resetAfterManualActionOrSuccess()
+                                        lastIntentFallbackUrl = null
                                     }
                                     if (!url.isNullOrBlank()) {
                                         currentUrl = url
