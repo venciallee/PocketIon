@@ -153,7 +153,7 @@ def ctx_menu(plat):
     <p style="margin: 0; font-size: 14px; color: {t['body']}">Tests pass. Waiting for you to allow the load test (vegeta, 2000 rps).</p></div>
   <div role="menu" aria-label="Conversation actions" style="position: absolute; left: 16px; width: 250px; top: 312px; border-radius: 22px; padding: 6px 0; box-sizing: border-box; overflow: hidden; {glass(th, True)}">{items}</div>'''
     return and_sheet({'title_text': 'Fix flaky TestSettlementBatch', 'sheet': {'and_top': 340, 'right': None},
-                      'blocks': [('group', [(('ln', 'pushpin'), 'Pin This Conversation', None, None), (('ln', 'copy'), 'Copy ID', None, None), (('ln', 'edit'), 'Rename', None, None),
+                      'blocks': [('group', [(('ln', 'pushpin'), 'Pin This Conversation', None, None), (('ln', 'pushpin'), 'Pin Project', None, None), (('ln', 'edit'), 'Rename', None, None),
                                             (('dot', 'blue'), 'Mark as read', None, None), (('ln', 'copy'), 'Copy', None, ('html', ic('chev_d', 20, t['sec'], 2.2))),
                                             (('ln', 'stop_o', 'amber'), 'Stop', None, None), (('ln', 'archive'), 'Archive', None, None),
                                             (('ln', 'trash', 'coral'), f'<span style="color: {red}">Delete</span>', None, None)])]})

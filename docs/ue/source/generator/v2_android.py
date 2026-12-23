@@ -49,7 +49,7 @@ def input_bar(placeholder, running=True):
     trail = (f'<button aria-label="Stop agent" style="width: 48px; height: 48px; border-radius: 16px; background: {CONT_HI}; display: flex; align-items: center; justify-content: center; flex: none"><span style="width: 14px; height: 14px; border-radius: 4px; background: {tone(th,"coral")}"></span></button>'
              if running else '')
     return f'''
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 24px; display: flex; align-items: center; gap: 8px">
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px">
     <div style="flex: 1; height: 56px; border-radius: 28px; background: {CONT_HI}; display: flex; align-items: center; gap: 2px; padding: 0 4px; box-sizing: border-box">
       {icon_btn(ic('plus', 22, sw=2), 'Add context')}
       <span style="flex: 1; min-width: 0; font-size: 16px; color: {t['muted']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{placeholder}</span>
@@ -72,7 +72,7 @@ def input_bar_idle(placeholder='Ask anything, @ files, / actions', text=None, pr
     act = (f'<button aria-label="Send" style="width: 40px; height: 40px; border-radius: 20px; background: {t["cta_bg"]}; color: {t["cta_fg"]}; display: flex; align-items: center; justify-content: center; flex: none">{ic("up", 20, sw=2.4)}</button>'
            if text else f'<button aria-label="Voice input" style="width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; flex: none">{ic("mic", 22)}</button>')
     return f'''
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 24px; border-radius: 28px; background: {CONT_HI}; padding: 16px 8px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px">
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; border-radius: 28px; background: {CONT_HI}; padding: 16px 8px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px">
     <div style="padding: 0 12px; min-height: 24px; display: flex; align-items: center; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>
     <div style="display: flex; align-items: center; gap: 8px">
       <a href="v2-and-add-context.dc.html" aria-label="Add context and permissions" style="width: 40px; height: 40px; border-radius: 20px; background: #2B2C2F; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none">{ic('plus', 22, sw=2)}</a>
@@ -110,7 +110,7 @@ def chat():
     {icon_btn(ic('more_v', 22), 'More options')}
   </div>
   <div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 350px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
-    <div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {CONT_HI}; padding: 12px 16px; font-size: 16px">Add a token-bucket limiter to POST /transfers. Per tenant, p99 under 5 ms.</div>
+    <div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px">Add a token-bucket limiter to POST /transfers. Per tenant, p99 under 5 ms.</div>
     {summ}
     <p style="margin: 0; font-size: 16px; line-height: 1.45; color: {t['body']}">Tests pass. Next is a load test against staging, which needs your OK.</p>
   </div>
@@ -131,13 +131,11 @@ def home():
     <span style="margin-top: 12px; font-size: 16px; color: {t['sec']}">Welcome back, Alex</span>
     <h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 500; letter-spacing: -0.01em">I’m PocketIon, your Personal Dev Agent.</h1>
   </div>
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 156px; display: flex; flex-direction: column; gap: 2px">
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 156px; display: flex; flex-direction: column; gap: 2px">
     {list_head(th, 'Needs you · 1', list_action(th, 'approve', 1, 1, plat='and'), 'and')}
     {seg_item(lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14)), 'Add rate limiter to /transfers', f'<span style="color: {tone(th, "amber", True)}">Run a command · 3m</span>', ic('chev_r', 20, t['sec'], 2), 'only', 'v2-and-chat.dc.html', 64)}
-    {list_head(th, 'Running · 1', plat='and')}
-    {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Updating the settings screens…', ic('chev_r', 20, t['sec'], 2), 'only', h=64)}
   </div>
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 92px; display: flex; gap: 8px">
     {m3chip(ic('folder', 18, t['sec']) + 'ledger-svc' + ic('chev_d', 16, t['sec'], 2.2), label='Project')}
     {m3chip(ic('branch', 18, t['sec']) + 'main' + ic('chev_d', 16, t['sec'], 2.2), href='v2-and-branch-picker.dc.html', label='Branch: main')}
   </div>''' + input_bar('Ask anything, @ files, / actions', running=False)

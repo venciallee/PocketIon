@@ -92,14 +92,6 @@ def home(th):
         {ic('chev_r', 16, t['muted'], 2.2)}
       </a>
     </div>
-    {list_head(th, 'Running · 1')}
-    <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
-      <a href="v2-ios-typing.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
-        <span style="width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none">{arc(th, 16)}</span>
-        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Dark mode for settings page</span><span style="font-size: 12.5px; color: {t['sec']}">Updating the settings screens…</span></span>
-        {ic('chev_r', 16, t['muted'], 2.2)}
-      </a>
-    </div>
   </div>
 
   <div style="position: absolute; left: 12px; right: 12px; bottom: 90px; display: flex; gap: 8px">

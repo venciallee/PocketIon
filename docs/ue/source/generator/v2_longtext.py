@@ -58,7 +58,7 @@ def sent(th, title=TITLE, size=SIZE, plat='ios', cls='', dim=False, w=264):
 def bub(th, s, plat='ios', cls='', dim=False):
     t = T[th]
     if plat == 'and':
-        return f'<div class="{cls}" style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {A.CONT_HI if th == "dark" else t["bubble"]}; padding: 12px 16px; font-size: 16px; {"opacity: .7;" if dim else ""}">{s}</div>'
+        return f'<div class="{cls}" style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {"#18191B" if th == "dark" else t["bubble"]}; padding: 10px 14px; font-size: 16px; {"opacity: .7;" if dim else ""}">{s}</div>'
     return f'<div class="{cls}" style="align-self: flex-end; max-width: 286px; border-radius: 20px 20px 6px 20px; background: {t["bubble"]}; padding: 10px 14px; font-size: 15px; {"opacity: .7;" if dim else ""}">{s}</div>'
 
 
@@ -89,7 +89,7 @@ def ios_composer(th, bottom, text=ASK, cards=None, cls=''):
 
 def and_composer(bottom, text=ASK):
     th, t = 'dark', D
-    return (f'<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; border-radius: 28px; background: {A.CONT_HI}; padding: 16px 8px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">'
+    return (f'<div style="position: absolute; left: 16px; right: 16px; bottom: {bottom}px; border-radius: 28px; background: {A.CONT_HI}; padding: 16px 8px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">'
             f'<div style="display: flex; gap: 12px; padding: 0 10px">{in_composer(th)}</div>'
             f'<div style="padding: 0 12px; min-height: 24px; font-size: 16px; color: {t["ink"]}">{text}{CB.caret(th)}</div>'
             f'<div style="display: flex; align-items: center; gap: 8px"><a href="v2-and-add-context.dc.html" aria-label="Add context and permissions" style="width: 40px; height: 40px; border-radius: 20px; background: #2B2C2F; display: flex; align-items: center; justify-content: center; color: {t["ink"]}">{ic("plus", 22, sw=2)}</a>'

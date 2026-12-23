@@ -93,7 +93,7 @@ def _surface(th, plat, label, inner, bottom=None, z=3, inline=False, gap=12, qui
         pos = f'position: absolute; left: 12px; right: 12px; bottom: {bottom or 90}px; z-index: {z};'
     else:
         surf = f'border-radius: {20 if quiet else 28}px; background: {"#1B1C1E" if quiet else "#222326"}; padding: {"6px 16px" if quiet else "16px"};'
-        pos = f'position: absolute; left: 12px; right: 12px; bottom: {bottom or 96}px; z-index: {z};'
+        pos = f'position: absolute; left: 16px; right: 16px; bottom: {bottom or 96}px; z-index: {z};'
     if inline:
         pos = ''
     return (f'<section aria-label="{label}" style="{pos} box-sizing: border-box; display: flex; flex-direction: column; gap: {gap}px; {surf}">'

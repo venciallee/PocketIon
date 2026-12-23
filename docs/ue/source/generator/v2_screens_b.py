@@ -24,7 +24,7 @@ def P(txt, plat):
 def bub(txt, plat):
     if plat == 'ios':
         return f'<div style="align-self: flex-end; max-width: 286px; border-radius: 20px 20px 6px 20px; background: {t["bubble"]}; padding: 10px 14px; font-size: 15px; line-height: 1.4">{txt}</div>'
-    return f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {A_HI}; padding: 12px 16px; font-size: 16px; line-height: 1.4">{txt}</div>'
+    return f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px; line-height: 1.4">{txt}</div>'
 
 
 def toolrow(lead_html, title, sub, plat, trail_html='', mono=True, clock='3:02'):

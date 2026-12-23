@@ -301,7 +301,7 @@ SHEET_BG = '#1B1C1E'
 
 
 def and_chat(text_html=None, bottom=150):
-    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #222326; padding: 12px 16px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
+    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
              f'<p style="margin: 0; font-size: 16px; line-height: 1.45; color: {AT["body"]}">Done. Each tenant gets 3 retries per minute; the tests cover the budget running out.</p>']
     hdr = A.chat_bar()
     return hdr + (f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: {bottom}px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
@@ -314,7 +314,7 @@ def and_slash():
            f'<span style="font-size: 13px; color: {AT["sec"]}">Report a bug or idea on GitHub</span></span></div>')
     head = (f'<div style="display: flex; justify-content: space-between; padding: 4px 16px 6px; font-size: 12.5px; font-weight: 600; color: {AT["sec"]}">'
             f'<span>PocketIon</span><span style="font-weight: 400">Not sent to the agent</span></div>')
-    pop = (f'<div role="listbox" aria-label="Slash commands" style="position: absolute; left: 12px; right: 12px; bottom: 140px; border-radius: 16px; padding: 8px 0; background: #2A2B2E; '
+    pop = (f'<div role="listbox" aria-label="Slash commands" style="position: absolute; left: 16px; right: 16px; bottom: 140px; border-radius: 16px; padding: 8px 0; background: #2A2B2E; '
            f'box-shadow: 0 6px 24px rgba(0,0,0,0.5); z-index: 4">{head}{row}</div>')
     return and_chat(cmd('dark', '/fe') + caret('dark'), bottom=250) + pop
 
