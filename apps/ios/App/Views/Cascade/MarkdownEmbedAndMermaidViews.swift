@@ -140,7 +140,7 @@ internal struct MarkdownAgentEmbedCardView: View {
         }()
         self._resolved = State(initialValue: initialResolved)
         self._isLoading = State(initialValue: !isStreamingIncomplete && !trimmed.isEmpty && initialResolved == nil)
-        let cachedHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 190
+        let cachedHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 0
         self._webViewHeight = State(initialValue: cachedHeight)
     }
 
@@ -196,7 +196,7 @@ internal struct MarkdownAgentEmbedCardView: View {
         .onChange(of: src) { _, newSrc in
             let trimmed = newSrc.trimmingCharacters(in: .whitespacesAndNewlines)
             showSourceCode = false
-            webViewHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 190
+            webViewHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 0
             if let cached = store?.cachedEmbedResource(for: trimmed) {
                 resolved = cached
                 isLoading = false
@@ -457,7 +457,7 @@ internal struct MarkdownAgentEmbedCardView: View {
 
             // Body Content
             if isStreamingIncomplete {
-                // Board 070 190pt centered streaming placeholder (zero height jump when finished)
+                // Centered streaming placeholder sized near the inline cap to minimize height jump
                 VStack(spacing: PocketIonSpacing.s10) {
                     PocketIonRingSpinner(
                         size: 22,
@@ -469,7 +469,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 190)
+                .frame(height: inlineWebPlaceholderHeight)
                 .background(AntigravityTheme.surfaceObsidian)
             } else if isLoading {
                 VStack(spacing: PocketIonSpacing.s10) {
@@ -483,7 +483,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 190)
+                .frame(height: inlineWebPlaceholderHeight)
                 .background(AntigravityTheme.surfaceObsidian)
             } else if showSourceCode, let res = resolved, let rawText = res.textContent {
                 ProgressiveCodePreviewView(
@@ -520,7 +520,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     inlineCappedWebPreview(
                         htmlContent: documentHTML,
                         remoteURL: nil,
-                        minHeight: 160,
+                        minHeight: CGFloat(InlineEmbedSizingPolicy.defaultMinInlineHeight),
                         maxHeight: inlineWebPreviewMaxHeight
                     )
                 }
@@ -544,7 +544,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     inlineCappedWebPreview(
                         htmlContent: nil,
                         remoteURL: url,
-                        minHeight: 160,
+                        minHeight: CGFloat(InlineEmbedSizingPolicy.defaultMinInlineHeight),
                         maxHeight: inlineWebPreviewMaxHeight
                     )
                 }
@@ -643,15 +643,37 @@ internal struct MarkdownAgentEmbedCardView: View {
         )
     }
 
-    /// Adaptive cap for inline web previews matching Board 070 (`190pt` on iPhone, `320pt` on expanded workbench).
+    private var viewportHeightPt: Double {
+        #if canImport(UIKit)
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let activeWindow = windowScenes
+            .first(where: { $0.activationState == .foregroundActive })?
+            .windows.first(where: \.isKeyWindow)
+            ?? windowScenes.first?.windows.first {
+            let h = Double(activeWindow.bounds.height)
+            if h.isFinite && h > 0 { return h }
+        }
+        #endif
+        return 0
+    }
+
+    /// Adaptive cap for inline web previews (~1/3 of viewport height, bounded for compact/expanded layouts).
     private var inlineWebPreviewMaxHeight: CGFloat {
-        if duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical {
-            return 180
-        }
-        if duoLayout.isExpandedWorkbench {
-            return 320
-        }
-        return 190
+        CGFloat(
+            InlineEmbedSizingPolicy.maxInlineHeight(
+                viewportHeight: viewportHeightPt,
+                isCompactVertical: duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical,
+                isExpandedWorkbench: duoLayout.isExpandedWorkbench
+            )
+        )
+    }
+
+    private var inlineWebPlaceholderHeight: CGFloat {
+        CGFloat(
+            InlineEmbedSizingPolicy.placeholderHeight(
+                maxInlineHeight: Int(inlineWebPreviewMaxHeight)
+            )
+        )
     }
 
     #if canImport(WebKit) && canImport(UIKit)
@@ -662,8 +684,13 @@ internal struct MarkdownAgentEmbedCardView: View {
         minHeight: CGFloat,
         maxHeight: CGFloat
     ) -> some View {
-        let isTruncated = webViewHeight > maxHeight + 4
-        let displayHeight = min(maxHeight, max(minHeight, webViewHeight))
+        let metrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
+            measuredHeight: webViewHeight >= 40 ? Double(webViewHeight) : nil,
+            maxInlineHeight: Int(maxHeight),
+            minInlineHeight: Int(minHeight)
+        )
+        let isTruncated = metrics.isTruncated
+        let displayHeight = CGFloat(metrics.displayHeight)
         ZStack(alignment: .bottom) {
             SandboxedHTMLWidgetWebView(
                 htmlContent: htmlContent,
@@ -686,7 +713,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 40)
+                .frame(height: 36)
                 .allowsHitTesting(false)
             }
         }
@@ -1425,7 +1452,56 @@ internal enum AntigravityEmbedHTMLWrapper {
           var lastPosted = -1;
           var lastAppliedScale = 1;
           var measuring = false;
-          function postHeight() {
+          function measureContentSize(root, body, vw) {
+            var cw = Math.max(root.scrollWidth || 0, body.scrollWidth || 0);
+            if (fitToWidth && vw > 0) {
+              var minLeft = 0;
+              var maxRight = cw;
+              var queue = [body];
+              var visited = 0;
+              while (queue.length > 0 && visited < 400) {
+                var el = queue.shift();
+                visited++;
+                var cs = window.getComputedStyle(el);
+                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+                var ox = cs.overflowX;
+                if (el !== body && (ox === 'auto' || ox === 'scroll' || cs.position === 'fixed')) continue;
+                if (el !== body) {
+                  var r = el.getBoundingClientRect();
+                  if (r.width > 2 && r.height > 2 && r.left >= -vw && r.right <= vw * 4) {
+                    if (r.left < minLeft) minLeft = r.left;
+                    if (r.right > maxRight) maxRight = r.right;
+                  }
+                }
+                var kids = el.children;
+                if (kids) {
+                  for (var i = 0; i < kids.length; i++) queue.push(kids[i]);
+                }
+              }
+              cw = Math.max(cw, Math.ceil(maxRight - Math.min(0, minLeft)));
+            }
+            var bodyRect = body.getBoundingClientRect();
+            var bodyStyle = window.getComputedStyle(body);
+            var mt = parseFloat(bodyStyle.marginTop) || 0;
+            var mb = parseFloat(bodyStyle.marginBottom) || 0;
+            var pb = parseFloat(bodyStyle.paddingBottom) || 0;
+            var sy = window.scrollY || 0;
+            var ch = Math.max(bodyRect.height + mt + mb, body.offsetHeight + mt + mb);
+            var bKids = body.children;
+            for (var j = 0; j < bKids.length; j++) {
+              var kr = bKids[j].getBoundingClientRect();
+              if (kr.height > 0) {
+                var kcs = window.getComputedStyle(bKids[j]);
+                var kb = kr.bottom + sy + (parseFloat(kcs.marginBottom) || 0) + pb;
+                if (kb > ch) ch = kb;
+              }
+            }
+            if (ch <= 0) {
+              ch = Math.max(root.scrollHeight || 0, body.scrollHeight || 0);
+            }
+            return { cw: cw, ch: ch };
+          }
+          function postHeight(force) {
             if (measuring) return;
             measuring = true;
             try {
@@ -1437,18 +1513,17 @@ internal enum AntigravityEmbedHTMLWrapper {
                 lastAppliedScale = 1;
               }
               var vw = root.clientWidth || window.innerWidth || 0;
-              var cw = Math.max(root.scrollWidth || 0, body.scrollWidth || 0);
-              var ch = Math.max(root.scrollHeight || 0, body.scrollHeight || 0);
+              var size = measureContentSize(root, body, vw);
               var scale = 1;
-              if (fitToWidth && vw > 0 && cw > vw + 2) {
-                scale = Math.max(0.35, Math.min(1, vw / cw));
+              if (fitToWidth && vw > 0 && size.cw > vw + 2) {
+                scale = Math.max(0.35, Math.min(1, vw / size.cw));
                 if (scale < 0.99) {
                   body.style.zoom = String(scale);
                   lastAppliedScale = scale;
                 }
               }
-              var h = Math.ceil(ch * scale);
-              if (h > 0 && Math.abs(h - lastPosted) > 2 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.embedHeight) {
+              var h = Math.ceil(size.ch * scale);
+              if (h > 0 && (force || Math.abs(h - lastPosted) > 2) && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.embedHeight) {
                 lastPosted = h;
                 window.webkit.messageHandlers.embedHeight.postMessage(h);
               }
@@ -1456,25 +1531,26 @@ internal enum AntigravityEmbedHTMLWrapper {
               measuring = false;
             }
           }
-          window.addEventListener('load', postHeight);
-          window.addEventListener('resize', postHeight);
-          window.addEventListener('orientationchange', postHeight);
+          window.__agyPostHeight = function() { postHeight(true); };
+          window.addEventListener('load', function() { postHeight(false); });
+          window.addEventListener('resize', function() { postHeight(false); });
+          window.addEventListener('orientationchange', function() { postHeight(false); });
           if (typeof ResizeObserver !== 'undefined') {
-            var ro = new ResizeObserver(postHeight);
+            var ro = new ResizeObserver(function() { postHeight(false); });
             if (document.body) {
               ro.observe(document.body);
-              postHeight();
+              postHeight(false);
             } else {
               document.addEventListener('DOMContentLoaded', function() {
                 if (document.body) ro.observe(document.body);
-                postHeight();
+                postHeight(false);
               });
             }
           } else if (document.readyState !== 'loading') {
-            postHeight();
+            postHeight(false);
           }
-          setTimeout(postHeight, 120);
-          setTimeout(postHeight, 450);
+          setTimeout(function() { postHeight(false); }, 120);
+          setTimeout(function() { postHeight(false); }, 450);
         })();
         """
     }
@@ -2485,6 +2561,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         if acquired.matchedWarmSignature {
             // Re-attached already-rendered DOM & IOSurface with zero re-parse or white flash.
             context.coordinator.lastLoadedSignature = sig
+            if measuredHeight < 40 {
+                webView.evaluateJavaScript("window.__agyPostHeight && window.__agyPostHeight()", completionHandler: nil)
+            }
         } else {
             loadContent(into: webView, coordinator: context.coordinator)
         }
