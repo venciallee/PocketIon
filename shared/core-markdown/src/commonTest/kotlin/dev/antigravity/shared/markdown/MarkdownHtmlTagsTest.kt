@@ -204,6 +204,149 @@ class MarkdownHtmlTagsTest {
     }
 
     @Test
+    fun picturesAndCaptionsOfAFigure() {
+        assertEquals(
+            listOf("img:a.png(One two)"),
+            outline("<figure><img src=\"a.png\" alt=\"A\"><figcaption>One <b>two</b></figcaption></figure>"),
+        )
+        assertEquals(
+            listOf("img:a.png(Cap)"),
+            outline("<figure>\n<figcaption>Cap</figcaption>\n<img src=\"a.png\">\n</figure>"),
+        )
+        assertEquals(
+            listOf("img:a.png(One two)"),
+            outline("<figure>\n<a href=\"big.png\"><img src=\"a.png\" alt=\"A\"></a>\n<figcaption>\n<p>One</p>\n<p>two</p>\n</figcaption>\n</figure>"),
+        )
+        assertEquals(
+            listOf("img:a.png(A)"),
+            outline("<figure><picture><source srcset=\"b.webp\"><img\n  src=\"a.png\"\n  alt=\"A\"></picture></figure>"),
+        )
+        assertEquals(
+            listOf("img:a.png()", "img:b.png(Cap)"),
+            outline("<figure><img src=\"a.png\"><img src=\"b.png\"><figcaption>Cap</figcaption></figure>"),
+        )
+        assertEquals(
+            listOf("img:a.png(One)", "img:b.png(Two)"),
+            outline("<figure><img src=\"a.png\"><figcaption>One</figcaption><img src=\"b.png\"><figcaption>Two</figcaption></figure>"),
+        )
+    }
+
+    @Test
+    fun aFigureInAFigureKeepsItsCaption() {
+        assertEquals(
+            listOf("img:a.png(One)", "img:b.png(Two)", "p:Both", "p:after"),
+            outline("<figure><figure><img src=\"a.png\"><figcaption>One</figcaption></figure><figure><img src=\"b.png\"><figcaption>Two</figcaption></figure><figcaption>Both</figcaption></figure> after"),
+        )
+    }
+
+    /** Text that is neither picture nor caption stays, in its place, and reads the same before and after the close. */
+    @Test
+    fun aFigureKeepsWhatIsNoPicture() {
+        assertEquals(
+            listOf("img:a.png()", "p:alpha", "p:bravo"),
+            outline("<figure><img src=\"a.png\">\n\nalpha\n\nbravo"),
+        )
+        assertEquals(
+            listOf("img:a.png()", "p:alpha", "p:bravo", "p:after"),
+            outline("<figure><img src=\"a.png\">\n\nalpha\n\nbravo\n</figure>\nafter"),
+        )
+        assertEquals(
+            listOf("p:alpha", "img:a.png(Cap)", "p:bravo", "p:charlie"),
+            outline("<figure>alpha<img src=\"a.png\">bravo<figcaption>Cap</figcaption>charlie</figure>"),
+        )
+        assertEquals(
+            listOf("p:alpha", "img:a.png(A)", "p:bravo"),
+            outline("<figure><p>alpha <img src=\"a.png\" alt=\"A\"> bravo</p></figure>"),
+        )
+        assertEquals(
+            listOf("img:a.png()", "h2:Title", "li0•one", "li0•two", "quote(-):[p:quote]"),
+            outline("<figure>\n<img src=\"a.png\">\n\n## Title\n\n- one\n- two\n\n> quote"),
+        )
+        assertEquals(
+            listOf("img:a.png(Cap)", "table:A/1"),
+            outline("<figure>\n<img src=\"a.png\">\n<table><tr><th>A</th></tr><tr><td>1</td></tr></table>\n<figcaption>Cap</figcaption>\n</figure>"),
+        )
+        assertEquals(
+            listOf("code(null):x = 1", "p:Listing"),
+            outline("<figure>\n<pre>x = 1</pre>\n<figcaption>Listing</figcaption>\n</figure>"),
+        )
+        assertEquals(
+            listOf("img:a.png()", "code(html):</figure><img src=\"b.png\">", "p:after"),
+            outline("<figure>\n<img src=\"a.png\">\n\n```html\n</figure><img src=\"b.png\">\n```\n</figure>\nafter"),
+        )
+        assertEquals(
+            listOf("p:alpha"),
+            outline("<figure>\n\nalpha\n\n</figure>"),
+        )
+    }
+
+    @Test
+    fun anOpenCaptionShowsAndEndsLikeAParagraph() {
+        assertEquals(
+            listOf("img:a.png(One tw)"),
+            outline("<figure><img src=\"a.png\"><figcaption>One tw"),
+        )
+        assertEquals(
+            listOf("img:a.png(One)"),
+            outline("<figure>\n<img src=\"a.png\" alt=\"A\">\n<figcaption>\n<p>One"),
+        )
+        assertEquals(
+            listOf("img:a.png(Cap)", "p:alpha", "p:bravo"),
+            outline("<figure><img src=\"a.png\"><figcaption>Cap\n\nalpha\n\nbravo"),
+        )
+        assertEquals(
+            listOf("img:a.png(Cap)", "h2:Title", "p:alpha"),
+            outline("<figure><img src=\"a.png\"><figcaption>Cap\n<h2>Title</h2>\nalpha"),
+        )
+        assertEquals(
+            listOf("img:a.png(One)", "img:b.png(Two)"),
+            outline("<figure><img src=\"a.png\"><figcaption>One\n<img src=\"b.png\">\n<figcaption>Two</figcaption></figure>"),
+        )
+        assertEquals(
+            listOf("p:Cap", "p:alpha"),
+            outline("<figure><figcaption>Cap\n\nalpha"),
+        )
+        assertEquals(
+            listOf("p:alpha", "img:a.png(Cap)"),
+            outline("<figure><figcaption>Cap\n\nalpha\n\n<img src=\"a.png\">"),
+        )
+    }
+
+    /** Every word that has arrived is on the screen, no matter where the text ends, and no piece of a tag is (a lone `<` may be text). */
+    @Test
+    fun aFigureCutAtEveryPosition() {
+        for (text in listOf(
+            "<figure class=\"wide\">\n<picture><source srcset=\"b.webp\"><img src=\"a.png\"></picture>\nalpha one\n\nbravo two\n\n<p>charlie</p>\n<figcaption>delta echo</figcaption>\n</figure>\n\nafter",
+            "<figure><figcaption>delta</figcaption><a href=\"b.png\"><img src=\"a.png\"></a><ul><li>alpha</li></ul>bravo</figure>after",
+        )) {
+            for (cut in text.indexOf('>') + 1..text.length) {
+                val arrived = text.substring(0, cut)
+                val blocks = parse(arrived)
+                val words = blocks.joinToString(" ") { block ->
+                    when (block) {
+                        is MarkdownBlock.Image -> block.title.orEmpty()
+                        is MarkdownBlock.Paragraph -> block.inlines.joinToString("") { it.plainText }
+                        is MarkdownBlock.ListItem -> block.inlines.joinToString("") { it.plainText }
+                        else -> error("${outline(listOf(block))} after $arrived")
+                    }
+                }
+                fun sorted(text: String) = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.sorted()
+                assertEquals(sorted(arrived.replace(Regex("<[^>]*>?"), " ")), sorted(words.replace("<", "")), arrived)
+                assertEquals(if ("a.png\">" in arrived) 1 else 0, blocks.count { it is MarkdownBlock.Image }, arrived)
+            }
+        }
+    }
+
+    @Test
+    fun onlyATagIsHeldBackAtTheEndOfAFigure() {
+        for (text in listOf("a <", "Array<S", "a <b", "<Widget", "a</Widget", "x < 3")) {
+            assertEquals(listOf("img:a.png()", "p:$text"), outline("<figure><img src=\"a.png\">\n\n$text"))
+        }
+        assertEquals(listOf("img:a.png()", "code(null):<fig"), outline("<figure><img src=\"a.png\">\n```\n<fig"))
+        assertEquals(listOf("p:alpha", "p:bravo"), outline("<figure><img src=\"a.png>\n\nalpha\n\nbravo").takeLast(2))
+    }
+
+    @Test
     fun whatFollowsABlockOnTheSameLineIsKept() {
         assertEquals(listOf("table:a/1", "p:text"), outline("<table><tr><th>a</th></tr><tr><td>1</td></tr></table> text"))
         assertEquals(listOf("p:text"), outline("<!-- note --> text"))
@@ -225,6 +368,14 @@ class MarkdownHtmlTagsTest {
     fun aTagNamedInASentenceKeepsTheRest() {
         assertEquals(listOf("p:Put it in a element", "p:Next"), outline("Put it in a <table> element\n\nNext"))
         assertEquals(listOf("p:The of the page", "p:Next"), outline("The <header> of the page\n\nNext"))
+    }
+
+    /** A line that starts with a block tag is that block, even if the line below looks like the rule of a table. */
+    @Test
+    fun aTagAboveATableRuleKeepsItsLine() {
+        assertEquals(listOf("table:a|b/1|2"), outline("<div>| a | b |\n|---|---|\n| 1 | 2 |\n</div>"))
+        assertEquals(listOf("img:a.png(a | b)", "hr"), outline("<figure><img src=\"a.png\">\n<figcaption>a | b</figcaption>\n---\n</figure>"))
+        assertEquals(listOf("table:{a}|b/1|2"), outline("<figure>\n<img src=\"a.png\" alt=\"{a}\"> | b\n--- | ---\n1 | 2\n</figure>"))
     }
 
     @Test
@@ -258,10 +409,26 @@ class MarkdownHtmlTagsTest {
             "a < b " to 40_000,
             "<a x=" to 20_000,
             "a <!-- c --> " to 20_000,
+            "<figure><img src=\"a.png\">" to 5_000,
+            "<figure><img src=\"a.png\"></figure>" to 10_000,
+            "<figure><img src=\"a.png\"><figcaption>a" to 5_000,
+            "<figure\n" to 20_000,
         )
         for ((piece, count) in pieces) {
             assertTrue(isReadInLinearTime({ piece.repeat(it) }, count), "$count times $piece")
         }
         assertTrue(isReadInLinearTime({ ">".repeat(it) + " deep" }, 20_000), "20000 quote marks")
+
+        val piecesOfAFigure = mapOf(
+            "text <img src=\"a.png\"> " to 20_000,
+            "<img src=\"a.png\">\n\ntext\n\n" to 10_000,
+            "<figcaption>a</figcaption>" to 20_000,
+            "<figcaption>a" to 20_000,
+            "<blockquote>a</blockquote>" to 10_000,
+            "a <img " to 20_000,
+        )
+        for ((piece, count) in piecesOfAFigure) {
+            assertTrue(isReadInLinearTime({ "<figure>" + piece.repeat(it) }, count), "$count times $piece in a figure")
+        }
     }
 }
