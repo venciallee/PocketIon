@@ -26,6 +26,25 @@ final class AntigravityCompatibilityTests: XCTestCase {
         encodeLengthField(fieldNumber, payload: Data(string.utf8))
     }
 
+    /// Waits for background work to show its result. A fixed pause is too short on a busy machine.
+    @MainActor
+    private func waitUntil(
+        _ what: String,
+        timeout: TimeInterval = 30,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else {
+                XCTFail("Timed out waiting until \(what)", file: file, line: line)
+                return
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
     private func makeMockSession(
         handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
     ) -> URLSession {
@@ -319,24 +338,25 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertFalse(store.isCapabilitySupportedOnActiveHost(.gitVcs))
         XCTAssertNotNil(store.compatibilityNoticeText)
 
-        // 2. Stage & Discard must roll back cleanly
+        // 2. Stage & Discard change the list at once, then must roll back cleanly
         store.toggleStageDiffFile(at: 0)
-        try await Task.sleep(nanoseconds: 120_000_000)
-        XCTAssertFalse(store.activeTurnDiffs[0].isStaged)
+        XCTAssertTrue(store.activeTurnDiffs[0].isStaged)
+        try await waitUntil("the file is unstaged again") { !store.activeTurnDiffs[0].isStaged }
 
         store.discardDiffFile(at: 0)
-        try await Task.sleep(nanoseconds: 120_000_000)
-        XCTAssertEqual(store.activeTurnDiffs.count, 1)
+        XCTAssertTrue(store.activeTurnDiffs.isEmpty)
+        try await waitUntil("the discarded file is back") { store.activeTurnDiffs.count == 1 }
 
         // 3. Revert to Step must restore original steps
         let originalSteps = store.activeSteps
         store.revertConversationToStep(0)
-        try await Task.sleep(nanoseconds: 120_000_000)
-        XCTAssertEqual(store.activeSteps.count, originalSteps.count)
+        XCTAssertLessThan(store.activeSteps.count, originalSteps.count)
+        try await waitUntil("the reverted steps are back") { store.activeSteps.count == originalSteps.count }
 
         // 4. /btw Side Question must report honest warning instead of fake local analysis
         store.sendSideQuestion("What does Allow do?")
-        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertTrue(store.sideQuestionThread.isStreaming)
+        try await waitUntil("the side question is answered") { !store.sideQuestionThread.isStreaming }
         let latestReply = store.sideQuestionThread.latestAssistantAnswer ?? ""
         XCTAssertTrue(latestReply.contains("⚠️"))
         XCTAssertFalse(latestReply.contains("Read-only side analysis"))
@@ -7135,15 +7155,18 @@ final class AntigravityCompatibilityTests: XCTestCase {
 
         shouldFailRevert.set(true)
         store.revertUserMessage(userStep, conversationOnly: true)
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        XCTAssertEqual(store.stepsByCascadeId[cid]?.count, 4)
+        XCTAssertEqual(store.stepsByCascadeId[cid]?.count, 2)
+        try await waitUntil("the failed revert is rolled back") { store.stepsByCascadeId[cid]?.count == 4 }
         XCTAssertEqual(store.composerDraftText, "existing draft")
         XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.inProgress)
 
         // Success truncates to 0..1, sets idle, appends prompt without overwriting existing draft, and sends stepIndex=1 + conversationOnly=true
         shouldFailRevert.set(false)
+        let callsBeforeSuccess = recordedCalls.snapshot().count
         store.revertUserMessage(userStep, conversationOnly: true)
-        try? await Task.sleep(nanoseconds: 180_000_000)
+        try await waitUntil("the revert is sent") { recordedCalls.snapshot().count > callsBeforeSuccess }
+        // Leaves time for a wrong rollback to show up. A slow machine cannot make this fail.
+        try await Task.sleep(nanoseconds: 180_000_000)
         XCTAssertEqual(store.stepsByCascadeId[cid]?.map { $0.stepIndex }, [0, 1])
         XCTAssertEqual(store.composerDraftText, "existing draft\nEdit this prompt")
         XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.done)
