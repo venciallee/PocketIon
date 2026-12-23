@@ -7,6 +7,7 @@ import dev.antigravity.android.ui.pairing.NAVIGATION_STALL_TIMEOUT_MS
 import dev.antigravity.android.ui.pairing.formatCloudRelayWebViewError
 import dev.antigravity.android.ui.pairing.shouldShowCloudRelayTransientStatus
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -249,6 +250,39 @@ class CloudRelaySignInUxTest {
                 isStalledProvisionalLoad = false,
                 didCompleteCapture = false,
                 nowMs = t0 + 6_200L,
+            ),
+        )
+    }
+
+    @Test
+    fun webViewNavigationPolicyBlocksOfficialAntigravityAppHandoffsAndUnwrapsIntentFallback() {
+        assertEquals(
+            CloudRelayWebNavigationPolicy.Decision.Allow,
+            CloudRelayWebNavigationPolicy.decide("https://antigravity.google.com/r/host-42", isMainFrame = true),
+        )
+        assertEquals(
+            CloudRelayWebNavigationPolicy.Decision.Block,
+            CloudRelayWebNavigationPolicy.decide("antigravity://r/host-42", isMainFrame = true),
+        )
+        assertEquals(
+            CloudRelayWebNavigationPolicy.Decision.Block,
+            CloudRelayWebNavigationPolicy.decide(
+                "https://play.google.com/store/apps/details?id=com.google.antigravity",
+                isMainFrame = true,
+            ),
+        )
+        assertEquals(
+            CloudRelayWebNavigationPolicy.Decision.LoadFallbackUrl("https://antigravity.google.com/r/host-42"),
+            CloudRelayWebNavigationPolicy.decide(
+                "intent://antigravity.google.com/r/host-42#Intent;scheme=https;package=com.google.antigravity;S.browser_fallback_url=https%3A%2F%2Fantigravity.google.com%2Fr%2Fhost-42;end",
+                isMainFrame = true,
+            ),
+        )
+        assertEquals(
+            CloudRelayWebNavigationPolicy.Decision.Block,
+            CloudRelayWebNavigationPolicy.decide(
+                "intent://evil.example/phish#Intent;scheme=https;S.browser_fallback_url=https%3A%2F%2Fevil.example%2Fphish;end",
+                isMainFrame = true,
             ),
         )
     }

@@ -364,4 +364,228 @@ public enum CloudRelaySignInUXPolicy {
             return true
         }
     }
+
+    /// Decision returned by `ExternalAppNavigationGuard` for `WKWebView` navigation actions.
+    public enum WebNavigationDecision: Sendable, Equatable {
+        /// Proceed with normal in-WebView navigation.
+        case allow
+        /// Cancel navigation completely (blocks all custom app schemes like `antigravity://`,
+        /// `intent://`, `itms-apps://`, App Store / Play Store redirects, and runaway redirect loops).
+        case cancel
+        /// Cancel a non-programmatic main-frame `GET` navigation (redirect, JS navigation, or link tap)
+        /// on any non-loopback `http`/`https` host and immediately re-load that exact request via
+        /// `WKWebView.load(_:)` so WebKit uses `ShouldNotAllow` and never hands off any Universal Link
+        /// to any installed external iOS app.
+        case reloadProgrammaticallyInWebView
+    }
+
+    /// Returns `true` when `url` targets an external app store listing (App Store / Play Store)
+    /// that would hijack the embedded Google Sign-In flow.
+    public static func isBlockedExternalStoreURL(_ url: URL) -> Bool {
+        let host = (url.host ?? "").lowercased()
+        let path = url.path.lowercased()
+        if host == "apps.apple.com"
+            || host == "itunes.apple.com"
+            || host == "appsto.re"
+            || host == "market.android.com" {
+            return true
+        }
+        if host == "play.google.com" && (path == "/store" || path.hasPrefix("/store/")) {
+            return true
+        }
+        return false
+    }
+
+    /// Returns `true` when `url` is safe to open via programmatic `loadURL(_:)` (for example from
+    /// `createWebViewWith` popup handling), blocking custom app schemes and App Store redirects.
+    public static func isAllowedPopupOrMainFrameURL(_ url: URL) -> Bool {
+        let scheme = (url.scheme ?? "").lowercased()
+        guard scheme == "http" || scheme == "https" else {
+            return false
+        }
+        return !isBlockedExternalStoreURL(url)
+    }
+
+    /// Returns `true` when a `WKScriptMessage` sender host is authorized to emit Cloud Relay
+    /// API-key / verification signals to the native sign-in or headless-renewal bridge.
+    public static func isTrustedRelayBridgeHost(_ rawHost: String) -> Bool {
+        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty else { return false }
+        return RemoteHostInstance.isAntigravityRelayHost(host)
+            || RemoteHostInstance.isLoopbackHost(host)
+    }
+
+    /// Decision for sandboxed inline HTML widget and artifact preview `WKWebView` navigations.
+    public enum SandboxedEmbedNavigationDecision: Sendable, Equatable {
+        /// Allow loading the initial sandboxed document or same-origin virtual anchor inside the WebView.
+        case allowInWebView
+        /// Cancel in-WebView navigation and hand the explicit user-clicked link to the system browser/mailer.
+        case openExternally
+        /// Cancel silently (blocks unsolicited JS/meta/form redirects, custom schemes, and non-user external jumps).
+        case block
+    }
+
+    /// Strict navigation policy for untrusted/AI-generated HTML widgets (`<agent-embed>`) and
+    /// rich artifact previews (`SandboxedArtifactWebView`):
+    /// - Initial non-user loads are allowed only for `about:blank`, `about:srcdoc`, exact
+    ///   `https://antigravity.local/...` virtual origin, or an explicit caller-provided `allowedRemoteURL`.
+    /// - External handoff (`openExternally`) requires BOTH an explicit main-frame user tap (`isUserLinkTap`)
+    ///   AND an allowed external scheme (`http`, `https`, `mailto`).
+    /// - Subframes may only load benign internal schemes (`about:blank`, `about:srcdoc`, `data:`, `blob:`,
+    ///   or `https://antigravity.local/...`); custom app schemes are always blocked.
+    /// - All unsolicited JS redirects (`window.location`), `<meta refresh>`, form submissions, and
+    ///   custom URL schemes (`antigravity://`, `tel:`, `itms-apps://`, `javascript:`, `file:`, etc.)
+    ///   are silently blocked.
+    public static func decideSandboxedEmbedNavigation(
+        url: URL?,
+        isMainFrame: Bool,
+        isUserLinkTap: Bool,
+        allowedRemoteURL: URL?
+    ) -> SandboxedEmbedNavigationDecision {
+        guard let url else {
+            return .block
+        }
+        let scheme = (url.scheme ?? "").lowercased()
+        let absoluteLower = url.absoluteString.lowercased()
+
+        if scheme == "about" {
+            return (absoluteLower == "about:blank" || absoluteLower == "about:srcdoc") ? .allowInWebView : .block
+        }
+
+        if !isMainFrame {
+            if scheme == "data" || scheme == "blob" {
+                return .allowInWebView
+            }
+            if scheme == "https", (url.host ?? "").lowercased() == "antigravity.local" {
+                return .allowInWebView
+            }
+            return .block
+        }
+
+        // Main-frame virtual origin (`https://antigravity.local/...`, exact host match — never prefix)
+        if scheme == "https", (url.host ?? "").lowercased() == "antigravity.local" {
+            return .allowInWebView
+        }
+
+        // Main-frame explicit remote URL passed by the native host view (initial non-tap load only)
+        if !isUserLinkTap,
+           let allowedRemoteURL,
+           (scheme == "http" || scheme == "https"),
+           url.absoluteString == allowedRemoteURL.absoluteString {
+            return .allowInWebView
+        }
+
+        // Only explicit main-frame user link clicks with safe browser/mail schemes may open externally
+        if isUserLinkTap, (scheme == "https" || scheme == "http" || scheme == "mailto") {
+            return .openExternally
+        }
+
+        return .block
+    }
+
+    /// Pure, deterministic `WKWebView` navigation guard that unconditionally prevents ANY installed
+    /// external iOS app (Google Antigravity, YouTube, Google, etc.) from hijacking PocketIon's
+    /// interactive sign-in or silent cookie-renewal WebViews via Universal Links or custom schemes.
+    ///
+    /// Security posture (zero host-whitelist bypass):
+    /// - Blocks ALL non-web URL schemes across main frame and subframes.
+    /// - Blocks ALL App Store / Play Store redirects.
+    /// - Re-dispatches EVERY non-programmatic main-frame `GET` navigation on ANY non-loopback
+    ///   `http`/`https` host through programmatic `WKWebView.load(_:)` (`ShouldNotAllow`), so no
+    ///   redirect or link tap on any domain can ever trigger a Universal Link handoff.
+    /// - Fails closed (`.cancel`) if a tight self-redirect loop or excessive redirect burst occurs.
+    /// - Uses 100% public WebKit APIs (no undocumented private enum raw values).
+    public struct ExternalAppNavigationGuard: Sendable, Equatable {
+        public static let maxProgrammaticReDispatches: Int = 20
+        public static let sameURLReDispatchCooldownSeconds: TimeInterval = 1.5
+
+        public private(set) var pendingProgrammaticURL: String? = nil
+        public private(set) var reDispatchCount: Int = 0
+        public private(set) var lastReDispatchedURL: String? = nil
+        public private(set) var lastReDispatchedAt: Date? = nil
+
+        public init() {}
+
+        /// Records an explicit programmatic `WKWebView.load(_:)` call so its matching
+        /// `decidePolicyFor` callback is allowed directly without looping.
+        public mutating func recordProgrammaticLoad(_ url: URL) {
+            pendingProgrammaticURL = url.absoluteString
+        }
+
+        /// Resets loop-guard state after page completion or manual reload/cookie reset.
+        public mutating func reset() {
+            pendingProgrammaticURL = nil
+            reDispatchCount = 0
+            lastReDispatchedURL = nil
+            lastReDispatchedAt = nil
+        }
+
+        /// Evaluates a `WKNavigationAction` and decides whether to allow, cancel, or cancel-and-reload
+        /// programmatically inside the WebView.
+        public mutating func decide(
+            url: URL?,
+            isMainFrame: Bool,
+            httpMethod: String? = "GET",
+            isUserLinkOrFormNavigation: Bool = false,
+            now: Date = Date()
+        ) -> WebNavigationDecision {
+            guard let url else {
+                return .allow
+            }
+
+            let scheme = (url.scheme ?? "").lowercased()
+            switch scheme {
+            case "http", "https":
+                break
+            case "about":
+                let lower = url.absoluteString.lowercased()
+                return (lower == "about:blank" || lower == "about:srcdoc") ? .allow : .cancel
+            case "data", "blob":
+                return isMainFrame ? .cancel : .allow
+            default:
+                // Unconditionally block ALL custom app schemes (`antigravity://`,
+                // `googleantigravity://`, `com.google.antigravity://`, `itms-apps://`,
+                // `intent://`, `market://`, `tel:`, `mailto:`, etc.) in main frame & subframes.
+                return .cancel
+            }
+
+            if CloudRelaySignInUXPolicy.isBlockedExternalStoreURL(url) {
+                return .cancel
+            }
+
+            let host = (url.host ?? "").lowercased()
+            let method = (httpMethod ?? "GET").uppercased()
+
+            // Subframes, loopback verification servers, and POST form submissions do not trigger
+            // iOS Universal Links and stay allowed in-place.
+            guard isMainFrame,
+                  !RemoteHostInstance.isLoopbackHost(host),
+                  method == "GET" else {
+                return .allow
+            }
+
+            let absoluteString = url.absoluteString
+            if !isUserLinkOrFormNavigation, pendingProgrammaticURL == absoluteString {
+                pendingProgrammaticURL = nil
+                return .allow
+            }
+
+            // Fail closed (`.cancel`) on runaway redirect bursts or tight self-redirect loops so
+            // a misbehaving page can never bypass Universal Link blocking by forcing a retry loop.
+            if reDispatchCount >= Self.maxProgrammaticReDispatches {
+                return .cancel
+            }
+            if lastReDispatchedURL == absoluteString,
+               let lastAt = lastReDispatchedAt,
+               now.timeIntervalSince(lastAt) < Self.sameURLReDispatchCooldownSeconds {
+                return .cancel
+            }
+
+            reDispatchCount += 1
+            pendingProgrammaticURL = absoluteString
+            lastReDispatchedURL = absoluteString
+            lastReDispatchedAt = now
+            return .reloadProgrammaticallyInWebView
+        }
+    }
 }
