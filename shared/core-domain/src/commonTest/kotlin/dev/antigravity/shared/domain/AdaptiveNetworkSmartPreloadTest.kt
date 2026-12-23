@@ -34,6 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class AdaptiveNetworkSmartPreloadTest {
 
@@ -365,6 +366,21 @@ class AdaptiveNetworkSmartPreloadTest {
         }
     }
 
+    /**
+     * Reads something at a round trip of [rttMs]. A request the connect left running may be measured in between, and one
+     * of 1 ms pulls the average out of the slow tiers. Then the samples and the read are done again.
+     */
+    private suspend fun <T> AntigravityKmpRpcClient.readAtRtt(rttMs: Long, samples: Int, read: suspend () -> T): T {
+        repeat(100) {
+            val before = networkQualityTracker.controlRttSampleCount()
+            repeat(samples) { recordTestEwmaSampleMs(rttMs) }
+            val value = read()
+            if (networkQualityTracker.controlRttSampleCount() == before + samples) return value
+            delay(10L)
+        }
+        fail("Other requests were measured between the samples 100 times in a row")
+    }
+
     @Test
     fun viewportHistoryPageSizeNeverShrinksFastWifiBelowTierBudgetAndStillWidensProcessOnlyPrefix() = runTest {
         withContext(Dispatchers.Default) {
@@ -413,17 +429,16 @@ class AdaptiveNetworkSmartPreloadTest {
                 coordinator.chatStore.setActiveCascade(cid)
 
                 // EXCELLENT_WIFI (fast mock RTT) -> must preserve full 120-step budget (NEVER shrink to 30!).
-                repeat(6) { client.recordTestEwmaSampleMs(40L) }
-                assertEquals(120, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = false))
-                assertEquals(120, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = true))
+                for (speculative in listOf(false, true)) {
+                    assertEquals(120, client.readAtRtt(40L, samples = 6) { coordinator.viewportHistoryPageSize(cid, before = 500, speculative) })
+                }
 
                 // NORMAL_WIFI (slower Wi-Fi RTT) -> must preserve full 90-step budget!
-                repeat(16) { client.recordTestEwmaSampleMs(750L) }
-                assertEquals(90, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = false))
-                assertEquals(90, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = true))
+                for (speculative in listOf(false, true)) {
+                    assertEquals(90, client.readAtRtt(750L, samples = 16) { coordinator.viewportHistoryPageSize(cid, before = 500, speculative) })
+                }
 
                 // Promote back to EXCELLENT_WIFI and verify sparse process-only leading band widens > 120!
-                repeat(16) { client.recordTestEwmaSampleMs(40L) }
                 val cidSparse = "cas-viewport-page-size-sparse"
                 val processOnlyBand = (500 until 700).map { idx ->
                     CascadeStep(
@@ -435,15 +450,18 @@ class AdaptiveNetworkSmartPreloadTest {
                 }
                 coordinator.chatStore.seedCachedSteps(cidSparse, processOnlyBand)
                 coordinator.chatStore.setActiveCascade(cidSparse)
-                val widened = coordinator.viewportHistoryPageSize(cidSparse, before = 500, speculative = false)
+                val widened = client.readAtRtt(40L, samples = 16) {
+                    coordinator.viewportHistoryPageSize(cidSparse, before = 500, speculative = false)
+                }
                 assertTrue(
                     widened > 120,
                     "Process-only leading edge must widen beyond 120-step EXCELLENT_WIFI baseline, got $widened",
                 )
 
                 // WEAK tier (1400ms on Direct LAN): explicit sparse-band load still widens past 10 up to <= 30.
-                repeat(20) { client.recordTestEwmaSampleMs(1_400L) }
-                val weakWidened = coordinator.viewportHistoryPageSize(cidSparse, before = 500, speculative = false)
+                val weakWidened = client.readAtRtt(1_400L, samples = 20) {
+                    coordinator.viewportHistoryPageSize(cidSparse, before = 500, speculative = false)
+                }
                 assertTrue(
                     weakWidened in 11..30,
                     "Explicit WEAK load across sparse process-only band should widen into 11..30, got $weakWidened",
