@@ -4,8 +4,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
+import kotlin.time.measureTime
 
 /**
  * HTML in a reply: a known tag looks like its Markdown twin, an unknown tag stays text.
@@ -231,30 +232,36 @@ class MarkdownHtmlTagsTest {
         assertEquals("a & b < c — d © 中 &lt; &unknown;", inlines("a &amp; b &lt; c &#8212; d &copy; &#x4E2D; &amp;lt; &unknown;").joinToString("") { it.plainText })
     }
 
+    /**
+     * Four times the text may take four times as long, not sixteen. A slow machine needs fifty times as long as a fast one,
+     * so seconds alone prove nothing: 20,000 quotes take 0.08 s on a JVM and 4.3 s in a debug build on a busy simulator.
+     */
+    private fun isReadInLinearTime(sample: (Int) -> String, count: Int): Boolean {
+        fun time(n: Int): Duration = sample(n).let { text -> measureTime { parse(text) } }
+        // Something else may have used the machine, hence the second try.
+        return (1..2).any { time(count).let { it < 1.seconds || it < time(count / 4) * 10 } }
+    }
+
     @Test
     fun longAndBrokenHtmlStaysLinear() {
-        val samples = listOf(
-            "<p>a</p>".repeat(20_000),
-            "<b>".repeat(40_000),
-            "<div>".repeat(40_000),
-            "<blockquote>".repeat(20_000),
-            "text <p>".repeat(20_000),
-            "<a href=\"x".repeat(20_000),
-            "<code>".repeat(40_000),
-            "<ul><li>a".repeat(10_000),
-            "<details>\n".repeat(10_000),
-            "<table><tr><td>".repeat(10_000),
-            ">".repeat(20_000) + " deep",
-            "a < b ".repeat(40_000),
-            "<a x=".repeat(20_000),
-            "a <!-- c --> ".repeat(20_000),
+        val pieces = mapOf(
+            "<p>a</p>" to 20_000,
+            "<b>" to 40_000,
+            "<div>" to 40_000,
+            "<blockquote>" to 20_000,
+            "text <p>" to 20_000,
+            "<a href=\"x" to 20_000,
+            "<code>" to 40_000,
+            "<ul><li>a" to 10_000,
+            "<details>\n" to 10_000,
+            "<table><tr><td>" to 10_000,
+            "a < b " to 40_000,
+            "<a x=" to 20_000,
+            "a <!-- c --> " to 20_000,
         )
-        for (sample in samples) {
-            val started = TimeSource.Monotonic.markNow()
-            parse(sample)
-            val took = started.elapsedNow()
-            println("html-linear ${sample.take(12).replace("\n", " ")} ${sample.length} chars: $took")
-            assertTrue(took < 4.seconds, "${sample.take(16)} took $took")
+        for ((piece, count) in pieces) {
+            assertTrue(isReadInLinearTime({ piece.repeat(it) }, count), "$count times $piece")
         }
+        assertTrue(isReadInLinearTime({ ">".repeat(it) + " deep" }, 20_000), "20000 quote marks")
     }
 }
