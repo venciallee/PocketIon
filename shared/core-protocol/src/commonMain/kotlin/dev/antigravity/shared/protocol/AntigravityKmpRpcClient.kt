@@ -419,6 +419,10 @@ public class AntigravityKmpRpcClient(
         public const val SERVICE_PREFIX: String = "/exa.language_server_pb.LanguageServerService"
         internal const val END_TO_END_FRESHNESS_WINDOW_MS: Long = 120_000L
         internal const val LIVENESS_PROBE_TIMEOUT_MS: Long = 10_000L
+        /** A `ReadDir` listing this young is used without asking the host again. */
+        internal const val READ_DIR_FRESH_MS: Long = 120_000L
+        /** Older listings may still be shown first, while the refresh runs. */
+        internal const val WORKSPACE_FILES_LAST_KNOWN_MS: Long = 30L * 60_000L
         public const val DEFAULT_LIGHTWEIGHT_PROBE_BUDGET_MS: Long = 5_000L
         public const val DEFAULT_EXPLICIT_PROBE_BUDGET_MS: Long = 8_000L
         internal const val MIN_PROBE_RETRY_BUDGET_MS: Long = 600L
@@ -990,7 +994,10 @@ public class AntigravityKmpRpcClient(
     )
     private val readDirWorkspaceFileCache = linkedMapOf<String, ReadDirWorkspaceFileCacheEntry>()
     private val readDirDirectoryCache = linkedMapOf<String, ReadDirWorkspaceFileCacheEntry>()
+    /** Last complete bare-`@` file list per workspace, shown at once when `@` opens again. */
+    private val mentionBrowseCache = linkedMapOf<String, ReadDirWorkspaceFileCacheEntry>()
     private val searchFilesTimeoutCooldownByWorkspaceKey = linkedMapOf<String, Long>()
+    internal var workspaceFileCacheClockMs: () -> Long = { currentTimeMillis() }
     private val pinnedInstanceByCascadeId = linkedMapOf<String, CascadeHostPin>()
     private val monotonicOriginMark = kotlin.time.TimeSource.Monotonic.markNow()
     public var monotonicClockMs: () -> Long = { monotonicOriginMark.elapsedNow().inWholeMilliseconds }
@@ -20582,21 +20589,19 @@ public class AntigravityKmpRpcClient(
 
         suspend fun emitPartialIfNonEmpty() {
             val callback = onPartialCommands ?: return
-            val snapshot = partialMutex.withLock {
+            // Deliver inside the lock so a smaller, older snapshot can never arrive after a larger one.
+            partialMutex.withLock {
                 val mergedNow = V233RpcPayloadCodec.mergeLiveSlashCommands(
                     slashCommands = slashRes.orEmpty(),
                     skills = skillsRes.orEmpty() + pluginFallbackSkillsRes.orEmpty(),
                     workflows = workflowsRes.orEmpty(),
                     mcpPrompts = mcpRes.orEmpty(),
                 )
-                if (mergedNow.isEmpty()) return@withLock null
+                if (mergedNow.isEmpty()) return@withLock
                 val sig = "${mergedNow.size}:${mergedNow.first().command}:${mergedNow.last().command}"
-                if (sig == lastEmittedSignature) return@withLock null
+                if (sig == lastEmittedSignature) return@withLock
                 lastEmittedSignature = sig
-                mergedNow
-            }
-            if (snapshot != null) {
-                callback(snapshot)
+                callback(mergedNow)
             }
         }
 
@@ -24491,7 +24496,7 @@ public class AntigravityKmpRpcClient(
     }
 
     private suspend fun isSearchFilesTimeoutCooldownActive(cacheKey: String): Boolean {
-        val nowMs = currentTimeMillis()
+        val nowMs = workspaceFileCacheClockMs()
         return stateMutex.withLock {
             val recordedAt = searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] ?: return@withLock false
             if (nowMs - recordedAt in 0L until 60_000L) {
@@ -24504,7 +24509,7 @@ public class AntigravityKmpRpcClient(
     }
 
     private suspend fun recordSearchFilesTimeoutCooldown(cacheKey: String) {
-        val nowMs = currentTimeMillis()
+        val nowMs = workspaceFileCacheClockMs()
         stateMutex.withLock {
             if (searchFilesTimeoutCooldownByWorkspaceKey.size >= 24 &&
                 !searchFilesTimeoutCooldownByWorkspaceKey.containsKey(cacheKey)
@@ -24525,8 +24530,11 @@ public class AntigravityKmpRpcClient(
 
     /**
      * Browses immediate directories and files of [directoryPath] via `LanguageServerService/ReadDir`
-     * (cached 30s per host + directory + workspace root) so Workspace Files & Folders can navigate
+     * (cached 120s per host + directory + workspace root) so Workspace Files & Folders can navigate
      * arbitrary subdirectory depths without truncating to top-level files.
+     *
+     * [isPrewarm] loads the listing below interactive priority, before the user opens the picker; an
+     * interactive call for the same directory joins that request and raises its priority.
      *
      * Returns `null` when `ReadDir` is unavailable or returns no `entries` array (e.g. older hosts),
      * allowing callers to fall back to flat `SearchFiles` / `SearchWorkspaceFiles`.
@@ -24537,6 +24545,7 @@ public class AntigravityKmpRpcClient(
         workspaceRootUri: String? = null,
         instanceUuidOverride: String? = null,
         forceRefresh: Boolean = false,
+        isPrewarm: Boolean = false,
     ): dev.antigravity.shared.model.WorkspaceFileSearchResult? {
         val cleanedDir = directoryPath.trim()
         if (cleanedDir.isEmpty() || cleanedDir.startsWith("cloud://")) return null
@@ -24553,11 +24562,11 @@ public class AntigravityKmpRpcClient(
         } else {
             dirPath
         }
-        val cacheKey = "$hostKey|${dirPath.lowercase()}|${rootPath.lowercase()}"
-        val nowMs = currentTimeMillis()
+        val cacheKey = readDirCacheKey(hostKey = hostKey, dirPath = dirPath, rootPath = rootPath)
+        val nowMs = workspaceFileCacheClockMs()
         if (!forceRefresh) {
             val cached = stateMutex.withLock {
-                readDirDirectoryCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < 120_000L }?.items
+                readDirDirectoryCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < READ_DIR_FRESH_MS }?.items
             }
             if (cached != null) {
                 return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = cached)
@@ -24581,7 +24590,7 @@ public class AntigravityKmpRpcClient(
                     singleStageCapMs = 8_000L,
                     clockMs = clockMsProvider,
                 ),
-                requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
+                requestPriority = if (isPrewarm) SchedulerPriority.P2_ESSENTIAL_SYNC else SchedulerPriority.P1_ACTIVE_CHAT,
                 forceFreshRead = forceRefresh,
             )
         } catch (e: CancellationException) {
@@ -24621,10 +24630,219 @@ public class AntigravityKmpRpcClient(
             if (readDirDirectoryCache.size >= 64 && !readDirDirectoryCache.containsKey(cacheKey)) {
                 readDirDirectoryCache.keys.firstOrNull()?.let { readDirDirectoryCache.remove(it) }
             }
-            readDirDirectoryCache[cacheKey] = ReadDirWorkspaceFileCacheEntry(mapped, currentTimeMillis())
+            readDirDirectoryCache[cacheKey] = ReadDirWorkspaceFileCacheEntry(mapped, workspaceFileCacheClockMs())
         }
         return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = mapped)
     }
+
+    /**
+     * [browseWorkspaceDirectory] that first hands the last known listing to [onCachedResult], even when it
+     * is too old to be trusted alone, so Files & Folders open without a spinner. If the refresh fails, the
+     * returned result keeps those rows next to the error.
+     */
+    @Throws(Throwable::class)
+    public suspend fun browseWorkspaceDirectoryWithProgress(
+        directoryPath: String,
+        workspaceRootUri: String? = null,
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+        onCachedResult: (dev.antigravity.shared.model.WorkspaceFileSearchResult) -> Unit,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult? {
+        val dirPath = RemoteFolderPathUtils.fileUriToPath(directoryPath.trim()).trimEnd('/').ifEmpty { "/" }
+        val rootPath = workspaceRootUri?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { RemoteFolderPathUtils.fileUriToPath(it).trimEnd('/').ifEmpty { "/" } }
+            ?: dirPath
+        val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+        val nowMs = workspaceFileCacheClockMs()
+        val lastKnown = stateMutex.withLock {
+            readDirDirectoryCache[readDirCacheKey(hostKey = hostKey, dirPath = dirPath, rootPath = rootPath)]
+                ?.takeIf { nowMs - it.fetchedAtMs < WORKSPACE_FILES_LAST_KNOWN_MS }
+                ?.items
+        }
+        if (lastKnown != null) {
+            onCachedResult(dev.antigravity.shared.model.WorkspaceFileSearchResult(files = lastKnown))
+        }
+        val refreshed = browseWorkspaceDirectory(
+            directoryPath = directoryPath,
+            workspaceRootUri = workspaceRootUri,
+            instanceUuidOverride = instanceUuidOverride,
+            forceRefresh = forceRefresh,
+        )
+        return if (lastKnown != null && refreshed?.errorMessage != null && refreshed.files.isEmpty()) {
+            refreshed.copy(files = lastKnown)
+        } else {
+            refreshed
+        }
+    }
+
+    /**
+     * [searchWorkspaceFiles] for the `@` list, showing what is known first and adding to it:
+     * - at once: the last known files of the workspace, plus [previousFiles] (rows of the previous
+     *   keystroke) that still match;
+     * - then each host answer as it arrives. A bare `@` lists the workspace root in parallel with the
+     *   slower `SearchFiles`, so a slow index never leaves the list empty.
+     *
+     * Rows of a bare `@` that were not in the first list carry `arrivedLate`. Every open asks the host
+     * again, so a host that stopped answering is never hidden behind the known rows: the returned result
+     * keeps them next to the error. [typingDebounceMs] delays only the host request.
+     */
+    @Throws(Throwable::class)
+    public suspend fun searchWorkspaceFilesWithProgress(
+        query: String,
+        workspaceUri: String? = null,
+        limit: Int = 20,
+        instanceUuidOverride: String? = null,
+        previousFiles: List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = emptyList(),
+        typingDebounceMs: Long = 0L,
+        onPartialResult: (dev.antigravity.shared.model.WorkspaceFileSearchResult) -> Unit,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult {
+        val cleanedWorkspace = workspaceUri?.trim().orEmpty()
+        if (cleanedWorkspace.startsWith("cloud://")) {
+            return dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
+        }
+        val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+        val workspaceKey = workspaceFileSearchCacheKey(hostKey = hostKey, workspaceUri = cleanedWorkspace)
+        if (query.isBlank()) {
+            return browseMentionFilesWithProgress(
+                workspaceUri = cleanedWorkspace,
+                workspaceKey = workspaceKey,
+                hostKey = hostKey,
+                limit = limit,
+                instanceUuidOverride = instanceUuidOverride,
+                onPartialResult = onPartialResult,
+            )
+        }
+
+        val engine = dev.antigravity.shared.model.MentionContextEngine
+        val instant = engine.mergeSearchFiles(
+            shown = engine.rankSearchFiles(query, knownWorkspaceFiles(workspaceKey, WORKSPACE_FILES_LAST_KNOWN_MS)),
+            incoming = engine.rankSearchFiles(query, previousFiles),
+        )
+        if (instant.isNotEmpty()) {
+            onPartialResult(dev.antigravity.shared.model.WorkspaceFileSearchResult(files = instant))
+        }
+        if (typingDebounceMs > 0L) delay(typingDebounceMs)
+        val found = searchWorkspaceFiles(
+            query = query,
+            workspaceUri = workspaceUri,
+            limit = limit,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        val stillKnown = if (found.errorMessage != null) {
+            instant
+        } else {
+            engine.rankSearchFiles(query, knownWorkspaceFiles(workspaceKey, READ_DIR_FRESH_MS))
+        }
+        return found.copy(files = engine.mergeSearchFiles(shown = found.files, incoming = stillKnown))
+    }
+
+    private suspend fun browseMentionFilesWithProgress(
+        workspaceUri: String,
+        workspaceKey: String?,
+        hostKey: String,
+        limit: Int,
+        instanceUuidOverride: String?,
+        onPartialResult: (dev.antigravity.shared.model.WorkspaceFileSearchResult) -> Unit,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult {
+        val engine = dev.antigravity.shared.model.MentionContextEngine
+        val clampedLimit = limit.coerceIn(1, 50)
+        val nowMs = workspaceFileCacheClockMs()
+        val rootKey = workspaceKey?.let { "$it|${it.substringAfter('|')}" }
+        val (lastList, lastRoot) = stateMutex.withLock {
+            workspaceKey?.let { mentionBrowseCache[it] } to rootKey?.let { readDirDirectoryCache[it] }
+        }
+        fun usable(entry: ReadDirWorkspaceFileCacheEntry?, maxAgeMs: Long) =
+            entry?.takeIf { nowMs - it.fetchedAtMs < maxAgeMs }?.items
+
+        val instant = engine.mergeSearchFiles(
+            shown = usable(lastList, WORKSPACE_FILES_LAST_KNOWN_MS).orEmpty(),
+            incoming = usable(lastRoot, WORKSPACE_FILES_LAST_KNOWN_MS).orEmpty().take(clampedLimit),
+        )
+        if (instant.isNotEmpty()) {
+            onPartialResult(dev.antigravity.shared.model.WorkspaceFileSearchResult(files = instant))
+        }
+        val instantPaths = instant.mapTo(mutableSetOf()) { it.path.trim().lowercase() }
+        val shownMutex = Mutex()
+        var shown = instant
+        suspend fun append(files: List<dev.antigravity.shared.model.WorkspaceFileSearchItem>) = shownMutex.withLock {
+            val before = shown.size
+            shown = engine.mergeSearchFiles(
+                shown = shown,
+                incoming = files.map { it.copy(arrivedLate = it.path.trim().lowercase() !in instantPaths) },
+            )
+            if (shown.size > before) {
+                onPartialResult(dev.antigravity.shared.model.WorkspaceFileSearchResult(files = shown))
+            }
+        }
+
+        val freshRoot = usable(lastRoot, READ_DIR_FRESH_MS)
+        val profile = capabilityProfile(hostKey = hostKey)
+        // Without a usable `SearchFiles`, searchWorkspaceFiles() already answers from the root listing.
+        val searchUsesRootListing = workspaceKey == null ||
+            (profile.isMethodKnownUnsupported("SearchFiles") && profile.isMethodKnownUnsupported("SearchWorkspaceFiles")) ||
+            isSearchFilesTimeoutCooldownActive(workspaceKey)
+        val (found, listedRoot) = coroutineScope {
+            val rootListing = if (freshRoot != null || searchUsesRootListing) {
+                null
+            } else {
+                async {
+                    browseWorkspaceDirectory(
+                        directoryPath = workspaceUri,
+                        workspaceRootUri = workspaceUri,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )?.takeIf { it.errorMessage == null }?.files?.take(clampedLimit)?.also { append(it) }
+                }
+            }
+            val found = searchWorkspaceFiles(
+                query = "",
+                workspaceUri = workspaceUri,
+                limit = limit,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+            append(found.files)
+            found to rootListing?.await()
+        }
+        val currentRoot = listedRoot ?: freshRoot?.take(clampedLimit)
+        val files = if (found.errorMessage != null || (currentRoot == null && !searchUsesRootListing)) {
+            shown
+        } else {
+            // Both answers are in: rows that only an old listing knew (deleted or renamed) go away.
+            val currentPaths = (currentRoot.orEmpty() + found.files).mapTo(mutableSetOf()) { it.path.trim().lowercase() }
+            shown.filter { it.path.trim().lowercase() in currentPaths }
+        }
+        if (workspaceKey != null && found.errorMessage == null && files.isNotEmpty()) {
+            stateMutex.withLock {
+                mentionBrowseCache.remove(workspaceKey)
+                if (mentionBrowseCache.size >= 24) {
+                    mentionBrowseCache.keys.firstOrNull()?.let { mentionBrowseCache.remove(it) }
+                }
+                mentionBrowseCache[workspaceKey] = ReadDirWorkspaceFileCacheEntry(
+                    items = files.map { it.copy(arrivedLate = false) },
+                    fetchedAtMs = workspaceFileCacheClockMs(),
+                )
+            }
+        }
+        return found.copy(files = files)
+    }
+
+    /** Every file of [workspaceKey] loaded in the last [maxAgeMs]: last `@` list, root, and browsed folders. */
+    private suspend fun knownWorkspaceFiles(
+        workspaceKey: String?,
+        maxAgeMs: Long,
+    ): List<dev.antigravity.shared.model.WorkspaceFileSearchItem> {
+        if (workspaceKey == null) return emptyList()
+        val hostPrefix = "${workspaceKey.substringBefore('|')}|"
+        val rootSuffix = "|${workspaceKey.substringAfter('|')}"
+        val nowMs = workspaceFileCacheClockMs()
+        return stateMutex.withLock {
+            val entries = listOfNotNull(mentionBrowseCache[workspaceKey], readDirWorkspaceFileCache[workspaceKey]) +
+                readDirDirectoryCache.filterKeys { it.startsWith(hostPrefix) && it.endsWith(rootSuffix) }.values
+            entries.filter { nowMs - it.fetchedAtMs < maxAgeMs }.flatMap { it.items }
+        }.distinctBy { it.path.trim().lowercase() }
+    }
+
+    private fun readDirCacheKey(hostKey: String, dirPath: String, rootPath: String): String =
+        "$hostKey|${dirPath.lowercase()}|${rootPath.lowercase()}"
 
     /**
      * Bounded `LanguageServerService/ReadDir` fallback (root + up to 12 non-ignored top-level
@@ -24648,7 +24866,7 @@ public class AntigravityKmpRpcClient(
         val workspacePath = RemoteFolderPathUtils.fileUriToPath(cleanedWs).trimEnd('/')
         if (workspacePath.isEmpty()) return null
         val cacheKey = "$hostKey|${workspacePath.lowercase()}"
-        val nowMs = currentTimeMillis()
+        val nowMs = workspaceFileCacheClockMs()
         val cachedItems = stateMutex.withLock {
             readDirWorkspaceFileCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < 60_000L }?.items
         }
@@ -24658,7 +24876,7 @@ public class AntigravityKmpRpcClient(
             cachedItems
         } else {
             val cachedRootEntries = stateMutex.withLock {
-                readDirDirectoryCache[rootDirCacheKey]?.takeIf { nowMs - it.fetchedAtMs < 120_000L }?.items
+                readDirDirectoryCache[rootDirCacheKey]?.takeIf { nowMs - it.fetchedAtMs < READ_DIR_FRESH_MS }?.items
             }
             val rootEntries = cachedRootEntries ?: fetchReadDirMentionEntries(
                 dirPath = workspacePath,
@@ -24669,7 +24887,7 @@ public class AntigravityKmpRpcClient(
                     if (readDirDirectoryCache.size >= 64 && !readDirDirectoryCache.containsKey(rootDirCacheKey)) {
                         readDirDirectoryCache.keys.firstOrNull()?.let { readDirDirectoryCache.remove(it) }
                     }
-                    readDirDirectoryCache[rootDirCacheKey] = ReadDirWorkspaceFileCacheEntry(fetched, currentTimeMillis())
+                    readDirDirectoryCache[rootDirCacheKey] = ReadDirWorkspaceFileCacheEntry(fetched, workspaceFileCacheClockMs())
                 }
             } ?: return null
             val collected = linkedMapOf<String, dev.antigravity.shared.model.WorkspaceFileSearchItem>()
@@ -24694,7 +24912,7 @@ public class AntigravityKmpRpcClient(
                                 val childCacheKey = "$hostKey|${childPath.lowercase()}|${workspacePath.lowercase()}"
                                 val cachedChild = stateMutex.withLock {
                                     readDirDirectoryCache[childCacheKey]
-                                        ?.takeIf { nowMs - it.fetchedAtMs < 120_000L }
+                                        ?.takeIf { nowMs - it.fetchedAtMs < READ_DIR_FRESH_MS }
                                         ?.items
                                 }
                                 if (cachedChild != null) {
@@ -24712,7 +24930,7 @@ public class AntigravityKmpRpcClient(
                                                 readDirDirectoryCache.keys.firstOrNull()?.let { readDirDirectoryCache.remove(it) }
                                             }
                                             readDirDirectoryCache[childCacheKey] =
-                                                ReadDirWorkspaceFileCacheEntry(fetchedChild, currentTimeMillis())
+                                                ReadDirWorkspaceFileCacheEntry(fetchedChild, workspaceFileCacheClockMs())
                                         }
                                     }.orEmpty()
                                 }
@@ -24733,7 +24951,7 @@ public class AntigravityKmpRpcClient(
                 if (readDirWorkspaceFileCache.size >= 24) {
                     readDirWorkspaceFileCache.keys.firstOrNull()?.let { readDirWorkspaceFileCache.remove(it) }
                 }
-                readDirWorkspaceFileCache[cacheKey] = ReadDirWorkspaceFileCacheEntry(built, currentTimeMillis())
+                readDirWorkspaceFileCache[cacheKey] = ReadDirWorkspaceFileCacheEntry(built, workspaceFileCacheClockMs())
             }
             built
         }
@@ -24746,7 +24964,7 @@ public class AntigravityKmpRpcClient(
             val hostPrefix = "$hostKey|"
             readDirDirectoryCache.entries.asSequence()
                 .filter { (key, entry) ->
-                    key.startsWith(hostPrefix) && key.endsWith(rootSuffix) && (nowMs - entry.fetchedAtMs < 120_000L)
+                    key.startsWith(hostPrefix) && key.endsWith(rootSuffix) && (nowMs - entry.fetchedAtMs < READ_DIR_FRESH_MS)
                 }
                 .flatMap { it.value.items.asSequence() }
                 .toList()
@@ -24765,18 +24983,7 @@ public class AntigravityKmpRpcClient(
             }
             merged.values.toList()
         }
-        return allItems.mapNotNull { item ->
-            val rank = dev.antigravity.shared.model.MentionContextEngine.matchRank(
-                queryLower = q,
-                title = item.displayName,
-                subtitle = item.path,
-            ) ?: return@mapNotNull null
-            rank to item
-        }.sortedWith(
-            compareBy<Pair<Int, dev.antigravity.shared.model.WorkspaceFileSearchItem>> { it.first }
-                .thenBy { it.second.path.length }
-                .thenBy { it.second.path.lowercase() },
-        ).take(limit).map { it.second }
+        return dev.antigravity.shared.model.MentionContextEngine.rankSearchFiles(q, allItems).take(limit)
     }
 
     private suspend fun fetchReadDirMentionEntries(

@@ -47,6 +47,7 @@ ALL_XCUITESTS: list[str] = [
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testHomeUnreadSectionMarkAllReadAndUndo",
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
+    "testDemoChatOpensWithApprovalButtonsUncovered",
     "testLongPasteBecomesComposerCardEditRemoveAndSend",
     # AntigravityMediaEmbedUITests.swift, an extension of the same class
     "testShareDiagramAsPictureThroughSystemShareSheet",
@@ -290,8 +291,10 @@ def classify_file(path: str) -> dict[str, Any]:
             "scripts/render-brand-icons.py",
             "scripts/update-visual-showcase.py",
             "scripts/verify.py",
+            "scripts/xcode_cloud.py",
             ".github/workflows/visual-showcase-release.yml",
         }
+        or norm.startswith("ci_scripts/")
         or norm.startswith("assets/brand/")
         or norm.startswith("scripts/assets/")
         or norm.startswith(".githooks/")
@@ -635,6 +638,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposeFABStartCascadeAndStreamedReply",
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
+            "testDemoChatOpensWithApprovalButtonsUncovered",
+            "testLongTextMessageCardOpenCopyAndPreserveScroll",
+            "testLongPasteBecomesComposerCardEditRemoveAndSend",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -676,6 +682,8 @@ def classify_file(path: str) -> dict[str, Any]:
             "testLiveAddContextWebParityEndToEnd",
             "testQueuedMessagesInlineBubblesAndSendNowOrder",
             "testExpandedComposerModelChipShowsFullNameWithoutClipping",
+            "testLongTextMessageCardOpenCopyAndPreserveScroll",
+            "testLongPasteBecomesComposerCardEditRemoveAndSend",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -1657,6 +1665,8 @@ def run_self_tests() -> None:
             ".github/workflows/ios-release.yml",
             ".github/workflows/ios-appstore-ops.yml",
             ".github/workflows/release.yml",
+            "ci_scripts/ci_post_clone.sh",
+            "scripts/xcode_cloud.py",
         ],
         pr_fast=True,
     )

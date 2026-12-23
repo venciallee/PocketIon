@@ -358,7 +358,7 @@ extension AntigravityInteractiveUITests {
     }
 
     private func openChat(in app: XCUIApplication) throws {
-        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         try require(row.waitForExistence(timeout: 45), "The seeded conversation must be on Home")
         row.tap()
         try require(waitForTextContaining("Show it here", in: app, timeout: 30), "The conversation must open at its end")

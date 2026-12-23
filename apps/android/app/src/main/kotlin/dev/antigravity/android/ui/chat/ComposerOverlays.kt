@@ -362,6 +362,9 @@ fun SlashMenuOverlayScreen(
     }
 }
 
+/** Wait after the composer gets focus before preloading its popups, so the keyboard animation stays smooth. */
+internal const val COMPOSER_PREWARM_DELAY_MS: Long = 350L
+
 /**
  * PocketIon UE v4 (`v2-ds-composer-budget`, `v2-ios-composer-slash`, `v2-and-composer-mention`):
  * Floating `/` Slash Command & Skill autocomplete card shared across Android `AgentsHomeScreen`
@@ -371,6 +374,7 @@ fun SlashMenuOverlayScreen(
  * - Single muted hint line (`"Commands and skills"`), no section headers, no dividers, no close button
  * - `56dp` rows with `PocketIonLeadingIconBox`, `15.5sp` mono command, one muted line, and right-aligned kind
  *   (`Command`, `Skill`, or `PocketIon`); first row highlighted and selected on Return; swipe down to dismiss.
+ * - While [isLoading] with no rows (a typed query that no loaded command matches yet) it shows one loading line.
  */
 @Composable
 fun SlashCommandAutocompletePopup(
@@ -385,7 +389,7 @@ fun SlashCommandAutocompletePopup(
     onRetry: (() -> Unit)? = null,
     onTopCommandChanged: ((SlashCommandItem?) -> Unit)? = null,
 ) {
-    if (commands.isEmpty()) return
+    if (commands.isEmpty() && !isLoading) return
     @Suppress("UNUSED_VARIABLE")
     val ignoredProjectName = projectName
     val style = LocalPocketIonStyle.current
@@ -502,13 +506,25 @@ fun SlashCommandAutocompletePopup(
                 }
             }
 
+            if (orderedCommands.isEmpty()) {
+                Text(
+                    text = tr("Loading skills…", "正在加载技能…"),
+                    style = style.typography.secondary.copy(fontSize = 14.sp),
+                    color = colors.inkMuted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)
+                        .testTag("composer-slash-awaiting"),
+                )
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .nestedScroll(swipeDownNestedScroll),
-                contentPadding = PaddingValues(bottom = 8.dp),
+                contentPadding = PaddingValues(bottom = if (orderedCommands.isEmpty()) 0.dp else 8.dp),
             ) {
                 items(
                     items = orderedCommands,
@@ -702,27 +718,7 @@ fun MentionAutocompletePopup(
         }
     }
     val orderedCandidates = remember(candidates, query) {
-        if (query.isNotBlank()) {
-            candidates
-        } else {
-            val recentFiles = candidates.filter {
-                it.isRecent && (it.category == ContextCandidateCategory.FILES || it.category == ContextCandidateCategory.FOLDER)
-            }
-            val otherFiles = candidates.filter {
-                !it.isRecent && (it.category == ContextCandidateCategory.FILES || it.category == ContextCandidateCategory.FOLDER)
-            }
-            val conversations = candidates.filter { it.category == ContextCandidateCategory.MENTIONS }
-            val rules = candidates.filter { it.category == ContextCandidateCategory.RULES }
-            val plugins = candidates.filter { it.category == ContextCandidateCategory.PLUGINS }
-            val others = candidates.filter {
-                it.category != ContextCandidateCategory.FILES &&
-                    it.category != ContextCandidateCategory.FOLDER &&
-                    it.category != ContextCandidateCategory.MENTIONS &&
-                    it.category != ContextCandidateCategory.RULES &&
-                    it.category != ContextCandidateCategory.PLUGINS
-            }
-            recentFiles + otherFiles + conversations + rules + plugins + others
-        }
+        if (query.isNotBlank()) candidates else MentionContextEngine.orderForBrowse(candidates)
     }
     val firstCandidate = orderedCandidates.firstOrNull()
     LaunchedEffect(firstCandidate?.id) {

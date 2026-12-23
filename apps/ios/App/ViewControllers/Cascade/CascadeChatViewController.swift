@@ -2982,13 +2982,14 @@ public struct CascadeChatViewController: View {
                                 ScrollView {
                                     VStack(alignment: .leading, spacing: 9) {
                                         staticRateLimiterShowcaseBody
+                                        // The anchor is the bottom clearance itself, so scrolling to it reaches
+                                        // the true end and hides the scroll arrow (else it covers Deny / Allow).
                                         Color.clear
-                                            .frame(height: 1)
+                                            .frame(height: 64)
                                             .id("chat-bottom-anchor")
                                     }
                                     .padding(.horizontal, PocketIonSpacing.s16)
                                     .padding(.top, effectiveTopInset + 4)
-                                    .padding(.bottom, 64)
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
@@ -5683,29 +5684,6 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     } else {
                         draftState.isSlashPopupForced = true
                     }
-                    if !isActiveSessionCloud,
-                       !store.isVerificationMode,
-                       store.hasPairedBackend || store.isLiveBackendConnected {
-                        let wsUri = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
-                        let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
-                        let cid: String? = {
-                            let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
-                            return raw
-                        }()
-                        let hostOverride = store.activeSummary?.originInstanceUuid
-                        if store.needsSlashCommandsRefresh(workspaceUris: wsUris, instanceUuidOverride: hostOverride) {
-                            Task { @MainActor in
-                                await store.refreshSlashCommands(
-                                    workspaceUris: wsUris,
-                                    cascadeId: cid,
-                                    instanceUuidOverride: hostOverride,
-                                    force: false,
-                                    userInitiated: true
-                                )
-                            }
-                        }
-                    }
                 },
                 isWaitingForApproval: isWaitingForApproval,
                 isWaitingForQuestion: isWaitingForQuestion,
@@ -5842,8 +5820,16 @@ private struct CascadeAutocompleteOverlay: View {
         store.composerDraftText = updated
     }
 
-    private func activeChatMentionContext(slashMatchesEmpty: Bool) -> MentionMatchContext? {
-        guard !draftState.isMentionPopupDismissed, slashMatchesEmpty else { return nil }
+    private var isAwaitingChatSlashMatches: Bool {
+        !store.isSlashPopupDismissedManually && store.isAwaitingSlashMatches(
+            draft: draftState.draftText,
+            hasMatches: false,
+            isRemoteAgent: isActiveSessionCloud
+        )
+    }
+
+    private func activeChatMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
+        guard !draftState.isMentionPopupDismissed, !isSlashPopupVisible else { return nil }
         return MentionAutocompleteEngine.activeMentionContext(in: draftState.draftText)
     }
 
@@ -5862,8 +5848,9 @@ private struct CascadeAutocompleteOverlay: View {
 
     var body: some View {
         let chatSlashMatches = activeChatSlashCommands
-        let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
-        let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
+        let isSlashPopupVisible = !chatSlashMatches.isEmpty || isAwaitingChatSlashMatches
+        let chatMentionContext = activeChatMentionContext(isSlashPopupVisible: isSlashPopupVisible)
+        let isPopupVisible = isSlashPopupVisible || chatMentionContext != nil
         let effectiveTopChrome = max(topChromeHeight, 56)
         let activeComposerHeight: CGFloat = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.composerHeight : draftState.latestComposerHeight)
@@ -5881,7 +5868,7 @@ private struct CascadeAutocompleteOverlay: View {
                     .padding(.bottom, max(activeComposerHeight, 92))
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if !chatSlashMatches.isEmpty {
+                        if isSlashPopupVisible {
                             store.isSlashPopupDismissedManually = true
                             draftState.isSlashPopupForced = false
                         } else {
@@ -5891,7 +5878,7 @@ private struct CascadeAutocompleteOverlay: View {
                     .accessibilityHidden(true)
             }
 
-            if !chatSlashMatches.isEmpty {
+            if isSlashPopupVisible {
                 let workspaceShortName: String? = {
                     let trimmed = workspaceUri
                         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -6013,10 +6000,9 @@ private struct CascadeAutocompleteOverlay: View {
             }
         }
         .onChange(
-            of: "\(!chatSlashMatches.isEmpty)|\(store.isLiveBackendConnected)|\(workspaceUri)|\(instanceUuidOverride ?? "")",
+            of: "\(isSlashPopupVisible)|\(store.isLiveBackendConnected)|\(workspaceUri)|\(instanceUuidOverride ?? "")",
             initial: true
         ) { _, _ in
-            let slashVisible = !chatSlashMatches.isEmpty
             let wsUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
             let cid: String? = {
                 let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -6024,7 +6010,7 @@ private struct CascadeAutocompleteOverlay: View {
                 return raw
             }()
             let hostOverride = instanceUuidOverride
-            guard slashVisible,
+            guard isSlashPopupVisible,
                   !isActiveSessionCloud,
                   !store.isVerificationMode,
                   store.hasPairedBackend || store.isLiveBackendConnected,

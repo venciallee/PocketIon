@@ -19,8 +19,7 @@ public struct ChatComposerView: View {
     private enum PendingPostSheetAction: Equatable {
         case photos
         case files
-        case triggerMentions(String)
-        case triggerActions
+        case focusInput
         case openModel
         case openPermissions
         case openDriveSetup
@@ -91,6 +90,7 @@ public struct ChatComposerView: View {
     @State private var mediaErrorMessage: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var viewingPastedTextChip: ComposerAttachmentChip? = nil
+    @State private var lastPastedCard: (text: String, at: Date)? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
     @State private var voiceBaselineDraft: String = ""
@@ -215,6 +215,24 @@ public struct ChatComposerView: View {
         }
     }
 
+    private func addPastedTextCard(_ text: String) {
+        // TextField can report one paste twice in a row; the repeat must not add a second card.
+        let now = Date()
+        if let last = lastPastedCard, last.text == text, now.timeIntervalSince(last.at) < 0.5 { return }
+        lastPastedCard = (text, now)
+        let chip = ComposerAttachmentChip.pastedText(text: text)
+        withAnimation(
+            reduceMotion
+                ? .easeInOut(duration: 0.2)
+                : .spring(response: 0.35, dampingFraction: 0.86)
+        ) {
+            store.composerAttachments.append(chip)
+            if !attachedChipLabels.contains(chip.label) {
+                attachedChipLabels.append(chip.label)
+            }
+        }
+    }
+
     private var lang: AppLanguage { store.appearancePreferences.language }
 
     private var voiceContextHint: String? {
@@ -245,7 +263,7 @@ public struct ChatComposerView: View {
     }
 
     private var activeMentionContext: MentionMatchContext? {
-        guard presentsInlineMentionPopup, !isMentionPopupDismissed, activeSlashCommands.isEmpty else { return nil }
+        guard presentsInlineMentionPopup, !isMentionPopupDismissed, !isInlineSlashPopupVisible else { return nil }
         return MentionAutocompleteEngine.activeMentionContext(in: currentDraftText)
     }
 
@@ -295,6 +313,21 @@ public struct ChatComposerView: View {
             for: currentDraftText,
             isRemoteOverride: resolvedIsRemoteSession,
             isNewConversation: isHomeComposer
+        )
+    }
+
+    /// Changes when the focused composer needs other `@`, Files, Folders, and `/` content; `nil` while unfocused.
+    private var contextPrewarmKey: String? {
+        guard isInputFocused, !isHostOffline, !resolvedIsRemoteSession, store.isLiveBackendConnected else { return nil }
+        return "\(activeMentionWorkspaceUri)|\(activeMentionInstanceUuidOverride ?? "")"
+    }
+
+    private var isInlineSlashPopupVisible: Bool {
+        guard presentsInlineSlashPopup, !store.isSlashPopupDismissedManually else { return false }
+        return !activeSlashCommands.isEmpty || store.isAwaitingSlashMatches(
+            draft: currentDraftText,
+            hasMatches: false,
+            isRemoteAgent: resolvedIsRemoteSession
         )
     }
 
@@ -508,7 +541,7 @@ public struct ChatComposerView: View {
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             // Contextual Slash Command Popup (fallback when embedded standalone without a parent floating host)
-            if !activeSlashCommands.isEmpty {
+            if isInlineSlashPopupVisible {
                 let hasActiveSlashQuery = !isStandaloneSlashPopupForced
                     && !(SlashCommandItem.activeSlashContext(in: currentDraftText)?.query.isEmpty ?? true)
                 SlashCommandAutocompletePopupView(
@@ -762,17 +795,7 @@ public struct ChatComposerView: View {
                                                columns: LongText.defaultColumns,
                                                limit: LongTextDeviceThreshold.lineLimit
                                            ) {
-                                            let chip = ComposerAttachmentChip.pastedText(text: extraction.card.text)
-                                            withAnimation(
-                                                reduceMotion
-                                                    ? .easeInOut(duration: 0.2)
-                                                    : .spring(response: 0.35, dampingFraction: 0.86)
-                                            ) {
-                                                store.composerAttachments.append(chip)
-                                                if !attachedChipLabels.contains(chip.label) {
-                                                    attachedChipLabels.append(chip.label)
-                                                }
-                                            }
+                                            addPastedTextCard(extraction.card.text)
                                             let targetRemaining = extraction.remainingText
                                             if targetRemaining == currentDraftText {
                                                 setCurrentDraftText(targetRemaining + "\u{200B}")
@@ -1024,6 +1047,17 @@ public struct ChatComposerView: View {
                 await importSelectedPhotoItems(picked)
             }
         }
+        .task(id: contextPrewarmKey) {
+            guard contextPrewarmKey != nil else { return }
+            // Let the keyboard animation finish first.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            await store.prewarmComposerContext(
+                workspaceUri: activeMentionWorkspaceUri,
+                isCloudSession: resolvedIsRemoteSession,
+                instanceUuidOverride: activeMentionInstanceUuidOverride
+            )
+        }
         .onDisappear {
             if isInputFocused || !isHomeComposer {
                 dismissComposerKeyboard()
@@ -1155,12 +1189,15 @@ public struct ChatComposerView: View {
                         pendingPostSheetAction = .files
                         activeModalSheet = nil
                     },
+                    // The `@` and `/` popups are plain overlays: open them at once, while the sheet slides away.
                     onTriggerMentions: { token in
-                        pendingPostSheetAction = .triggerMentions(token)
+                        openMentionPopup(token: token)
+                        pendingPostSheetAction = .focusInput
                         activeModalSheet = nil
                     },
                     onTriggerActions: {
-                        pendingPostSheetAction = .triggerActions
+                        openActionsPopup()
+                        pendingPostSheetAction = .focusInput
                         activeModalSheet = nil
                     },
                     onActivateBrowserWorkflow: {
@@ -1856,6 +1893,7 @@ public struct ChatComposerView: View {
         guard let next = pendingPostSheetAction else { return }
         pendingPostSheetAction = nil
         pendingPostSheetTask?.cancel()
+        if next == .focusInput { isInputFocused = true }
         pendingPostSheetTask = Task { @MainActor in
             // Allow UIKit sheet dismissal transition to finish cleanly before presenting system pickers or navigation.
             try? await Task.sleep(for: .milliseconds(220))
@@ -1865,28 +1903,9 @@ public struct ChatComposerView: View {
                 isShowingPhotoPicker = true
             case .files:
                 isShowingFileImporter = true
-            case .triggerMentions(let token):
-                if let onRequestOpenMentions {
-                    onRequestOpenMentions(token)
-                } else {
-                    let updated = MentionAutocompleteEngine.appendMentionTrigger(
-                        toDraft: currentDraftText,
-                        token: token
-                    )
-                    setCurrentDraftText(updated)
-                    isMentionPopupDismissed = false
-                }
-                isInputFocused = true
-            case .triggerActions:
-                store.isSlashPopupDismissedManually = false
-                if let onRequestOpenActions {
-                    onRequestOpenActions()
-                } else if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: currentDraftText) {
-                    setCurrentDraftText(prepared)
-                } else {
-                    isStandaloneSlashPopupForced = true
-                }
-                isInputFocused = true
+            case .focusInput:
+                // UIKit can drop first responder requests made while the sheet is still leaving.
+                if !isInputFocused { isInputFocused = true }
             case .openModel:
                 activeModalSheet = .modelAndMode
             case .openPermissions:
@@ -1894,6 +1913,26 @@ public struct ChatComposerView: View {
             case .openDriveSetup:
                 store.openGlobalCustomizations()
             }
+        }
+    }
+
+    private func openMentionPopup(token: String) {
+        if let onRequestOpenMentions {
+            onRequestOpenMentions(token)
+        } else {
+            setCurrentDraftText(MentionAutocompleteEngine.appendMentionTrigger(toDraft: currentDraftText, token: token))
+            isMentionPopupDismissed = false
+        }
+    }
+
+    private func openActionsPopup() {
+        store.isSlashPopupDismissedManually = false
+        if let onRequestOpenActions {
+            onRequestOpenActions()
+        } else if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: currentDraftText) {
+            setCurrentDraftText(prepared)
+        } else {
+            isStandaloneSlashPopupForced = true
         }
     }
 

@@ -4303,17 +4303,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
             workedForRow.label.localizedCaseInsensitiveContains("failed"),
             "The work line must not count failed steps (saw: \(workedForRow.label))"
         )
-        let lineTopBeforeTap = workedForRow.frame.minY
+        let finalReply = app.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@", "All checks on PR #42 passed")).firstMatch
+        let replyTopBeforeTap = finalReply.frame.minY
         workedForRow.tap()
         XCTAssertTrue(
             waitForTextContaining("79 earlier steps", in: app, timeout: 6),
             "Tapping Worked for must open the rail and show earlier steps"
         )
         XCTAssertEqual(
-            workedForRow.frame.minY,
-            lineTopBeforeTap,
+            finalReply.frame.minY,
+            replyTopBeforeTap,
             accuracy: 1,
-            "The tapped work line must stay where it is while its steps open under it"
+            "A short conversation sits above the input box: the steps open upwards and the reply stays where it is"
         )
         XCTAssertTrue(
             waitForTextContaining("Opened PR #42 on GitHub", in: app, timeout: 5),
@@ -4574,7 +4576,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
         row.tap()
 
@@ -4605,14 +4607,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Dedicated reading page must display 'Text · 214 lines'"
         )
 
-        // 3. Copy writes the exact 214-line message to the pasteboard.
+        // 3. Copy the message (step 5 checks what was copied).
         let copyButton = app.buttons["btn-long-text-copy"].firstMatch
         XCTAssertTrue(copyButton.waitForExistence(timeout: 4), "Reading page must expose Copy button")
         copyButton.tap()
-        XCTAssertTrue(
-            waitUntilCondition(timeout: 3.0) { UIPasteboard.general.string == longMessage },
-            "Copy on the long-text reading page must copy the exact 214-line text"
-        )
 
         // 4. Closing dismisses the reading page and preserves the exact chat scroll position.
         let closeButton = app.buttons["btn-long-text-close"].firstMatch
@@ -4629,6 +4627,44 @@ final class AntigravityInteractiveUITests: XCTestCase {
             accuracy: 2.0,
             "Closing the long-text reading page must preserve exact chat scroll position"
         )
+
+        // 5. Copy put the exact 214-line message on the pasteboard. iOS does not let the test runner
+        //    read another app's pasteboard, so paste it back into the app and compare the full text.
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        input.tap()
+        input.press(forDuration: 1.0)
+        let pasteMenu = app.menuItems["Paste"].firstMatch
+        XCTAssertTrue(pasteMenu.waitForExistence(timeout: 4), "Copied text must be available to paste")
+        pasteMenu.tap()
+        let pastedCard = app.buttons
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "composer-pasted-text-card-"))
+            .firstMatch
+        XCTAssertTrue(pastedCard.waitForExistence(timeout: 6), "Pasting the copied text must create a card")
+        pastedCard.tap()
+        let editButton = app.buttons["btn-long-text-edit"].firstMatch
+        XCTAssertTrue(editButton.waitForExistence(timeout: 6), "Composer reading page must expose Edit button")
+        editButton.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 6.0) { input.value as? String == longMessage },
+            "Copy on the long-text reading page must copy the exact 214-line text"
+        )
+    }
+
+    /// Domain: Cascade Chat (`UE07`) offline demo — the inline approval card opens fully visible,
+    /// with no scroll-to-bottom arrow over Deny / Allow.
+    @MainActor
+    func testDemoChatOpensWithApprovalButtonsUncovered() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE07_CHAT_AND_COMPOSER", "--ui-appearance", "dark"]
+        app.launch()
+
+        let allow = app.buttons["btn-command-allow-faceid"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "Demo chat must show the inline Allow button")
+        XCTAssertTrue(waitUntilCondition(timeout: 4.0) { allow.isHittable }, "Allow must be uncovered on open")
+        XCTAssertFalse(
+            app.buttons["btn-scroll-to-bottom"].exists,
+            "Demo chat opens at the bottom, so the scroll arrow must not cover Deny / Allow"
+        )
     }
 
     /// Domain: Cascade Chat Composer — Long Paste Becomes Card, Remove, Edit Back to Field, and Send as Card.
@@ -4642,7 +4678,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let longPaste = syntheticLines.joined(separator: "\n")
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
         row.tap()
 

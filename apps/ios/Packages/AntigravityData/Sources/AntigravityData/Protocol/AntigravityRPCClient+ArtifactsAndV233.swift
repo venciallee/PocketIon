@@ -2895,6 +2895,28 @@ extension AntigravityRPCClient {
         }
     }
 
+    /// Last listing of `directoryPath` loaded in the past 30 minutes, for showing content while it refreshes.
+    public func lastKnownWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        instanceUuidOverride: String? = nil
+    ) -> [WorkspaceFileSearchItem]? {
+        func normalizedPath(_ uri: String) -> String {
+            var path = RemoteFolderPathUtils.fileUriToPath(uri.trimmingCharacters(in: .whitespacesAndNewlines))
+            while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+            return path.lowercased()
+        }
+        let directory = normalizedPath(directoryPath)
+        let root = workspaceRootUri.map(normalizedPath) ?? ""
+        let hostKey = capabilityHostKey(for: instanceUuidOverride)
+        guard !directory.isEmpty,
+              let entry = readDirDirectoryCache["\(hostKey)|\(directory)|\(root.isEmpty ? directory : root)"],
+              Date().timeIntervalSince(entry.fetchedAt) < 30 * 60 else {
+            return nil
+        }
+        return entry.items
+    }
+
     private func searchWorkspaceFilesViaReadDir(
         query: String,
         workspaceUri: String,

@@ -6036,8 +6036,16 @@ private struct HomeAutocompleteOverlay: View {
         )
     }
 
-    private func activeHomeMentionContext(slashMatchesEmpty: Bool) -> MentionMatchContext? {
-        guard !draftState.isMentionPopupDismissed, slashMatchesEmpty else { return nil }
+    private var isAwaitingHomeSlashMatches: Bool {
+        !store.isSlashPopupDismissedManually && store.isAwaitingSlashMatches(
+            draft: draftState.draftText,
+            hasMatches: false,
+            isRemoteAgent: isSelectedProjectCloud
+        )
+    }
+
+    private func activeHomeMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
+        guard !draftState.isMentionPopupDismissed, !isSlashPopupVisible else { return nil }
         return MentionAutocompleteEngine.activeMentionContext(in: draftState.draftText)
     }
 
@@ -6078,8 +6086,9 @@ private struct HomeAutocompleteOverlay: View {
 
     var body: some View {
         let slashMatches = activeHomeSlashCommands
-        let mentionContext = activeHomeMentionContext(slashMatchesEmpty: slashMatches.isEmpty)
-        let isPopupVisible = !slashMatches.isEmpty || mentionContext != nil
+        let isSlashPopupVisible = !slashMatches.isEmpty || isAwaitingHomeSlashMatches
+        let mentionContext = activeHomeMentionContext(isSlashPopupVisible: isSlashPopupVisible)
+        let isPopupVisible = isSlashPopupVisible || mentionContext != nil
         // Anchor 8pt above the composer (6pt popup bottom + 2pt dock top) and grow upward to 8pt under the top bar.
         let effectiveCanvasHeight = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.canvasHeight : draftState.latestCanvasHeight)
@@ -6092,7 +6101,7 @@ private struct HomeAutocompleteOverlay: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if !slashMatches.isEmpty {
+                        if isSlashPopupVisible {
                             store.isSlashPopupDismissedManually = true
                             draftState.isSlashPopupForced = false
                         } else {
@@ -6102,7 +6111,7 @@ private struct HomeAutocompleteOverlay: View {
                     .accessibilityHidden(true)
             }
 
-            if !slashMatches.isEmpty {
+            if isSlashPopupVisible {
                 let hasActiveSlashQuery = !draftState.isSlashPopupForced
                     && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
                 let showSlashRetry = !isSelectedProjectCloud && store.canRetrySlashCommandsDiscovery
@@ -6209,13 +6218,12 @@ private struct HomeAutocompleteOverlay: View {
             }
         }
         .onChange(
-            of: "\(!slashMatches.isEmpty)|\(store.isLiveBackendConnected)|\(mentionWorkspaceUri)|\(instanceUuidOverride ?? "")",
+            of: "\(isSlashPopupVisible)|\(store.isLiveBackendConnected)|\(mentionWorkspaceUri)|\(instanceUuidOverride ?? "")",
             initial: true
         ) { _, _ in
-            let slashVisible = !slashMatches.isEmpty
             let wsUris = mentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [mentionWorkspaceUri]
             let hostOverride = instanceUuidOverride
-            guard slashVisible,
+            guard isSlashPopupVisible,
                   !isSelectedProjectCloud,
                   !store.isVerificationMode,
                   store.hasPairedBackend || store.isLiveBackendConnected,
@@ -6275,29 +6283,6 @@ private struct HomeComposerDockSection: View {
                     draftState.isSlashPopupForced = false
                 } else {
                     draftState.isSlashPopupForced = true
-                }
-                if !isSelectedProjectCloud,
-                   !store.isVerificationMode,
-                   store.hasPairedBackend || store.isLiveBackendConnected {
-                    let wsUri = store.selectedWorkspaceUri
-                    let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
-                    let hostOverride: String? = {
-                        if case .localHost(let id, _) = store.selectedHostScope {
-                            return id
-                        }
-                        return store.activeHost.instanceId.isEmpty ? nil : store.activeHost.instanceId
-                    }()
-                    if store.needsSlashCommandsRefresh(workspaceUris: wsUris, instanceUuidOverride: hostOverride) {
-                        Task { @MainActor in
-                            await store.refreshSlashCommands(
-                                workspaceUris: wsUris,
-                                cascadeId: nil,
-                                instanceUuidOverride: hostOverride,
-                                force: false,
-                                userInitiated: true
-                            )
-                        }
-                    }
                 }
             },
             onSubmitDraft: { promptText in

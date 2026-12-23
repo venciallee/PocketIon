@@ -3451,18 +3451,10 @@ extension AntigravitySessionStore {
         // Immediately isolate/restore per-host metadata so Host A's slash commands/permissions never flash on Host B.
         if case .localHost(let id, _) = scope {
             liveSlashCommands = cachedSlashCommandsByHostId[id]
-            lastSlashCommandsScopeKey = nil
-            lastSlashCommandsIncomplete = false
-            lastSlashCommandsFailedScopeKey = nil
-            lastSlashCommandsFailedDate = nil
-            lastSlashCommandsFailedUserInitiated = false
+            resetSlashMenuState()
         } else if scope == .antigravityCloud {
             liveSlashCommands = cachedSlashCommandsByHostId["cloud"]
-            lastSlashCommandsScopeKey = nil
-            lastSlashCommandsIncomplete = false
-            lastSlashCommandsFailedScopeKey = nil
-            lastSlashCommandsFailedDate = nil
-            lastSlashCommandsFailedUserInitiated = false
+            resetSlashMenuState()
         }
 
         let switchId = deviceSwitchTelemetry.startSwitch(
@@ -4747,12 +4739,15 @@ extension AntigravitySessionStore {
         return roots.count == 1 ? roots[0].uri : nil
     }
 
+    /// Lists a workspace directory for `@`, Files, and Folders. With `onCachedResult`, the last known listing
+    /// is reported at once and the returned refresh keeps those rows when the host cannot be reached.
     public func browseWorkspaceDirectoryForMention(
         directoryPath: String = "",
         workspaceRootUri: String? = nil,
         isCloudSession: Bool = false,
         instanceUuidOverride: String? = nil,
-        forceRefresh: Bool = false
+        forceRefresh: Bool = false,
+        onCachedResult: (@MainActor (WorkspaceFileSearchResult) -> Void)? = nil
     ) async -> WorkspaceFileSearchResult? {
         guard !isVerificationMode, !isCloudSession else { return nil }
         let cleanedDir = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4768,28 +4763,7 @@ extension AntigravitySessionStore {
             let knownLocalWorkspaces = collectLocalWorkspaceRootsForMention(targetInstanceUuid: effectiveTargetUuid)
             if knownLocalWorkspaces.isEmpty { return nil }
             if knownLocalWorkspaces.count > 1 {
-                let rootFolders: [WorkspaceFileSearchItem] = knownLocalWorkspaces.map { entry in
-                    let rawName = entry.name.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
-                    let cleanName: String = !rawName.isEmpty
-                        ? rawName
-                        : {
-                            let stripped = entry.uri
-                                .replacingOccurrences(of: "file://", with: "")
-                                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                            return stripped.split(separator: "/").last.map(String.init) ?? entry.uri
-                        }()
-                    var filePath = RemoteFolderPathUtils.fileUriToPath(entry.uri)
-                    while filePath.count > 1 && filePath.hasSuffix("/") { filePath.removeLast() }
-                    let path = filePath.isEmpty ? "\(cleanName)/" : "\(filePath)/"
-                    return WorkspaceFileSearchItem(
-                        path: path,
-                        displayName: "\(cleanName)/",
-                        uri: entry.uri,
-                        isDirectory: true,
-                        isRecent: false
-                    )
-                }
-                return WorkspaceFileSearchResult(files: rootFolders)
+                return WorkspaceFileSearchResult(files: Self.workspaceRootFolderItems(knownLocalWorkspaces))
             }
             resolvedRoot = knownLocalWorkspaces[0].uri
             resolvedDir = resolvedRoot
@@ -4798,18 +4772,35 @@ extension AntigravitySessionStore {
             resolvedDir = cleanedDir.isEmpty ? resolvedRoot : cleanedDir
         }
 
+        var shownFiles: [WorkspaceFileSearchItem] = []
+        let showCached: @MainActor (WorkspaceFileSearchResult) -> Void = { cached in
+            shownFiles = cached.files
+            onCachedResult?(cached)
+        }
         if let engine = kmpEngine {
             do {
-                return try await engine.browseWorkspaceDirectory(
-                    directoryPath: resolvedDir,
-                    workspaceRootUri: resolvedRoot,
-                    isCloudSession: isCloudSession,
-                    instanceUuidOverride: instanceUuidOverride,
-                    forceRefresh: forceRefresh
-                )
+                guard onCachedResult != nil else {
+                    return try await engine.browseWorkspaceDirectory(
+                        directoryPath: resolvedDir,
+                        workspaceRootUri: resolvedRoot,
+                        isCloudSession: isCloudSession,
+                        instanceUuidOverride: instanceUuidOverride,
+                        forceRefresh: forceRefresh
+                    )
+                }
+                return try await Self.relayingProgress(to: showCached) { report in
+                    try await engine.browseWorkspaceDirectoryWithProgress(
+                        directoryPath: resolvedDir,
+                        workspaceRootUri: resolvedRoot,
+                        isCloudSession: isCloudSession,
+                        instanceUuidOverride: instanceUuidOverride,
+                        forceRefresh: forceRefresh,
+                        onCachedResult: report
+                    )
+                }
             } catch {
                 return WorkspaceFileSearchResult(
-                    files: [],
+                    files: shownFiles,
                     isHostUnsupported: false,
                     unsupportedMessage: nil,
                     errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
@@ -4817,20 +4808,40 @@ extension AntigravitySessionStore {
             }
         }
         guard let client = rpcClient else { return nil }
-        return await client.browseWorkspaceDirectory(
+        if onCachedResult != nil,
+           let lastKnown = await client.lastKnownWorkspaceDirectory(
+               directoryPath: resolvedDir,
+               workspaceRootUri: resolvedRoot,
+               instanceUuidOverride: instanceUuidOverride
+           ), !lastKnown.isEmpty {
+            showCached(WorkspaceFileSearchResult(files: lastKnown))
+        }
+        let result = await client.browseWorkspaceDirectory(
             directoryPath: resolvedDir,
             workspaceRootUri: resolvedRoot,
             instanceUuidOverride: instanceUuidOverride,
             forceRefresh: forceRefresh
         )
+        guard let result, result.files.isEmpty, result.errorMessage != nil else { return result }
+        return WorkspaceFileSearchResult(
+            files: shownFiles,
+            isHostUnsupported: result.isHostUnsupported,
+            unsupportedMessage: result.unsupportedMessage,
+            errorMessage: result.errorMessage
+        )
     }
 
+    /// Searches workspace files for `@`, Files, and Folders. With `onPartialResult`, known rows are reported at
+    /// once and more as each host answer arrives; `typingDebounceMs` delays only the host request.
     public func searchWorkspaceFilesForMention(
         query: String,
         workspaceUri: String?,
         isCloudSession: Bool,
         instanceUuidOverride: String? = nil,
-        limit: Int = 20
+        limit: Int = 20,
+        previousFiles: [WorkspaceFileSearchItem] = [],
+        typingDebounceMs: Int = 0,
+        onPartialResult: (@MainActor (WorkspaceFileSearchResult) -> Void)? = nil
     ) async -> WorkspaceFileSearchResult {
         guard !isVerificationMode, !isCloudSession else { return .empty }
         let cleanedWs = workspaceUri?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -4843,20 +4854,49 @@ extension AntigravitySessionStore {
         let effectiveWorkspaceUri: String? = !cleanedWs.isEmpty
             ? cleanedWs
             : (knownLocalWorkspaces.count == 1 ? knownLocalWorkspaces[0].uri : nil)
+        let rootFolders = Array(
+            Self.workspaceRootFolderItems(knownLocalWorkspaces, matching: query).prefix(max(1, min(limit, 50)))
+        )
+
+        var shownFiles: [WorkspaceFileSearchItem] = []
+        let showPartial: @MainActor (WorkspaceFileSearchResult) -> Void = { partial in
+            shownFiles = partial.files
+            onPartialResult?(partial)
+        }
+        // Without one workspace to search, the project folders themselves are the first rows of an open list.
+        let leadingFolders = onPartialResult != nil && effectiveWorkspaceUri == nil ? rootFolders : []
+        if !leadingFolders.isEmpty {
+            onPartialResult?(WorkspaceFileSearchResult(files: leadingFolders))
+        }
 
         let result: WorkspaceFileSearchResult
         if let engine = kmpEngine {
             do {
-                result = try await engine.searchWorkspaceFiles(
-                    query: query,
-                    workspaceUri: effectiveWorkspaceUri,
-                    isCloudSession: isCloudSession,
-                    instanceUuidOverride: instanceUuidOverride,
-                    limit: limit
-                )
+                if onPartialResult == nil {
+                    result = try await engine.searchWorkspaceFiles(
+                        query: query,
+                        workspaceUri: effectiveWorkspaceUri,
+                        isCloudSession: isCloudSession,
+                        instanceUuidOverride: instanceUuidOverride,
+                        limit: limit
+                    )
+                } else {
+                    result = try await Self.relayingProgress(to: showPartial) { report in
+                        try await engine.searchWorkspaceFilesWithProgress(
+                            query: query,
+                            workspaceUri: effectiveWorkspaceUri,
+                            isCloudSession: isCloudSession,
+                            instanceUuidOverride: instanceUuidOverride,
+                            limit: limit,
+                            previousFiles: previousFiles,
+                            typingDebounceMs: typingDebounceMs,
+                            onPartialResult: report
+                        )
+                    }
+                }
             } catch {
                 result = WorkspaceFileSearchResult(
-                    files: [],
+                    files: shownFiles,
                     isHostUnsupported: false,
                     unsupportedMessage: nil,
                     errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
@@ -4864,47 +4904,132 @@ extension AntigravitySessionStore {
             }
         } else {
             guard let client = rpcClient else { return .empty }
-            result = await client.searchWorkspaceFiles(
+            if onPartialResult != nil,
+               query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let effectiveWorkspaceUri,
+               let lastKnown = await client.lastKnownWorkspaceDirectory(
+                   directoryPath: effectiveWorkspaceUri,
+                   workspaceRootUri: effectiveWorkspaceUri,
+                   instanceUuidOverride: instanceUuidOverride
+               ), !lastKnown.isEmpty {
+                showPartial(WorkspaceFileSearchResult(files: Array(lastKnown.prefix(max(1, min(limit, 50))))))
+            }
+            if typingDebounceMs > 0 {
+                try? await Task.sleep(for: .milliseconds(typingDebounceMs))
+                guard !Task.isCancelled else { return .empty }
+            }
+            let found = await client.searchWorkspaceFiles(
                 query: query,
                 workspaceUri: effectiveWorkspaceUri,
                 limit: limit,
                 instanceUuidOverride: instanceUuidOverride
             )
+            let shownPaths = Set((leadingFolders + shownFiles).map { $0.path.lowercased() })
+            result = shownPaths.isEmpty ? found : WorkspaceFileSearchResult(
+                files: MentionAutocompleteEngine.mergeSearchFiles(
+                    shown: shownFiles,
+                    incoming: found.files.map { item in
+                        var late = item
+                        late.arrivedLate = !shownPaths.contains(item.path.lowercased())
+                        return late
+                    }
+                ),
+                isHostUnsupported: found.isHostUnsupported,
+                unsupportedMessage: found.unsupportedMessage,
+                errorMessage: found.errorMessage
+            )
         }
 
-        if cleanedWs.isEmpty && result.files.isEmpty && !knownLocalWorkspaces.isEmpty {
-            let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let clampedLimit = max(1, min(limit, 50))
-            let rootFolders: [WorkspaceFileSearchItem] = knownLocalWorkspaces.compactMap { entry in
-                let rawName = entry.name.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
-                let cleanName: String = !rawName.isEmpty
-                    ? rawName
-                    : {
-                        let stripped = entry.uri
-                            .replacingOccurrences(of: "file://", with: "")
-                            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                        return stripped.split(separator: "/").last.map(String.init) ?? entry.uri
-                    }()
-                let displayName = "\(cleanName)/"
-                var filePath = RemoteFolderPathUtils.fileUriToPath(entry.uri)
-                while filePath.count > 1 && filePath.hasSuffix("/") { filePath.removeLast() }
-                let path = filePath.isEmpty ? displayName : "\(filePath)/"
-                if !q.isEmpty && !displayName.lowercased().contains(q) && !path.lowercased().contains(q) {
-                    return nil
-                }
-                return WorkspaceFileSearchItem(
-                    path: path,
-                    displayName: displayName,
-                    uri: entry.uri,
-                    isDirectory: true,
-                    isRecent: false
-                )
-            }
-            if !rootFolders.isEmpty {
-                return WorkspaceFileSearchResult(files: Array(rootFolders.prefix(clampedLimit)))
-            }
+        if result.files.isEmpty && !rootFolders.isEmpty {
+            return WorkspaceFileSearchResult(files: rootFolders)
         }
-        return result
+        guard !leadingFolders.isEmpty else { return result }
+        return WorkspaceFileSearchResult(
+            files: MentionAutocompleteEngine.mergeSearchFiles(shown: leadingFolders, incoming: result.files),
+            isHostUnsupported: result.isHostUnsupported,
+            unsupportedMessage: result.unsupportedMessage,
+            errorMessage: result.errorMessage
+        )
+    }
+
+    /// Runs `operation` and hands its progress to `onProgress` on the main actor, in order. No progress
+    /// arrives after the result or after the caller was cancelled.
+    private static func relayingProgress<Progress: Sendable, Output: Sendable>(
+        to onProgress: @MainActor (Progress) -> Void,
+        operation: @escaping @Sendable (_ report: @escaping @Sendable (Progress) -> Void) async throws -> Output
+    ) async throws -> Output {
+        let (updates, continuation) = AsyncStream.makeStream(of: Progress.self, bufferingPolicy: .bufferingNewest(1))
+        async let output: Output = {
+            defer { continuation.finish() }
+            return try await operation { continuation.yield($0) }
+        }()
+        for await update in updates {
+            guard !Task.isCancelled else { break }
+            onProgress(update)
+        }
+        return try await output
+    }
+
+    /// Loads what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open with
+    /// content. Best effort: does nothing for cloud chats, offline hosts, or a weak network, and errors surface
+    /// when the user opens the list.
+    public func prewarmComposerContext(
+        workspaceUri: String,
+        isCloudSession: Bool,
+        instanceUuidOverride: String? = nil
+    ) async {
+        guard !isVerificationMode, !isCloudSession, isLiveBackendConnected else { return }
+        let trimmedUuid = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetUuid = trimmedUuid.isEmpty ? nil : trimmedUuid
+        if let targetUuid, !isLocalHostOnline(instanceId: targetUuid, hostname: nil) { return }
+        guard currentNetworkBudget(forTarget: targetUuid).allowBackgroundPreload else { return }
+
+        async let rootListing: Void = prewarmWorkspaceRoot(workspaceUri: workspaceUri, instanceUuidOverride: targetUuid)
+        await prefetchSlashCommandsIfNeverLoaded(workspaceUri: workspaceUri, instanceUuidOverride: targetUuid)
+        await rootListing
+    }
+
+    private func prewarmWorkspaceRoot(workspaceUri: String, instanceUuidOverride: String?) async {
+        guard let root = resolveWorkspaceBrowseRootUri(
+            workspaceUri: workspaceUri,
+            instanceUuidOverride: instanceUuidOverride
+        ) else { return }
+        _ = await browseWorkspaceDirectoryForMention(
+            workspaceRootUri: root,
+            instanceUuidOverride: instanceUuidOverride
+        )
+    }
+
+    private static func workspaceRootFolderItems(
+        _ roots: [(uri: String, name: String)],
+        matching query: String = ""
+    ) -> [WorkspaceFileSearchItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return roots.compactMap { entry in
+            let rawName = entry.name.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
+            let cleanName: String = !rawName.isEmpty
+                ? rawName
+                : {
+                    let stripped = entry.uri
+                        .replacingOccurrences(of: "file://", with: "")
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    return stripped.split(separator: "/").last.map(String.init) ?? entry.uri
+                }()
+            let displayName = "\(cleanName)/"
+            var filePath = RemoteFolderPathUtils.fileUriToPath(entry.uri)
+            while filePath.count > 1 && filePath.hasSuffix("/") { filePath.removeLast() }
+            let path = filePath.isEmpty ? displayName : "\(filePath)/"
+            if !q.isEmpty && !displayName.lowercased().contains(q) && !path.lowercased().contains(q) {
+                return nil
+            }
+            return WorkspaceFileSearchItem(
+                path: path,
+                displayName: displayName,
+                uri: entry.uri,
+                isDirectory: true,
+                isRecent: false
+            )
+        }
     }
 
     private func collectLocalWorkspaceRootsForMention(targetInstanceUuid: String?) -> [(uri: String, name: String)] {

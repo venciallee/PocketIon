@@ -98,6 +98,8 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
+        // Without `.contain` the container id replaces the ids of Close / Share / Edit / Copy.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(containerAccessibilityIdentifier)
     }
 
