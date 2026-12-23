@@ -81,6 +81,10 @@ targets:
         NSLocalNetworkUsageDescription: "Connect directly to your paired desktop host or Companion Bridge over LAN and Tailscale."
         NSPhotoLibraryAddUsageDescription: "Save pictures and diagrams from your conversations to your photo library."
         NSSupportsLiveActivities: true
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.thousandtimes.pocketion.live-queue-expiry
         ITSAppUsesNonExemptEncryption: false
         POCKETION_GITHUB_FEEDBACK_CLIENT_ID: "$(POCKETION_GITHUB_FEEDBACK_CLIENT_ID)"
         NSAppTransportSecurity:

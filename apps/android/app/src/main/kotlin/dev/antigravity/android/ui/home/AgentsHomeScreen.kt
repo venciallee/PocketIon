@@ -1835,6 +1835,16 @@ fun AgentsHomeScreen(
                         LaunchedEffect(readWave, readWave.isRunning) {
                             if (readWave.isRunning) readWave.run(dots = unreadEntries.size, motion = homeMotion)
                         }
+                        val visibleUnreadIds = remember(unreadSummaries, rowBudget.unreadLimit) {
+                            unreadSummaries.take(rowBudget.unreadLimit).map { it.cascadeId }
+                        }
+                        LaunchedEffect(visibleUnreadIds, connectionState.isConnected, coordinator.isVerificationMode) {
+                            if (coordinator.isVerificationMode || !connectionState.isConnected || visibleUnreadIds.isEmpty()) {
+                                return@LaunchedEffect
+                            }
+                            delay(150L)
+                            coordinator.prioritizeConversationPreloads(visibleUnreadIds)
+                        }
                         val homeSections = buildList {
                             if (waitingEntries.isNotEmpty()) {
                                 add(
