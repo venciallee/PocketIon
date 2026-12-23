@@ -2118,6 +2118,8 @@ extension AntigravitySessionStore {
             allowWhileNetworkingSuspended: true
         )
         guard hostSwitchGeneration == generation else { return }
+        await settleApprovalsForWatchSync(focusCascadeId: focusCascadeId)
+        guard hostSwitchGeneration == generation else { return }
 
         var prioritySummaries: [CascadeSummary] = []
         var seenCascadeIds = Set<String>()
@@ -7560,22 +7562,26 @@ extension AntigravitySessionStore {
 
     /// Hydrates a bounded tail slice of steps for `cascadeId` on demand for Apple Watch without
     /// mutating iPhone's `activeCascadeId` or foreground loading indicators.
-    public func hydrateStepsForWatchDetail(cascadeId: String) async {
+    /// Returns why it could not load, or `nil` once the latest messages are in memory.
+    @discardableResult
+    public func hydrateStepsForWatchDetail(cascadeId: String) async -> WatchDetailFailure? {
         guard !cascadeId.isEmpty,
               let summary = summaries.first(where: { $0.cascadeId == cascadeId }),
               !summary.isArchived else {
-            return
+            return .temporary
         }
         let expectedGeneration = hostSwitchGeneration
         let existingInMem = stepsByCascadeId[cascadeId] ?? []
-        if !existingInMem.isEmpty
-            && (summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: existingInMem) >= summary.stepCount) {
-            return
+        // A message just sent from here sits past the end without anything before it being loaded.
+        let confirmedInMem = confirmedServerSteps(for: cascadeId)
+        if !confirmedInMem.isEmpty
+            && (summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: confirmedInMem) >= summary.stepCount) {
+            return nil
         }
 
         if existingInMem.isEmpty {
             let diskCached = await projectionStore.loadProjectedSteps(cascadeId: cascadeId)
-            guard !Task.isCancelled, hostSwitchGeneration == expectedGeneration else { return }
+            guard !Task.isCancelled, hostSwitchGeneration == expectedGeneration else { return .temporary }
             if !diskCached.isEmpty {
                 if confirmedServerStepsByCascadeId[cascadeId] == nil {
                     confirmedServerStepsByCascadeId[cascadeId] = diskCached.filter { !$0.isQueuedInOutbox }
@@ -7584,19 +7590,16 @@ extension AntigravitySessionStore {
                     stepsByCascadeId[cascadeId] = diskCached
                     harvestEmbedResources(from: diskCached)
                 }
-                if summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: diskCached) >= summary.stepCount {
-                    return
+                let confirmedOnDisk = MessageEchoReconciler.extractConfirmedServerSteps(diskCached)
+                if summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: confirmedOnDisk) >= summary.stepCount {
+                    return nil
                 }
             }
         }
 
-        guard !isVerificationMode,
-              hasPairedBackend,
-              isDeviceNetworkReachable,
-              !isNetworkingSuspended,
-              isSummaryHostOnline(summary) else {
-            return
-        }
+        guard !isVerificationMode else { return nil }
+        if let blocked = await prepareWatchRead(of: summary) { return blocked }
+        guard !Task.isCancelled, hostSwitchGeneration == expectedGeneration else { return .temporary }
 
         let summaryIsCloud = summary.isCloud
             || AntigravityCloudDetector.isCloudWorkspaceURI(summary.workspaceUri, cascadeId: cascadeId)
@@ -7608,12 +7611,11 @@ extension AntigravitySessionStore {
         let remoteSteps: [CascadeStep]
         do {
             if let engineRef = kmpEngine {
-                remoteSteps = try await engineRef.preloadSteps(
+                remoteSteps = try await engineRef.refreshLatestSteps(
                     cascadeId: cascadeId,
                     knownStepCount: knownStepCount,
                     isCloud: summaryIsCloud,
-                    instanceUuidOverride: originUuid,
-                    requireRemoteRefresh: true
+                    instanceUuidOverride: originUuid
                 )
             } else if let clientRef = rpcClient {
                 if !summaryIsCloud && knownStepCount > tailWindow {
@@ -7641,12 +7643,12 @@ extension AntigravitySessionStore {
                 remoteSteps = []
             }
         } catch {
-            return
+            recordConnectionDiagnostic(code: "watch-detail", detail: "error=\(DrawerRefreshJournal.failure(error))")
+            return WatchDetailFailure(error)
         }
 
-        guard !Task.isCancelled, hostSwitchGeneration == expectedGeneration, !remoteSteps.isEmpty else {
-            return
-        }
+        guard !Task.isCancelled, hostSwitchGeneration == expectedGeneration else { return .temporary }
+        guard !remoteSteps.isEmpty else { return knownStepCount > 0 ? .temporary : nil }
         let serverOnly = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
         let source: StepMergeSource = (serverOnly.first?.stepIndex ?? 0) == 0 ? .fullSnapshot : .tailPage
         let confirmedRemote = MessageEchoReconciler.mergeServerSteps(
@@ -7674,5 +7676,6 @@ extension AntigravitySessionStore {
             )
         }
         applyHydratedMetadataIfNeeded(cascadeId: cascadeId, steps: mergedRemote, persist: true)
+        return nil
     }
 }

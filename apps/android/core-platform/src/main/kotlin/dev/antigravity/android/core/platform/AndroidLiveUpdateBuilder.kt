@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import dev.antigravity.shared.model.ConversationNotificationEvent
@@ -12,6 +14,8 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.NotificationTransitionPolicy
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 /**
  * Pure Kotlin presentation model describing an Android status-transition alert notification
@@ -28,6 +32,28 @@ data class StatusAlertNotificationSpec(
     val hasDenyAction: Boolean,
     val priority: Int,
     val publicBody: String = body,
+)
+
+/**
+ * Semantic action button slots rendered on an Android Live Update / queue card.
+ */
+enum class LiveUpdateActionSlot {
+    NEXT,
+    DENY,
+    ALLOW,
+    OPEN,
+    STOP,
+    MARK_READ,
+}
+
+/**
+ * Pure Kotlin representation of a single notification action button, including its exact
+ * label and lock-screen authentication requirement (`setAuthenticationRequired`).
+ */
+data class LiveUpdateActionSpec(
+    val slot: LiveUpdateActionSlot,
+    val label: String,
+    val requiresAuthentication: Boolean,
 )
 
 /**
@@ -51,6 +77,15 @@ data class LiveUpdateRenderSpec(
     val isStale: Boolean = false,
     val publicTitle: String = title,
     val publicSubtitle: String = subtitle,
+    val subText: String = "",
+    val chipText: String? = null,
+    val isOngoing: Boolean = requestPromotedOngoing,
+    val hasActiveWork: Boolean = requestPromotedOngoing,
+    val hasNextAction: Boolean = false,
+    val hasMarkReadAction: Boolean = false,
+    val actions: List<LiveUpdateActionSpec> = emptyList(),
+    val segmentColors: List<Int> = emptyList(),
+    val showWhenEpochMs: Long? = null,
 )
 
 /**
@@ -88,7 +123,8 @@ class LiveUpdateDismissTracker {
 /**
  * Builds Android 16+ promoted Live Update notifications (`NotificationCompat.ProgressStyle` +
  * `setRequestPromotedOngoing(true)` + `setShortCriticalText`) with graceful fallback to standard
- * progress + `BigTextStyle` notifications on Android 10–15 (`API 29–35`).
+ * progress + `BigTextStyle` notifications on Android 10–15 (`API 29–35`), as well as normal
+ * swipeable notifications when only unread/failed/just-read items remain in the Live Queue.
  */
 object AndroidLiveUpdateBuilder {
     const val CHANNEL_LIVE_PROGRESS: String = "antigravity_live_progress"
@@ -99,20 +135,26 @@ object AndroidLiveUpdateBuilder {
     const val ACTION_APPROVE_BIOMETRIC: String = "com.thousandtimes.pocketion.action.APPROVE_BIOMETRIC"
     const val ACTION_DENY: String = "com.thousandtimes.pocketion.action.DENY"
     const val ACTION_STOP: String = "com.thousandtimes.pocketion.action.STOP"
+    const val ACTION_NEXT: String = "com.thousandtimes.pocketion.action.NEXT"
+    const val ACTION_MARK_READ: String = "com.thousandtimes.pocketion.action.MARK_READ"
     const val ACTION_DISMISSED: String = "com.thousandtimes.pocketion.action.LIVE_UPDATE_DISMISSED"
 
     const val EXTRA_CASCADE_ID: String = "com.thousandtimes.pocketion.extra.CASCADE_ID"
     const val EXTRA_STEP_INDEX: String = "com.thousandtimes.pocketion.extra.STEP_INDEX"
+    const val EXTRA_SHOWN_AT_EPOCH_MS: String = "com.thousandtimes.pocketion.extra.SHOWN_AT_EPOCH_MS"
     const val EXTRA_APPROVAL_REQUEST_ID: String = "com.thousandtimes.pocketion.extra.APPROVAL_REQUEST_ID"
 
     private const val SEGMENT_UNIT: Int = 10
     // PocketIon v2 Tokens (Boards 001 & 142)
-    private const val COLOR_RUNNING: Int = 0xFF8EB4FF.toInt()
-    private const val COLOR_WAITING: Int = 0xFFF2B866.toInt()
-    private const val COLOR_DONE: Int = 0xFF6FD8A6.toInt()
-    private const val COLOR_STALE: Int = 0xFF8B8D93.toInt()
-    private const val COLOR_ERROR: Int = 0xFFF07167.toInt()
-    private const val COLOR_TRACK: Int = 0xFF3A3C40.toInt()
+    internal const val COLOR_RUNNING: Int = 0xFF8EB4FF.toInt()
+    internal const val COLOR_WAITING: Int = 0xFFF2B866.toInt()
+    internal const val COLOR_DONE: Int = 0xFF6FD8A6.toInt()
+    internal const val COLOR_STALE: Int = 0xFF8B8D93.toInt()
+    internal const val COLOR_ERROR: Int = 0xFFF07167.toInt()
+    internal const val COLOR_TRACK: Int = 0xFF3A3C40.toInt()
+
+    private const val MAX_PROGRESS_SEGMENTS: Int = 12
+    private const val INDETERMINATE_SEGMENTS: Int = 7
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -163,6 +205,132 @@ object AndroidLiveUpdateBuilder {
         val hash = cascadeId.trim().hashCode() and 0x0FFF_FFFF
         return 50_000 + (hash % 100_000)
     }
+
+    /**
+     * Builds a unique, per-(action, cascadeId) data URI (`pocketion://live-action/<action>/<encodedCascadeId>`)
+     * so Android's `PendingIntent` matching (`Intent.filterEquals`) never collides across cards.
+     *
+     * [approvalRequestId] keeps two notifications of one conversation apart when they show different
+     * requests. Without it, posting the newer one would also change what the older one's Deny refuses.
+     */
+    fun actionDataUriString(action: String, cascadeId: String, approvalRequestId: String? = null): String {
+        val encodedAction = encodeUriSegment(action)
+        val encodedCascade = encodeUriSegment(cascadeId)
+        val requestSuffix = approvalRequestId?.let { "/${encodeUriSegment(it)}" }.orEmpty()
+        return "pocketion://live-action/$encodedAction/$encodedCascade$requestSuffix"
+    }
+
+    /**
+     * Derives a deterministic, non-negative request code unique to the `(action, cascadeId)` pair
+     * so `FLAG_UPDATE_CURRENT` never overwrites another conversation's `PendingIntent`.
+     */
+    fun actionRequestCode(action: String, cascadeId: String): Int {
+        var hash = 0x811C9DC5.toInt()
+        val key = "$action|$cascadeId"
+        for (i in 0 until key.length) {
+            hash = hash xor key[i].code
+            hash *= 0x01000193
+        }
+        val positive = hash and 0x7FFF_FFFF
+        return if (positive == 0) 1 else positive
+    }
+
+    fun createActionIntent(
+        context: Context,
+        receiverClass: Class<*>,
+        action: String,
+        cascadeId: String,
+        stepIndex: Int,
+        shownAtEpochMs: Long,
+        approvalRequestId: String? = null,
+    ): Intent = Intent(context, receiverClass).apply {
+        this.action = action
+        this.data = Uri.parse(
+            actionDataUriString(action = action, cascadeId = cascadeId, approvalRequestId = approvalRequestId),
+        )
+        putExtra(EXTRA_CASCADE_ID, cascadeId)
+        putExtra(EXTRA_STEP_INDEX, stepIndex)
+        putExtra(EXTRA_SHOWN_AT_EPOCH_MS, shownAtEpochMs)
+        approvalRequestId?.let { putExtra(EXTRA_APPROVAL_REQUEST_ID, it) }
+    }
+
+    fun createActionPendingIntent(
+        context: Context,
+        receiverClass: Class<*>,
+        action: String,
+        cascadeId: String,
+        stepIndex: Int,
+        shownAtEpochMs: Long,
+        approvalRequestId: String? = null,
+        requestCode: Int = actionRequestCode(action = action, cascadeId = cascadeId),
+    ): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        requestCode,
+        createActionIntent(
+            context = context,
+            receiverClass = receiverClass,
+            action = action,
+            cascadeId = cascadeId,
+            stepIndex = stepIndex,
+            shownAtEpochMs = shownAtEpochMs,
+            approvalRequestId = approvalRequestId,
+        ),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun createContentIntent(
+        context: Context,
+        activityClass: Class<*>,
+        cascadeId: String,
+        action: String = Intent.ACTION_VIEW,
+        stepIndex: Int? = null,
+        shownAtEpochMs: Long = 0L,
+    ): Intent {
+        val uriString = if (action == ACTION_APPROVE_BIOMETRIC) {
+            actionDataUriString(action = ACTION_APPROVE_BIOMETRIC, cascadeId = cascadeId)
+        } else {
+            "pocketion://cascade/${encodeUriSegment(cascadeId)}"
+        }
+        return Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse(uriString),
+            context,
+            activityClass,
+        ).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_CASCADE_ID, cascadeId)
+            if (stepIndex != null) {
+                putExtra(EXTRA_STEP_INDEX, stepIndex)
+            }
+            if (shownAtEpochMs > 0L) {
+                putExtra(EXTRA_SHOWN_AT_EPOCH_MS, shownAtEpochMs)
+            }
+        }
+    }
+
+    fun createContentPendingIntent(
+        context: Context,
+        activityClass: Class<*>,
+        cascadeId: String,
+        action: String = Intent.ACTION_VIEW,
+        stepIndex: Int? = null,
+        shownAtEpochMs: Long = 0L,
+    ): PendingIntent = PendingIntent.getActivity(
+        context,
+        actionRequestCode(action = action, cascadeId = cascadeId),
+        createContentIntent(
+            context = context,
+            activityClass = activityClass,
+            cascadeId = cascadeId,
+            action = action,
+            stepIndex = stepIndex,
+            shownAtEpochMs = shownAtEpochMs,
+        ),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun encodeUriSegment(raw: String): String =
+        URLEncoder.encode(raw, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
     /** Shown when a notification decision did not reach the host, so the tap never fails silently. */
     fun buildDecisionNotSentNotification(
@@ -324,37 +492,57 @@ object AndroidLiveUpdateBuilder {
         return runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
     }
 
-    private const val MAX_PROGRESS_SEGMENTS: Int = 12
-    private const val INDETERMINATE_SEGMENTS: Int = 7
-
     fun buildRenderSpec(
         snapshot: LiveProgressSnapshot,
         isChinese: Boolean = false,
         nowEpochMs: Long = System.currentTimeMillis(),
     ): LiveUpdateRenderSpec {
         val isStale = snapshot.isStaleAt(nowEpochMs)
+        val isJustRead = snapshot.isJustRead
         val waitingCount = snapshot.waitingTaskCount.coerceAtLeast(
-            if (snapshot.phase == LiveProgressPhase.WAITING_APPROVAL) 1 else 0
+            if (!isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL) 1 else 0,
         )
         val runningCount = snapshot.runningTaskCount.coerceAtLeast(
-            if (snapshot.phase == LiveProgressPhase.RUNNING) 1 else 0
+            if (!isJustRead && snapshot.phase == LiveProgressPhase.RUNNING) 1 else 0,
         )
         val completedCount = snapshot.completedTaskCount.coerceAtLeast(
-            if (snapshot.phase == LiveProgressPhase.COMPLETED) 1 else 0
+            if (!isJustRead && snapshot.phase == LiveProgressPhase.COMPLETED) 1 else 0,
         )
-        val hasBatchMix = completedCount > 0 && (runningCount > 0 || waitingCount > 0)
+
+        val hasFrontActive = snapshot.frontPhase == LiveProgressPhase.WAITING_APPROVAL ||
+            snapshot.frontPhase == LiveProgressPhase.RUNNING ||
+            snapshot.frontWaitingTaskCount > 0 ||
+            snapshot.frontRunningTaskCount > 0
+        val hasFocusedActive = !isJustRead &&
+            (snapshot.phase == LiveProgressPhase.WAITING_APPROVAL || snapshot.phase == LiveProgressPhase.RUNNING)
+        val hasActiveWork = !isStale && (
+            hasFrontActive ||
+                hasFocusedActive ||
+                snapshot.waitingTaskCount > 0 ||
+                snapshot.runningTaskCount > 0
+            )
+
+        val hasBatchMix = !isJustRead &&
+            completedCount > 0 &&
+            (runningCount > 0 || waitingCount > 0) &&
+            (snapshot.phase == LiveProgressPhase.RUNNING || snapshot.phase == LiveProgressPhase.WAITING_APPROVAL)
         val hasDeterminateTotal = snapshot.totalSteps > 0 &&
             !(snapshot.phase == LiveProgressPhase.RUNNING &&
                 snapshot.currentStepIndex >= snapshot.totalSteps &&
                 snapshot.totalSteps > MAX_PROGRESS_SEGMENTS)
 
         val totalSegments = when {
+            isJustRead || snapshot.phase == LiveProgressPhase.UNREAD || snapshot.phase == LiveProgressPhase.FAILED ->
+                if (snapshot.totalSteps > 0) snapshot.totalSteps.coerceIn(1, MAX_PROGRESS_SEGMENTS) else INDETERMINATE_SEGMENTS
             hasBatchMix -> (completedCount + runningCount + waitingCount).coerceIn(2, MAX_PROGRESS_SEGMENTS)
             hasDeterminateTotal -> snapshot.totalSteps.coerceIn(1, MAX_PROGRESS_SEGMENTS)
             else -> INDETERMINATE_SEGMENTS
         }
         val completedSegments = when {
-            snapshot.phase == LiveProgressPhase.COMPLETED -> totalSegments
+            isJustRead ||
+                snapshot.phase == LiveProgressPhase.COMPLETED ||
+                snapshot.phase == LiveProgressPhase.UNREAD ||
+                snapshot.phase == LiveProgressPhase.FAILED -> totalSegments
             hasBatchMix -> {
                 val batchTotal = (completedCount + runningCount + waitingCount).coerceAtLeast(1)
                 if (batchTotal <= MAX_PROGRESS_SEGMENTS) {
@@ -374,6 +562,24 @@ object AndroidLiveUpdateBuilder {
             else -> 2
         }
 
+        val segmentColors = (0 until totalSegments).map { index ->
+            when {
+                isJustRead || snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
+                snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_RUNNING
+                snapshot.phase == LiveProgressPhase.FAILED ->
+                    if (index == totalSegments - 1) COLOR_ERROR else COLOR_RUNNING
+                index < completedSegments ->
+                    if (snapshot.completedTaskCount > 0 && snapshot.phase == LiveProgressPhase.RUNNING) {
+                        COLOR_DONE
+                    } else {
+                        COLOR_RUNNING
+                    }
+                index == completedSegments && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
+                    COLOR_WAITING
+                else -> COLOR_TRACK
+            }
+        }
+
         val portfolioSummary = buildPortfolioSummary(
             waitingCount = waitingCount,
             runningCount = runningCount,
@@ -385,6 +591,10 @@ object AndroidLiveUpdateBuilder {
             snapshot.workspaceName.ifBlank { "Antigravity Agent" }
         }
 
+        val subText = listOf(snapshot.workspaceName.trim(), snapshot.hostName.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+
         val localizedAction = localizeToolAction(
             rawAction = snapshot.activeToolAction,
             phase = snapshot.phase,
@@ -394,13 +604,15 @@ object AndroidLiveUpdateBuilder {
         val staleTaskCount = (waitingCount + runningCount).coerceAtLeast(1)
 
         val subtitle = when {
+            isJustRead -> if (isChinese) "已读" else "Read"
+            snapshot.phase == LiveProgressPhase.UNREAD -> if (isChinese) "新回复" else "New reply"
+            snapshot.phase == LiveProgressPhase.FAILED -> if (isChinese) "执行出错" else "Failed"
             isStale -> if (isChinese) "后台未实时同步 · 点击查看最新进度" else "Not live in background · Tap to check"
             !snapshot.actionFeedback.isNullOrBlank() -> snapshot.actionFeedback!!
             snapshot.phase == LiveProgressPhase.RUNNING -> {
-                val action = localizedAction.ifBlank { "${snapshot.workspaceName} · ${snapshot.hostName}" }
+                val action = localizedAction.ifBlank { subText.ifBlank { snapshot.hostName } }
                 if (portfolioSummary != null) "$portfolioSummary · $action" else action
             }
-
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
                 val prompt = snapshot.pendingApprovalCommand?.takeIf { it.isNotBlank() }
                     ?: localizedAction.ifBlank {
@@ -412,7 +624,6 @@ object AndroidLiveUpdateBuilder {
                     prompt
                 }
             }
-
             else ->
                 if (completedCount > 1) {
                     if (isChinese) "已完成 $completedCount 项任务 · ${snapshot.hostName}" else "$completedCount tasks done on ${snapshot.hostName}"
@@ -427,7 +638,52 @@ object AndroidLiveUpdateBuilder {
                 }
         }
 
+        // Chip ALWAYS reflects the front of the queue whenever active work exists.
+        val chipText: String? = if (hasActiveWork) {
+            val useFront = snapshot.frontPhase != null
+            val chipPhase = if (useFront) snapshot.frontPhase!! else snapshot.phase
+            val chipWaiting = if (useFront) {
+                snapshot.frontWaitingTaskCount.coerceAtLeast(
+                    if (chipPhase == LiveProgressPhase.WAITING_APPROVAL) 1 else 0,
+                )
+            } else {
+                waitingCount
+            }
+            val chipRunning = if (useFront) {
+                snapshot.frontRunningTaskCount.coerceAtLeast(
+                    if (chipPhase == LiveProgressPhase.RUNNING) 1 else 0,
+                )
+            } else {
+                runningCount
+            }
+            val chipCurrentStep = if (useFront) snapshot.frontCurrentStepIndex else snapshot.currentStepIndex
+            val chipTotalSteps = if (useFront) snapshot.frontTotalSteps else snapshot.totalSteps
+            val chipDeterminate = chipTotalSteps > 0 &&
+                !(chipPhase == LiveProgressPhase.RUNNING &&
+                    chipCurrentStep >= chipTotalSteps &&
+                    chipTotalSteps > MAX_PROGRESS_SEGMENTS)
+
+            when {
+                chipPhase == LiveProgressPhase.WAITING_APPROVAL || chipWaiting > 0 ->
+                    if (chipWaiting > 1) {
+                        if (isChinese) "待确认 $chipWaiting" else "$chipWaiting Approve"
+                    } else {
+                        if (isChinese) "待确认" else "Approve"
+                    }
+                !useFront && completedCount > 0 -> {
+                    val batchTotal = completedCount + chipRunning
+                    if (isChinese) "完成 $completedCount/$batchTotal" else "$completedCount/$batchTotal done"
+                }
+                chipDeterminate -> "$chipCurrentStep/$chipTotalSteps"
+                chipRunning > 1 -> if (isChinese) "运行 $chipRunning" else "$chipRunning running"
+                else -> if (isChinese) "运行中" else "Running"
+            }
+        } else {
+            null
+        }
+
         val shortCriticalText = when {
+            chipText != null -> chipText
             isStale -> if (isChinese) {
                 "$staleTaskCount 任务"
             } else if (staleTaskCount == 1) {
@@ -435,37 +691,90 @@ object AndroidLiveUpdateBuilder {
             } else {
                 "$staleTaskCount tasks"
             }
-            snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
-                if (waitingCount > 1) {
-                    if (isChinese) "待确认 $waitingCount" else "$waitingCount Approve"
-                } else {
-                    if (isChinese) "待确认" else "Approve"
-                }
-
-            snapshot.phase == LiveProgressPhase.RUNNING -> when {
-                completedCount > 0 -> {
-                    val batchTotal = completedCount + runningCount
-                    if (isChinese) "完成 $completedCount/$batchTotal" else "$completedCount/$batchTotal done"
-                }
-                hasDeterminateTotal -> "${snapshot.currentStepIndex}/${snapshot.totalSteps}"
-                runningCount > 1 -> if (isChinese) "运行 $runningCount" else "$runningCount running"
-                else -> if (isChinese) "运行中" else "Running"
-            }
-
-            else -> when {
+            !isJustRead && snapshot.phase == LiveProgressPhase.COMPLETED -> when {
                 completedCount > 1 -> if (isChinese) "完成 $completedCount" else "$completedCount done"
                 snapshot.additions == 0 && snapshot.deletions == 0 -> if (isChinese) "已完成" else "Done"
                 else -> "+${snapshot.additions} -${snapshot.deletions}"
             }
+            else -> ""
         }
 
-        // Lock-screen public copy (Board 142): NEVER expose raw command text or tool args.
+        // Strict button matrix & order:
+        // - NEVER more than 3 actions
+        // - `Next` ALWAYS first when `queueCount > 1` (`setAuthenticationRequired(false)`)
+        // - `Allow` ONLY in 3rd slot when `queueCount > 1` (`setAuthenticationRequired(true)`)
+        // - `Deny` only when the shown request is known, so it can never refuse another one; `Open` takes its slot
+        // - `Mark read` requires device unlock (`setAuthenticationRequired(true)`)
+        // - `isJustRead` or settled `COMPLETED` or stale -> 0 buttons
+        val effectiveQueueCount = snapshot.queueCount.coerceAtLeast(1)
+        val hasQueueNext = effectiveQueueCount > 1
+        val displayPosition = snapshot.focusIndex.coerceIn(0, effectiveQueueCount - 1) + 1
+        val nextAction = LiveUpdateActionSpec(
+            slot = LiveUpdateActionSlot.NEXT,
+            label = if (isChinese) "下一个 ($displayPosition/$effectiveQueueCount)" else "Next ($displayPosition/$effectiveQueueCount)",
+            requiresAuthentication = false,
+        )
+        val denyAction = LiveUpdateActionSpec(
+            slot = LiveUpdateActionSlot.DENY,
+            label = if (isChinese) "拒绝" else "Deny",
+            requiresAuthentication = false,
+        )
+        val allowAction = LiveUpdateActionSpec(
+            slot = LiveUpdateActionSlot.ALLOW,
+            label = if (isChinese) "允许" else "Allow",
+            requiresAuthentication = true,
+        )
+        val openAction = LiveUpdateActionSpec(
+            slot = LiveUpdateActionSlot.OPEN,
+            label = if (isChinese) "打开" else "Open",
+            requiresAuthentication = false,
+        )
+        val stopAction = LiveUpdateActionSpec(
+            slot = LiveUpdateActionSlot.STOP,
+            label = if (isChinese) "停止" else "Stop",
+            requiresAuthentication = false,
+        )
+        val markReadAction = LiveUpdateActionSpec(
+            slot = LiveUpdateActionSlot.MARK_READ,
+            label = if (isChinese) "标为已读" else "Mark read",
+            requiresAuthentication = true,
+        )
+
+        val actions: List<LiveUpdateActionSpec> = when {
+            isJustRead || isStale || snapshot.phase == LiveProgressPhase.COMPLETED -> emptyList()
+            snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
+                val canDeny = snapshot.pendingApprovalRequestId != null
+                when {
+                    hasQueueNext -> listOf(nextAction, if (canDeny) denyAction else openAction, allowAction)
+                    canDeny -> listOf(denyAction, allowAction, openAction)
+                    else -> listOf(allowAction, openAction)
+                }
+            }
+            snapshot.phase == LiveProgressPhase.RUNNING ->
+                if (hasQueueNext) {
+                    listOf(nextAction, stopAction)
+                } else {
+                    listOf(stopAction)
+                }
+            snapshot.phase == LiveProgressPhase.UNREAD || snapshot.phase == LiveProgressPhase.FAILED ->
+                if (hasQueueNext) {
+                    listOf(nextAction, markReadAction)
+                } else {
+                    listOf(markReadAction)
+                }
+            else -> emptyList()
+        }
+
+        // Lock-screen public copy (Board 142): NEVER expose raw command text or reply text.
         val publicTitle = when {
-            !isStale && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
+            !isStale && !isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
                 if (isChinese) "$title · 需要你" else "$title · needs you"
             else -> title
         }
         val publicSubtitle = when {
+            isJustRead -> if (isChinese) "已读" else "Read"
+            snapshot.phase == LiveProgressPhase.UNREAD -> if (isChinese) "新回复" else "New reply"
+            snapshot.phase == LiveProgressPhase.FAILED -> if (isChinese) "执行出错" else "Failed"
             isStale -> subtitle
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
                 if (hasDeterminateTotal) {
@@ -494,6 +803,13 @@ object AndroidLiveUpdateBuilder {
             else -> if (isChinese) "已完成 · ${snapshot.hostName}" else "Done · ${snapshot.hostName}"
         }
 
+        val showWhenEpochMs = snapshot.finishedAtEpochMs.takeIf {
+            it > 0L && (isJustRead ||
+                snapshot.phase == LiveProgressPhase.UNREAD ||
+                snapshot.phase == LiveProgressPhase.FAILED ||
+                snapshot.phase == LiveProgressPhase.COMPLETED)
+        }
+
         return LiveUpdateRenderSpec(
             cascadeId = snapshot.cascadeId,
             title = title,
@@ -501,15 +817,24 @@ object AndroidLiveUpdateBuilder {
             shortCriticalText = shortCriticalText,
             totalSegments = totalSegments,
             completedSegments = completedSegments,
-            requestPromotedOngoing = !isStale,
+            requestPromotedOngoing = hasActiveWork,
             usesCustomRemoteViews = false,
             isColorized = false,
-            requiresBiometricApprovalAction = !isStale && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL,
-            hasDenyAction = !isStale && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL,
-            hasStopAction = !isStale && snapshot.phase == LiveProgressPhase.RUNNING,
+            requiresBiometricApprovalAction = actions.any { it.slot == LiveUpdateActionSlot.ALLOW },
+            hasDenyAction = actions.any { it.slot == LiveUpdateActionSlot.DENY },
+            hasStopAction = actions.any { it.slot == LiveUpdateActionSlot.STOP },
             isStale = isStale,
             publicTitle = publicTitle,
             publicSubtitle = publicSubtitle,
+            subText = subText,
+            chipText = chipText,
+            isOngoing = hasActiveWork,
+            hasActiveWork = hasActiveWork,
+            hasNextAction = actions.any { it.slot == LiveUpdateActionSlot.NEXT },
+            hasMarkReadAction = actions.any { it.slot == LiveUpdateActionSlot.MARK_READ },
+            actions = actions,
+            segmentColors = segmentColors,
+            showWhenEpochMs = showWhenEpochMs,
         )
     }
 
@@ -526,11 +851,15 @@ object AndroidLiveUpdateBuilder {
                 LiveProgressPhase.WAITING_APPROVAL -> "等待你的确认"
                 LiveProgressPhase.COMPLETED -> "任务已完成"
                 LiveProgressPhase.RUNNING -> "任务执行中..."
+                LiveProgressPhase.UNREAD -> "新回复"
+                LiveProgressPhase.FAILED -> "执行出错"
             }
         }
         return when (lower) {
             "needs your confirmation", "waiting for approval", "waiting for your confirmation" -> "等待你的确认"
             "completed", "done" -> "任务已完成"
+            "new reply" -> "新回复"
+            "failed" -> "执行出错"
             "idle" -> "空闲"
             else -> trimmed
         }
@@ -558,43 +887,40 @@ object AndroidLiveUpdateBuilder {
         approveIntent: PendingIntent? = null,
         denyIntent: PendingIntent? = null,
         stopIntent: PendingIntent? = null,
+        nextIntent: PendingIntent? = null,
+        markReadIntent: PendingIntent? = null,
         dismissIntent: PendingIntent? = null,
         isChineseOverride: Boolean? = null,
+        onlyAlertOnceOverride: Boolean? = null,
     ): Notification {
         runCatching { ensureChannels(context) }
 
         val isChinese = isChineseOverride ?: java.util.Locale.getDefault().language.lowercase().startsWith("zh")
         val spec = buildRenderSpec(snapshot, isChinese = isChinese)
-        val channelId = if (!spec.isStale && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL) {
-            CHANNEL_WAITING_ALERTS
-        } else {
-            CHANNEL_LIVE_PROGRESS
+        val channelId = when {
+            !spec.isStale && !snapshot.isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
+                CHANNEL_WAITING_ALERTS
+            onlyAlertOnceOverride == false ->
+                CHANNEL_STATUS_ALERTS
+            else -> CHANNEL_LIVE_PROGRESS
         }
 
         val accentColor = when {
+            snapshot.isJustRead || snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
+            snapshot.phase == LiveProgressPhase.FAILED -> COLOR_ERROR
+            snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_RUNNING
             spec.isStale -> COLOR_STALE
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> COLOR_WAITING
-            snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
             else -> COLOR_RUNNING
         }
 
-        val subText = snapshot.hostName.ifBlank { snapshot.workspaceName }
+        val publicSubText = snapshot.hostName.ifBlank { snapshot.workspaceName }
+        val onlyAlertOnce = onlyAlertOnceOverride
+            ?: (spec.isStale || snapshot.isJustRead || snapshot.phase != LiveProgressPhase.WAITING_APPROVAL)
 
         fun applyProgressStyle(target: NotificationCompat.Builder, bigTitle: String, bigBody: String) {
             if (Build.VERSION.SDK_INT >= 36) {
-                val segments = (0 until spec.totalSegments).map { index ->
-                    val segmentColor = when {
-                        snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
-                        index < spec.completedSegments ->
-                            if (snapshot.completedTaskCount > 0 && snapshot.phase == LiveProgressPhase.RUNNING) {
-                                COLOR_DONE
-                            } else {
-                                COLOR_RUNNING
-                            }
-                        index == spec.completedSegments && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
-                            COLOR_WAITING
-                        else -> COLOR_TRACK
-                    }
+                val segments = spec.segmentColors.map { segmentColor ->
                     NotificationCompat.ProgressStyle.Segment(SEGMENT_UNIT)
                         .setColor(segmentColor)
                 }
@@ -604,7 +930,8 @@ object AndroidLiveUpdateBuilder {
                     .setProgress(spec.completedSegments * SEGMENT_UNIT)
                 target.setStyle(progressStyle)
             } else {
-                val isIndeterminate = snapshot.phase == LiveProgressPhase.RUNNING &&
+                val isIndeterminate = !snapshot.isJustRead &&
+                    snapshot.phase == LiveProgressPhase.RUNNING &&
                     snapshot.totalSteps <= 0 &&
                     snapshot.completedTaskCount == 0
                 if (isIndeterminate) {
@@ -620,20 +947,17 @@ object AndroidLiveUpdateBuilder {
             }
         }
 
-        // Public Lock Screen version (Board 142): zero command text; Allow enforces device unlock.
+        // Public Lock Screen version (Board 142): zero command text and zero reply text.
         val publicBuilder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_brand)
             .setColor(accentColor)
             .setContentTitle(spec.publicTitle)
             .setContentText(spec.publicSubtitle)
-            .setSubText(subText)
-            .setOngoing(!spec.isStale && snapshot.phase != LiveProgressPhase.COMPLETED)
+            .setOngoing(spec.isOngoing)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setColorized(false)
-            .setRequestPromotedOngoing(spec.requestPromotedOngoing)
-            .setShortCriticalText(spec.shortCriticalText)
             .setUsesChronometer(false)
 
         val builder = NotificationCompat.Builder(context, channelId)
@@ -641,17 +965,38 @@ object AndroidLiveUpdateBuilder {
             .setColor(accentColor)
             .setContentTitle(spec.title)
             .setContentText(spec.subtitle)
-            .setSubText("${snapshot.workspaceName} · ${snapshot.hostName}")
-            .setOngoing(!spec.isStale && snapshot.phase != LiveProgressPhase.COMPLETED)
-            .setOnlyAlertOnce(spec.isStale || snapshot.phase != LiveProgressPhase.WAITING_APPROVAL)
+            .setOngoing(spec.isOngoing)
+            .setOnlyAlertOnce(onlyAlertOnce)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setColorized(false)
-            .setRequestPromotedOngoing(spec.requestPromotedOngoing)
-            .setShortCriticalText(spec.shortCriticalText)
             // Never show a local stopwatch chronometer in the notification header; the status chip
             // (`shortCriticalText`) and progress segments already convey live execution state clearly.
             .setUsesChronometer(false)
+
+        if (publicSubText.isNotBlank()) {
+            publicBuilder.setSubText(publicSubText)
+        }
+        if (spec.subText.isNotBlank()) {
+            builder.setSubText(spec.subText)
+        }
+
+        // Android 16 Live Update policy: promote and show chip ONLY when active work waits or runs.
+        if (spec.requestPromotedOngoing) {
+            builder.setRequestPromotedOngoing(true)
+            publicBuilder.setRequestPromotedOngoing(true)
+        }
+        val activeChipText = spec.chipText
+        if (spec.hasActiveWork && !activeChipText.isNullOrBlank()) {
+            builder.setShortCriticalText(activeChipText)
+            publicBuilder.setShortCriticalText(activeChipText)
+        }
+
+        val finishedWhen = spec.showWhenEpochMs
+        if (finishedWhen != null && finishedWhen > 0L) {
+            builder.setWhen(finishedWhen).setShowWhen(true)
+            publicBuilder.setWhen(finishedWhen).setShowWhen(true)
+        }
 
         if (contentIntent != null) {
             builder.setContentIntent(contentIntent)
@@ -665,44 +1010,21 @@ object AndroidLiveUpdateBuilder {
         applyProgressStyle(builder, spec.title, spec.subtitle)
         applyProgressStyle(publicBuilder, spec.publicTitle, spec.publicSubtitle)
 
-        // Board 142 action order: Deny · Allow (unlock required) · Open
-        if (spec.hasDenyAction && denyIntent != null) {
-            val denyAction = NotificationCompat.Action.Builder(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                if (isChinese) "拒绝" else "Deny",
-                denyIntent,
-            ).build()
-            builder.addAction(denyAction)
-            publicBuilder.addAction(denyAction)
-        }
-        if (spec.requiresBiometricApprovalAction && approveIntent != null) {
-            val allowAction = NotificationCompat.Action.Builder(
-                android.R.drawable.ic_lock_lock,
-                if (isChinese) "允许" else "Allow",
-                approveIntent,
-            )
-                .setAuthenticationRequired(true)
+        for (actionSpec in spec.actions) {
+            val (iconRes, pendingIntent) = when (actionSpec.slot) {
+                LiveUpdateActionSlot.NEXT -> 0 to nextIntent
+                LiveUpdateActionSlot.DENY -> android.R.drawable.ic_menu_close_clear_cancel to denyIntent
+                LiveUpdateActionSlot.ALLOW -> android.R.drawable.ic_lock_lock to approveIntent
+                LiveUpdateActionSlot.OPEN -> 0 to contentIntent
+                LiveUpdateActionSlot.STOP -> android.R.drawable.ic_media_pause to stopIntent
+                LiveUpdateActionSlot.MARK_READ -> 0 to markReadIntent
+            }
+            if (pendingIntent == null) continue
+            val action = NotificationCompat.Action.Builder(iconRes, actionSpec.label, pendingIntent)
+                .setAuthenticationRequired(actionSpec.requiresAuthentication)
                 .build()
-            builder.addAction(allowAction)
-            publicBuilder.addAction(allowAction)
-        }
-        if (spec.requiresBiometricApprovalAction && contentIntent != null) {
-            val openAction = NotificationCompat.Action.Builder(
-                0,
-                if (isChinese) "打开" else "Open",
-                contentIntent,
-            ).build()
-            builder.addAction(openAction)
-            publicBuilder.addAction(openAction)
-        }
-        if (spec.hasStopAction && stopIntent != null) {
-            val stopAction = NotificationCompat.Action.Builder(
-                android.R.drawable.ic_media_pause,
-                if (isChinese) "停止" else "Stop",
-                stopIntent,
-            ).build()
-            builder.addAction(stopAction)
-            publicBuilder.addAction(stopAction)
+            builder.addAction(action)
+            publicBuilder.addAction(action)
         }
 
         builder.setPublicVersion(publicBuilder.build())
