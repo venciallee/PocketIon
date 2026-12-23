@@ -285,6 +285,7 @@ public enum WatchVerificationFixtures {
                 additions: rateLimiterChanges.totalAdditions,
                 deletions: rateLimiterChanges.totalDeletions,
                 hasUnread: true,
+                hostId: "macbook-pro",
                 hostName: "MacBook Pro",
                 recentMessages: [
                     WatchChatBubbleItem(
@@ -311,10 +312,11 @@ public enum WatchVerificationFixtures {
                 isCloud: true,
                 currentStepIndex: 2,
                 totalSteps: 5,
-                statusSubtitle: "Cloud · 2 of 5",
+                statusSubtitle: "2 of 5",
                 additions: 54,
                 deletions: 12,
                 hasUnread: false,
+                hostId: "cloud",
                 hostName: "Cloud",
                 recentMessages: [
                     WatchChatBubbleItem(
@@ -345,6 +347,7 @@ public enum WatchVerificationFixtures {
                 additions: 42,
                 deletions: 31,
                 hasUnread: true,
+                hostId: "macbook-pro",
                 hostName: "MacBook Pro",
                 recentMessages: [
                     WatchChatBubbleItem(

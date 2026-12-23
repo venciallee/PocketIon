@@ -127,6 +127,7 @@ import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.SettingsState
+import dev.antigravity.shared.domain.canRemoveOfflineHost
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -1131,18 +1132,20 @@ fun SettingsAndCustomizationsScreen(
                                                                     )
                                                                 } else if (!hostOnline) {
                                                                     HostOfflinePill(label = tr("Offline", "离线"))
-                                                                    IconButton(
-                                                                        onClick = { pendingDeleteHost = host },
-                                                                        modifier = Modifier
-                                                                            .size(40.dp)
-                                                                            .testTag("btn-delete-host-${host.instanceId}"),
-                                                                    ) {
-                                                                        Icon(
-                                                                            imageVector = Icons.Rounded.DeleteOutline,
-                                                                            contentDescription = tr("Remove ${host.hostname}", "移除 ${host.hostname}"),
-                                                                            tint = colors.inkSecondary,
-                                                                            modifier = Modifier.size(18.dp),
-                                                                        )
+                                                                    if (connectionState.canRemoveOfflineHost(host.instanceId)) {
+                                                                        IconButton(
+                                                                            onClick = { pendingDeleteHost = host },
+                                                                            modifier = Modifier
+                                                                                .size(40.dp)
+                                                                                .testTag("btn-delete-host-${host.instanceId}"),
+                                                                        ) {
+                                                                            Icon(
+                                                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                                                contentDescription = tr("Remove ${host.hostname}", "移除 ${host.hostname}"),
+                                                                                tint = colors.inkSecondary,
+                                                                                modifier = Modifier.size(18.dp),
+                                                                            )
+                                                                        }
                                                                     }
                                                                 }
                                                                 if (versionBadge != null && (hostOnline || isSelected)) {
@@ -1228,10 +1231,17 @@ fun SettingsAndCustomizationsScreen(
                                     },
                                     text = {
                                         Text(
-                                            text = tr(
-                                                "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                                                "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。",
-                                            ),
+                                            text = if (target.channel == RemoteConnectionChannel.DIRECT_HOST) {
+                                                tr(
+                                                    "Removes this computer and its cached conversations from this device. To add it back, scan its QR code again.",
+                                                    "将从这台设备上移除该电脑及其缓存的会话。如需重新添加，请再次扫描它的二维码。",
+                                                )
+                                            } else {
+                                                tr(
+                                                    "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
+                                                    "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。",
+                                                )
+                                            },
                                             style = style.typography.bodyMedium,
                                             color = colors.inkSecondary,
                                         )

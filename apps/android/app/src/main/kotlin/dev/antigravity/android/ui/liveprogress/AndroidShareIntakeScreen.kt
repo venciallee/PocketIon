@@ -77,6 +77,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
+import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ProjectRuntimeTarget
@@ -155,10 +156,9 @@ fun AndroidShareIntakeScreen(
                 !project.isNoProject && coordinator.projectMatchesHostScope(project, hostScope)
             }
     }
-    val selectedProject = remember(allProjects, workspaceState.selectedProjectId) {
+    val selectedProject = remember(allProjects, workspaceState.selectedProjectId, hostScope, connectionState) {
         allProjects.firstOrNull { it.id == workspaceState.selectedProjectId }
-            ?: allProjects.firstOrNull { !it.isNoProject }
-            ?: allProjects.firstOrNull()
+            ?: connectionState.defaultProject(allProjects, hostScope)
     }
     val branchOptions = remember(selectedProject) {
         selectedProject?.selectableBranchOptions

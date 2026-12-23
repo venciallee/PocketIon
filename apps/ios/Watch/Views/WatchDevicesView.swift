@@ -23,12 +23,13 @@ public struct WatchDevicesView: View {
             )
         } bodyContent: {
             VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
-                if !store.isAwaitingInitialSync && link.isPhoneLevelBreak {
+                if !store.isInitialSyncRunning && link.isPhoneLevelBreak {
                     diagnosticCard(for: link)
                         .padding(.horizontal, WatchMetrics.shapeEdge)
                 }
 
-                if store.snapshot.devices.isEmpty {
+                let concreteDevices = store.snapshot.concreteDevices
+                if concreteDevices.isEmpty {
                     emptyDevicesCard
                         .padding(.horizontal, WatchMetrics.shapeEdge)
                 } else {
@@ -41,7 +42,11 @@ public struct WatchDevicesView: View {
                     }
 
                     LazyVStack(spacing: WatchMetrics.sibling) {
-                        ForEach(store.snapshot.devices) { device in
+                        if concreteDevices.count >= 2 {
+                            allHostsRow(concreteDevices: concreteDevices, link: link)
+                        }
+
+                        ForEach(concreteDevices) { device in
                             deviceCard(device, link: link)
                         }
                     }
@@ -64,10 +69,59 @@ public struct WatchDevicesView: View {
         .accessibilityIdentifier("watch.devices.diagnosticCard")
     }
 
+    // MARK: - All Hosts Row (`watch.devices.row.all`)
+
+    private func allHostsRow(concreteDevices: [WatchDeviceSnapshot], link: WatchLinkState) -> some View {
+        let onlineCount = concreteDevices.filter(\.isOnline).count
+        let totalCount = concreteDevices.count
+        let subtitle: String = {
+            if link == .phoneUnreachable {
+                return "Cached \(store.cachedAgeLabel())"
+            }
+            if link == .phoneNoNetwork {
+                return "Can’t reach"
+            }
+            return "\(onlineCount) of \(totalCount) online"
+        }()
+        let subtitleColor: Color = {
+            if link == .phoneUnreachable { return WatchTheme.soft }
+            if link == .phoneNoNetwork || onlineCount == 0 { return WatchTheme.coral }
+            return WatchTheme.soft
+        }()
+
+        return WatchRow(
+            title: "All hosts",
+            action: {
+                store.selectAllHosts()
+            },
+            lead: {
+                WatchMark.tile(
+                    "square.stack.3d.up",
+                    tone: (link == .phoneNoNetwork || onlineCount == 0) ? .coral : .neutral
+                )
+            },
+            subtitle: {
+                Text(subtitle)
+                    .watchFont(.glance)
+                    .foregroundStyle(subtitleColor)
+            },
+            trailing: {
+                if store.snapshot.isShowingAllHosts {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(WatchTheme.ink)
+                }
+            }
+        )
+        .disabled(link.isPhoneLevelBreak)
+        .accessibilityIdentifier("watch.devices.row.all")
+    }
+
     // MARK: - Device Row (`WatchRow` + `WatchMark.tile`)
 
     private func deviceCard(_ device: WatchDeviceSnapshot, link: WatchLinkState) -> some View {
-        WatchRow(
+        let isIndividuallySelected = (!store.snapshot.isShowingAllHosts) && device.isSelected
+        return WatchRow(
             title: device.name,
             action: {
                 store.selectDevice(device)
@@ -84,7 +138,7 @@ public struct WatchDevicesView: View {
                     .foregroundStyle(deviceSubtitleColor(for: device, link: link))
             },
             trailing: {
-                if device.isSelected {
+                if isIndividuallySelected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(WatchTheme.ink)
@@ -150,11 +204,13 @@ public struct WatchDevicesView: View {
 
     private var emptyDevicesCard: some View {
         WatchMessageCard(
-            heading: store.hasSyncedFromPhone ? "No paired devices" : "Waiting for iPhone",
+            heading: store.hasSyncedFromPhone ? "Sign in on iPhone" : "Waiting for iPhone",
             message: store.hasSyncedFromPhone
-                ? "Sign in or pair a desktop host in PocketIon on iPhone."
-                : "Open PocketIon on iPhone to sync paired hosts and Cloud.",
+                ? "Open PocketIon on iPhone to sign in or pair."
+                : "Open PocketIon on iPhone to sync.",
             buttonTitle: "Sync now",
+            buttonEnabled: !store.isInitialSyncRunning,
+            buttonDisabledOpacity: 0.35,
             buttonAction: {
                 store.requestRefreshFromPhone(userInitiated: true)
             }

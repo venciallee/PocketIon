@@ -333,7 +333,10 @@ public struct AgentsHomeViewController: View {
                 return match
             }
         }
-        if selectedHost == .antigravityCloud || (selectedHost == .allHosts && store.isCloudOnlyConnected) {
+        if usesLiveStoreData {
+            return store.defaultProject(in: selectableProjects)
+        }
+        if selectedHost == .antigravityCloud {
             return selectableProjects.first(where: { $0.runtime == .cloud })
         }
         return selectableProjects.first(where: { $0.runtime != .cloud }) ?? selectableProjects.first
@@ -1756,7 +1759,10 @@ private struct HomeComposerProjectSelectorBarView: View {
                 return match
             }
         }
-        if selectedHost == .antigravityCloud || (selectedHost == .allHosts && store.isCloudOnlyConnected) {
+        if usesLiveStoreData {
+            return store.defaultProject(in: selectableProjects)
+        }
+        if selectedHost == .antigravityCloud {
             return selectableProjects.first(where: { $0.runtime == .cloud })
         }
         return selectableProjects.first(where: { $0.runtime != .cloud }) ?? selectableProjects.first

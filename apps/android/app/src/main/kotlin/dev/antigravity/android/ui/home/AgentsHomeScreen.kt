@@ -229,6 +229,7 @@ import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
+import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
@@ -432,20 +433,13 @@ fun AgentsHomeScreen(
         workspaceState.selectedProjectId,
         hostScope,
         isExplicitNoProjectSelected,
-        isCloudOnlyOnline,
+        connectionState,
     ) {
         if (isExplicitNoProjectSelected) {
             null
         } else {
             allProjects.firstOrNull { it.id == workspaceState.selectedProjectId }
-                ?: when {
-                    hostScope is AgentsHostFilterScope.AntigravityCloud ||
-                        (hostScope is AgentsHostFilterScope.AllHosts && isCloudOnlyOnline) ->
-                        allProjects.firstOrNull { it.runtime == ProjectRuntimeTarget.CLOUD }
-                    else ->
-                        allProjects.firstOrNull { it.runtime != ProjectRuntimeTarget.CLOUD }
-                            ?: allProjects.firstOrNull()
-                }
+                ?: connectionState.defaultProject(allProjects, hostScope)
         }
     }
     val isCloudScopedForProjectPlaceholder = hostScope is AgentsHostFilterScope.AntigravityCloud ||
