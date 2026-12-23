@@ -56,7 +56,7 @@ public struct PocketIonConfirmDialog: View {
 
             dialogMessageText
                 .multilineTextAlignment(.center)
-                .lineSpacing(PocketIonTypography.Style.footnote.lineSpacing)
+                .lineSpacing(PocketIonTypography.Style.subhead.lineSpacing)
 
             VStack(spacing: PocketIonSpacing.s8) {
                 PocketIonCapsuleButton(
@@ -97,12 +97,12 @@ public struct PocketIonConfirmDialog: View {
                 .font(PocketIonTypography.Style.monoRegular.fixedFont)
                 .foregroundStyle(AntigravityTheme.inkReading)
             let bodySegment = Text(" " + message)
-                .font(PocketIonTypography.Style.footnote.fixedFont)
+                .font(PocketIonTypography.Style.subhead.fixedFont)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
             Text("\(codeSegment)\(bodySegment)")
         } else {
             Text(message)
-                .pocketIonFont(.footnote, maxPointSize: 17)
+                .pocketIonFont(.subhead, maxPointSize: 19)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         }
     }

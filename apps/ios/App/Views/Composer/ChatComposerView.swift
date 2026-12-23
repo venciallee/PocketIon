@@ -596,7 +596,7 @@ public struct ChatComposerView: View {
             // Voice Dictation Privacy / Edit Hint Caption (Board 044 & Board 159)
             if isVoiceActive {
                 Text(lang.t("On-device dictation · tap ■ to edit before sending", "端侧语音听写 · 点 ■ 停止并编辑后再发送"))
-                    .pocketIonFont(.caption1, maxPointSize: 14)
+                    .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .transition(.opacity)
@@ -829,8 +829,8 @@ public struct ChatComposerView: View {
 
                             if isVoiceActive {
                                 voiceLiveTranscriptRow
-                                    .padding(.horizontal, PocketIonSpacing.s6)
-                                    .padding(.top, PocketIonSpacing.s4)
+                                    .padding(.horizontal, PocketIonSpacing.s10)
+                                    .padding(.top, PocketIonSpacing.s2)
                                     .padding(.bottom, PocketIonSpacing.s2)
                                     .transition(.opacity)
                             }
@@ -1763,31 +1763,18 @@ public struct ChatComposerView: View {
                     ? lang.t("Starting microphone…", "正在启动麦克风…")
                     : lang.t("Listening…", "正在聆听…")
             )
-            .pocketIonFont(.subhead, maxPointSize: 19)
-            .foregroundStyle(AntigravityTheme.inkMuted)
+            .font(.system(size: 16, weight: .regular))
+            .foregroundStyle(AntigravityTheme.inkSecondary)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             let split = splitVoiceTranscriptSegments(fullDraft: trimmed, baseline: voiceBaselineDraft)
-            Group {
-                if split.tentative.isEmpty {
-                    Text(split.confirmed)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                } else if split.confirmed.isEmpty {
-                    Text(split.tentative)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                } else {
-                    let confirmedText = Text(split.confirmed)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    let tentativeText = Text(split.tentative)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Text("\(confirmedText)\(tentativeText)")
-                }
-            }
+            let confirmed = Text(split.confirmed).foregroundStyle(AntigravityTheme.inkReading)
+            let tentative = Text(split.tentative).foregroundStyle(AntigravityTheme.inkSecondary)
+            let caret = Text(verbatim: "|").foregroundStyle(AntigravityTheme.inkReading)
+            Text("\(confirmed)\(tentative)\(caret)")
+                .font(.system(size: 16, weight: .regular))
+                .accessibilityLabel(trimmed)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -2453,7 +2440,7 @@ private struct ComposerModelChipView: View {
         } label: {
             HStack(spacing: 5) {
                 Text(parts.modelName)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -2462,7 +2449,7 @@ private struct ComposerModelChipView: View {
 
                 if let effort = parts.effortLabel, !effort.isEmpty {
                     Text("· \(effort)")
-                        .font(.system(size: 13.5, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -2471,7 +2458,7 @@ private struct ComposerModelChipView: View {
                 }
 
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .fixedSize()
                     .accessibilityHidden(true)

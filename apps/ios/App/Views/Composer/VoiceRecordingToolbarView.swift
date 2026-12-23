@@ -274,7 +274,7 @@ public struct VoiceRecordingToolbarView: View {
             .accessibilityIdentifier("composer-voice-waveform")
 
             Text(elapsedText)
-                .pocketIonFont(.monoSmall, maxPointSize: 14)
+                .pocketIonFont(.monoRegular, maxPointSize: 15)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .monospacedDigit()
                 .fixedSize()

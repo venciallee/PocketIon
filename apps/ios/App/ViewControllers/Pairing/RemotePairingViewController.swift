@@ -590,7 +590,7 @@ public struct RemotePairingViewController: View {
 
                     AntigravityGlassCapsuleButton(
                         title: lang.t("Scan QR", "扫码配对"),
-                        leadingSystemImage: "qrcode.viewfinder",
+                        leadingSystemImage: "qrcode",
                         foregroundColor: PocketIonAccentSlot.ionBlue.textColor,
                         glassTint: PocketIonAccentSlot.ionBlue.swatchColor.opacity(0.16),
                         height: 40,
@@ -601,7 +601,7 @@ public struct RemotePairingViewController: View {
                     }
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s6)
             .antigravityTopChromeBackdrop(fadeHeight: 6)
@@ -629,7 +629,7 @@ public struct RemotePairingViewController: View {
                     Spacer()
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s6)
             .antigravityTopChromeBackdrop(fadeHeight: 6)
@@ -665,7 +665,7 @@ public struct RemotePairingViewController: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Image(systemName: "chevron.right")
-                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .flipsForRightToLeftLayoutDirection(true)
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
@@ -724,7 +724,7 @@ public struct RemotePairingViewController: View {
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: PocketIonSpacing.s6)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                     .foregroundStyle(slot.glyphColor.opacity(0.8))
             }
             .padding(.horizontal, PocketIonSpacing.s14)
@@ -814,7 +814,7 @@ public struct RemotePairingViewController: View {
         }()
 
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: subpage == .hosts ? PocketIonSpacing.s12 : PocketIonSpacing.s14) {
                 switch subpage {
                 case .hosts:
                     hostsAndDiagnosticsContent
@@ -875,7 +875,7 @@ public struct RemotePairingViewController: View {
                     PocketIonListRow(title: option.displayLabel) {
                         if isSelected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                 .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     }
@@ -1032,7 +1032,7 @@ public struct RemotePairingViewController: View {
                     ) {
                         if isCloudSelected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                 .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     }
@@ -1115,7 +1115,7 @@ public struct RemotePairingViewController: View {
                 ) {
                     if isDiagnosticsExpanded {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkMuted)
                     }
                 }
@@ -1253,10 +1253,10 @@ public struct RemotePairingViewController: View {
                         )
                     } else if isSelected {
                         Image(systemName: "checkmark")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     } else if !isInstOnline {
-                        PocketIonStatusChip(lang.t("Offline", "离线"), slot: .coral)
+                        PocketIonStatusChip(lang.t("Offline", "离线"), slot: .neutral)
                     }
                 }
             }
@@ -1444,7 +1444,7 @@ public struct RemotePairingViewController: View {
         AntigravitySegmentedPill(
             options: PermissionScopeTab.allCases,
             selected: isRemoteTab ? .cloud : .local,
-            minItemHeight: 34,
+            minItemHeight: 32,
             cornerRadius: 19,
             label: { tab in
                 tab == .local
@@ -1483,7 +1483,7 @@ public struct RemotePairingViewController: View {
                             }
                             if isSelected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                    .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             }
                         }
@@ -1577,14 +1577,14 @@ public struct RemotePairingViewController: View {
                             appearanceLargePreviewCard(for: mode, isSelected: isSelected)
 
                             Text(mode.localizedTitle(for: lang))
-                                .pocketIonFont(.chrome, maxPointSize: 17)
+                                .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                                 .foregroundStyle(AntigravityTheme.inkReading)
                                 .lineLimit(1)
 
                             Group {
                                 if isSelected {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                        .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                         .foregroundStyle(AntigravityTheme.inkReading)
                                 } else {
                                     Color.clear
@@ -1756,7 +1756,7 @@ public struct RemotePairingViewController: View {
                             AntigravityIconBadge(slot: .neutral) {
                                 AntigravityBrandMonochromeMark(
                                     tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 16
+                                    size: 13
                                 )
                             }
                         )
@@ -1790,7 +1790,7 @@ public struct RemotePairingViewController: View {
                             AntigravityIconBadge(slot: .neutral) {
                                 AntigravityBrandMonochromeMark(
                                     tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 16
+                                    size: 13
                                 )
                             }
                         )
@@ -1860,7 +1860,7 @@ public struct RemotePairingViewController: View {
                         ) {
                             if isSelected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                                    .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             }
                         }
@@ -1916,8 +1916,8 @@ public struct RemotePairingViewController: View {
         }()
         let statusColor: Color = {
             switch assessment.settingsStatus {
-            case .compatible: return Color(red: 0.06, green: 0.73, blue: 0.51)
-            case .updatePC: return Color(red: 0.96, green: 0.62, blue: 0.04)
+            case .compatible: return PocketIonAccentSlot.emerald.textColor
+            case .updatePC: return PocketIonAccentSlot.amber.textColor
             case .updateApp: return AntigravityTheme.inkReading
             case .checkVersions: return AntigravityTheme.inkSecondary
             }
@@ -1932,12 +1932,20 @@ public struct RemotePairingViewController: View {
                 subtitle: subtitle
             ) {
                 HStack(spacing: 6) {
+                    if assessment.settingsStatus == .compatible {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
+                            .foregroundStyle(statusColor)
+                            .accessibilityHidden(true)
+                    } else if assessment.settingsStatus == .updatePC {
+                        PocketIonStatusDot(slot: .amber, diameter: 7)
+                    }
                     Text(statusLabel)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(statusColor)
                         .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                 }
             }
@@ -2026,7 +2034,7 @@ public struct RemotePairingViewController: View {
                             AntigravityIconBadge(slot: .neutral) {
                                 AntigravityBrandMonochromeMark(
                                     tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 16
+                                    size: 13
                                 )
                             }
                         )

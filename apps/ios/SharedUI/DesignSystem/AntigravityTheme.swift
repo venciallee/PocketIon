@@ -89,7 +89,7 @@ public enum AntigravityTheme {
     public static let surfaceElevated = surfaceWell
     public static let surfaceSheetGroup = surfaceCard
     public static let surfacePopover = dynamicColor(dark: PocketIonPalette.selectedModelCardDark, light: PocketIonPalette.cardLight)
-    public static let surfaceActiveTabSlot = dynamicColor(dark: RGB(0x27282A), light: PocketIonPalette.cardLight)
+    public static let surfaceActiveTabSlot = dynamicColor(dark: RGB(white: 1.0, alpha: 0.20), light: PocketIonPalette.cardLight)
     public static let surfaceFloatingSheet = dynamicColor(
         dark: PocketIonPalette.floatingSheetDark,
         light: PocketIonPalette.floatingSheetLight
@@ -199,7 +199,7 @@ public enum AntigravityTheme {
     /// Slot 7 — Neutral (`#E8EAEE` dark / `#161B26` light): Settings, folders, brand mark.
     public static let capsuleNeutral = PocketIonAccentSlot.neutral.swatchColor
 
-    /// Switch ON accent (`#34C77B` per Board 002).
+    /// Switch ON accent (`#30D158`, `v2-ios-settings`).
     public static let switchOn = PocketIonPalette.switchOnGreen.swiftUIColor
 
     /// Subtle coral surface wash & border for compact terminal error cards & destructive `Delete` pills.
@@ -286,7 +286,7 @@ public enum AntigravityTheme {
     )
     public static let surfaceSegmentedSelection = dynamicColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.cardLight)
     public static let surfaceSheetFloatingCard = dynamicColor(
-        dark: PocketIonPalette.selectedModelCardDark,
+        dark: RGB(0x2B2C2F),
         light: PocketIonPalette.selectedModelCardLight
     )
     public static let borderSheetFloatingCard = dynamicColor(

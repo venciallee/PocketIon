@@ -161,7 +161,7 @@ public struct PermissionsPresetListCard: View {
                                 )
                         )
                     )
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 13))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -274,10 +274,10 @@ private struct PermissionsPresetRowView: View, Equatable {
                     slot: slot
                 )
 
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     HStack(spacing: PocketIonSpacing.s8) {
                         Text(preset.localizedTitle(for: lang))
-                            .font(.system(size: 16.5, weight: .bold))
+                            .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
 
@@ -289,7 +289,7 @@ private struct PermissionsPresetRowView: View, Equatable {
                                         .font(.system(size: 10, weight: .medium))
                                 }
                             }
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
@@ -300,7 +300,7 @@ private struct PermissionsPresetRowView: View, Equatable {
 
                         if preset == .turbo {
                             Text(lang.t("Unrestricted", "无限制"))
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
@@ -311,7 +311,7 @@ private struct PermissionsPresetRowView: View, Equatable {
                     }
 
                     Text(PermissionsPresetListCard.localizedSubtitle(for: preset, language: lang))
-                        .font(.system(size: 13.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineSpacing(2)
                         .multilineTextAlignment(.leading)
@@ -335,8 +335,8 @@ private struct PermissionsPresetRowView: View, Equatable {
             }
             .padding(.leading, PocketIonSpacing.rowLeadingInset)
             .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-            .padding(.vertical, PocketIonSpacing.s14)
-            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            .padding(.vertical, PocketIonSpacing.s8)
+            .frame(maxWidth: .infinity, minHeight: 70, alignment: .leading)
             .pocketIonSelectableRowBackground(
                 isSelected: isSelected,
                 tintSlot: preset == .turbo ? .amber : nil
@@ -426,7 +426,7 @@ public struct PermissionsSheetView: View {
                     isInsideGlassSheet: true
                 )
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s6)
+                .padding(.top, PocketIonSpacing.s4)
                 .padding(.bottom, PocketIonSpacing.s24)
             }
             .antigravitySoftVerticalScrollEdges()

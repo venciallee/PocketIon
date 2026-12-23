@@ -120,7 +120,7 @@ public enum PocketIonPalette {
     public static let brandRingTrackDark = RGB(0xF0F1F4, alpha: 0.16)
     public static let brandRingTrackLight = RGB(0x0B0E17, alpha: 0.16)
 
-    public static let switchOnGreen = RGB(0x34C77B)
+    public static let switchOnGreen = RGB(0x30D158)
 
     // MARK: Closed 7 Accent Slots (Board 001 & Board 002)
     // 1. Emerald — Online · success · switches · Request Review
@@ -572,7 +572,8 @@ public enum PocketIonMetrics {
         public static let width: CGFloat = 34
         public static let height: CGFloat = 28
         public static let cornerRadius: CGFloat = PocketIonRadii.iconBadge
-        public static let glyphSize: CGFloat = IconSize.badge
+        /// SF Symbols fill their point size, the boards' `15` box holds a `12pt` shape.
+        public static let glyphSize: CGFloat = 12
         public static let borderLineWidth: CGFloat = 1.0
         public static let specularInset: CGFloat = 0.75
         public static let specularLineWidth: CGFloat = 0.75

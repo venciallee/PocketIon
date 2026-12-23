@@ -155,7 +155,7 @@ public struct PocketIonSheetNestedPillButton: View {
                         .accessibilityHidden(true)
                 }
                 Text(title)
-                    .pocketIonFont(.chrome, maxPointSize: 16)
+                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
             }
