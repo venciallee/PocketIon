@@ -46,7 +46,7 @@ public struct ImplementationPlanReviewViewController: View {
     private var isAwaitingLiveReview: Bool {
         if store.isVerificationMode { return true }
         guard let plan = livePlanArtifact else { return false }
-        return plan.requestFeedback || store.pendingWaitingStep != nil
+        return plan.requestFeedback || store.pendingPlanReviewStep != nil
     }
 
     private var headerTitle: String {

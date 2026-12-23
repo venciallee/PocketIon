@@ -701,6 +701,10 @@ private final class WeakRelayScriptMessageHandler: NSObject, WKScriptMessageHand
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        guard message.frameInfo.isMainFrame,
+              CloudRelaySignInUXPolicy.isTrustedRelayBridgeHost(message.frameInfo.securityOrigin.host) else {
+            return
+        }
         if let dict = message.body as? [String: Any] {
             let kind = (dict["kind"] as? String) ?? "fallbackKey"
             let apiKey = dict["apiKey"] as? String
@@ -1055,6 +1059,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     private var lastLoadErrorText: String?
     private var didTerminateWebContent = false
     private var autoRetryGate = CloudRelaySignInUXPolicy.AutoRetryGate()
+    private var navigationGuard = CloudRelaySignInUXPolicy.ExternalAppNavigationGuard()
     private var pendingAutoRetryTask: Task<Void, Never>?
     private var pendingLoadTimeoutTask: Task<Void, Never>?
     private var pendingCompletionFallbackTask: Task<Void, Never>?
@@ -1206,6 +1211,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
 
     func reloadCurrentOrInitialPage() {
         autoRetryGate.resetAfterManualActionOrSuccess()
+        navigationGuard.reset()
         performReload(bypassCache: true)
     }
 
@@ -1222,10 +1228,22 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         return request
     }
 
-    private func loadURL(_ url: URL, bypassCache: Bool = false) {
+    private func loadURL(_ url: URL, bypassCache: Bool = false, registerWithGuard: Bool = true) {
         didTerminateWebContent = false
+        if registerWithGuard {
+            navigationGuard.recordProgrammaticLoad(url)
+        }
         startProvisionalLoadTimeoutWatchdog(forHost: url.host ?? initialURL.host)
         webView?.load(makeNavigationRequest(for: url, bypassCache: bypassCache))
+    }
+
+    private func loadSanitizedRedirectRequest(_ originalRequest: URLRequest) {
+        guard let url = originalRequest.url else { return }
+        didTerminateWebContent = false
+        var request = originalRequest
+        request.timeoutInterval = CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds
+        startProvisionalLoadTimeoutWatchdog(forHost: url.host ?? initialURL.host)
+        webView?.load(request)
     }
 
     private func startProvisionalLoadTimeoutWatchdog(forHost host: String?) {
@@ -1277,6 +1295,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
 
     func clearCookiesAndReload() {
         autoRetryGate.resetAfterManualActionOrSuccess()
+        navigationGuard.reset()
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
         cancelProvisionalLoadTimeoutWatchdog()
@@ -1476,6 +1495,50 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         }
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        let isUserLinkOrForm: Bool = {
+            switch navigationAction.navigationType {
+            case .linkActivated, .formSubmitted, .formResubmitted:
+                return true
+            default:
+                return false
+            }
+        }()
+        let url = navigationAction.request.url
+        let decision = navigationGuard.decide(
+            url: url,
+            isMainFrame: isMainFrame,
+            httpMethod: navigationAction.request.httpMethod,
+            isUserLinkOrFormNavigation: isUserLinkOrForm
+        )
+        switch decision {
+        case .allow:
+            decisionHandler(.allow)
+        case .cancel:
+            Self.log(
+                "Blocked external-app navigation scheme=\(url?.scheme ?? "none") host=\(url?.host ?? "none") mainFrame=\(isMainFrame)"
+            )
+            decisionHandler(.cancel)
+        case .reloadProgrammaticallyInWebView:
+            decisionHandler(.cancel)
+            let originalRequest = navigationAction.request
+            if let url {
+                Self.log(
+                    "Re-dispatching navigation programmatically to prevent external app handoff host=\(url.host ?? "unknown")"
+                )
+                Task { @MainActor [weak self] in
+                    guard let self, !self.didCompleteCapture else { return }
+                    self.loadSanitizedRedirectRequest(originalRequest)
+                }
+            }
+        }
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
@@ -1526,6 +1589,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         pendingAutoRetryTask = nil
         cancelProvisionalLoadTimeoutWatchdog()
         autoRetryGate.resetAfterManualActionOrSuccess()
+        navigationGuard.reset()
         lastLoadErrorSnapshot = nil
         lastLoadErrorText = nil
         didTerminateWebContent = false
@@ -1566,7 +1630,9 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+        if navigationAction.targetFrame == nil,
+           let url = navigationAction.request.url,
+           CloudRelaySignInUXPolicy.isAllowedPopupOrMainFrameURL(url) {
             loadURL(url)
         }
         return nil
@@ -1913,6 +1979,10 @@ private final class WeakHeadlessRelayScriptHandler: NSObject, WKScriptMessageHan
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        guard message.frameInfo.isMainFrame,
+              CloudRelaySignInUXPolicy.isTrustedRelayBridgeHost(message.frameInfo.securityOrigin.host) else {
+            return
+        }
         if let dict = message.body as? [String: Any] {
             let kind = (dict["kind"] as? String) ?? "fallbackKey"
             let apiKey = dict["apiKey"] as? String
@@ -1939,6 +2009,7 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
     private var hardTimeoutTask: Task<Void, Never>?
     private var postLoadGraceTask: Task<Void, Never>?
     private var interactiveRedirectTask: Task<Void, Never>?
+    private var navigationGuard = CloudRelaySignInUXPolicy.ExternalAppNavigationGuard()
 
     init(targetURL: URL, reason: String) {
         self.targetURL = targetURL
@@ -2018,9 +2089,22 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
             }
         }
 
-        var request = URLRequest(url: targetURL)
+        loadTargetURL(targetURL, registerWithGuard: true)
+    }
+
+    private func loadTargetURL(_ url: URL, registerWithGuard: Bool) {
+        if registerWithGuard {
+            navigationGuard.recordProgrammaticLoad(url)
+        }
+        var request = URLRequest(url: url)
         request.timeoutInterval = CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds
-        wv.load(request)
+        webView?.load(request)
+    }
+
+    private func loadSanitizedRedirectRequest(_ originalRequest: URLRequest) {
+        var request = originalRequest
+        request.timeoutInterval = CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds
+        webView?.load(request)
     }
 
     func cancelForInteractiveSignIn() {
@@ -2110,6 +2194,48 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
         }
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard !didFinish else {
+            decisionHandler(.cancel)
+            return
+        }
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        let isUserLinkOrForm: Bool = {
+            switch navigationAction.navigationType {
+            case .linkActivated, .formSubmitted, .formResubmitted:
+                return true
+            default:
+                return false
+            }
+        }()
+        let url = navigationAction.request.url
+        let decision = navigationGuard.decide(
+            url: url,
+            isMainFrame: isMainFrame,
+            httpMethod: navigationAction.request.httpMethod,
+            isUserLinkOrFormNavigation: isUserLinkOrForm
+        )
+        switch decision {
+        case .allow:
+            decisionHandler(.allow)
+        case .cancel:
+            decisionHandler(.cancel)
+        case .reloadProgrammaticallyInWebView:
+            decisionHandler(.cancel)
+            let originalRequest = navigationAction.request
+            if url != nil {
+                Task { @MainActor [weak self] in
+                    guard let self, !self.didFinish else { return }
+                    self.loadSanitizedRedirectRequest(originalRequest)
+                }
+            }
+        }
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard !didFinish else { return }
         let host = webView.url?.host?.lowercased() ?? ""
@@ -2121,6 +2247,7 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !didFinish else { return }
+        navigationGuard.reset()
         let currentURL = webView.url
         let host = currentURL?.host?.lowercased() ?? ""
         if RemoteHostInstance.isAntigravityRelayHost(host) {

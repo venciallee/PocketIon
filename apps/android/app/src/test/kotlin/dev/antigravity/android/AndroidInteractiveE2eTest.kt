@@ -339,6 +339,10 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("card-command-approval").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
 
+        // The inline demo approval opens fully visible: no scroll arrow over Deny / Allow.
+        composeRule.onNodeWithTag("btn-scroll-to-bottom").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-command-allow-biometric").assertIsDisplayed()
+
         // Approve command gate directly without biometric prompt
         if (composeRule.onAllNodesWithTag("btn-command-allow-biometric").fetchSemanticsNodes().isNotEmpty()) {
             composeRule.onNodeWithTag("btn-command-allow-biometric").performClick()
@@ -1322,6 +1326,46 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings-host-demo-offline-3").assertDoesNotExist()
         composeRule.onNodeWithTag("settings-host-demo-online-mac").assertIsDisplayed()
+    }
+
+    @Test
+    fun atc22d_offlineDirectHostRemovalSaysItOnlyAffectsThisDevice() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val relayHost = RemoteHostInstance(
+            instanceId = "demo-online-mac",
+            hostname = "Demo MacBook",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/demo-online-mac",
+            isOnline = true,
+        )
+        val directHost = RemoteHostInstance(
+            instanceId = "direct-127.0.0.1",
+            hostname = "Demo LAN Mac",
+            channel = RemoteConnectionChannel.DIRECT_HOST,
+            endpointUrl = "http://127.0.0.1:18799",
+            isOnline = false,
+        )
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = relayHost,
+            knownHosts = listOf(relayHost, directHost),
+            isCloudOnline = true,
+        )
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.SETTINGS,
+            )
+        }
+
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithTag("btn-delete-host-direct-127.0.0.1").performScrollTo().performClick()
+        composeRule.onNodeWithText("from this device", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-confirm-delete-host").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            coordinator.connectionState.value.knownHosts.none { it.instanceId == directHost.instanceId }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings-host-direct-127.0.0.1").assertDoesNotExist()
     }
 
     @Test
@@ -12927,6 +12971,8 @@ class AndroidInteractiveE2eTest {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
+            // Its own plugin fetch could fill the list before the gate closes, and then no loading card shows.
+            enablePostConnectHydration = false,
         )
         try {
             coordinator.isVerificationMode = false

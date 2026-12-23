@@ -72,6 +72,7 @@ public final class WatchAppStore {
     public var isCompanionAppInstalled: Bool = true
     public var phoneNeedsUnlockAfterReboot: Bool = false
     public var isRefreshingFromPhone: Bool = false
+    public private(set) var isInitialSyncRunning: Bool = false
     public var hasSyncedFromPhone: Bool = false
     public var isVerificationMode: Bool = false
     public var activeVerifyScene: WatchVerifySceneCase? = nil
@@ -79,6 +80,10 @@ public final class WatchAppStore {
     public var statusToastMessage: String? = nil
     public var statusToastShowsClock: Bool = false
     public var queuedMessages: [WatchLocalQueuedMessage] = []
+    /// Morphing Home control row timing & interaction state machine.
+    public var hostControlState = WatchHomeHostControlState()
+    /// Most recently used online host id (used as voice task target in All hosts mode).
+    public var lastUsedOnlineDeviceId: String? = nil
     /// Every toast shown in this launch, oldest first. Only kept in verification mode: the banner
     /// clears after a few seconds, so UI tests read this log instead of racing the banner.
     public private(set) var verificationToastLog: [String] = []
@@ -104,6 +109,11 @@ public final class WatchAppStore {
 
     // MARK: - Wrist-Unlock Guard, Handoff Activity & Connectivity Proxy
     private let wristAuthorizer: any WatchWristUnlockAuthorizing
+    private var initialSyncState = WatchInitialSyncState()
+    private var initialSyncHoldTask: Task<Void, Never>?
+    private var hostControlSettleTask: Task<Void, Never>?
+    private var isWatchSessionActivationInFlight: Bool = false
+    private var isColdWakeRetryPending: Bool = false
     private var currentHandoffActivity: NSUserActivity?
     private var toastClearTask: Task<Void, Never>?
     private var queueExpiryTask: Task<Void, Never>?
@@ -141,11 +151,17 @@ public final class WatchAppStore {
             self.isPhoneReachable = true
             self.activeVerifyScene = launchScene
             self.verifyLinkStateOverride = Self.detectVerifyLinkState()
+            if self.snapshot.activeDeviceOnline, !self.snapshot.activeDeviceId.isEmpty {
+                self.lastUsedOnlineDeviceId = self.snapshot.activeDeviceId
+            }
         } else if let cached = Self.loadCachedSnapshot() {
             self.snapshot = cached
             self.isVerificationMode = false
             self.hasSyncedFromPhone = true
             self.queuedMessages = Self.loadQueuedMessages()
+            if cached.showsAllHosts != true, cached.activeDeviceOnline, !cached.activeDeviceId.isEmpty {
+                self.lastUsedOnlineDeviceId = cached.activeDeviceId
+            }
         } else {
             self.snapshot = .emptyAwaitingSync
             self.isVerificationMode = false
@@ -157,6 +173,9 @@ public final class WatchAppStore {
 
         if let launchScene {
             configureForVerifyScene(launchScene)
+            if let override = self.verifyLinkStateOverride, !override.isOk {
+                self.hostControlState.syncHostState(hostKey: self.homeHostKey, isLinkBroken: true)
+            }
         } else {
             sweepExpiredQueuedMessages()
             scheduleQueueExpiryCheckIfNeeded()
@@ -386,7 +405,12 @@ public final class WatchAppStore {
             navigationPath = [.devices]
         case .newVoiceTask:
             activeApprovalSheet = nil
-            openNewVoiceTask()
+            if canStartVoiceTask {
+                openNewVoiceTask()
+            } else {
+                dismissVoiceInput()
+                navigationPath = []
+            }
         case .voiceReply(let cascadeId):
             activeApprovalSheet = nil
             openVoiceInput(for: cascadeId)
@@ -409,15 +433,99 @@ public final class WatchAppStore {
         }
     }
 
-    // MARK: - Unified Link State & Derived Lookups
+    // MARK: - Unified Link State, Initial Sync & Morphing Home Control
 
-    /// True while Watch is still waiting for `WCSession` activation or for the initial snapshot from a reachable iPhone.
-    /// Prevents flashing `"No iPhone"` before activation finishes or misreporting `"No network"` before first sync.
-    public var isAwaitingInitialSync: Bool {
-        guard !isVerificationMode, verifyLinkStateOverride == nil, !hasSyncedFromPhone else {
-            return false
+    /// True once the Watch has received a snapshot from iPhone with at least one host.
+    public var canStartVoiceTask: Bool {
+        snapshot.canStartVoiceTask(hasSyncedFromPhone: hasSyncedFromPhone)
+    }
+
+    public var homeHostKey: String {
+        snapshot.isShowingAllHosts ? "all" : snapshot.activeDeviceId
+    }
+
+    private func refreshInitialSyncRunningState() {
+        let next = initialSyncState.evaluate(
+            hasSyncedFromPhone: hasSyncedFromPhone,
+            isVerificationMode: isVerificationMode,
+            hasLinkOverride: verifyLinkStateOverride != nil,
+            isActivationInFlight: isWatchSessionActivationInFlight,
+            isRefreshingFromPhone: isRefreshingFromPhone,
+            isColdWakeRetryPending: isColdWakeRetryPending
+        )
+        isInitialSyncRunning = next
+        initialSyncHoldTask?.cancel()
+        initialSyncHoldTask = nil
+        if next,
+           !isWatchSessionActivationInFlight,
+           !isRefreshingFromPhone,
+           !isColdWakeRetryPending,
+           let remaining = initialSyncState.remainingHoldDuration(),
+           remaining > 0 {
+            initialSyncHoldTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(remaining))
+                guard !Task.isCancelled, let self else { return }
+                self.refreshInitialSyncRunningState()
+            }
         }
-        return !isWatchSessionActivated || isPhoneReachable
+    }
+
+    public func syncHomeHostControlState() {
+        guard canStartVoiceTask else { return }
+        hostControlState.syncHostState(
+            hostKey: homeHostKey,
+            isLinkBroken: !homeLinkState.isOk
+        )
+        scheduleHostControlSettleIfNeeded()
+    }
+
+    public func scheduleHostControlSettleIfNeeded() {
+        hostControlSettleTask?.cancel()
+        hostControlSettleTask = nil
+        guard let delay = hostControlState.remainingTimeUntilSettle() else { return }
+        hostControlSettleTask = Task { @MainActor [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.hostControlState.settleIfDue()
+        }
+    }
+
+    public func handleHomeLeftControlTap(
+        isVoiceOverRunning: Bool,
+        isInMiddleStrip: Bool = false
+    ) {
+        let action = hostControlState.handleLeftTap(
+            hostCount: snapshot.concreteDevices.count,
+            isVoiceOverRunning: isVoiceOverRunning,
+            isInMiddleStrip: isInMiddleStrip
+        )
+        switch action {
+        case .expand:
+            scheduleHostControlSettleIfNeeded()
+        case .fold:
+            hostControlSettleTask?.cancel()
+            hostControlSettleTask = nil
+        case .openDevices:
+            navigationPath.append(.devices)
+        case .ignore:
+            break
+        }
+    }
+
+    public func setHomeControlPointerDown(_ down: Bool) {
+        let settled = hostControlState.setPointerDown(down)
+        if settled {
+            hostControlSettleTask?.cancel()
+            hostControlSettleTask = nil
+        } else if !down {
+            scheduleHostControlSettleIfNeeded()
+        }
+    }
+
+    public func shouldIgnoreHomeMiddleStripTouch() -> Bool {
+        hostControlState.shouldIgnoreMiddleStripTouch()
     }
 
     /// Effective Watch <-> iPhone <-> internet <-> active host link state driving `W01` top chip & `W02`.
@@ -426,11 +534,17 @@ public final class WatchAppStore {
             return override
         }
         let reachable = isVerificationMode ? true : isPhoneReachable
+        let hostOnline = snapshot.isShowingAllHosts
+            ? snapshot.concreteDevices.contains(where: \.isOnline)
+            : snapshot.activeDeviceOnline
+        let hostName = snapshot.isShowingAllHosts
+            ? "All hosts"
+            : snapshot.activeDeviceName
         return WatchLinkState.resolve(
             isPhoneReachable: reachable,
             phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
-            hostOnline: snapshot.activeDeviceOnline,
-            hostName: snapshot.activeDeviceName
+            hostOnline: hostOnline,
+            hostName: hostName
         )
     }
 
@@ -472,16 +586,29 @@ public final class WatchAppStore {
         return snapshot.cachedAgeLabel(now: now, fallbackMinutesForFixture: fallbackMinutes)
     }
 
-    /// Sessions displayed on `W01_SESSIONS`, merging locally queued Watch-originated new tasks at the top.
+    /// Sessions displayed on `W01_SESSIONS`, filtered by the active host (unless All hosts is active)
+    /// and merging locally queued Watch-originated new tasks at the top.
     public var displayedSessions: [WatchSessionSnapshot] {
-        var result = snapshot.sessions
+        var result = snapshot.sessions.filter { $0.belongsToActiveHost(in: snapshot) }
         let existingIds = Set(result.map(\.cascadeId))
         let queuedNewTasks = queuedMessages
-            .filter { $0.isNewTask && !existingIds.contains($0.cascadeId) }
+            .filter { queued in
+                guard queued.isNewTask && !existingIds.contains(queued.cascadeId) else { return false }
+                if snapshot.showsAllHosts == true {
+                    return true
+                }
+                guard let queuedDeviceId = queued.deviceId, !queuedDeviceId.isEmpty else {
+                    return true
+                }
+                return queuedDeviceId == snapshot.activeDeviceId
+            }
             .sorted(by: { $0.createdAt > $1.createdAt })
 
         for queued in queuedNewTasks.reversed() {
-            let isCloud = snapshot.activeDeviceKind == .cloud
+            let targetDevice = snapshot.devices.first(where: { $0.id == queued.deviceId })
+            let isCloud = (targetDevice?.kind ?? snapshot.activeDeviceKind) == .cloud
+            let hostName = targetDevice?.name ?? snapshot.activeDeviceName
+            let hostOnline = targetDevice?.isOnline ?? snapshot.activeDeviceOnline
             let bubble = WatchChatBubbleItem(
                 id: "queued-\(queued.commandId)",
                 isUser: true,
@@ -500,8 +627,9 @@ public final class WatchAppStore {
                 currentStepIndex: 0,
                 totalSteps: 1,
                 statusSubtitle: queued.state == .failed ? "Not sent" : "Queued · \(queued.rowReason)",
-                hostName: snapshot.activeDeviceName,
-                hostOnline: snapshot.activeDeviceOnline,
+                hostId: queued.deviceId ?? snapshot.activeDeviceId,
+                hostName: hostName,
+                hostOnline: hostOnline,
                 recentMessages: [bubble]
             )
             result.insert(placeholder, at: 0)
@@ -541,6 +669,7 @@ public final class WatchAppStore {
 
     public func session(for cascadeId: String) -> WatchSessionSnapshot? {
         displayedSessions.first(where: { $0.cascadeId == cascadeId })
+            ?? snapshot.sessions.first(where: { $0.cascadeId == cascadeId })
     }
 
     public func isLoadingSessionDetail(for cascadeId: String) -> Bool {
@@ -614,15 +743,17 @@ public final class WatchAppStore {
             WatchHaptics.failure()
             return
         }
-        guard device.isOnline || isVerificationMode else {
+        guard device.isOnline else {
             showToast("\(device.name) is offline")
             WatchHaptics.failure()
             return
         }
+        snapshot.showsAllHosts = false
         snapshot.activeDeviceId = device.id
         snapshot.activeDeviceName = device.name
         snapshot.activeDeviceKind = device.kind
         snapshot.activeDeviceOnline = device.isOnline
+        lastUsedOnlineDeviceId = device.id
         for idx in snapshot.devices.indices {
             snapshot.devices[idx].isSelected = (snapshot.devices[idx].id == device.id)
         }
@@ -642,6 +773,41 @@ public final class WatchAppStore {
         } else {
             sendCommand(command)
         }
+        hostControlState.recordHostPickedOnWatch(hostKey: device.id)
+        scheduleHostControlSettleIfNeeded()
+        if !navigationPath.isEmpty {
+            navigationPath.removeLast()
+        }
+    }
+
+    public func selectAllHosts() {
+        if !isVerificationMode && homeLinkState.isPhoneLevelBreak {
+            showToast(homeLinkState.devicesDiagnosticTitle ?? "iPhone not connected")
+            WatchHaptics.failure()
+            return
+        }
+        snapshot.showsAllHosts = true
+        for idx in snapshot.devices.indices {
+            snapshot.devices[idx].isSelected = (snapshot.devices[idx].kind == .allHosts || snapshot.devices[idx].id == "all")
+        }
+        persistCachedSnapshot()
+        let command = WatchRemoteCommand(kind: .selectDevice, deviceId: "all")
+        if !isVerificationMode {
+            deviceSwitchGeneration &+= 1
+            let expectedGen = deviceSwitchGeneration
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ack = await self.sendLiveCommandWithReply(command)
+                guard self.deviceSwitchGeneration == expectedGen else { return }
+                if let updated = ack.updatedSnapshot {
+                    self.applyReceivedSnapshot(updated)
+                }
+            }
+        } else {
+            sendCommand(command)
+        }
+        hostControlState.recordHostPickedOnWatch(hostKey: "all")
+        scheduleHostControlSettleIfNeeded()
         if !navigationPath.isEmpty {
             navigationPath.removeLast()
         }
@@ -649,6 +815,11 @@ public final class WatchAppStore {
 
     /// Top-right mic CTA on `W01_SESSIONS` (or Complication / Action Button): opens Voice Input targeting **New task** creation.
     public func openNewVoiceTask() {
+        guard canStartVoiceTask else {
+            dismissVoiceInput()
+            navigationPath = []
+            return
+        }
         voiceTargetCascadeId = nil
         if isVerificationMode {
             voiceCommittedText = WatchVerificationFixtures.sampleNewTaskVoiceTranscript
@@ -846,11 +1017,22 @@ public final class WatchAppStore {
                 }
             }
         } else {
-            let link = homeLinkState
-            let isQueued = !isVerificationMode && !link.isOk
+            let targetDevice = snapshot.resolveNewVoiceTaskTargetDevice(lastUsedOnlineDeviceId: lastUsedOnlineDeviceId)
+            let targetDeviceId = targetDevice?.id ?? snapshot.activeDeviceId
+            let targetDeviceName = targetDevice?.name ?? snapshot.activeDeviceName
+            let targetIsCloud = (targetDevice?.kind ?? snapshot.activeDeviceKind) == .cloud
+            let targetOnline = targetDevice?.isOnline ?? snapshot.activeDeviceOnline
+            let link = WatchLinkState.resolve(
+                isPhoneReachable: isVerificationMode ? true : isPhoneReachable,
+                phoneOnline: hasSyncedFromPhone ? snapshot.phoneOnline : true,
+                hostOnline: targetOnline,
+                hostName: targetDeviceName
+            )
+            let effectiveLink = verifyLinkStateOverride ?? link
+            let isQueued = !isVerificationMode && !effectiveLink.isOk
             let command = WatchRemoteCommand(
                 kind: .createVoiceTask,
-                deviceId: snapshot.activeDeviceId,
+                deviceId: targetDeviceId,
                 text: text
             )
             let newId = "cas-watch-\(command.id.prefix(6).lowercased())"
@@ -866,32 +1048,32 @@ public final class WatchAppStore {
                 let queued = WatchLocalQueuedMessage(
                     commandId: command.id,
                     cascadeId: newId,
-                    deviceId: snapshot.activeDeviceId,
+                    deviceId: targetDeviceId,
                     isNewTask: true,
                     title: newTitle,
                     text: text,
                     createdAt: command.createdAt,
                     state: .queued,
-                    rowReason: link.queuedRowSuffix,
-                    bubbleReason: link.queuedBubbleSuffix
+                    rowReason: effectiveLink.queuedRowSuffix,
+                    bubbleReason: effectiveLink.queuedBubbleSuffix
                 )
                 queuedMessages.append(queued)
                 persistQueuedMessages()
                 scheduleQueueExpiryCheckIfNeeded()
                 sendQueuedMessageCommand(command)
-                showToast(link.queuedToastText, showsClockIcon: true)
+                showToast(effectiveLink.queuedToastText, showsClockIcon: true)
             } else {
-                let isCloud = snapshot.activeDeviceKind == .cloud
                 let newSession = WatchSessionSnapshot(
                     cascadeId: newId,
                     title: newTitle,
                     status: .running,
-                    isCloud: isCloud,
+                    isCloud: targetIsCloud,
                     currentStepIndex: 1,
                     totalSteps: 1,
-                    statusSubtitle: isCloud ? "Cloud · Starting" : "Starting…",
-                    hostName: snapshot.activeDeviceName,
-                    hostOnline: snapshot.activeDeviceOnline,
+                    statusSubtitle: "Starting…",
+                    hostId: targetDeviceId,
+                    hostName: targetDeviceName,
+                    hostOnline: targetOnline,
                     recentMessages: [
                         WatchChatBubbleItem(isUser: true, isVoiceInput: true, text: text)
                     ]
@@ -905,7 +1087,7 @@ public final class WatchAppStore {
                     let spoken = WatchSpokenSummaryFormatter.taskDispatchedSummary(
                         targetTitle: newTitle,
                         isNewTask: true,
-                        deviceName: activeDevice
+                        deviceName: targetDeviceName
                     )
                     voiceEngine.speakSummary(spoken, isVerificationMode: false)
                 }
@@ -998,6 +1180,7 @@ public final class WatchAppStore {
                 kind: .approveCommand,
                 cascadeId: approval.cascadeId,
                 stepIndex: approval.stepIndex,
+                approvalRequestId: approval.requestId,
                 approvalScope: .once,
                 confirmedByVoice: false,
                 wristVerified: true
@@ -1061,7 +1244,8 @@ public final class WatchAppStore {
         let command = WatchRemoteCommand(
             kind: .denyCommand,
             cascadeId: approval.cascadeId,
-            stepIndex: approval.stepIndex
+            stepIndex: approval.stepIndex,
+            approvalRequestId: approval.requestId
         )
 
         if isVerificationMode {
@@ -1306,6 +1490,8 @@ public final class WatchAppStore {
             session.delegate = proxy
         }
         guard session.activationState == .activated else {
+            isWatchSessionActivationInFlight = true
+            refreshInitialSyncRunningState()
             session.activate()
             return
         }
@@ -1367,9 +1553,13 @@ public final class WatchAppStore {
         guard !isVerificationMode else { return }
         refreshRetryTask?.cancel()
         refreshRetryTask = nil
+        isColdWakeRetryPending = false
 
         #if canImport(WatchConnectivity) && os(watchOS)
-        guard WCSession.isSupported() else { return }
+        guard WCSession.isSupported() else {
+            refreshInitialSyncRunningState()
+            return
+        }
         let session = WCSession.default
         if session.activationState != .activated {
             if session.delegate == nil {
@@ -1377,8 +1567,10 @@ public final class WatchAppStore {
                 self.sessionDelegateProxy = proxy
                 session.delegate = proxy
             }
+            isWatchSessionActivationInFlight = true
+            refreshInitialSyncRunningState()
             session.activate()
-            if userInitiated {
+            if userInitiated && hasSyncedFromPhone {
                 showToast("Connecting to iPhone…")
             }
             return
@@ -1400,6 +1592,7 @@ public final class WatchAppStore {
 
         guard session.isReachable else {
             isRefreshingFromPhone = false
+            refreshInitialSyncRunningState()
             if userInitiated {
                 showToast(unreachableSyncToastMessage)
             }
@@ -1410,12 +1603,14 @@ public final class WatchAppStore {
         guard let data = WatchConnectivityCodec.encodeCommand(
             WatchRemoteCommand(kind: .requestRefresh, cascadeId: effectiveFocusId)
         ) else {
+            refreshInitialSyncRunningState()
             return
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         isRefreshingFromPhone = true
-        if userInitiated {
-            showToast(hasSyncedFromPhone && !snapshot.phoneOnline ? "iPhone has no network" : "Syncing with iPhone…")
+        refreshInitialSyncRunningState()
+        if userInitiated && hasSyncedFromPhone {
+            showToast(!snapshot.phoneOnline ? "iPhone has no network" : "Syncing with iPhone…")
         }
 
         // Always send with a `replyHandler` so watchOS keeps the iPhone companion wake-up alive
@@ -1433,6 +1628,7 @@ public final class WatchAppStore {
                     } else if !ack.accepted && allowColdWakeRetry {
                         self.scheduleColdWakeRefreshRetry()
                     }
+                    self.refreshInitialSyncRunningState()
                 }
             },
             errorHandler: { [weak self] _ in
@@ -1456,11 +1652,13 @@ public final class WatchAppStore {
                     } else if userInitiated {
                         self.showToast(self.unreachableSyncToastMessage)
                     }
+                    self.refreshInitialSyncRunningState()
                 }
             }
         )
         #else
-        if userInitiated {
+        refreshInitialSyncRunningState()
+        if userInitiated && hasSyncedFromPhone {
             switch homeLinkState {
             case .phoneUnreachable:
                 showToast("Open PocketIon on iPhone")
@@ -1485,9 +1683,14 @@ public final class WatchAppStore {
 
     private func scheduleColdWakeRefreshRetry() {
         refreshRetryTask?.cancel()
+        isColdWakeRetryPending = true
+        refreshInitialSyncRunningState()
         refreshRetryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1200))
-            guard !Task.isCancelled, let self, !self.hasSyncedFromPhone else { return }
+            guard !Task.isCancelled, let self else { return }
+            self.isColdWakeRetryPending = false
+            self.refreshInitialSyncRunningState()
+            guard !self.hasSyncedFromPhone else { return }
             self.requestRefreshFromPhone(userInitiated: false, allowColdWakeRetry: false)
         }
     }
@@ -1496,12 +1699,20 @@ public final class WatchAppStore {
         activated: Bool,
         reachable: Bool,
         companionInstalled: Bool,
-        needsUnlockAfterReboot: Bool
+        needsUnlockAfterReboot: Bool,
+        activationFinished: Bool = false
     ) {
         self.isWatchSessionActivated = activated
+        if activationFinished || activated {
+            self.isWatchSessionActivationInFlight = false
+        }
         self.isPhoneReachable = reachable
         self.isCompanionAppInstalled = companionInstalled
         self.phoneNeedsUnlockAfterReboot = needsUnlockAfterReboot
+        refreshInitialSyncRunningState()
+        if canStartVoiceTask {
+            syncHomeHostControlState()
+        }
     }
 
     public func advertiseHandoff(cascadeId: String, target: WatchPhoneHandoffTarget) {
@@ -1647,6 +1858,8 @@ public final class WatchAppStore {
             }
             requestRefreshFromPhone()
         } else {
+            isWatchSessionActivationInFlight = true
+            refreshInitialSyncRunningState()
             session.activate()
         }
         #endif
@@ -1768,6 +1981,16 @@ public final class WatchAppStore {
         self.hasSyncedFromPhone = true
         self.lastSnapshotAppliedAt = Date()
         self.snapshot = mergedSnapshot
+        if mergedSnapshot.showsAllHosts != true,
+           mergedSnapshot.activeDeviceKind != .allHosts,
+           mergedSnapshot.activeDeviceOnline,
+           !mergedSnapshot.activeDeviceId.isEmpty {
+            self.lastUsedOnlineDeviceId = mergedSnapshot.activeDeviceId
+        }
+        refreshInitialSyncRunningState()
+        if canStartVoiceTask {
+            syncHomeHostControlState()
+        }
         if !isAuthorizingApproval, let presented = activeApprovalSheet {
             let matchingSession = mergedSnapshot.sessions.first(where: { $0.cascadeId == presented.cascadeId })
             if let updatedApproval = matchingSession?.pendingApproval, matchingSession?.status == .waitingApproval {
@@ -1997,7 +2220,8 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 activated: activated,
                 reachable: reachable,
                 companionInstalled: companionInstalled,
-                needsUnlockAfterReboot: needsUnlock
+                needsUnlockAfterReboot: needsUnlock,
+                activationFinished: true
             )
             if let existingSnapshot {
                 weakStore.applyReceivedSnapshot(existingSnapshot)

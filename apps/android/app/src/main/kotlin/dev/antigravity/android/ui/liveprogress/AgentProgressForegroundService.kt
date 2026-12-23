@@ -20,6 +20,7 @@ import dev.antigravity.android.core.platform.AndroidLiveQueuePolicy
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.LiveQueuePresentationMode
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ApprovalRequestReference
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.LiveQueue
@@ -295,6 +296,7 @@ class AgentProgressForegroundService : Service() {
             summaries = coordinator.syncState.value.summaries,
             isHostOnline = { summary -> coordinator.isHostOnlineForSummary(summary) },
             nowEpochMs = nowMs,
+            requestIdOf = { step -> ApprovalRequestReference.of(step).encoded },
         )
         if (updated.isEmpty) {
             store.clear()
@@ -397,6 +399,7 @@ class AgentProgressForegroundService : Service() {
             snapshot.activeToolAction,
             snapshot.pendingApprovalCommand.orEmpty(),
             snapshot.finishedAtEpochMs,
+            snapshot.pendingApprovalRequestId.orEmpty(),
             snapshot.isStale,
             resolvePreferredIsChinese(applicationContext),
         ).joinToString("|")
@@ -445,14 +448,17 @@ class AgentProgressForegroundService : Service() {
                 stepIndex = stepForAction,
                 shownAtEpochMs = shownAt,
             )
-            val denyIntent = AndroidLiveUpdateBuilder.createActionPendingIntent(
-                context = context,
-                receiverClass = LiveProgressActionReceiver::class.java,
-                action = AndroidLiveUpdateBuilder.ACTION_DENY,
-                cascadeId = snapshot.cascadeId,
-                stepIndex = stepForAction,
-                shownAtEpochMs = shownAt,
-            )
+            val denyIntent = snapshot.pendingApprovalRequestId?.let { approvalRequestId ->
+                AndroidLiveUpdateBuilder.createActionPendingIntent(
+                    context = context,
+                    receiverClass = LiveProgressActionReceiver::class.java,
+                    action = AndroidLiveUpdateBuilder.ACTION_DENY,
+                    cascadeId = snapshot.cascadeId,
+                    stepIndex = stepForAction,
+                    shownAtEpochMs = shownAt,
+                    approvalRequestId = approvalRequestId,
+                )
+            }
             val stopIntent = AndroidLiveUpdateBuilder.createActionPendingIntent(
                 context = context,
                 receiverClass = LiveProgressActionReceiver::class.java,

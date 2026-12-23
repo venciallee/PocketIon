@@ -613,7 +613,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 decision: kmpDecision,
                 workspaceUri: workspaceUri,
                 instanceUuidOverride: instanceUuidOverride,
-                stepOverride: kmpStep
+                stepOverride: kmpStep,
+                // The store settles the request itself and tells surfaces outside the app.
+                failIfAlreadySettled: true
             )
             return KmpModelConverters.toSwiftInteractionPayload(payload)
         } catch {
@@ -741,6 +743,33 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 return nil
             }
             return kmpItems.map(KmpModelConverters.toSwiftAutomation)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?
+    ) async throws -> AntigravityData.AutomationListResult? {
+        do {
+            guard let kmpResult = try await coordinator.loadAutomations(
+                includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+                targetInstanceUuid: targetInstanceUuid
+            ) else {
+                return nil
+            }
+            return AntigravityData.AutomationListResult(
+                items: kmpResult.items.map(KmpModelConverters.toSwiftAutomation),
+                unavailableHosts: kmpResult.unavailableHosts.map {
+                    AntigravityData.UnavailableAutomationHost(
+                        instanceUuid: $0.instanceUuid,
+                        name: $0.name,
+                        isOffline: $0.isOffline,
+                        needsSignIn: $0.needsSignIn
+                    )
+                }
+            )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }
@@ -1399,6 +1428,24 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         userInitiated: Bool,
         onPartialCommands: (@Sendable ([AntigravityData.SlashCommandItem]) -> Void)?
     ) async throws -> AntigravityData.AntigravityRPCClient.SlashCommandDiscoveryResult {
+        try await fetchSlashCommandsDetailed(
+            workspaceUris: workspaceUris,
+            cascadeId: cascadeId,
+            instanceUuidOverride: instanceUuidOverride,
+            force: false,
+            userInitiated: userInitiated,
+            onPartialCommands: onPartialCommands
+        )
+    }
+
+    public func fetchSlashCommandsDetailed(
+        workspaceUris: [String],
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        force: Bool,
+        userInitiated: Bool,
+        onPartialCommands: (@Sendable ([AntigravityData.SlashCommandItem]) -> Void)?
+    ) async throws -> AntigravityData.AntigravityRPCClient.SlashCommandDiscoveryResult {
         let knownByLower = Dictionary(
             uniqueKeysWithValues: AntigravityData.SlashCommandItem.allCommands.map { ($0.command.lowercased(), $0) }
         )
@@ -1445,7 +1492,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 workspaceUris: workspaceUris,
                 cascadeId: cascadeId,
                 instanceUuidOverride: instanceUuidOverride,
-                force: true,
+                force: force,
                 userInitiated: userInitiated,
                 onPartialCommands: onPartialCommands.map { callback in
                     { partial in
@@ -1453,7 +1500,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                     }
                 }
             )
-            let incomplete = coordinator.isLastSlashCommandsFetchIncomplete()
+            let incomplete = coordinator.isSlashCatalogIncomplete(
+                workspaceUris: workspaceUris,
+                instanceUuidOverride: instanceUuidOverride
+            )
             return AntigravityData.AntigravityRPCClient.SlashCommandDiscoveryResult(
                 commands: items.map(mapItems),
                 hasPartialPrimaryFailure: incomplete
@@ -1478,21 +1528,45 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 instanceUuidOverride: instanceUuidOverride,
                 limit: Int32(limit)
             )
-            let files = result.files.map { item in
-                AntigravityData.WorkspaceFileSearchItem(
-                    path: item.path,
-                    displayName: item.displayName,
-                    uri: item.uri,
-                    isDirectory: item.isDirectory,
-                    isRecent: item.isRecent
-                )
-            }
-            return AntigravityData.WorkspaceFileSearchResult(
-                files: files,
-                isHostUnsupported: result.isHostUnsupported,
-                unsupportedMessage: result.unsupportedMessage,
-                errorMessage: result.errorMessage
+            return Self.workspaceFileSearchResult(from: result)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func searchWorkspaceFilesWithProgress(
+        query: String,
+        workspaceUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        limit: Int,
+        previousFiles: [AntigravityData.WorkspaceFileSearchItem],
+        typingDebounceMs: Int,
+        onPartialResult: @escaping @Sendable (AntigravityData.WorkspaceFileSearchResult) -> Void
+    ) async throws -> AntigravityData.WorkspaceFileSearchResult {
+        do {
+            let result = try await coordinator.searchWorkspaceFilesForMentionWithProgress(
+                query: query,
+                workspaceUri: workspaceUri,
+                isCloudSession: isCloudSession,
+                instanceUuidOverride: instanceUuidOverride,
+                limit: Int32(limit),
+                previousFiles: previousFiles.map { item in
+                    AntigravityShared.WorkspaceFileSearchItem(
+                        path: item.path,
+                        displayName: item.displayName,
+                        uri: item.uri,
+                        isDirectory: item.isDirectory,
+                        isRecent: item.isRecent,
+                        arrivedLate: item.arrivedLate
+                    )
+                },
+                typingDebounceMs: Int64(typingDebounceMs),
+                onPartialResult: { partial in
+                    onPartialResult(Self.workspaceFileSearchResult(from: partial))
+                }
             )
+            return Self.workspaceFileSearchResult(from: result)
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }
@@ -1506,33 +1580,60 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         forceRefresh: Bool
     ) async throws -> AntigravityData.WorkspaceFileSearchResult? {
         do {
-            guard let result = try await coordinator.browseWorkspaceDirectoryForMention(
+            return try await coordinator.browseWorkspaceDirectoryForMention(
                 directoryPath: directoryPath,
                 workspaceRootUri: workspaceRootUri,
                 isCloudSession: isCloudSession,
                 instanceUuidOverride: instanceUuidOverride,
                 forceRefresh: forceRefresh
-            ) else {
-                return nil
-            }
-            let files = result.files.map { item in
+            ).map(Self.workspaceFileSearchResult(from:))
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func browseWorkspaceDirectoryWithProgress(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool,
+        onCachedResult: @escaping @Sendable (AntigravityData.WorkspaceFileSearchResult) -> Void
+    ) async throws -> AntigravityData.WorkspaceFileSearchResult? {
+        do {
+            return try await coordinator.browseWorkspaceDirectoryForMentionWithProgress(
+                directoryPath: directoryPath,
+                workspaceRootUri: workspaceRootUri,
+                isCloudSession: isCloudSession,
+                instanceUuidOverride: instanceUuidOverride,
+                forceRefresh: forceRefresh,
+                onCachedResult: { cached in
+                    onCachedResult(Self.workspaceFileSearchResult(from: cached))
+                }
+            ).map(Self.workspaceFileSearchResult(from:))
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    private static func workspaceFileSearchResult(
+        from result: AntigravityShared.WorkspaceFileSearchResult
+    ) -> AntigravityData.WorkspaceFileSearchResult {
+        AntigravityData.WorkspaceFileSearchResult(
+            files: result.files.map { item in
                 AntigravityData.WorkspaceFileSearchItem(
                     path: item.path,
                     displayName: item.displayName,
                     uri: item.uri,
                     isDirectory: item.isDirectory,
-                    isRecent: item.isRecent
+                    isRecent: item.isRecent,
+                    arrivedLate: item.arrivedLate
                 )
-            }
-            return AntigravityData.WorkspaceFileSearchResult(
-                files: files,
-                isHostUnsupported: result.isHostUnsupported,
-                unsupportedMessage: result.unsupportedMessage,
-                errorMessage: result.errorMessage
-            )
-        } catch {
-            throw KmpModelConverters.mapKmpError(error)
-        }
+            },
+            isHostUnsupported: result.isHostUnsupported,
+            unsupportedMessage: result.unsupportedMessage,
+            errorMessage: result.errorMessage
+        )
     }
 
     public func togglePlugin(

@@ -29,6 +29,15 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let totalSeconds = 5 * 60 + liveModificationTick
         return String(format: "2026-11-11T09:%02d:%02d.000000000Z", totalSeconds / 60, totalSeconds % 60)
     }
+    private var streamsGrowingReply = false
+    private var stepsBeforeGrowingReply: [String: [[String: Any]]] = [:]
+    /// Keeps `StreamAgentStateUpdates` open and pushes every 400 ms: the reply grows and the turn
+    /// alternates between running and idle. Without it the stream ends after one snapshot.
+    func startStreamingGrowingReply() {
+        lock.lock()
+        streamsGrowingReply = true
+        lock.unlock()
+    }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
     private var recordedSentMessageBodies: [String] = []
@@ -541,6 +550,14 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let path = parts.count >= 2 ? String(parts[1]) : "/"
         let bodyData = rawData.subdata(in: bodyStart..<min(rawData.count, bodyStart + expectedBodyBytes))
 
+        lock.lock()
+        let pushesGrowingReply = streamsGrowingReply
+        lock.unlock()
+        if pushesGrowingReply, path.hasSuffix("/StreamAgentStateUpdates") {
+            pushGrowingReply(to: fd, bodyData: bodyData)
+            return
+        }
+
         let (statusCode, contentType, responseBody) = routeRequest(path: path, bodyData: bodyData)
         lock.lock()
         recordRequest(path: path, bodyData: bodyData, statusCode: statusCode, responseBody: responseBody)
@@ -552,14 +569,101 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
 
         var out = Data(headerLines.utf8)
         out.append(responseBody)
-        out.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return }
+        sendAll(out, to: fd)
+    }
+
+    /// False once the client has closed the connection.
+    @discardableResult
+    private func sendAll(_ data: Data, to fd: Int32) -> Bool {
+        data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return true }
             var sent = 0
-            while sent < out.count {
-                let written = Darwin.send(fd, base.advanced(by: sent), out.count - sent, 0)
-                if written <= 0 { break }
+            while sent < data.count {
+                let written = Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
+                if written <= 0 { return false }
                 sent += written
             }
+            return true
+        }
+    }
+
+    private func streamConversationId(in bodyData: Data) -> String {
+        var requestJson = bodyData
+        if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
+            requestJson = requestJson.dropFirst(5)
+        }
+        let request = (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
+        return (request["conversationId"] as? String) ?? (request["cascadeId"] as? String) ?? ""
+    }
+
+    private func agentStateFrame(cid: String, status: String, steps: [[String: Any]]) -> Data {
+        let update: [String: Any] = [
+            "update": [
+                "conversationId": cid,
+                "status": status,
+                "mainTrajectoryUpdate": [
+                    "stepsUpdate": [
+                        "indices": Array(0..<steps.count),
+                        "totalLength": steps.count,
+                        "steps": steps
+                    ]
+                ]
+            ]
+        ]
+        let jsonBytes = (try? JSONSerialization.data(withJSONObject: update)) ?? Data("{}".utf8)
+        var frame = Data([0x00])
+        var lenBE = UInt32(jsonBytes.count).bigEndian
+        withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
+        frame.append(jsonBytes)
+        return frame
+    }
+
+    private func pushGrowingReply(to fd: Int32, bodyData: Data) {
+        let cid = streamConversationId(in: bodyData)
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/connect+json\r\n"
+            + "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        guard sendAll(Data(head.utf8), to: fd) else { return }
+        lock.lock()
+        let settledSteps = stepsBeforeGrowingReply[cid] ?? trajectoriesByCascadeId[cid] ?? []
+        stepsBeforeGrowingReply[cid] = settledSteps
+        lock.unlock()
+        var pushCount = 0
+        while true {
+            pushCount += 1
+            let isRunning = pushCount % 2 == 1
+            let status = isRunning ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+            let stepStatus = isRunning ? "CORTEX_STEP_STATUS_IN_PROGRESS" : "CORTEX_STEP_STATUS_DONE"
+            let reply = "Streaming reply" + String(repeating: " word", count: pushCount % 60)
+            var steps = settledSteps
+            steps.append([
+                "stepIndex": settledSteps.count,
+                "type": "CORTEX_STEP_TYPE_USER_INPUT",
+                "status": "CORTEX_STEP_STATUS_DONE",
+                "userInput": ["items": [["text": "Keep going"]]]
+            ])
+            steps.append([
+                "stepIndex": settledSteps.count + 1,
+                "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                "status": stepStatus,
+                "plannerResponse": ["response": reply]
+            ])
+            lock.lock()
+            let stopped = isStopped
+            trajectoriesByCascadeId[cid] = steps
+            if var summary = summariesMap[cid] {
+                summary["stepCount"] = steps.count
+                summary["status"] = status
+                summary["lastModifiedTime"] = nextLiveModifiedTime()
+                summariesMap[cid] = summary
+            }
+            lock.unlock()
+            if stopped { return }
+            let frame = agentStateFrame(cid: cid, status: status, steps: steps)
+            var chunk = Data((String(frame.count, radix: 16) + "\r\n").utf8)
+            chunk.append(frame)
+            chunk.append(Data("\r\n".utf8))
+            guard sendAll(chunk, to: fd) else { return }
+            usleep(400_000)
         }
     }
 
@@ -606,37 +710,12 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         // idle, never fetched again: in Batch #43 the long-thread replies injected after approval
         // never arrived. Send one snapshot frame and end the stream, as Desktop does on open.
         if path.hasSuffix("/StreamAgentStateUpdates") {
-            var requestJson = bodyData
-            if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
-                requestJson = requestJson.dropFirst(5)
-            }
-            let streamRequest = (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
-            let cid = (streamRequest["conversationId"] as? String) ?? (streamRequest["cascadeId"] as? String) ?? ""
+            let cid = streamConversationId(in: bodyData)
             lock.lock()
             let steps = trajectoriesByCascadeId[cid] ?? []
             let runStatus = (summariesMap[cid]?["status"] as? String) ?? "CASCADE_RUN_STATUS_IDLE"
             lock.unlock()
-            var frame = Data()
-            if !cid.isEmpty {
-                let update: [String: Any] = [
-                    "update": [
-                        "conversationId": cid,
-                        "status": runStatus,
-                        "mainTrajectoryUpdate": [
-                            "stepsUpdate": [
-                                "indices": Array(0..<steps.count),
-                                "totalLength": steps.count,
-                                "steps": steps
-                            ]
-                        ]
-                    ]
-                ]
-                let jsonBytes = (try? JSONSerialization.data(withJSONObject: update)) ?? Data("{}".utf8)
-                frame.append(0x00)
-                var lenBE = UInt32(jsonBytes.count).bigEndian
-                withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
-                frame.append(jsonBytes)
-            }
+            var frame = cid.isEmpty ? Data() : agentStateFrame(cid: cid, status: runStatus, steps: steps)
             frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
             frame.append(contentsOf: "{}".utf8)
             return (200, "application/connect+json", frame)
@@ -1806,12 +1885,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         if pinButton.exists {
             pinButton.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            for _ in 0..<2 {
-                chatMoreButton.tap()
-                if unpinButton.waitForExistence(timeout: 4) { break }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            }
+            chatMoreButton.tap()
             XCTAssertTrue(
                 unpinButton.waitForExistence(timeout: 4),
                 "Tapping Pin in chat overflow menu must flip the action to Unpin"
@@ -1822,36 +1896,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             artifactsMenuItem.waitForExistence(timeout: 4),
             "Artifacts entry must be the first row of the chat overflow menu"
         )
+        artifactsMenuItem.tap()
         let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
-        // On loaded iOS 27 simulators, tapping the top row of a freshly opened Liquid Glass `UIMenu`
-        // can be dropped while the menu settles or reports a `{-1, -1}` hit point. Retry with a
-        // coordinate fallback until `sheet_conversation_overview` presents.
-        for attempt in 0..<3 {
-            if !artifactsMenuItem.exists {
-                chatMoreButton.tap()
-                guard artifactsMenuItem.waitForExistence(timeout: 4) else { continue }
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            let hitDeadline = Date().addingTimeInterval(2.0)
-            while Date() < hitDeadline && !artifactsMenuItem.isHittable {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-            }
-            let rowFrame = artifactsMenuItem.frame
-            if attempt == 0 && artifactsMenuItem.isHittable {
-                artifactsMenuItem.tap()
-            } else if rowFrame.width > 0, rowFrame.height > 0, rowFrame.midX.isFinite, rowFrame.midY.isFinite {
-                app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: rowFrame.midX, dy: rowFrame.midY))
-                    .tap()
-            } else if artifactsMenuItem.exists {
-                artifactsMenuItem.tap()
-            }
-            if overviewSheet.waitForExistence(timeout: 4) {
-                break
-            }
-        }
         XCTAssertTrue(
-            overviewSheet.exists || overviewSheet.waitForExistence(timeout: 2),
+            overviewSheet.waitForExistence(timeout: 5),
             "Opening Artifacts must present sheet_conversation_overview"
         )
         app.buttons["btn-close-overview"].firstMatch.tap()
@@ -1862,6 +1910,46 @@ final class AntigravityInteractiveUITests: XCTestCase {
             heroGreeting.waitForExistence(timeout: 5),
             "Edge-swipe back from Conversation must pop directly back to Home"
         )
+    }
+
+    /// Domain: Chat `•••` menu — one tap runs its action while the host keeps pushing updates.
+    /// Every live update used to replace the open menu, so taps were lost and it stayed open. No
+    /// retries here: a retry would hide that bug.
+    func testChatMoreMenuTapsSurviveLiveUpdates() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.startStreamingGrowingReply()
+        let app = launchLiveApp(serverPort: server.port)
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 15))
+        sidebarButton.tap()
+        let trackingRow = app.buttons["drawer-conv-cid-sample-tracking"]
+        XCTAssertTrue(trackingRow.waitForExistence(timeout: 10))
+        trackingRow.tap()
+        XCTAssertTrue(
+            waitForTextContaining("Streaming reply", in: app, timeout: 10),
+            "The streamed reply must be on screen, or this test proves nothing"
+        )
+
+        let moreButton = app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton]
+        let copyIdRow = app.buttons["Copy ID"].firstMatch
+        for round in 1...5 {
+            moreButton.tap()
+            XCTAssertTrue(copyIdRow.waitForExistence(timeout: 4), "Round \(round): menu must open")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6)) // At least one push lands while open.
+            copyIdRow.tap()
+            XCTAssertTrue(
+                waitForNonExistence(copyIdRow, timeout: 3),
+                "Round \(round): the tap was dropped and the menu stayed open"
+            )
+        }
+
+        moreButton.tap()
+        let renameRow = app.buttons["Rename"].firstMatch
+        XCTAssertTrue(renameRow.waitForExistence(timeout: 4))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        renameRow.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4), "Rename must open its alert")
     }
 
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
@@ -4480,7 +4568,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
         row.tap()
 
@@ -4511,14 +4599,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Dedicated reading page must display 'Text · 214 lines'"
         )
 
-        // 3. Copy writes the exact 214-line message to the pasteboard.
+        // 3. Copy the message (step 5 checks what was copied).
         let copyButton = app.buttons["btn-long-text-copy"].firstMatch
         XCTAssertTrue(copyButton.waitForExistence(timeout: 4), "Reading page must expose Copy button")
         copyButton.tap()
-        XCTAssertTrue(
-            waitUntilCondition(timeout: 3.0) { UIPasteboard.general.string == longMessage },
-            "Copy on the long-text reading page must copy the exact 214-line text"
-        )
 
         // 4. Closing dismisses the reading page and preserves the exact chat scroll position.
         let closeButton = app.buttons["btn-long-text-close"].firstMatch
@@ -4535,6 +4619,44 @@ final class AntigravityInteractiveUITests: XCTestCase {
             accuracy: 2.0,
             "Closing the long-text reading page must preserve exact chat scroll position"
         )
+
+        // 5. Copy put the exact 214-line message on the pasteboard. iOS does not let the test runner
+        //    read another app's pasteboard, so paste it back into the app and compare the full text.
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        input.tap()
+        input.press(forDuration: 1.0)
+        let pasteMenu = app.menuItems["Paste"].firstMatch
+        XCTAssertTrue(pasteMenu.waitForExistence(timeout: 4), "Copied text must be available to paste")
+        pasteMenu.tap()
+        let pastedCard = app.buttons
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "composer-pasted-text-card-"))
+            .firstMatch
+        XCTAssertTrue(pastedCard.waitForExistence(timeout: 6), "Pasting the copied text must create a card")
+        pastedCard.tap()
+        let editButton = app.buttons["btn-long-text-edit"].firstMatch
+        XCTAssertTrue(editButton.waitForExistence(timeout: 6), "Composer reading page must expose Edit button")
+        editButton.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 6.0) { input.value as? String == longMessage },
+            "Copy on the long-text reading page must copy the exact 214-line text"
+        )
+    }
+
+    /// Domain: Cascade Chat (`UE07`) offline demo — the inline approval card opens fully visible,
+    /// with no scroll-to-bottom arrow over Deny / Allow.
+    @MainActor
+    func testDemoChatOpensWithApprovalButtonsUncovered() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE07_CHAT_AND_COMPOSER", "--ui-appearance", "dark"]
+        app.launch()
+
+        let allow = app.buttons["btn-command-allow-faceid"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "Demo chat must show the inline Allow button")
+        XCTAssertTrue(waitUntilCondition(timeout: 4.0) { allow.isHittable }, "Allow must be uncovered on open")
+        XCTAssertFalse(
+            app.buttons["btn-scroll-to-bottom"].exists,
+            "Demo chat opens at the bottom, so the scroll arrow must not cover Deny / Allow"
+        )
     }
 
     /// Domain: Cascade Chat Composer — Long Paste Becomes Card, Remove, Edit Back to Field, and Send as Card.
@@ -4548,7 +4670,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let longPaste = syntheticLines.joined(separator: "\n")
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
         row.tap()
 

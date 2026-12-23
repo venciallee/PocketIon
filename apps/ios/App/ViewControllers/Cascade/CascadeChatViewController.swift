@@ -2892,13 +2892,14 @@ public struct CascadeChatViewController: View {
                                 ScrollView {
                                     VStack(alignment: .leading, spacing: 9) {
                                         staticRateLimiterShowcaseBody
+                                        // The anchor is the bottom clearance itself, so scrolling to it reaches
+                                        // the true end and hides the scroll arrow (else it covers Deny / Allow).
                                         Color.clear
-                                            .frame(height: 1)
+                                            .frame(height: 64)
                                             .id("chat-bottom-anchor")
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.top, effectiveTopInset + 4)
-                                    .padding(.bottom, 64)
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
@@ -3521,6 +3522,9 @@ public struct CascadeChatViewController: View {
             .task(id: store.activeCascadeId) {
                 await handleActiveCascadeTask()
             }
+            .task(id: "\(store.activeCascadeId)|\(store.activeSteps.isEmpty)") {
+                await prewarmInlineWebPreviews()
+            }
             .onDisappear {
                 handleChatDisappear()
             }
@@ -3602,6 +3606,15 @@ public struct CascadeChatViewController: View {
                 verifyEndToEnd: false
             )
         }
+    }
+
+    @MainActor
+    private func prewarmInlineWebPreviews() async {
+        #if canImport(WebKit) && canImport(UIKit)
+        guard !store.isVerificationMode else { return }
+        TurnDiffReviewViewController.warmUpListTypes()
+        await InlineWebPreviewPrewarmer.prewarmIfNeeded(for: store.activeSteps) { store.isUiBusyForPreload }
+        #endif
     }
 
     private func handleChatDisappear() {
@@ -4559,11 +4572,15 @@ public struct CascadeChatViewController: View {
         .accessibilityIdentifier("chat-host-info-popover")
     }
 
-    private var chatTopNavigationBar: some View {
-        let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
-        let navTitle = activePendingDraft?.title
+    private var conversationTitle: String {
+        activePendingDraft?.title
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
             ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
+    }
+
+    private var chatTopNavigationBar: some View {
+        let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
+        let navTitle = conversationTitle
         let rawProjectLabel = activeProjectWorkspace?.name
             ?? activePendingDraft?.projectSlug
             ?? store.activeSummary?.projectSlug
@@ -4731,8 +4748,10 @@ public struct CascadeChatViewController: View {
         .padding(.bottom, PocketIonSpacing.s4)
     }
 
+    /// Finished replies stay forkable while a turn runs, as on Android and on each message. Hiding
+    /// Fork then would change the rows, and replace an open menu, at every turn boundary.
     private var latestForkableStepForMenu: CascadeStep? {
-        guard !isActiveSessionCloud, !store.isCascadeStreaming else { return nil }
+        guard !isActiveSessionCloud else { return nil }
         return store.activeSteps.reversed().first { step in
             store.canForkStep(
                 step,
@@ -4755,81 +4774,72 @@ public struct CascadeChatViewController: View {
         return (max(0, store.totalDiffAdditions), max(0, store.totalDiffDeletions))
     }
 
-    @ViewBuilder
-    private var chatOverflowMenuActions: some View {
+    private var chatOverflowMenuSnapshot: ChatOverflowMenuSnapshot {
         let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
         let diffCounts = resolvedMenuDiffCounts(isLiveOrPaired: isLiveOrPaired)
-        let navTitle = activePendingDraft?.title
-            ?? store.activeSummary.map { store.displayTitle(for: $0) }
-            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
-        let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
-        let hasPersistedConversation = !targetCascadeId.isEmpty
-        let hasWorkspace: Bool = {
-            if let ws = activeProjectWorkspace?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            if let ws = store.activeSummary?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            return false
-        }()
-        let forkStep = latestForkableStepForMenu
-        let forkTargets = ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace)
-        let menuGroups = ConversationMenuModel.build(
-            surface: .chat,
-            conversation: store.activeSummary,
-            host: store.activeHost,
-            isRunningOverride: store.isCascadeStreamingForDisplay,
-            additionsOverride: diffCounts.additions,
-            deletionsOverride: diffCounts.deletions,
-            hasForkableStep: forkStep != nil,
-            forkTargets: forkTargets,
-            isPersistedOverride: hasPersistedConversation,
-            showOverview: activePendingDraft == nil
+        let cascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
+        let hasWorkspace = [activeProjectWorkspace?.workspaceUri, store.activeSummary?.workspaceUri]
+            .contains { !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return ChatOverflowMenuSnapshot(
+            cascadeId: cascadeId,
+            isArchived: store.activeSummary?.isArchived ?? false,
+            groups: ConversationMenuModel.build(
+                surface: .chat,
+                conversation: store.activeSummary,
+                additionsOverride: diffCounts.additions,
+                deletionsOverride: diffCounts.deletions,
+                hasForkableStep: latestForkableStepForMenu != nil,
+                forkTargets: ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace),
+                isPersistedOverride: !cascadeId.isEmpty,
+                showOverview: activePendingDraft == nil
+            ),
+            isChinese: lang == .zhHans
         )
+    }
 
-        ConversationMenuView(
-            groups: menuGroups,
-            isChinese: lang == .zhHans,
-            onOverview: {
-                AntigravityHaptics.selection()
-                store.presentedSheet = .conversationOverview
-            },
-            onPinToggle: {
-                AntigravityHaptics.selection()
-                guard !targetCascadeId.isEmpty else { return }
-                store.togglePinCascade(targetCascadeId)
-            },
-            onRename: {
-                renameDraftTitle = navTitle
-                isRenameAlertPresented = true
-            },
-            onFork: { target in
-                guard let forkStep, !store.isForkingConversation else { return }
-                store.forkConversation(fromStep: forkStep, target: target)
-            },
-            onBackgroundTasks: {
-                AntigravityHaptics.selection()
-                store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
-            },
-            onCopyID: {
-                guard !targetCascadeId.isEmpty else { return }
-                #if canImport(UIKit)
-                UIPasteboard.general.string = targetCascadeId
-                #endif
-                AntigravityHaptics.selection()
-                store.notifyConversationIdCopied(targetCascadeId)
-            },
-            onArchiveToggle: {
-                AntigravityHaptics.selection()
-                guard !targetCascadeId.isEmpty else { return }
-                let isArchived = store.activeSummary?.isArchived ?? false
-                store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
-            },
-            onDelete: {
-                isDeleteAlertPresented = true
-            }
-        )
+    private var chatOverflowMenuActions: some View {
+        ChatOverflowMenuContent(snapshot: chatOverflowMenuSnapshot, onSelect: performChatOverflowMenuAction)
+            .equatable()
+    }
+
+    private func performChatOverflowMenuAction(
+        _ item: ConversationMenuItemID,
+        forkTarget: ForkConversationTarget?,
+        on menu: ChatOverflowMenuSnapshot
+    ) {
+        switch item {
+        case .overview:
+            AntigravityHaptics.selection()
+            store.presentedSheet = .conversationOverview
+        case .pinToggle:
+            AntigravityHaptics.selection()
+            guard !menu.cascadeId.isEmpty else { return }
+            store.togglePinCascade(menu.cascadeId)
+        case .rename:
+            renameDraftTitle = conversationTitle
+            isRenameAlertPresented = true
+        case .fork:
+            guard let forkTarget, let forkStep = latestForkableStepForMenu, !store.isForkingConversation else { return }
+            store.forkConversation(fromStep: forkStep, target: forkTarget)
+        case .backgroundTasks:
+            AntigravityHaptics.selection()
+            store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+        case .copyID:
+            guard !menu.cascadeId.isEmpty else { return }
+            #if canImport(UIKit)
+            UIPasteboard.general.string = menu.cascadeId
+            #endif
+            AntigravityHaptics.selection()
+            store.notifyConversationIdCopied(menu.cascadeId)
+        case .archiveToggle:
+            AntigravityHaptics.selection()
+            guard !menu.cascadeId.isEmpty else { return }
+            store.setCascadeArchived(menu.cascadeId, isArchived: !menu.isArchived)
+        case .delete:
+            isDeleteAlertPresented = true
+        case .stop, .unreadToggle:
+            break // Home list only; never built for `.chat`.
+        }
     }
 
     // MARK: - Above-Composer Status Strip
@@ -5604,29 +5614,6 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     } else {
                         draftState.isSlashPopupForced = true
                     }
-                    if !isActiveSessionCloud,
-                       !store.isVerificationMode,
-                       store.hasPairedBackend || store.isLiveBackendConnected {
-                        let wsUri = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
-                        let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
-                        let cid: String? = {
-                            let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
-                            return raw
-                        }()
-                        let hostOverride = store.activeSummary?.originInstanceUuid
-                        if store.needsSlashCommandsRefresh(workspaceUris: wsUris, instanceUuidOverride: hostOverride) {
-                            Task { @MainActor in
-                                await store.refreshSlashCommands(
-                                    workspaceUris: wsUris,
-                                    cascadeId: cid,
-                                    instanceUuidOverride: hostOverride,
-                                    force: false,
-                                    userInitiated: true
-                                )
-                            }
-                        }
-                    }
                 },
                 isWaitingForApproval: isWaitingForApproval,
                 isWaitingForQuestion: isWaitingForQuestion,
@@ -5763,8 +5750,16 @@ private struct CascadeAutocompleteOverlay: View {
         store.composerDraftText = updated
     }
 
-    private func activeChatMentionContext(slashMatchesEmpty: Bool) -> MentionMatchContext? {
-        guard !draftState.isMentionPopupDismissed, slashMatchesEmpty else { return nil }
+    private var isAwaitingChatSlashMatches: Bool {
+        !store.isSlashPopupDismissedManually && store.isAwaitingSlashMatches(
+            draft: draftState.draftText,
+            hasMatches: false,
+            isRemoteAgent: isActiveSessionCloud
+        )
+    }
+
+    private func activeChatMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
+        guard !draftState.isMentionPopupDismissed, !isSlashPopupVisible else { return nil }
         return MentionAutocompleteEngine.activeMentionContext(in: draftState.draftText)
     }
 
@@ -5783,8 +5778,9 @@ private struct CascadeAutocompleteOverlay: View {
 
     var body: some View {
         let chatSlashMatches = activeChatSlashCommands
-        let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
-        let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
+        let isSlashPopupVisible = !chatSlashMatches.isEmpty || isAwaitingChatSlashMatches
+        let chatMentionContext = activeChatMentionContext(isSlashPopupVisible: isSlashPopupVisible)
+        let isPopupVisible = isSlashPopupVisible || chatMentionContext != nil
         let effectiveTopChrome = max(topChromeHeight, 56)
         let activeComposerHeight: CGFloat = isPopupVisible
             ? (draftState.isAutocompletePopupVisible ? draftState.composerHeight : draftState.latestComposerHeight)
@@ -5802,7 +5798,7 @@ private struct CascadeAutocompleteOverlay: View {
                     .padding(.bottom, max(activeComposerHeight, 92))
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if !chatSlashMatches.isEmpty {
+                        if isSlashPopupVisible {
                             store.isSlashPopupDismissedManually = true
                             draftState.isSlashPopupForced = false
                         } else {
@@ -5812,7 +5808,7 @@ private struct CascadeAutocompleteOverlay: View {
                     .accessibilityHidden(true)
             }
 
-            if !chatSlashMatches.isEmpty {
+            if isSlashPopupVisible {
                 let workspaceShortName: String? = {
                     let trimmed = workspaceUri
                         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5934,10 +5930,9 @@ private struct CascadeAutocompleteOverlay: View {
             }
         }
         .onChange(
-            of: "\(!chatSlashMatches.isEmpty)|\(store.isLiveBackendConnected)|\(workspaceUri)|\(instanceUuidOverride ?? "")",
+            of: "\(isSlashPopupVisible)|\(store.isLiveBackendConnected)|\(workspaceUri)|\(instanceUuidOverride ?? "")",
             initial: true
         ) { _, _ in
-            let slashVisible = !chatSlashMatches.isEmpty
             let wsUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
             let cid: String? = {
                 let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5945,7 +5940,7 @@ private struct CascadeAutocompleteOverlay: View {
                 return raw
             }()
             let hostOverride = instanceUuidOverride
-            guard slashVisible,
+            guard isSlashPopupVisible,
                   !isActiveSessionCloud,
                   !store.isVerificationMode,
                   store.hasPairedBackend || store.isLiveBackendConnected,

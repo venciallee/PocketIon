@@ -557,6 +557,7 @@ internal enum SwiftUIInlinePillTextBuilder {
                         .font(.system(size: max(10, baseSize * 0.78), weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .kerning(2.0)
+                        .accessibilityLabel("PR")
                 )
             }
             if let groupId = run.pillGroupId, let kind = run.pillKind {

@@ -146,6 +146,15 @@ public struct WatchComplicationEntry: TimelineEntry {
         return isZh ? "\(hours)小时" : "\(hours)h"
     }
 
+    public var canStartVoiceTask: Bool {
+        guard let snapshot else { return false }
+        return snapshot.canStartVoiceTask(hasSyncedFromPhone: true)
+    }
+
+    public var voiceDeepLink: URL {
+        canStartVoiceTask ? WatchDeepLinkRoute.newVoiceTask.url : WatchDeepLinkRoute.home.url
+    }
+
     public var primaryDeepLink: URL {
         if isStale || isHostOffline {
             return WatchDeepLinkRoute.home.url
@@ -207,9 +216,9 @@ public struct PocketIonVoiceComplication: Widget {
     public init() {}
 
     public var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: WatchComplicationProvider()) { _ in
+        StaticConfiguration(kind: Self.kind, provider: WatchComplicationProvider()) { entry in
             VoiceComplicationView()
-                .widgetURL(WatchDeepLinkRoute.newVoiceTask.url)
+                .widgetURL(entry.voiceDeepLink)
                 .containerBackground(.clear, for: .widget)
         }
         .configurationDisplayName("Ask PocketIon")

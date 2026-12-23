@@ -797,25 +797,30 @@ fun AddContextSheetScreen(
             val effectiveRoot = resolvedBrowseRootUri
 
             if (trimmed.isEmpty()) {
+                val showDirectoryListing: (WorkspaceFileSearchResult) -> Unit = { listing ->
+                    isUsingDirectoryBrowse = true
+                    directoryEntries = listing.files
+                    liveSearchResult = listing
+                }
                 val browseRes = try {
-                    coordinator.browseWorkspaceDirectoryForMention(
+                    coordinator.browseWorkspaceDirectoryForMentionWithProgress(
                         directoryPath = currentBrowsePath,
                         workspaceRootUri = effectiveRoot.takeIf { it.isNotBlank() },
                         isCloudSession = false,
                         instanceUuidOverride = resolvedInstanceUuid,
                         forceRefresh = forceRefresh,
+                        onCachedResult = showDirectoryListing,
                     )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (err: Throwable) {
                     WorkspaceFileSearchResult(
+                        files = directoryEntries,
                         errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
                     )
                 }
                 if (browseRes != null) {
-                    isUsingDirectoryBrowse = true
-                    directoryEntries = browseRes.files
-                    liveSearchResult = browseRes
+                    showDirectoryListing(browseRes)
                     isSearchingLiveFiles = false
                     return@LaunchedEffect
                 }
@@ -823,17 +828,19 @@ fun AddContextSheetScreen(
                 isUsingDirectoryBrowse = false
                 directoryEntries = emptyList()
                 liveSearchResult = try {
-                    coordinator.searchWorkspaceFilesForMention(
+                    coordinator.searchWorkspaceFilesForMentionWithProgress(
                         query = "",
                         workspaceUri = effectiveRoot.ifBlank { activeWorkspaceUri },
                         isCloudSession = false,
                         instanceUuidOverride = resolvedInstanceUuid,
                         limit = 50,
+                        onPartialResult = { liveSearchResult = it },
                     )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (err: Throwable) {
                     WorkspaceFileSearchResult(
+                        files = liveSearchResult.files,
                         errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
                     )
                 }
@@ -841,19 +848,22 @@ fun AddContextSheetScreen(
                 return@LaunchedEffect
             }
 
-            delay(180L)
             liveSearchResult = try {
-                coordinator.searchWorkspaceFilesForMention(
+                coordinator.searchWorkspaceFilesForMentionWithProgress(
                     query = searchQuery,
                     workspaceUri = effectiveRoot.ifBlank { activeWorkspaceUri },
                     isCloudSession = false,
                     instanceUuidOverride = resolvedInstanceUuid,
                     limit = 50,
+                    previousFiles = liveSearchResult.files,
+                    typingDebounceMs = 180L,
+                    onPartialResult = { liveSearchResult = it },
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (err: Throwable) {
                 WorkspaceFileSearchResult(
+                    files = liveSearchResult.files,
                     errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
                 )
             }
@@ -1126,8 +1136,7 @@ fun AddContextSheetScreen(
                                 enabled = !isSearchingLiveFiles,
                                 role = Role.Button,
                                 onClick = {
-                                    liveSearchResult = WorkspaceFileSearchResult.empty
-                                    directoryEntries = emptyList()
+                                    liveSearchResult = WorkspaceFileSearchResult(files = liveSearchResult.files)
                                     searchRetryNonce += 1
                                 },
                             )

@@ -1181,6 +1181,19 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertFalse(toClearForA.contains("notif-c-1"))
     }
 
+    /// A decision that was not sent opens its conversation, and opening it clears that conversation's alerts.
+    func testOpeningAConversationKeepsTheNoticeThatADecisionWasNotSent() {
+        let notice = NotificationPolicy.approvalNotSentIdentifier(forCascadeId: "cas-a")
+        let toClear = NotificationPolicy.matchingIdentifiersToClear(
+            forCascadeId: "cas-a",
+            delivered: [
+                .init(identifier: notice, threadIdentifier: "", userInfoCascadeId: "cas-a"),
+                .init(identifier: "notif-a-1", threadIdentifier: "cas-a", userInfoCascadeId: "cas-a")
+            ]
+        )
+        XCTAssertEqual(toClear, ["notif-a-1"])
+    }
+
     // MARK: - TC-26: Appearance Mode Switching, Cold-Start Persistence & Legacy Migration
 
     @MainActor

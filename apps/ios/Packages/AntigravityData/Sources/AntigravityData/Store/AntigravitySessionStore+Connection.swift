@@ -1055,7 +1055,7 @@ extension AntigravitySessionStore {
             )
             Task { [weak self] in
                 await self?.refreshCustomizations()
-                await self?.refreshSlashCommands(force: true)
+                await self?.prefetchSlashCommandsForVisibleComposer()
             }
             startKmpSummarySubscriptionIfNeeded()
             let savedCredentials = SavedBackendCredentials(
@@ -1924,7 +1924,7 @@ extension AntigravitySessionStore {
         lastStreamReopenAttemptAt = .distantPast
         pendingOutboxCount = 0
         connectionLifecyclePhase = .disconnected
-        lastAutomationsSyncAt = nil
+        resetAutomationReadStatus()
         activeAutomationsLoadCount = 0
         isLoadingAutomations = false
         isMutatingAutomation = false
@@ -1965,13 +1965,7 @@ extension AntigravitySessionStore {
         targetVerificationState = nil
         cachedSlashCommandsByHostId.removeAll()
         liveSlashCommands = nil
-        isRefreshingSlashCommands = false
-        lastSlashCommandsFetchDate = nil
-        lastSlashCommandsScopeKey = nil
-        lastSlashCommandsIncomplete = false
-        lastSlashCommandsFailedDate = nil
-        lastSlashCommandsFailedScopeKey = nil
-        lastSlashCommandsFailedUserInitiated = false
+        resetSlashMenuState(cancelsRefreshes: true)
         lastConfirmedOnlineAtByHostId.removeAll()
         summaryRevisionByHostKey.removeAll()
         confirmedSyncedAtByHostKey.removeAll()
@@ -3555,7 +3549,7 @@ extension AntigravitySessionStore {
                     await self?.refreshUserProfile()
                 }
                 if self?.liveSlashCommands?.isEmpty != false {
-                    await self?.refreshSlashCommands()
+                    await self?.prefetchSlashCommandsForVisibleComposer()
                 }
             }
         }
@@ -4985,7 +4979,7 @@ extension AntigravitySessionStore {
         automationsErrorText = nil
         isAutomationsAuthExpired = false
         resetCloudTriggerAuthState()
-        lastAutomationsSyncAt = nil
+        resetAutomationReadStatus()
         if !wasAlreadyPaired {
             automations = []
         }
@@ -5044,7 +5038,7 @@ extension AntigravitySessionStore {
                         await self?.refreshModelCatalog()
                     }
                     group.addTask { [weak self] in
-                        await self?.refreshSlashCommands(force: true)
+                        await self?.prefetchSlashCommandsForVisibleComposer()
                     }
                     if shouldLaunchDeferredAutomations {
                         group.addTask { [weak self] in

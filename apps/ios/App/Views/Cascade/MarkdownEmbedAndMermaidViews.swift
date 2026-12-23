@@ -52,11 +52,11 @@ internal enum InlineEmbedHeightCache {
 private enum WrappedEmbedHTMLCache {
     private struct Entry {
         let rawContent: String
+        let variant: Int
         let wrappedHTML: String
     }
 
-    private static var storage: [String: Entry] = [:]
-    private static var order: [String] = []
+    private static var entries: [Entry] = []
     private static let maxEntries = 48
 
     static func wrappedDocument(
@@ -65,21 +65,20 @@ private enum WrappedEmbedHTMLCache {
         isDarkMode: Bool,
         scaleToFitWidth: Bool
     ) -> String {
-        let key = "\(isSVG ? "S" : "H")|\(isDarkMode ? "D" : "L")|\(scaleToFitWidth ? "F" : "N")|\(rawContent.count)|\(rawContent.hashValue)"
-        if let entry = storage[key], entry.rawContent == rawContent {
+        // Runs on every card render, so match by size first: hashing or counting the characters of a
+        // large document here costs a visible part of a frame.
+        let variant = (isSVG ? 1 : 0) | (isDarkMode ? 2 : 0) | (scaleToFitWidth ? 4 : 0)
+        let byteCount = rawContent.utf8.count
+        if let entry = entries.last(where: {
+            $0.variant == variant && $0.rawContent.utf8.count == byteCount && $0.rawContent == rawContent
+        }) {
             return entry.wrappedHTML
         }
         let rendered = isSVG
             ? AntigravityEmbedHTMLWrapper.wrapSVG(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
             : AntigravityEmbedHTMLWrapper.wrapHTML(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
-        if storage[key] == nil {
-            order.append(key)
-            if order.count > maxEntries, let evicted = order.first {
-                order.removeFirst()
-                storage.removeValue(forKey: evicted)
-            }
-        }
-        storage[key] = Entry(rawContent: rawContent, wrappedHTML: rendered)
+        let newEntry = Entry(rawContent: rawContent, variant: variant, wrappedHTML: rendered)
+        entries = Array((entries + [newEntry]).suffix(maxEntries))
         return rendered
     }
 }
@@ -140,7 +139,7 @@ internal struct MarkdownAgentEmbedCardView: View {
         }()
         self._resolved = State(initialValue: initialResolved)
         self._isLoading = State(initialValue: !isStreamingIncomplete && !trimmed.isEmpty && initialResolved == nil)
-        let cachedHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 190
+        let cachedHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 0
         self._webViewHeight = State(initialValue: cachedHeight)
     }
 
@@ -196,7 +195,7 @@ internal struct MarkdownAgentEmbedCardView: View {
         .onChange(of: src) { _, newSrc in
             let trimmed = newSrc.trimmingCharacters(in: .whitespacesAndNewlines)
             showSourceCode = false
-            webViewHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 190
+            webViewHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 0
             if let cached = store?.cachedEmbedResource(for: trimmed) {
                 resolved = cached
                 isLoading = false
@@ -457,7 +456,7 @@ internal struct MarkdownAgentEmbedCardView: View {
 
             // Body Content
             if isStreamingIncomplete {
-                // Board 070 190pt centered streaming placeholder (zero height jump when finished)
+                // Centered streaming placeholder sized near the inline cap to minimize height jump
                 VStack(spacing: PocketIonSpacing.s10) {
                     PocketIonRingSpinner(
                         size: 22,
@@ -469,7 +468,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 190)
+                .frame(height: inlineWebPlaceholderHeight)
                 .background(AntigravityTheme.surfaceObsidian)
             } else if isLoading {
                 VStack(spacing: PocketIonSpacing.s10) {
@@ -483,7 +482,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 190)
+                .frame(height: inlineWebPlaceholderHeight)
                 .background(AntigravityTheme.surfaceObsidian)
             } else if showSourceCode, let res = resolved, let rawText = res.textContent {
                 ProgressiveCodePreviewView(
@@ -520,7 +519,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     inlineCappedWebPreview(
                         htmlContent: documentHTML,
                         remoteURL: nil,
-                        minHeight: 160,
+                        minHeight: CGFloat(InlineEmbedSizingPolicy.defaultMinInlineHeight),
                         maxHeight: inlineWebPreviewMaxHeight
                     )
                 }
@@ -544,7 +543,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     inlineCappedWebPreview(
                         htmlContent: nil,
                         remoteURL: url,
-                        minHeight: 160,
+                        minHeight: CGFloat(InlineEmbedSizingPolicy.defaultMinInlineHeight),
                         maxHeight: inlineWebPreviewMaxHeight
                     )
                 }
@@ -643,15 +642,37 @@ internal struct MarkdownAgentEmbedCardView: View {
         )
     }
 
-    /// Adaptive cap for inline web previews matching Board 070 (`190pt` on iPhone, `320pt` on expanded workbench).
+    private var viewportHeightPt: Double {
+        #if canImport(UIKit)
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let activeWindow = windowScenes
+            .first(where: { $0.activationState == .foregroundActive })?
+            .windows.first(where: \.isKeyWindow)
+            ?? windowScenes.first?.windows.first {
+            let h = Double(activeWindow.bounds.height)
+            if h.isFinite && h > 0 { return h }
+        }
+        #endif
+        return 0
+    }
+
+    /// Adaptive cap for inline web previews (~1/3 of viewport height, bounded for compact/expanded layouts).
     private var inlineWebPreviewMaxHeight: CGFloat {
-        if duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical {
-            return 180
-        }
-        if duoLayout.isExpandedWorkbench {
-            return 320
-        }
-        return 190
+        CGFloat(
+            InlineEmbedSizingPolicy.maxInlineHeight(
+                viewportHeight: viewportHeightPt,
+                isCompactVertical: duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical,
+                isExpandedWorkbench: duoLayout.isExpandedWorkbench
+            )
+        )
+    }
+
+    private var inlineWebPlaceholderHeight: CGFloat {
+        CGFloat(
+            InlineEmbedSizingPolicy.placeholderHeight(
+                maxInlineHeight: Int(inlineWebPreviewMaxHeight)
+            )
+        )
     }
 
     #if canImport(WebKit) && canImport(UIKit)
@@ -662,8 +683,13 @@ internal struct MarkdownAgentEmbedCardView: View {
         minHeight: CGFloat,
         maxHeight: CGFloat
     ) -> some View {
-        let isTruncated = webViewHeight > maxHeight + 4
-        let displayHeight = min(maxHeight, max(minHeight, webViewHeight))
+        let metrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
+            measuredHeight: webViewHeight >= 40 ? Double(webViewHeight) : nil,
+            maxInlineHeight: Int(maxHeight),
+            minInlineHeight: Int(minHeight)
+        )
+        let isTruncated = metrics.isTruncated
+        let displayHeight = CGFloat(metrics.displayHeight)
         ZStack(alignment: .bottom) {
             SandboxedHTMLWidgetWebView(
                 htmlContent: htmlContent,
@@ -686,7 +712,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 40)
+                .frame(height: 36)
                 .allowsHitTesting(false)
             }
         }
@@ -1425,7 +1451,56 @@ internal enum AntigravityEmbedHTMLWrapper {
           var lastPosted = -1;
           var lastAppliedScale = 1;
           var measuring = false;
-          function postHeight() {
+          function measureContentSize(root, body, vw) {
+            var cw = Math.max(root.scrollWidth || 0, body.scrollWidth || 0);
+            if (fitToWidth && vw > 0) {
+              var minLeft = 0;
+              var maxRight = cw;
+              var queue = [body];
+              var visited = 0;
+              while (queue.length > 0 && visited < 400) {
+                var el = queue.shift();
+                visited++;
+                var cs = window.getComputedStyle(el);
+                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+                var ox = cs.overflowX;
+                if (el !== body && (ox === 'auto' || ox === 'scroll' || cs.position === 'fixed')) continue;
+                if (el !== body) {
+                  var r = el.getBoundingClientRect();
+                  if (r.width > 2 && r.height > 2 && r.left >= -vw && r.right <= vw * 4) {
+                    if (r.left < minLeft) minLeft = r.left;
+                    if (r.right > maxRight) maxRight = r.right;
+                  }
+                }
+                var kids = el.children;
+                if (kids) {
+                  for (var i = 0; i < kids.length; i++) queue.push(kids[i]);
+                }
+              }
+              cw = Math.max(cw, Math.ceil(maxRight - Math.min(0, minLeft)));
+            }
+            var bodyRect = body.getBoundingClientRect();
+            var bodyStyle = window.getComputedStyle(body);
+            var mt = parseFloat(bodyStyle.marginTop) || 0;
+            var mb = parseFloat(bodyStyle.marginBottom) || 0;
+            var pb = parseFloat(bodyStyle.paddingBottom) || 0;
+            var sy = window.scrollY || 0;
+            var ch = Math.max(bodyRect.height + mt + mb, body.offsetHeight + mt + mb);
+            var bKids = body.children;
+            for (var j = 0; j < bKids.length; j++) {
+              var kr = bKids[j].getBoundingClientRect();
+              if (kr.height > 0) {
+                var kcs = window.getComputedStyle(bKids[j]);
+                var kb = kr.bottom + sy + (parseFloat(kcs.marginBottom) || 0) + pb;
+                if (kb > ch) ch = kb;
+              }
+            }
+            if (ch <= 0) {
+              ch = Math.max(root.scrollHeight || 0, body.scrollHeight || 0);
+            }
+            return { cw: cw, ch: ch };
+          }
+          function postHeight(force) {
             if (measuring) return;
             measuring = true;
             try {
@@ -1437,18 +1512,17 @@ internal enum AntigravityEmbedHTMLWrapper {
                 lastAppliedScale = 1;
               }
               var vw = root.clientWidth || window.innerWidth || 0;
-              var cw = Math.max(root.scrollWidth || 0, body.scrollWidth || 0);
-              var ch = Math.max(root.scrollHeight || 0, body.scrollHeight || 0);
+              var size = measureContentSize(root, body, vw);
               var scale = 1;
-              if (fitToWidth && vw > 0 && cw > vw + 2) {
-                scale = Math.max(0.35, Math.min(1, vw / cw));
+              if (fitToWidth && vw > 0 && size.cw > vw + 2) {
+                scale = Math.max(0.35, Math.min(1, vw / size.cw));
                 if (scale < 0.99) {
                   body.style.zoom = String(scale);
                   lastAppliedScale = scale;
                 }
               }
-              var h = Math.ceil(ch * scale);
-              if (h > 0 && Math.abs(h - lastPosted) > 2 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.embedHeight) {
+              var h = Math.ceil(size.ch * scale);
+              if (h > 0 && (force || Math.abs(h - lastPosted) > 2) && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.embedHeight) {
                 lastPosted = h;
                 window.webkit.messageHandlers.embedHeight.postMessage(h);
               }
@@ -1456,25 +1530,26 @@ internal enum AntigravityEmbedHTMLWrapper {
               measuring = false;
             }
           }
-          window.addEventListener('load', postHeight);
-          window.addEventListener('resize', postHeight);
-          window.addEventListener('orientationchange', postHeight);
+          window.__agyPostHeight = function() { postHeight(true); };
+          window.addEventListener('load', function() { postHeight(false); });
+          window.addEventListener('resize', function() { postHeight(false); });
+          window.addEventListener('orientationchange', function() { postHeight(false); });
           if (typeof ResizeObserver !== 'undefined') {
-            var ro = new ResizeObserver(postHeight);
+            var ro = new ResizeObserver(function() { postHeight(false); });
             if (document.body) {
               ro.observe(document.body);
-              postHeight();
+              postHeight(false);
             } else {
               document.addEventListener('DOMContentLoaded', function() {
                 if (document.body) ro.observe(document.body);
-                postHeight();
+                postHeight(false);
               });
             }
           } else if (document.readyState !== 'loading') {
-            postHeight();
+            postHeight(false);
           }
-          setTimeout(postHeight, 120);
-          setTimeout(postHeight, 450);
+          setTimeout(function() { postHeight(false); }, 120);
+          setTimeout(function() { postHeight(false); }, 450);
         })();
         """
     }
@@ -2313,6 +2388,40 @@ private final class InlineWKWebViewPool {
         }
     }
 
+    /// Adds one idle inline web view and starts its web content process.
+    func addIdleInlineWebView() {
+        guard idleScaledPool.count < maxScaledIdle else { return }
+        let entry = makeEntry(scaleToFitWidth: true)
+        entry.webView.loadHTMLString("", baseURL: nil)
+        idleScaledPool.append(entry)
+    }
+
+    private final class IdlePooledWebViewGuardDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction
+        ) async -> WKNavigationActionPolicy {
+            // While an offscreen HTML widget sits warm in the pool, block all delayed JS redirects
+            // and external app jumps so scrolled-away widgets can never escape the sandbox.
+            let url = navigationAction.request.url
+            if url?.absoluteString.lowercased() == "about:blank" {
+                return .allow
+            }
+            return .cancel
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            nil
+        }
+    }
+
+    private let idleGuardDelegate = IdlePooledWebViewGuardDelegate()
+
     func acquire(
         scaleToFitWidth: Bool,
         preferredSignature: SandboxedHTMLWidgetWebView.ContentSignature?,
@@ -2345,6 +2454,7 @@ private final class InlineWKWebViewPool {
         entry.messageProxy.target = coordinator
         activeProxies[ObjectIdentifier(entry.webView)] = entry.messageProxy
         entry.webView.navigationDelegate = coordinator
+        entry.webView.uiDelegate = coordinator
         return (entry.webView, matchedWarmSignature)
     }
 
@@ -2356,7 +2466,8 @@ private final class InlineWKWebViewPool {
         let id = ObjectIdentifier(webView)
         let proxy = activeProxies.removeValue(forKey: id)
         proxy?.target = nil
-        webView.navigationDelegate = nil
+        webView.navigationDelegate = idleGuardDelegate
+        webView.uiDelegate = idleGuardDelegate
 
         if let proxy {
             let maxCount = scaleToFitWidth ? maxScaledIdle : maxUnscaledIdle
@@ -2422,7 +2533,37 @@ private final class InlineWKWebViewPool {
         )
         config.userContentController.addUserScript(bridgeScript)
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = idleGuardDelegate
+        webView.uiDelegate = idleGuardDelegate
         return PooledEntry(webView: webView, messageProxy: proxy, scaleToFitWidth: scaleToFitWidth, lastSignature: nil)
+    }
+}
+
+/// Creates the first inline web views while a chat is idle. The first `WKWebView` in a process loads
+/// WebKit and launches its helper processes; doing that when a card scrolls into view freezes the scroll.
+@MainActor
+internal enum InlineWebPreviewPrewarmer {
+    private static let webViewCount = 2
+    private static var hasPrewarmed = false
+
+    static func prewarmIfNeeded(for steps: [CascadeStep], isBusy: @MainActor () -> Bool) async {
+        guard !hasPrewarmed, !steps.isEmpty else { return }
+        let hasWebPreview = await Task.detached(priority: .utility) {
+            steps.contains { $0.plannerResponse?.response.contains("<agent-embed") == true }
+        }.value
+        guard hasWebPreview, !hasPrewarmed else { return }
+
+        for _ in 0..<webViewCount {
+            repeat {
+                do {
+                    try await Task.sleep(for: .milliseconds(400))
+                } catch {
+                    return
+                }
+            } while isBusy()
+            hasPrewarmed = true
+            InlineWKWebViewPool.shared.addIdleInlineWebView()
+        }
     }
 }
 
@@ -2455,6 +2596,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator {
         Coordinator(
             scaleToFitWidth: scaleToFitWidth,
+            allowedRemoteURL: remoteURL,
             onHeightChange: { newHeight in
                 if abs(measuredHeight - newHeight) > 2.0 {
                     measuredHeight = newHeight
@@ -2485,6 +2627,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         if acquired.matchedWarmSignature {
             // Re-attached already-rendered DOM & IOSurface with zero re-parse or white flash.
             context.coordinator.lastLoadedSignature = sig
+            if measuredHeight < 40 {
+                webView.evaluateJavaScript("window.__agyPostHeight && window.__agyPostHeight()", completionHandler: nil)
+            }
         } else {
             loadContent(into: webView, coordinator: context.coordinator)
         }
@@ -2492,6 +2637,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.allowedRemoteURL = remoteURL
         context.coordinator.onHeightChange = { newHeight in
             if abs(measuredHeight - newHeight) > 2.0 {
                 measuredHeight = newHeight
@@ -2555,8 +2701,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let scaleToFitWidth: Bool
+        var allowedRemoteURL: URL?
         var onHeightChange: @MainActor (CGFloat) -> Void
         var onExternalLink: @MainActor (URL) -> Void
         fileprivate var lastLoadedSignature: ContentSignature? = nil
@@ -2564,16 +2711,18 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
 
         init(
             scaleToFitWidth: Bool,
+            allowedRemoteURL: URL?,
             onHeightChange: @escaping @MainActor (CGFloat) -> Void,
             onExternalLink: @escaping @MainActor (URL) -> Void
         ) {
             self.scaleToFitWidth = scaleToFitWidth
+            self.allowedRemoteURL = allowedRemoteURL
             self.onHeightChange = onHeightChange
             self.onExternalLink = onExternalLink
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "embedHeight" else { return }
+            guard message.name == "embedHeight", message.frameInfo.isMainFrame else { return }
             if let num = message.body as? NSNumber {
                 let h = CGFloat(num.doubleValue)
                 if h.isFinite && h >= 40 {
@@ -2589,14 +2738,43 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
-            if navigationAction.navigationType == .linkActivated,
-               let url = navigationAction.request.url,
-               let scheme = url.scheme?.lowercased(),
-               (scheme == "https" || scheme == "http" || scheme == "mailto") {
-                onExternalLink(url)
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            let decision = CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
+                url: navigationAction.request.url,
+                isMainFrame: isMainFrame,
+                isUserLinkTap: navigationAction.navigationType == .linkActivated,
+                allowedRemoteURL: allowedRemoteURL
+            )
+            switch decision {
+            case .allowInWebView:
+                return .allow
+            case .openExternally:
+                if let url = navigationAction.request.url {
+                    onExternalLink(url)
+                }
+                return .cancel
+            case .block:
                 return .cancel
             }
-            return .allow
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url,
+               CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
+                   url: url,
+                   isMainFrame: true,
+                   isUserLinkTap: true,
+                   allowedRemoteURL: allowedRemoteURL
+               ) == .openExternally {
+                onExternalLink(url)
+            }
+            return nil
         }
     }
 }

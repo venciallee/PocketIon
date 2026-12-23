@@ -142,6 +142,7 @@ object AndroidLiveUpdateBuilder {
     const val EXTRA_CASCADE_ID: String = "com.thousandtimes.pocketion.extra.CASCADE_ID"
     const val EXTRA_STEP_INDEX: String = "com.thousandtimes.pocketion.extra.STEP_INDEX"
     const val EXTRA_SHOWN_AT_EPOCH_MS: String = "com.thousandtimes.pocketion.extra.SHOWN_AT_EPOCH_MS"
+    const val EXTRA_APPROVAL_REQUEST_ID: String = "com.thousandtimes.pocketion.extra.APPROVAL_REQUEST_ID"
 
     private const val SEGMENT_UNIT: Int = 10
     // PocketIon v2 Tokens (Boards 001 & 142)
@@ -208,11 +209,15 @@ object AndroidLiveUpdateBuilder {
     /**
      * Builds a unique, per-(action, cascadeId) data URI (`pocketion://live-action/<action>/<encodedCascadeId>`)
      * so Android's `PendingIntent` matching (`Intent.filterEquals`) never collides across cards.
+     *
+     * [approvalRequestId] keeps two notifications of one conversation apart when they show different
+     * requests. Without it, posting the newer one would also change what the older one's Deny refuses.
      */
-    fun actionDataUriString(action: String, cascadeId: String): String {
+    fun actionDataUriString(action: String, cascadeId: String, approvalRequestId: String? = null): String {
         val encodedAction = encodeUriSegment(action)
         val encodedCascade = encodeUriSegment(cascadeId)
-        return "pocketion://live-action/$encodedAction/$encodedCascade"
+        val requestSuffix = approvalRequestId?.let { "/${encodeUriSegment(it)}" }.orEmpty()
+        return "pocketion://live-action/$encodedAction/$encodedCascade$requestSuffix"
     }
 
     /**
@@ -237,12 +242,16 @@ object AndroidLiveUpdateBuilder {
         cascadeId: String,
         stepIndex: Int,
         shownAtEpochMs: Long,
+        approvalRequestId: String? = null,
     ): Intent = Intent(context, receiverClass).apply {
         this.action = action
-        this.data = Uri.parse(actionDataUriString(action = action, cascadeId = cascadeId))
+        this.data = Uri.parse(
+            actionDataUriString(action = action, cascadeId = cascadeId, approvalRequestId = approvalRequestId),
+        )
         putExtra(EXTRA_CASCADE_ID, cascadeId)
         putExtra(EXTRA_STEP_INDEX, stepIndex)
         putExtra(EXTRA_SHOWN_AT_EPOCH_MS, shownAtEpochMs)
+        approvalRequestId?.let { putExtra(EXTRA_APPROVAL_REQUEST_ID, it) }
     }
 
     fun createActionPendingIntent(
@@ -252,9 +261,11 @@ object AndroidLiveUpdateBuilder {
         cascadeId: String,
         stepIndex: Int,
         shownAtEpochMs: Long,
+        approvalRequestId: String? = null,
+        requestCode: Int = actionRequestCode(action = action, cascadeId = cascadeId),
     ): PendingIntent = PendingIntent.getBroadcast(
         context,
-        actionRequestCode(action = action, cascadeId = cascadeId),
+        requestCode,
         createActionIntent(
             context = context,
             receiverClass = receiverClass,
@@ -262,6 +273,7 @@ object AndroidLiveUpdateBuilder {
             cascadeId = cascadeId,
             stepIndex = stepIndex,
             shownAtEpochMs = shownAtEpochMs,
+            approvalRequestId = approvalRequestId,
         ),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -319,6 +331,36 @@ object AndroidLiveUpdateBuilder {
 
     private fun encodeUriSegment(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
+    /** Shown when a notification decision did not reach the host, so the tap never fails silently. */
+    fun buildDecisionNotSentNotification(
+        context: Context,
+        contentIntent: PendingIntent,
+        isChinese: Boolean = false,
+        needsSignIn: Boolean = false,
+    ): Notification {
+        ensureChannels(context)
+        val body = decisionNotSentText(isChinese = isChinese, needsSignIn = needsSignIn)
+        return NotificationCompat.Builder(context, CHANNEL_WAITING_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(COLOR_WAITING)
+            .setContentTitle(if (isChinese) "操作未发送" else "Decision not sent")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setGroup(GROUP_STATUS_ALERTS)
+            .build()
+    }
+
+    internal fun decisionNotSentText(isChinese: Boolean, needsSignIn: Boolean): String = when {
+        needsSignIn && isChinese -> "Google 登录已过期。打开应用重新登录后再决定。"
+        needsSignIn -> "Your Google sign-in expired. Open the app, sign in again, then decide."
+        isChinese -> "这条请求可能已变化，或暂时无法确认。打开对话查看后再决定。"
+        else -> "This request may have changed or could not be confirmed. Open the conversation to review it."
+    }
 
     fun buildStatusAlertSpec(
         event: ConversationNotificationEvent,
@@ -661,6 +703,7 @@ object AndroidLiveUpdateBuilder {
         // - NEVER more than 3 actions
         // - `Next` ALWAYS first when `queueCount > 1` (`setAuthenticationRequired(false)`)
         // - `Allow` ONLY in 3rd slot when `queueCount > 1` (`setAuthenticationRequired(true)`)
+        // - `Deny` only when the shown request is known, so it can never refuse another one; `Open` takes its slot
         // - `Mark read` requires device unlock (`setAuthenticationRequired(true)`)
         // - `isJustRead` or settled `COMPLETED` or stale -> 0 buttons
         val effectiveQueueCount = snapshot.queueCount.coerceAtLeast(1)
@@ -699,12 +742,14 @@ object AndroidLiveUpdateBuilder {
 
         val actions: List<LiveUpdateActionSpec> = when {
             isJustRead || isStale || snapshot.phase == LiveProgressPhase.COMPLETED -> emptyList()
-            snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
-                if (hasQueueNext) {
-                    listOf(nextAction, denyAction, allowAction)
-                } else {
-                    listOf(denyAction, allowAction, openAction)
+            snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
+                val canDeny = snapshot.pendingApprovalRequestId != null
+                when {
+                    hasQueueNext -> listOf(nextAction, if (canDeny) denyAction else openAction, allowAction)
+                    canDeny -> listOf(denyAction, allowAction, openAction)
+                    else -> listOf(allowAction, openAction)
                 }
+            }
             snapshot.phase == LiveProgressPhase.RUNNING ->
                 if (hasQueueNext) {
                     listOf(nextAction, stopAction)

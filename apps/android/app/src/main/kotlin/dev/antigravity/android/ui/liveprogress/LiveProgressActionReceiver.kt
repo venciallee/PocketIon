@@ -10,7 +10,9 @@ import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.LiveQueueMarkReadOutcome
 import dev.antigravity.android.core.platform.LiveQueueTargetedActionOutcome
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LiveActionRejectionReason
 import dev.antigravity.shared.model.LiveQueueState
+import dev.antigravity.shared.protocol.AntigravityRpcError
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -182,24 +184,34 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                         shownAtEpochMs = shownAtEpochMs,
                         nowEpochMs = nowMs,
                     )
-                    if (evaluated !is LiveQueueTargetedActionOutcome.Accepted) return
-                    evaluated
+                    when (evaluated) {
+                        is LiveQueueTargetedActionOutcome.Accepted -> evaluated
+                        is LiveQueueTargetedActionOutcome.Ignored -> {
+                            // A tap in the first moments of a card was meant for the card before it. Any other
+                            // refusal means that the request changed, and the user has to hear that.
+                            if (evaluated.reason != LiveActionRejectionReason.LATE_TAP_TOO_SOON) {
+                                AndroidNotificationDispatcher.postDecisionNotSent(
+                                    context = appContext,
+                                    cascadeId = cascadeId,
+                                    needsSignIn = false,
+                                )
+                            }
+                            return
+                        }
+                    }
                 } else {
                     null
                 }
-
+                val approvalRequestId = intent.getStringExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID)
                 val pendingResult = goAsync()
                 val coordinator = AppGraph.coordinator(appContext)
                 AppGraph.appScope.launch {
                     try {
-                        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
                         val resolvedResult = runCatching {
-                            coordinator.resolveWaitingInteraction(
+                            coordinator.resolveShownApproval(
                                 cascadeId = cascadeId,
-                                stepIndex = stepIndex,
+                                requestId = approvalRequestId,
                                 decision = InteractionDecision.Reject,
-                                workspaceUri = summary?.workspaceUri,
-                                instanceUuidOverride = summary?.originInstanceUuid,
                             )
                         }
                         if (resolvedResult.isSuccess) {
@@ -207,6 +219,12 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                             applyPostActionQueueTransition(
                                 appContext = appContext,
                                 queueOutcome = queueOutcome,
+                            )
+                        } else {
+                            AndroidNotificationDispatcher.postDecisionNotSent(
+                                context = appContext,
+                                cascadeId = cascadeId,
+                                needsSignIn = resolvedResult.exceptionOrNull() is AntigravityRpcError.Unauthorized,
                             )
                         }
                         runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }

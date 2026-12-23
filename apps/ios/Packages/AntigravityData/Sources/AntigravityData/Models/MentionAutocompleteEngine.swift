@@ -41,19 +41,23 @@ public struct WorkspaceFileSearchItem: Codable, Sendable, Equatable, Identifiabl
     public let uri: String
     public let isDirectory: Bool
     public let isRecent: Bool
+    /// Found by the host after the bare `@` list was already on screen; see `MentionAutocompleteEngine.orderForBrowse`.
+    public var arrivedLate: Bool
 
     public init(
         path: String,
         displayName: String,
         uri: String,
         isDirectory: Bool = false,
-        isRecent: Bool = false
+        isRecent: Bool = false,
+        arrivedLate: Bool = false
     ) {
         self.path = path
         self.displayName = displayName
         self.uri = uri
         self.isDirectory = isDirectory
         self.isRecent = isRecent
+        self.arrivedLate = arrivedLate
     }
 }
 
@@ -299,7 +303,8 @@ public enum MentionAutocompleteEngine: Sendable {
                         subtitle: dirSubtitle,
                         chipLabel: "@\(title)",
                         targetUri: file.uri.isEmpty ? resolveFileUri(normPath, workspaceUri: workspaceUri) : file.uri,
-                        isRecent: file.isRecent
+                        isRecent: file.isRecent,
+                        arrivedLate: file.arrivedLate
                     )
                 )
             }
@@ -429,6 +434,40 @@ public enum MentionAutocompleteEngine: Sendable {
             return lhs.1 < rhs.1
         }
         return limitPerCategory(ranked.map(\.2), maxPerSection: maxPerSection)
+    }
+
+    /// Row order of the bare `@` list: files first, then conversations, rules, plugins. Files that the
+    /// host returned after the list was already open go to the end, so rows never move under the finger.
+    public static func orderForBrowse(_ candidates: [ContextCandidateItem]) -> [ContextCandidateItem] {
+        func sectionRank(_ item: ContextCandidateItem) -> Int {
+            switch item.category {
+            case .files, .folder:
+                if item.arrivedLate { return 6 }
+                return item.isRecent ? 0 : 1
+            case .mentions: return 2
+            case .rules: return 3
+            case .plugins: return 4
+            default: return 5
+            }
+        }
+        return candidates.enumerated()
+            .sorted { lhs, rhs in
+                let (left, right) = (sectionRank(lhs.element), sectionRank(rhs.element))
+                return left == right ? lhs.offset < rhs.offset : left < right
+            }
+            .map(\.element)
+    }
+
+    /// Adds `incoming` files to `shown` by path: rows already shown keep their place, new ones are appended.
+    public static func mergeSearchFiles(
+        shown: [WorkspaceFileSearchItem],
+        incoming: [WorkspaceFileSearchItem]
+    ) -> [WorkspaceFileSearchItem] {
+        guard !incoming.isEmpty else { return shown }
+        var seen = Set<String>()
+        return (shown + incoming).filter { item in
+            seen.insert(item.path.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()).inserted
+        }
     }
 
     public static func toAttachmentChip(

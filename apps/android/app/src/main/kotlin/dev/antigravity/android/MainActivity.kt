@@ -37,6 +37,7 @@ import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.liveprogress.defaultLiveProgressSpecSnapshot
 import dev.antigravity.android.ui.liveprogress.formatSharedPayloadForDraft
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ApprovalRequestReference
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.RemoteHostInstance
@@ -289,6 +290,7 @@ class MainActivity : FragmentActivity() {
             summaries = coordinator.syncState.value.summaries,
             isHostOnline = { summary -> coordinator.isHostOnlineForSummary(summary) },
             nowEpochMs = nowMs,
+            requestIdOf = { step -> ApprovalRequestReference.of(step).encoded },
         )
         if (updated.isEmpty) {
             store.clear()

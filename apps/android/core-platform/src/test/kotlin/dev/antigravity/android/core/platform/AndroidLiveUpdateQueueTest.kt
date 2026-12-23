@@ -93,6 +93,7 @@ class AndroidLiveUpdateQueueTest {
         assertEquals(0, decoded.frontWaitingTaskCount)
         assertEquals(0, decoded.frontRunningTaskCount)
         assertNull(decoded.pendingApprovalStepIndex)
+        assertNull(decoded.pendingApprovalRequestId)
     }
 
     @Test
@@ -140,6 +141,7 @@ class AndroidLiveUpdateQueueTest {
             totalSteps = 7,
             activeToolAction = "Run command",
             pendingApprovalCommand = "cargo test --all",
+            pendingApprovalRequestId = "request-1",
             focusIndex = 0,
             queueCount = 3,
             frontPhase = LiveProgressPhase.WAITING_APPROVAL,
@@ -162,6 +164,17 @@ class AndroidLiveUpdateQueueTest {
         val waitSingle = AndroidLiveUpdateBuilder.buildRenderSpec(base.copy(queueCount = 1), isChinese = false)
         assertEquals(listOf(LiveUpdateActionSlot.DENY, LiveUpdateActionSlot.ALLOW, LiveUpdateActionSlot.OPEN), waitSingle.actions.map { it.slot })
         assertTrue(waitSingle.actions[1].requiresAuthentication)
+
+        // Unknown request -> no Deny, because it could refuse another one. Allow still never follows Next directly.
+        val unknownRequest = base.copy(pendingApprovalRequestId = null)
+        assertEquals(
+            listOf(LiveUpdateActionSlot.NEXT, LiveUpdateActionSlot.OPEN, LiveUpdateActionSlot.ALLOW),
+            AndroidLiveUpdateBuilder.buildRenderSpec(unknownRequest, isChinese = false).actions.map { it.slot },
+        )
+        assertEquals(
+            listOf(LiveUpdateActionSlot.ALLOW, LiveUpdateActionSlot.OPEN),
+            AndroidLiveUpdateBuilder.buildRenderSpec(unknownRequest.copy(queueCount = 1), isChinese = false).actions.map { it.slot },
+        )
 
         // RUNNING, queueCount > 1 -> Next (2/3) · Stop
         val runMulti = AndroidLiveUpdateBuilder.buildRenderSpec(
@@ -328,6 +341,12 @@ class AndroidLiveUpdateQueueTest {
         assertNotEquals(uriA, uriB)
         assertNotEquals(uriA, uriNextA)
 
+        // Two requests of one conversation, or an old notification's Deny would refuse the newer request.
+        val denyFirst = AndroidLiveUpdateBuilder.actionDataUriString(AndroidLiveUpdateBuilder.ACTION_DENY, "conv/alpha 1", "alpha||4|a|b,c")
+        val denySecond = AndroidLiveUpdateBuilder.actionDataUriString(AndroidLiveUpdateBuilder.ACTION_DENY, "conv/alpha 1", "alpha||4|d|b,c")
+        assertNotEquals(denyFirst, denySecond)
+        assertFalse(denyFirst.contains("|"))
+
         val rcA1 = AndroidLiveUpdateBuilder.actionRequestCode(AndroidLiveUpdateBuilder.ACTION_MARK_READ, "conv/alpha 1")
         val rcA2 = AndroidLiveUpdateBuilder.actionRequestCode(AndroidLiveUpdateBuilder.ACTION_MARK_READ, "conv/alpha 1")
         val rcB = AndroidLiveUpdateBuilder.actionRequestCode(AndroidLiveUpdateBuilder.ACTION_MARK_READ, "conv/beta 2")
@@ -419,6 +438,24 @@ class AndroidLiveUpdateQueueTest {
         assertEquals(AndroidLiveQueuePolicy.MARK_READ_LAST_ITEM_CANCEL_DELAY_MS, lastRead.followUpDelayMs)
         assertTrue(lastRead.shouldCancelAfterDelay)
         assertNull(lastRead.nextSnapshot)
+    }
+
+    @Test
+    fun cardNamesTheRequestOfTheConversationItShows() {
+        val now = 1_700_000_000_000L
+        val state = LiveQueueState(
+            items = listOf(
+                sampleItem("wait-1", LiveQueueGroup.NEEDS_YOU).copy(pendingApprovalRequestId = "request-1"),
+                sampleItem("wait-2", LiveQueueGroup.NEEDS_YOU).copy(pendingApprovalRequestId = "request-2"),
+            ),
+            focusCascadeId = "wait-2",
+            shownAtEpochMs = now,
+        )
+
+        val shown = AndroidLiveQueuePolicy.toLiveProgressSnapshot(state, nowEpochMs = now)
+
+        assertEquals("wait-2", shown?.cascadeId)
+        assertEquals("request-2", shown?.pendingApprovalRequestId)
     }
 
     @Test

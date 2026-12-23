@@ -199,6 +199,7 @@ object AndroidLiveQueuePolicy {
             frontWaitingTaskCount = waitingCount,
             frontRunningTaskCount = runningCount,
             pendingApprovalStepIndex = focus.pendingApprovalStepIndex,
+            pendingApprovalRequestId = focus.pendingApprovalRequestId,
         )
     }
 
