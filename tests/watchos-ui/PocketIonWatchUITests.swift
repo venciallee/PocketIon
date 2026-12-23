@@ -15,10 +15,11 @@ final class PocketIonWatchUITests: XCTestCase {
         voiceInterrupted: Bool = false,
         approvalRisk: String? = nil,
         approvalCase: String? = nil,
-        deepLink: String? = nil
+        deepLink: String? = nil,
+        extraArguments: [String] = []
     ) -> XCUIApplication {
         let app = XCUIApplication()
-        var args = ["--watch-verify", verifyScene]
+        var args = ["--watch-verify", verifyScene] + extraArguments
         if wristLocked {
             args.append("--watch-wrist-locked")
             app.launchEnvironment["POCKETION_WATCH_WRIST_LOCKED"] = "1"
@@ -272,6 +273,74 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["watch.home.session.cas-rate-limiter"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["watch.home.session.cas-dark-mode-settings"].waitForExistence(timeout: 4))
+    }
+
+    // MARK: - Long conversation: opens at the latest message, earlier ones load on scroll
+
+    func testLongChatOpensAtLatestAndLoadsEarlierWithoutJumping() {
+        let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM", extraArguments: ["--watch-long-chat"])
+        let newest = message(33, in: app)
+        XCTAssertTrue(newest.waitForExistence(timeout: 8))
+        XCTAssertTrue(newest.isHittable, "Opens on the latest message")
+
+        let firstOfPage = message(24, in: app)
+        XCTAssertFalse(message(23, in: app).exists, "Earlier pages are not loaded up front")
+        for _ in 0..<12 where !message(23, in: app).exists { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(message(23, in: app).waitForExistence(timeout: 4), "Earlier page loads by itself")
+        XCTAssertTrue(firstOfPage.exists)
+        XCTAssertLessThan(
+            message(14, in: app).frame.maxY, 0,
+            "The new page is added above the screen, not under the reader"
+        )
+
+        for _ in 0..<40 where !message(0, in: app).isHittable { app.swipeDown() }
+        XCTAssertTrue(message(0, in: app).isHittable, "Can go all the way back to the first message")
+        XCTAssertFalse(app.descendants(matching: .any)["watch.chat.loadingEarlier"].exists)
+    }
+
+    func testEarlierPageArrivingMidScrollKeepsPlace() {
+        let app = launchWatchApp(
+            verifyScene: "W03_CHAT_STREAM", extraArguments: ["--watch-long-chat", "--watch-quick-history"]
+        )
+        XCTAssertTrue(message(33, in: app).waitForExistence(timeout: 8))
+        var didLoad = false
+        for _ in 0..<8 where !didLoad {
+            app.swipeDown(velocity: .fast)
+            didLoad = message(23, in: app).waitForExistence(timeout: 2)
+        }
+        XCTAssertTrue(didLoad)
+        XCTAssertLessThan(
+            message(14, in: app).frame.maxY, 0,
+            "The new page waits for the scroll to stop, then is added above the screen"
+        )
+    }
+
+    func testChatWithCardsOpensAtStartOfLastReply() {
+        let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM")
+        let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Load test passed.")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 8))
+        let controlRow = app.otherElements["watch.frame.controlRow"].frame
+        XCTAssertGreaterThanOrEqual(reply.frame.minY, controlRow.maxY, "The reply starts below the buttons")
+        XCTAssertLessThan(reply.frame.minY, controlRow.maxY + 40, "It is the first thing to read, with the cards below")
+        XCTAssertTrue(ensureVisible(app.buttons["watch.chat.diffPill"], in: app, maxSwipes: 3))
+    }
+
+    func testLongChatShowsRetryWhenEarlierPageFails() {
+        let app = launchWatchApp(verifyScene: "W03_CHAT_STREAM", extraArguments: ["--watch-long-chat-fails"])
+        XCTAssertTrue(message(33, in: app).waitForExistence(timeout: 8))
+        let retry = app.buttons["watch.chat.retryEarlier"]
+        for _ in 0..<14 where !(retry.exists && retry.isHittable) { app.swipeDown() }
+        XCTAssertTrue(retry.waitForExistence(timeout: 6))
+        XCTAssertFalse(message(23, in: app).exists)
+
+        retry.tap()
+        XCTAssertTrue(message(23, in: app).waitForExistence(timeout: 6))
+    }
+
+    private func message(_ index: Int, in app: XCUIApplication) -> XCUIElement {
+        let prefix = index.isMultiple(of: 2) ? "Question \(index)" : "Reply \(index)."
+        let format = index.isMultiple(of: 2) ? "label == %@" : "label BEGINSWITH %@"
+        return app.staticTexts.matching(NSPredicate(format: format, prefix)).firstMatch
     }
 
     // MARK: - WTC-03 & WTC-04: Chat Stream -> Artifact Walkthrough -> See Changes
@@ -611,6 +680,10 @@ final class PocketIonWatchUITests: XCTestCase {
                 body.waitForExistence(timeout: 6),
                 "Scene \(scene) must render WatchFrame body container"
             )
+            if scene == "W03_CHAT_STREAM" {
+                // A chat opens at its latest message. The gap below the control row is at its start.
+                for _ in 0..<6 where body.frame.minY < controlFrame.maxY - 2 { app.swipeDown() }
+            }
             XCTAssertGreaterThanOrEqual(
                 body.frame.minY,
                 controlFrame.maxY - 2,
