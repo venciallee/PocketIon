@@ -70,9 +70,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
@@ -200,6 +200,7 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -2147,7 +2148,7 @@ fun AgentsHomeScreen(
                                             imageVector = when {
                                                 selectedProject == null -> Icons.Rounded.FolderOff
                                                 isSelectedProjectCloud -> Icons.Rounded.Cloud
-                                                else -> Icons.Rounded.Folder
+                                                else -> Icons.Outlined.Folder
                                             },
                                             contentDescription = when {
                                                 selectedProject == null -> tr("No Project", "无项目")
@@ -2441,7 +2442,7 @@ fun AgentsHomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.AccountTree,
+                                            imageVector = ChatGlyphs.Branch,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(style.iconSizes.row),

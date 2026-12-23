@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Folder
@@ -67,6 +66,7 @@ import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContai
 import dev.antigravity.android.core.ui.components.AntigravityRunningArcIndicator
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
@@ -498,7 +498,7 @@ private fun BranchPickerRow(
         horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
         Icon(
-            imageVector = Icons.Rounded.AccountTree,
+            imageVector = ChatGlyphs.Branch,
             contentDescription = null,
             tint = colors.inkSecondary.copy(alpha = if (isDisabled) 0.45f else 0.85f),
             modifier = Modifier.size(16.dp),

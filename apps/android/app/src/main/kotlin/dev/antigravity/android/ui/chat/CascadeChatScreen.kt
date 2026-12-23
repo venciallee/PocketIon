@@ -70,7 +70,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -1891,7 +1890,7 @@ fun CascadeChatScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.AccountTree,
+                                                    imageVector = ChatGlyphs.Branch,
                                                     contentDescription = null,
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(20.dp),

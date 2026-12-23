@@ -27,7 +27,7 @@ internal object ChatGlyphs {
         )
     }
 
-    /** Fork, under a reply. */
+    /** Fork, under a reply, and a branch in rows and on Home. */
     val Branch: ImageVector by lazy { glyph("Branch", ACTION_STROKE, *BRANCH_PATHS) }
 
     /** The branch a conversation works on, at 13dp in the title. */
