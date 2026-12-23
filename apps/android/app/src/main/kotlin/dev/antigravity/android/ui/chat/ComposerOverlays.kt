@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -128,10 +127,10 @@ private fun slashCommandAccentSlot(command: String, isSkill: Boolean): PocketIon
 private fun slashOverlayFallbackIcon(command: String, isSkill: Boolean): ImageVector {
     if (isSkill) return SolidGlyphs.Sparkle
     return when (command.lowercase()) {
-        "/plan" -> Icons.Rounded.Map
-        "/goal" -> Icons.Rounded.Flag
+        "/plan" -> SolidGlyphs.Map
+        "/goal" -> SolidGlyphs.Flag
         "/schedule", "/automation" -> SolidGlyphs.Clock
-        "/btw" -> Icons.Rounded.ChatBubbleOutline
+        "/btw" -> SolidGlyphs.Chat
         "/review" -> Icons.Rounded.RateReview
         "/compact" -> Icons.Rounded.Compress
         else -> Icons.Rounded.Terminal
@@ -242,7 +241,7 @@ fun SlashMenuOverlayScreen(
                 .fillMaxWidth()
                 .testTag("slash-menu-card"),
             cornerRadius = style.radii.lg16,
-            containerColor = colors.surfacePopover,
+            containerColor = colors.surfaceMenu,
         ) {
             Column(
                 modifier = Modifier
@@ -260,11 +259,11 @@ fun SlashMenuOverlayScreen(
             ) {
                 Text(
                     text = tr("Commands and skills", "命令与技能"),
-                    style = style.typography.secondary.copy(fontSize = 14.sp),
-                    color = colors.inkMuted,
+                    style = style.typography.sectionCaption.copy(letterSpacing = 0.sp),
+                    color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
                 )
 
                 actionItems.forEachIndexed { idx, (cmd, desc) ->
@@ -274,7 +273,8 @@ fun SlashMenuOverlayScreen(
                             .defaultMinSize(minHeight = 56.dp)
                             .background(if (idx == 0) highlightWash else Color.Transparent)
                             .clickable { onSelectCommand(cmd) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .heightIn(min = SlashRowHeight)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                             .testTag("slash-item-${cmd.removePrefix("/")}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -289,18 +289,14 @@ fun SlashMenuOverlayScreen(
                         ) {
                             Text(
                                 text = cmd,
-                                style = style.typography.rowTitle.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
+                                style = style.typography.rowTitle.copy(fontFamily = FontFamily.Monospace),
                                 color = colors.inkReading,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = desc,
-                                style = style.typography.secondary,
+                                style = style.typography.bodyMedium,
                                 color = colors.inkSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -308,7 +304,7 @@ fun SlashMenuOverlayScreen(
                         }
                         Text(
                             text = tr("Command", "命令"),
-                            style = style.typography.secondary.copy(fontSize = 13.5.sp),
+                            style = style.typography.bodyMedium,
                             color = colors.inkMuted,
                             maxLines = 1,
                         )
@@ -323,7 +319,8 @@ fun SlashMenuOverlayScreen(
                                 .defaultMinSize(minHeight = 56.dp)
                                 .background(if (actionItems.isEmpty() && idx == 0) highlightWash else Color.Transparent)
                                 .clickable { onSelectCommand(cmd) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .heightIn(min = SlashRowHeight)
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
                                 .testTag("slash-skill-${cmd.removePrefix("/")}"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -338,18 +335,14 @@ fun SlashMenuOverlayScreen(
                             ) {
                                 Text(
                                     text = cmd,
-                                    style = style.typography.rowTitle.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
+                                    style = style.typography.rowTitle.copy(fontFamily = FontFamily.Monospace),
                                     color = colors.inkReading,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = desc,
-                                    style = style.typography.secondary,
+                                    style = style.typography.bodyMedium,
                                     color = colors.inkSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -357,7 +350,7 @@ fun SlashMenuOverlayScreen(
                             }
                             Text(
                                 text = tr("Skill", "技能"),
-                                style = style.typography.secondary.copy(fontSize = 13.5.sp),
+                                style = style.typography.bodyMedium,
                                 color = colors.inkMuted,
                                 maxLines = 1,
                             )
@@ -455,7 +448,7 @@ fun SlashCommandAutocompletePopup(
             .heightIn(max = maxHeight)
             .testTag("composer-slash-popup"),
         cornerRadius = style.radii.lg16,
-        containerColor = colors.surfacePopover,
+        containerColor = colors.surfaceMenu,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             var headerDragY by remember { mutableFloatStateOf(0f) }
@@ -478,15 +471,15 @@ fun SlashCommandAutocompletePopup(
                             },
                         )
                     }
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
                     .testTag("composer-slash-hint"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = tr("Commands and skills", "命令与技能"),
-                    style = style.typography.secondary.copy(fontSize = 14.sp),
-                    color = colors.inkMuted,
+                    style = style.typography.sectionCaption.copy(letterSpacing = 0.sp),
+                    color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -560,7 +553,8 @@ private fun SlashCommandAutocompleteRow(
             .defaultMinSize(minHeight = 56.dp)
             .background(if (isHighlighted) highlightWash else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .heightIn(min = SlashRowHeight)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .testTag("composer-slash-item-${cmd.command.removePrefix("/")}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -580,11 +574,7 @@ private fun SlashCommandAutocompleteRow(
             ) {
                 Text(
                     text = cmd.command,
-                    style = style.typography.rowTitle.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style = style.typography.rowTitle.copy(fontFamily = FontFamily.Monospace),
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -610,7 +600,7 @@ private fun SlashCommandAutocompleteRow(
 
             Text(
                 text = localizedSlashSummary(cmd, lang),
-                style = style.typography.secondary.copy(fontSize = 13.5.sp),
+                style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -619,7 +609,7 @@ private fun SlashCommandAutocompleteRow(
 
         Text(
             text = kindLabel,
-            style = style.typography.secondary.copy(fontSize = 13.5.sp),
+            style = style.typography.bodyMedium,
             color = colors.inkMuted,
             maxLines = 1,
         )
@@ -810,7 +800,7 @@ fun MentionAutocompletePopup(
             .heightIn(max = maxHeight)
             .testTag("composer-mention-popup"),
         cornerRadius = style.radii.lg16,
-        containerColor = colors.surfacePopover,
+        containerColor = colors.surfaceMenu,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Single muted hint line (no title, no close button, no filter pills)
@@ -1072,7 +1062,7 @@ private fun MentionCandidateRow(
 
         Text(
             text = kindLabel,
-            style = style.typography.secondary.copy(fontSize = 13.5.sp),
+            style = style.typography.bodyMedium,
             color = colors.inkMuted,
             maxLines = 1,
         )
@@ -1397,7 +1387,7 @@ fun V3ComposerSendButton(
             expanded = sendNowMenuExpanded && canOfferSendNow,
             onDismissRequest = { sendNowMenuExpanded = false },
             shape = RoundedCornerShape(style.radii.lg16),
-            containerColor = colors.surfacePopover,
+            containerColor = colors.surfaceMenu,
             border = BorderStroke(1.dp, colors.cardBorder),
             shadowElevation = 8.dp,
             modifier = Modifier
@@ -1475,3 +1465,5 @@ fun V3EditingQueuedMessageBar(
         }
     }
 }
+
+private val SlashRowHeight = 56.dp

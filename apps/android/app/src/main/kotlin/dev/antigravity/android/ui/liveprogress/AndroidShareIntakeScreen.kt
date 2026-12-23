@@ -325,7 +325,7 @@ fun AndroidShareIntakeScreen(
                 DropdownMenu(
                     expanded = hostMenuExpanded,
                     onDismissRequest = { hostMenuExpanded = false },
-                    containerColor = colors.surfacePopover,
+                    containerColor = colors.surfaceMenu,
                 ) {
                     knownLocalHosts.forEach { host ->
                         val selected = hostScope is AgentsHostFilterScope.LocalHost &&
@@ -471,7 +471,7 @@ fun AndroidShareIntakeScreen(
                 DropdownMenu(
                     expanded = projectMenuExpanded,
                     onDismissRequest = { projectMenuExpanded = false },
-                    containerColor = colors.surfacePopover,
+                    containerColor = colors.surfaceMenu,
                 ) {
                     allProjects.forEach { project ->
                         val isCurrent = project.id == selectedProject?.id
@@ -516,7 +516,7 @@ fun AndroidShareIntakeScreen(
                     DropdownMenu(
                         expanded = branchMenuExpanded,
                         onDismissRequest = { branchMenuExpanded = false },
-                        containerColor = colors.surfacePopover,
+                        containerColor = colors.surfaceMenu,
                     ) {
                         branchOptions.forEach { branch ->
                             val isCurrent = branch == selectedBranch

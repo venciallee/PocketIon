@@ -7092,7 +7092,7 @@ private fun DraftTargetSelectorBar(
             DropdownMenu(
                 expanded = projectMenuExpanded,
                 onDismissRequest = { projectMenuExpanded = false },
-                containerColor = colors.surfacePopover,
+                containerColor = colors.surfaceMenu,
             ) {
                 DropdownMenuItem(
                     text = { Text(localizedNoProject, color = colors.inkReading) },
@@ -7186,7 +7186,7 @@ private fun DraftTargetSelectorBar(
                 DropdownMenu(
                     expanded = hostMenuExpanded,
                     onDismissRequest = { hostMenuExpanded = false },
-                    containerColor = colors.surfacePopover,
+                    containerColor = colors.surfaceMenu,
                 ) {
                     pairedLocalHosts.forEach { host ->
                         val isSelected = draft.originInstanceUuid == host.instanceId ||

@@ -108,7 +108,14 @@ public data class AutomationItem(
     public val recentRuns: List<AutomationRunRecord> = emptyList(),
     public val optionId: String? = null,
     public val credentialExpirationTimeEpochMs: Long? = null,
-)
+) {
+    /** The line of the lists: when it runs, then where. [scheduleSummary] holds "project · schedule · model". */
+    public val listSummary: String
+        get() {
+            val parts = scheduleSummary.split(" · ")
+            return if (parts.size == 3) "${parts[1]} · ${parts[0]}" else scheduleSummary.ifBlank { projectSlug }
+        }
+}
 
 @Serializable(with = TriggerCredentialExpiryStatusSerializer::class)
 public enum class TriggerCredentialExpiryStatus {

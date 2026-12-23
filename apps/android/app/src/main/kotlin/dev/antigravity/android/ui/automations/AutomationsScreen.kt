@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,10 +25,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -50,11 +46,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -74,10 +68,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -86,11 +82,14 @@ import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonChip
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonOutlinedField
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
@@ -107,6 +106,7 @@ import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -211,7 +211,7 @@ fun AutomationsScreen(
         }
     }
 
-    val promptInput = rememberTextFieldState()
+    var promptInput by rememberSaveable { mutableStateOf("") }
     var sectionFilter by rememberSaveable { mutableStateOf<AutomationSectionKind?>(null) }
     var expandedMenuAutomationId by remember(initialExpandedMenuAutomationId) {
         mutableStateOf(initialExpandedMenuAutomationId)
@@ -304,14 +304,14 @@ fun AutomationsScreen(
     }
 
     fun submitQuickCreate() {
-        val text = promptInput.text.toString().trim()
+        val text = promptInput.trim()
         if (!coordinator.isVerificationMode) {
-            promptInput.clearText()
+            promptInput = ""
             onCreateWithPrompt(text)
             return
         }
         if (text.isEmpty()) return
-        promptInput.clearText()
+        promptInput = ""
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             coordinator.workspaceStore.createAutomationFromPrompt(
                 client = null,
@@ -400,16 +400,16 @@ fun AutomationsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = spacing.s12),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
                 ) {
                     // 2. Large Display Heading (Board 130)
                     Text(
                         text = tr("Automations", "自动化"),
-                        style = style.typography.headlineLarge,
+                        style = style.typography.headlineLarge.wholeLines(),
                         color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = spacing.s16),
+                        modifier = Modifier.padding(start = spacing.s16, end = spacing.s16, bottom = spacing.s6),
                     )
 
                     // 3. Single-line M3 FilterChip strip
@@ -572,41 +572,15 @@ fun AutomationsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
-                            OutlinedTextField(
-                                state = promptInput,
+                            PocketIonOutlinedField(
+                                value = promptInput,
+                                onValueChange = { promptInput = it },
+                                label = tr("Create with Prompt", "通过提示词创建"),
+                                placeholder = tr("Every weekday at 9, summarize…", "每个工作日 9 点总结…"),
+                                onDone = ::submitQuickCreate,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("input-automation-prompt"),
-                                labelPosition = TextFieldLabelPosition.Attached(alwaysMinimize = true),
-                                lineLimits = TextFieldLineLimits.SingleLine,
-                                shape = RoundedCornerShape(radii.sm8),
-                                label = {
-                                    Text(
-                                        text = tr("Create with Prompt", "通过提示词创建"),
-                                        style = style.typography.bodySmall,
-                                    )
-                                },
-                                placeholder = {
-                                    Text(
-                                        text = tr("Every weekday at 9, summarize…", "每个工作日 9 点总结…"),
-                                        style = style.typography.bodyLarge,
-                                        color = colors.inkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                onKeyboardAction = { submitQuickCreate() },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colors.slotIonBlue,
-                                    unfocusedBorderColor = colors.inkMuted.copy(alpha = 0.66f),
-                                    focusedLabelColor = colors.slotIonBlue,
-                                    unfocusedLabelColor = colors.inkSecondary,
-                                    focusedContainerColor = colors.canvasObsidian,
-                                    unfocusedContainerColor = colors.canvasObsidian,
-                                    cursorColor = colors.slotIonBlue,
-                                ),
                             )
 
                             PocketIonPrimaryButton(
@@ -614,7 +588,7 @@ fun AutomationsScreen(
                                 onClick = ::submitQuickCreate,
                                 size = PocketIonButtonSize.SMALL_40,
                                 modifier = Modifier
-                                    .padding(top = spacing.s6)
+                                    .padding(top = spacing.s8)
                                     .testTag("btn-create-automation"),
                             )
                         }
@@ -819,8 +793,8 @@ fun AutomationsScreen(
                                     leadingIcon = SolidGlyphs.Sparkle,
                                     size = PocketIonButtonSize.REGULAR_48,
                                     onClick = {
-                                        val seed = promptInput.text.toString().trim()
-                                        promptInput.clearText()
+                                        val seed = promptInput.trim()
+                                        promptInput = ""
                                         onCreateWithPrompt(seed)
                                     },
                                     modifier = Modifier
@@ -846,9 +820,7 @@ fun AutomationsScreen(
                                     val subtitleText = when {
                                         item.isRunningNow && isStarting -> tr("Starting…", "正在启动…")
                                         item.isRunningNow -> tr("Running now…", "正在运行…")
-                                        item.nextRunText.isNotBlank() && item.nextRunText != "Paused" ->
-                                            appendHostSuffixIfMultiOrigin("${item.scheduleSummary} · ${item.nextRunText}", item)
-                                        else -> appendHostSuffixIfMultiOrigin(item.scheduleSummary, item)
+                                        else -> appendHostSuffixIfMultiOrigin(item.listSummary, item)
                                     }
                                     AutomationSegmentedRow(
                                         item = item,
@@ -902,7 +874,7 @@ fun AutomationsScreen(
                                 alwaysOnItems.forEachIndexed { idx, item ->
                                     AutomationSegmentedRow(
                                         item = item,
-                                        subtitle = appendHostSuffixIfMultiOrigin("${item.scheduleSummary} · ${item.lastRunText}", item),
+                                        subtitle = appendHostSuffixIfMultiOrigin(item.listSummary, item),
                                         subtitleColor = if (item.needsReview) colors.slotAmberText else colors.inkSecondary,
                                         iconSlot = if (item.needsReview) PocketIonAccentSlot.AMBER else PocketIonAccentSlot.EMERALD,
                                         segmentPosition = PocketIonSegmentedPosition.forIndex(idx, alwaysOnItems.size),
@@ -949,7 +921,7 @@ fun AutomationsScreen(
                                 pausedItems.forEachIndexed { idx, item ->
                                     AutomationSegmentedRow(
                                         item = item,
-                                        subtitle = appendHostSuffixIfMultiOrigin(item.scheduleSummary, item),
+                                        subtitle = appendHostSuffixIfMultiOrigin(item.listSummary, item),
                                         subtitleColor = colors.inkMuted,
                                         iconSlot = PocketIonAccentSlot.NEUTRAL,
                                         segmentPosition = PocketIonSegmentedPosition.forIndex(idx, pausedItems.size),
@@ -1014,13 +986,13 @@ private fun AutomationSectionHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = style.spacing.s16)
-            .padding(top = style.spacing.s6),
+            .padding(vertical = style.spacing.s4),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
         Text(
             text = title,
-            style = style.typography.titleSmall,
+            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
             color = style.colors.inkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1029,7 +1001,7 @@ private fun AutomationSectionHeader(
         if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = style.colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1336,43 +1308,29 @@ private fun AutomationFilterChip(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    FilterChip(
-        selected = selected,
+    PocketIonChip(
         onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(style.radii.sm8),
-        label = {
-            Text(
-                text = label,
-                style = style.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
+        selected = selected,
+        modifier = modifier.semantics { this.selected = selected },
+        contentPadding = PaddingValues(
+            start = if (selected) 9.dp else 13.dp,
+            end = 13.dp,
+        ),
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = LineGlyphs.Tick,
+                contentDescription = null,
+                modifier = Modifier.size(style.spacing.s16),
             )
-        },
-        leadingIcon = if (selected) {
-            {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(style.iconSizes.badge),
-                )
-            }
-        } else null,
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = colors.tonalButtonBackground,
-            selectedLabelColor = colors.inkReading,
-            selectedLeadingIconColor = colors.inkReading,
-            containerColor = Color.Transparent,
-            labelColor = colors.inkReading,
-        ),
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = selected,
-            borderColor = colors.cardBorder,
-            selectedBorderColor = Color.Transparent,
-        ),
-    )
+        }
+        Text(
+            text = label,
+            style = style.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 @Composable
@@ -1443,7 +1401,7 @@ private fun AutomationRowActionControls(
             DropdownMenu(
                 expanded = isMenuExpanded,
                 onDismissRequest = onDismissOverflow,
-                containerColor = colors.surfacePopover,
+                containerColor = colors.surfaceMenu,
                 shape = RoundedCornerShape(style.radii.md12),
                 modifier = Modifier
                     .width(168.dp)
@@ -1669,7 +1627,7 @@ fun AutomationDetailScreen(
                         DropdownMenu(
                             expanded = detailMenuExpanded,
                             onDismissRequest = { detailMenuExpanded = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(radii.md12),
                             modifier = Modifier
                                 .width(168.dp)
@@ -1707,25 +1665,27 @@ fun AutomationDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = spacing.s12),
-                verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                verticalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 // 2. Large Display Title (Board 131)
                 Text(
                     text = automation.title,
-                    style = style.typography.headlineLarge,
+                    style = style.typography.headlineMedium.copy(lineHeight = 40.sp).wholeLines(),
                     color = colors.inkReading,
                     modifier = Modifier.padding(horizontal = spacing.s16),
                 )
 
                 // 3. Control Row: Emerald Switch + Active/Paused left | Run Now pill right
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(style.metrics.buttonSmallHeight),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                            .height(style.metrics.buttonSmallHeight)
                             .clip(RoundedCornerShape(radii.capsule))
                             .clickable(role = Role.Switch, onClick = togglePaused)
                             .padding(end = spacing.s10)
@@ -1743,7 +1703,7 @@ fun AutomationDetailScreen(
                                 automation.section == AutomationSectionKind.ALWAYS_ON -> tr("Always on", "持续运行")
                                 else -> tr("Active", "已启用")
                             },
-                            style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+                            style = style.typography.rowTitle.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isPaused) colors.inkSecondary else colors.inkReading,
                         )
                     }
@@ -1803,21 +1763,21 @@ fun AutomationDetailScreen(
                         .fillMaxWidth()
                         .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                 ) {
                     Text(
                         text = tr("Next run", "下次运行"),
-                        style = style.typography.labelMedium,
-                        color = colors.inkMuted,
+                        style = style.typography.bodyMedium.wholeLines(),
+                        color = colors.inkSecondary,
                     )
                     Text(
                         text = "·",
-                        style = style.typography.labelMedium,
-                        color = colors.inkMuted,
+                        style = style.typography.bodyMedium.wholeLines(),
+                        color = colors.inkSecondary,
                     )
                     Text(
                         text = nextRunDisplay,
-                        style = style.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        style = style.typography.bodyMedium.wholeLines(),
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1828,13 +1788,12 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.s16)
-                        .padding(top = spacing.s4),
+                        .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = tr("Instructions", "执行指令"),
-                        style = style.typography.titleSmall,
+                        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
                         color = colors.inkSecondary,
                         modifier = Modifier.weight(1f),
                     )
@@ -1845,7 +1804,7 @@ fun AutomationDetailScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(radii.sm8))
                             .clickable { onEdit(automation.id) }
-                            .padding(horizontal = spacing.s6, vertical = spacing.s2),
+                            .padding(vertical = spacing.s2),
                     )
                 }
 
@@ -1859,8 +1818,8 @@ fun AutomationDetailScreen(
                     Text(
                         text = automation.prompt,
                         style = style.typography.bodyLarge,
-                        color = colors.inkReading,
-                        modifier = Modifier.padding(spacing.s16),
+                        color = colors.inkBody,
+                        modifier = Modifier.padding(horizontal = spacing.s20, vertical = spacing.s14),
                     )
                 }
 
@@ -1869,13 +1828,12 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.s16)
-                        .padding(top = spacing.s4),
+                        .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = tr("Runs · ${automation.recentRuns.size}", "运行记录 · ${automation.recentRuns.size}"),
-                        style = style.typography.titleSmall,
+                        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
                         color = colors.inkSecondary,
                         modifier = Modifier.weight(1f),
                     )
@@ -1949,7 +1907,7 @@ fun AutomationDetailScreen(
                                     ) {
                                         when (run.status) {
                                             AutomationRunStatus.SUCCEEDED -> Icon(
-                                                imageVector = Icons.Rounded.Check,
+                                                imageVector = LineGlyphs.Tick,
                                                 contentDescription = null,
                                                 tint = statusSlot.textColor(colors),
                                                 modifier = Modifier.size(style.iconSizes.row),
@@ -2208,30 +2166,17 @@ fun AutomationEditScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = spacing.s4),
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(spacing.s14),
             ) {
                 // 1. Name OutlinedTextField (Board 132)
-                OutlinedTextField(
+                PocketIonOutlinedField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(tr("Name", "名称")) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(radii.sm8),
+                    label = tr("Name", "名称"),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .padding(top = spacing.s6)
                         .testTag("input-edit-automation-name"),
-                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.slotIonBlue,
-                        unfocusedBorderColor = colors.inkMuted.copy(alpha = 0.66f),
-                        focusedLabelColor = colors.slotIonBlue,
-                        unfocusedLabelColor = colors.inkSecondary,
-                        focusedContainerColor = colors.surfaceSheetContainer,
-                        unfocusedContainerColor = colors.surfaceSheetContainer,
-                        cursorColor = colors.slotIonBlue,
-                    ),
                 )
 
                 // 2. Nested 3-Row Segmented Card (Board 132: This computer [read-only] | Model | Project)
@@ -2244,7 +2189,7 @@ fun AutomationEditScreen(
                         containerColor = colors.surfacePopover,
                         leadingContent = {
                             PocketIonLeadingIconBox(
-                                icon = Icons.Rounded.LaptopMac,
+                                icon = SolidGlyphs.Laptop,
                                 slot = PocketIonAccentSlot.EMERALD,
                             )
                         },
@@ -2275,7 +2220,7 @@ fun AutomationEditScreen(
                         DropdownMenu(
                             expanded = modelMenuExpanded,
                             onDismissRequest = { modelMenuExpanded = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(radii.md12),
                         ) {
                             DropdownMenuItem(
@@ -2355,7 +2300,7 @@ fun AutomationEditScreen(
                         DropdownMenu(
                             expanded = projectMenuExpanded,
                             onDismissRequest = { projectMenuExpanded = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(radii.md12),
                         ) {
                             projectChoices.forEach { slug ->
@@ -2400,18 +2345,13 @@ fun AutomationEditScreen(
                             "在 $boundHostName 上使用本机文件与工具，仅支持定时触发。",
                         )
                     },
-                    style = style.typography.bodySmall,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
-                    modifier = Modifier.padding(horizontal = spacing.s8),
+                    modifier = Modifier.padding(horizontal = spacing.s4),
                 )
 
                 // 3. Trigger Section (Board 132: cadence + time inline dropdowns inside surfacePopover card)
-                Text(
-                    text = tr("Trigger", "触发方式"),
-                    style = style.typography.eyebrow,
-                    color = colors.inkSecondary,
-                    modifier = Modifier.padding(horizontal = spacing.s8),
-                )
+                PocketIonGroupCaption(tr("Trigger", "触发方式"))
 
                 Surface(
                     modifier = Modifier
@@ -2423,7 +2363,7 @@ fun AutomationEditScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(spacing.s14),
+                            .padding(horizontal = spacing.s16, vertical = spacing.s14),
                         verticalArrangement = Arrangement.spacedBy(spacing.s12),
                     ) {
                         Row(
@@ -2439,14 +2379,14 @@ fun AutomationEditScreen(
                             )
                             Text(
                                 text = if (isAlwaysOnAutomation) tr("Always on", "常驻") else tr("Scheduled", "定时执行"),
-                                style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+                                style = style.typography.rowTitle.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.inkReading,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = automation?.timezoneLabel ?: "GMT+8:00",
-                                style = style.typography.labelMedium,
-                                color = colors.inkMuted,
+                                style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
+                                color = colors.inkSecondary,
                             )
                         }
 
@@ -2498,7 +2438,7 @@ fun AutomationEditScreen(
 
                                 Text(
                                     text = tr("at", "于"),
-                                    style = style.typography.secondary,
+                                    style = style.typography.bodyLarge,
                                     color = colors.inkSecondary,
                                 )
 
@@ -2547,25 +2487,15 @@ fun AutomationEditScreen(
                 }
 
                 // 4. Instructions Multi-line OutlinedTextField (Board 132)
-                OutlinedTextField(
+                PocketIonOutlinedField(
                     value = prompt,
                     onValueChange = { prompt = it },
-                    label = { Text(tr("Instructions", "执行指令")) },
+                    label = tr("Instructions", "执行指令"),
+                    singleLine = false,
                     minLines = 3,
-                    shape = RoundedCornerShape(radii.sm8),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .padding(top = spacing.s6)
                         .testTag("input-edit-automation-prompt"),
-                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.slotIonBlue,
-                        unfocusedBorderColor = colors.slotIonBlue.copy(alpha = 0.65f),
-                        focusedLabelColor = colors.slotIonBlue,
-                        unfocusedLabelColor = colors.slotIonBlueText,
-                        focusedContainerColor = colors.surfaceSheetContainer,
-                        unfocusedContainerColor = colors.surfaceSheetContainer,
-                        cursorColor = colors.slotIonBlue,
-                    ),
                 )
 
                 // 5. Footer Caption
@@ -2574,21 +2504,21 @@ fun AutomationEditScreen(
                         "Each run opens a new conversation. Unattended runs deny approval gates automatically and mark the run as Needs review.",
                         "每次运行都会创建新对话。无人值守模式下需要审批的操作将自动拒绝，并标记为「待审查」。",
                     ),
-                    style = style.typography.bodySmall,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
-                    modifier = Modifier.padding(horizontal = spacing.s8),
+                    modifier = Modifier.padding(horizontal = spacing.s4),
                 )
 
                 // 6. Destructive Delete Action
                 PocketIonDestructiveButton(
                     text = tr("Delete automation", "删除自动化"),
                     textOnly = true,
-                    size = PocketIonButtonSize.REGULAR_48,
+                    size = PocketIonButtonSize.SMALL_40,
                     onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.testTag("btn-delete-automation"),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .testTag("btn-delete-automation"),
                 )
-
-                Spacer(modifier = Modifier.height(spacing.s8))
             }
         }
 
@@ -2626,19 +2556,18 @@ private fun SchedulePickerPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(style.radii.sm8),
-        color = colors.surfaceElevated,
-        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+        color = colors.tonalButtonBackground,
     ) {
         Row(
             modifier = Modifier
                 .defaultMinSize(minHeight = 36.dp)
-                .padding(horizontal = spacing.s12, vertical = spacing.s6),
+                .padding(horizontal = spacing.s12, vertical = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {
             Text(
                 text = label,
-                style = style.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inkReading,
                 maxLines = 1,
             )
@@ -2646,7 +2575,7 @@ private fun SchedulePickerPill(
                 imageVector = LineGlyphs.ChevronDown,
                 contentDescription = null,
                 tint = colors.inkSecondary,
-                modifier = Modifier.size(style.iconSizes.badge),
+                modifier = Modifier.size(spacing.s16),
             )
         }
     }

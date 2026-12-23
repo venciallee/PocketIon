@@ -1079,7 +1079,7 @@ internal fun UserInputStepView(
                             DropdownMenu(
                                 expanded = userMenuExpanded,
                                 onDismissRequest = { userMenuExpanded = false },
-                                containerColor = colors.surfacePopover,
+                                containerColor = colors.surfaceMenu,
                                 shape = RoundedCornerShape(style.radii.card),
                                 border = BorderStroke(1.dp, colors.cardBorder),
                             ) {
@@ -4129,7 +4129,7 @@ private fun PlannerResponseStepView(
                         DropdownMenu(
                             expanded = olderReplyMenuExpanded,
                             onDismissRequest = { olderReplyMenuExpanded = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(style.radii.card),
                             border = BorderStroke(1.dp, colors.cardBorder),
                         ) {
@@ -4265,7 +4265,7 @@ private fun PlannerResponseStepView(
                                 DropdownMenu(
                                     expanded = forkMenuExpanded && !isForkingConversation,
                                     onDismissRequest = { forkMenuExpanded = false },
-                                    containerColor = colors.surfacePopover,
+                                    containerColor = colors.surfaceMenu,
                                     shape = RoundedCornerShape(style.radii.card),
                                     border = BorderStroke(1.dp, colors.cardBorder),
                                 ) {
@@ -5538,7 +5538,7 @@ private fun ChatApprovalActionRow(
                 DropdownMenu(
                     expanded = allowMenuExpanded && enabled && !isAllowLoading,
                     onDismissRequest = { allowMenuExpanded = false },
-                    containerColor = colors.surfacePopover,
+                    containerColor = colors.surfaceMenu,
                     shape = RoundedCornerShape(style.radii.card),
                     border = BorderStroke(1.dp, colors.cardBorder),
                 ) {

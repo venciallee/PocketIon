@@ -17,7 +17,6 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
@@ -36,8 +35,6 @@ import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,10 +69,10 @@ fun SemanticIcon.toMaterialIcon(): ImageVector = when (this) {
     SemanticIcon.EMBED_ARTIFACT -> Icons.AutoMirrored.Rounded.InsertDriveFile
 
     // Permission Presets (Board 001 + Board 100)
-    SemanticIcon.PERMISSION_REVIEW -> Icons.Rounded.Visibility
+    SemanticIcon.PERMISSION_REVIEW -> SolidGlyphs.Eye
     SemanticIcon.PERMISSION_SANDBOX -> Icons.Rounded.Lock
-    SemanticIcon.PERMISSION_AUTO -> Icons.Rounded.VerifiedUser
-    SemanticIcon.PERMISSION_TURBO -> Icons.Rounded.GppMaybe
+    SemanticIcon.PERMISSION_AUTO -> SolidGlyphs.ShieldCheck
+    SemanticIcon.PERMISSION_TURBO -> SolidGlyphs.ShieldAlert
     SemanticIcon.PERMISSION_INHERIT_GLOBAL -> Icons.Rounded.Tune
 
     // Slash Commands (Board 059)

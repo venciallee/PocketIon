@@ -16,14 +16,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -265,7 +264,9 @@ fun PocketIonListRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    subtitleMaxLines: Int = 2,
     trailingValue: String? = null,
+    trailingValueColor: Color? = null,
     rhythm: PocketIonRowRhythm = PocketIonRowRhythm.ANDROID_M3,
     segmentPosition: PocketIonSegmentedPosition? = null,
     containerColor: Color? = null,
@@ -283,6 +284,7 @@ fun PocketIonListRow(
     val spacing = style.spacing
     val reducedMotion = style.reducedMotion
     val interactionSource = remember { MutableInteractionSource() }
+    val isOnSheet = LocalIsOnSheet.current
 
     val hasSubtitle = !subtitle.isNullOrBlank()
     val leadingInset = when (rhythm) {
@@ -311,8 +313,8 @@ fun PocketIonListRow(
     val resolvedBg by animateColorAsState(
         targetValue = when {
             containerColor != null -> containerColor
-            selected -> colors.surfaceSelectionTint
-            segmentPosition != null -> colors.surfaceElevated
+            selected -> if (isOnSheet) colors.surfaceRowSelected else colors.surfaceSelectionTint
+            segmentPosition != null -> if (isOnSheet) colors.surfacePopover else colors.surfaceElevated
             else -> Color.Transparent
         },
         animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
@@ -392,7 +394,7 @@ fun PocketIonListRow(
                     text = subtitle.orEmpty(),
                     style = style.typography.rowSubtitle,
                     color = colors.inkSecondary,
-                    maxLines = 2,
+                    maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -406,8 +408,12 @@ fun PocketIonListRow(
                 if (!trailingValue.isNullOrBlank()) {
                     Text(
                         text = trailingValue,
-                        style = style.typography.bodyMedium,
-                        color = colors.inkSecondary,
+                        style = if (trailingValueColor == null) {
+                            style.typography.bodyMedium
+                        } else {
+                            style.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        },
+                        color = trailingValueColor ?: colors.inkSecondary,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -417,7 +423,7 @@ fun PocketIonListRow(
                 }
                 if (showCheckmark) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = LineGlyphs.Tick,
                         contentDescription = null,
                         tint = colors.inkReading,
                         modifier = Modifier.size(style.iconSizes.row),
@@ -668,13 +674,12 @@ fun PocketIonCollapsibleCodeWell(
 }
 
 /**
- * Pill segmented radio control (Board 099 & Board 160: Reasoning Effort `Low · Medium · High · Extra High`,
- * `40dp` height, `20dp` capsule outline, hairline separators, animated selected tint + checkmark).
+ * The one segmented radio control: 40dp inside its hairline, one more between the parts, a check before the picked label.
  */
 @Composable
 fun <T> PocketIonSegmentedControl(
     options: List<T>,
-    selectedOption: T,
+    selectedOption: T?,
     labelFor: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
@@ -683,65 +688,61 @@ fun <T> PocketIonSegmentedControl(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val metrics = style.metrics
-    val reducedMotion = style.reducedMotion
+    val spacing = style.spacing
+    val colorSpec = AntigravityMotion.Springs.fastEffects<Color>(reducedMotion = style.reducedMotion)
     val shape = RoundedCornerShape(style.radii.buttonSmall)
+    // Four words and a check only just fit a phone.
+    val isTight = options.size > 3 && options.any { labelFor(it).length > 9 }
+    val labelGap = if (isTight) spacing.s2 else spacing.s6
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(metrics.buttonSmallHeight)
+            .height(metrics.buttonSmallHeight + metrics.dividerThickness * 2)
             .clip(shape)
-            .border(metrics.dividerThickness, colors.cardBorder, shape),
+            .border(metrics.dividerThickness, colors.outlineControl, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { index, option ->
             val isSelected = option == selectedOption
             val segmentBg by animateColorAsState(
-                targetValue = if (isSelected) {
-                    colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
+                targetValue = if (isSelected) colors.surfaceSegmentSelected else Color.Transparent,
+                animationSpec = colorSpec,
                 label = "segmentedControlBg",
             )
-            val segmentFg = if (isSelected) {
-                if (colors.isDark) colors.inkReading else colors.slotIonBlueText
-            } else {
-                colors.inkBody
-            }
+            val segmentFg by animateColorAsState(
+                targetValue = if (isSelected) colors.inkSelected else colors.inkReading,
+                animationSpec = colorSpec,
+                label = "segmentedControlFg",
+            )
 
             if (index > 0) {
                 Box(
                     modifier = Modifier
                         .width(metrics.dividerThickness)
-                        .height(metrics.buttonSmallHeight)
-                        .background(colors.cardBorder),
+                        .fillMaxHeight()
+                        .background(colors.outlineControl),
                 )
             }
 
-            val segmentTag = optionTestTag?.invoke(option)
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(metrics.buttonSmallHeight)
+                    .fillMaxHeight()
                     .background(segmentBg)
-                    .clickable(
-                        role = Role.RadioButton,
-                        onClick = { onSelect(option) },
-                    )
+                    .clickable(role = Role.RadioButton, onClick = { onSelect(option) })
                     .semantics { selected = isSelected }
-                    .let { base -> if (segmentTag != null) base.testTag(segmentTag) else base }
-                    .padding(horizontal = style.spacing.s4),
+                    .then(optionTestTag?.let { Modifier.testTag(it(option)) } ?: Modifier)
+                    .padding(horizontal = if (isTight) 0.dp else spacing.s2),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(style.spacing.s4, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(labelGap, Alignment.CenterHorizontally),
             ) {
                 if (isSelected) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = LineGlyphs.Tick,
                         contentDescription = null,
                         tint = segmentFg,
-                        modifier = Modifier.size(style.iconSizes.badge),
+                        modifier = Modifier.size(spacing.s16),
                     )
                 }
                 Text(

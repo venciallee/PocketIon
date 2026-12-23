@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -469,6 +470,7 @@ data class PocketIonComponentMetrics(
     val androidIconBoxSize: Dp = 40.dp,
     val androidIconBoxGlyphSize: Dp = 20.dp,
     val androidIconBoxFileGlyphSize: Dp = 22.dp,
+    val androidIconBoxWideGlyphSize: Dp = 29.dp,
 
     // Filter Pill & Floating Glass Controls (`v2-ds-standard` + Board 002)
     /** 32dp filter pill ("All 8" / "Docs 3", `v2-ds-standard`: height 32, padH 13, r16). */
@@ -519,7 +521,7 @@ data class PocketIonComponentMetrics(
     val switchWidth: Dp = 51.dp,
     val switchHeight: Dp = 31.dp,
     val switchThumbSize: Dp = 27.dp,
-    val sheetHandleWidth: Dp = 36.dp,
+    val sheetHandleWidth: Dp = 32.dp,
     val sheetHandleHeight: Dp = 4.dp,
     val sheetTopInset: Dp = 8.dp,
     val statusDotSize: Dp = 8.dp,
@@ -659,3 +661,8 @@ val MaterialTheme.pocketIonGlass: PocketIonGlassTokens
     @Composable
     @ReadOnlyComposable
     get() = LocalPocketIonGlass.current
+
+private val WholeLines = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+
+/** Gives a text the full height of its lines, as the boards draw it; without this Compose trims the first and the last. */
+fun TextStyle.wholeLines(): TextStyle = copy(lineHeightStyle = WholeLines)

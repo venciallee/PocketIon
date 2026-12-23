@@ -335,7 +335,7 @@ fun QueuedInlineMessageBubble(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
                 shape = RoundedCornerShape(style.radii.lg16),
-                containerColor = colors.surfacePopover,
+                containerColor = colors.surfaceMenu,
                 tonalElevation = 0.dp,
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, colors.cardBorder),

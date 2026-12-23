@@ -1268,7 +1268,7 @@ fun FullScreenImagePreviewDialog(
                         DropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(style.radii.lg16),
                             border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                         ) {

@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
@@ -58,11 +58,6 @@ fun DisplayOptionsOverlayScreen(
         modifier = modifier.background(colors.canvasObsidian),
         sheetModifier = Modifier.testTag("display-options-sheet"),
         scrimTestTag = "display-options-scrim",
-        contentPadding = PaddingValues(
-            start = spacing.s16,
-            end = spacing.s16,
-            bottom = spacing.s24,
-        ),
         backdrop = {
             AgentsSidebarDrawerOverlay(
                 coordinator = coordinator,
@@ -106,11 +101,11 @@ fun DisplayOptionsSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                start = spacing.s16,
-                end = spacing.s16,
+                start = spacing.s12,
+                end = spacing.s12,
                 bottom = spacing.s24,
             ),
-        verticalArrangement = Arrangement.spacedBy(spacing.s16),
+        verticalArrangement = Arrangement.spacedBy(spacing.s14),
     ) {
         PocketIonSheetHeader(
             title = tr("Display options", "显示选项"),
@@ -152,19 +147,14 @@ private fun DisplayOptionsSheetBody(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(spacing.s16),
+        verticalArrangement = Arrangement.spacedBy(spacing.s14),
     ) {
         // Section 1: Group by (`Project` | `Host` | `None`)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            Text(
-                text = tr("Group by", "分组方式"),
-                style = style.typography.titleSmall,
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = spacing.s4),
-            )
+            PocketIonGroupCaption(tr("Group by", "分组方式"))
             PocketIonSegmentedControl(
                 options = listOf(
                     DisplayGroupBy.PROJECT,
@@ -190,14 +180,9 @@ private fun DisplayOptionsSheetBody(
         // Section 2: Sort by (`Updated` | `Created` | `Title`)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            Text(
-                text = tr("Sort by", "排序方式"),
-                style = style.typography.titleSmall,
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = spacing.s4),
-            )
+            PocketIonGroupCaption(tr("Sort by", "排序方式"))
             PocketIonSegmentedControl(
                 options = listOf(
                     ConversationSortField.LAST_UPDATED,
@@ -272,7 +257,7 @@ private fun DisplayOptionsSheetBody(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.s4),
+                    .padding(start = spacing.s16, end = spacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {

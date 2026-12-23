@@ -78,7 +78,7 @@ fun ConversationMenuDropdown(
             isForkSubmenuExpanded = false
             onDismissRequest()
         },
-        containerColor = colors.surfacePopover,
+        containerColor = colors.surfaceMenu,
         shape = RoundedCornerShape(style.radii.lg16),
         border = BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = 8.dp,
@@ -132,7 +132,7 @@ fun ConversationMenuDropdown(
                         DropdownMenu(
                             expanded = isForkSubmenuExpanded,
                             onDismissRequest = { isForkSubmenuExpanded = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(style.radii.lg16),
                             border = BorderStroke(1.dp, colors.cardBorder),
                             shadowElevation = 8.dp,

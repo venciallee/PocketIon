@@ -40,19 +40,13 @@ import androidx.compose.material.icons.rounded.Info
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
-import dev.antigravity.android.ui.chat.versionStatusColor
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
@@ -116,6 +110,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -426,10 +421,10 @@ fun SettingsAndCustomizationsScreen(
                 }
                 val hostIcon = when {
                     isDemoMode -> Icons.Rounded.PlayArrow
-                    isOnlineConnected -> Icons.Rounded.LaptopMac
+                    isOnlineConnected -> SolidGlyphs.Laptop
                     isCloudOnlyOnline -> Icons.Rounded.CloudDone
                     isGoogleAuthExpired -> Icons.Rounded.Warning
-                    isUnpaired -> Icons.Rounded.QrCodeScanner
+                    isUnpaired -> LineGlyphs.QrCode
                     else -> Icons.Rounded.WifiOff
                 }
                 val activePermissionSummary = settingsState.permissionPresetFor(isRemote = false).localizedTitle(lang)
@@ -460,12 +455,10 @@ fun SettingsAndCustomizationsScreen(
                             actions = {
                                 PocketIonSecondaryButton(
                                     text = tr("Scan QR", "扫码配对"),
-                                    leadingIcon = Icons.Rounded.QrCodeScanner,
+                                    leadingIcon = LineGlyphs.QrCode,
                                     size = PocketIonButtonSize.SMALL_40,
                                     onClick = onScanNewQr,
-                                    modifier = Modifier
-                                        .padding(end = spacing.s8)
-                                        .testTag("btn-scan-new-qr"),
+                                    modifier = Modifier.testTag("btn-scan-new-qr"),
                                 )
                             },
                             modifier = Modifier.statusBarsPadding(),
@@ -478,7 +471,7 @@ fun SettingsAndCustomizationsScreen(
                             .padding(innerPadding)
                             .navigationBarsPadding()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = spacing.s16)
+                            .padding(horizontal = spacing.s12)
                             .padding(top = spacing.s8, bottom = spacing.s24),
                         verticalArrangement = Arrangement.spacedBy(spacing.s10),
                     ) {
@@ -533,7 +526,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Contrast,
+                                        icon = SolidGlyphs.Contrast,
                                         slot = PocketIonAccentSlot.VIOLET,
                                     )
                                 },
@@ -548,7 +541,7 @@ fun SettingsAndCustomizationsScreen(
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Language,
+                                            icon = SolidGlyphs.Globe,
                                             slot = PocketIonAccentSlot.CYAN,
                                         )
                                     },
@@ -558,7 +551,7 @@ fun SettingsAndCustomizationsScreen(
                                 DropdownMenu(
                                     expanded = languageMenuExpanded,
                                     onDismissRequest = { languageMenuExpanded = false },
-                                    containerColor = colors.surfacePopover,
+                                    containerColor = colors.surfaceMenu,
                                 ) {
                                     AppLanguage.entries.forEach { option ->
                                         DropdownMenuItem(
@@ -596,7 +589,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Notifications,
+                                        icon = SolidGlyphs.Bell,
                                         slot = PocketIonAccentSlot.CORAL,
                                     )
                                 },
@@ -615,7 +608,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.VerifiedUser,
+                                        icon = SolidGlyphs.ShieldCheck,
                                         slot = PocketIonAccentSlot.ION_BLUE,
                                     )
                                 },
@@ -629,7 +622,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.History,
+                                        icon = SolidGlyphs.History,
                                         slot = PocketIonAccentSlot.ION_BLUE,
                                     )
                                 },
@@ -681,12 +674,16 @@ fun SettingsAndCustomizationsScreen(
                             PocketIonListRow(
                                 title = tr("Versions", "版本兼容"),
                                 subtitle = versionSubtitle,
+                                subtitleMaxLines = 1,
                                 trailingValue = versionStatusText,
+                                trailingValueColor = colors.slotAmberText.takeIf {
+                                    versionAssessment.settingsStatus != DesktopVersionSettingsStatus.COMPATIBLE
+                                },
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Info,
+                                        icon = SolidGlyphs.Info,
                                         slot = PocketIonAccentSlot.NEUTRAL,
                                     )
                                 },
@@ -705,7 +702,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Sms,
+                                        icon = SolidGlyphs.Feedback,
                                         slot = PocketIonAccentSlot.CYAN,
                                     )
                                 },
@@ -721,7 +718,7 @@ fun SettingsAndCustomizationsScreen(
                                     segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.VerifiedUser,
+                                            icon = SolidGlyphs.ShieldCheck,
                                             slot = PocketIonAccentSlot.EMERALD,
                                         )
                                     },
@@ -746,7 +743,7 @@ fun SettingsAndCustomizationsScreen(
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Star,
+                                        icon = SolidGlyphs.Star,
                                         slot = PocketIonAccentSlot.AMBER,
                                     )
                                 },
@@ -876,7 +873,7 @@ fun SettingsAndCustomizationsScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = spacing.s16)
+                                .padding(horizontal = spacing.s12)
                                 .padding(top = spacing.s8, bottom = spacing.s28),
                             verticalArrangement = Arrangement.spacedBy(spacing.s12),
                         ) {
@@ -1116,7 +1113,7 @@ fun SettingsAndCustomizationsScreen(
                                                     showCheckmark = isSelected && versionBadge == null && hostOnline && !isDeleting,
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
-                                                            icon = Icons.Rounded.LaptopMac,
+                                                            icon = SolidGlyphs.Laptop,
                                                             slot = status.hostStatusSlot(),
                                                         )
                                                     },
@@ -1299,7 +1296,7 @@ fun SettingsAndCustomizationsScreen(
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.QrCodeScanner,
+                                            icon = LineGlyphs.QrCode,
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
@@ -1312,7 +1309,7 @@ fun SettingsAndCustomizationsScreen(
                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Info,
+                                            icon = SolidGlyphs.Info,
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
@@ -1468,7 +1465,7 @@ fun SettingsAndCustomizationsScreen(
             ) {
                 PocketIonPrimaryButton(
                     text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                    leadingIcon = Icons.Rounded.Star,
+                    leadingIcon = SolidGlyphs.Star,
                     onClick = {
                         showRateFallbackSheet = false
                         runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
@@ -1721,7 +1718,7 @@ private fun SettingsSubpageScaffold(
                 .padding(innerPadding)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s16)
+                .padding(horizontal = spacing.s12)
                 .padding(top = spacing.s8, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.s14),
             content = content,
@@ -2292,7 +2289,7 @@ private fun SettingsNotificationsSubpage(
                 segmentPosition = PocketIonSegmentedPosition.TOP,
                 leadingContent = {
                     PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Notifications,
+                        icon = SolidGlyphs.Bell,
                         slot = PocketIonAccentSlot.CORAL,
                     )
                 },
@@ -2318,7 +2315,7 @@ private fun SettingsNotificationsSubpage(
                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                 leadingContent = {
                     PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Notifications,
+                        icon = SolidGlyphs.Bell,
                         slot = PocketIonAccentSlot.NEUTRAL,
                     )
                 },
@@ -2420,7 +2417,7 @@ private fun SettingsMidTurnSubpage(
                     showCheckmark = selected,
                     leadingContent = {
                         PocketIonLeadingIconBox(
-                            icon = Icons.Rounded.History,
+                            icon = SolidGlyphs.History,
                             slot = PocketIonAccentSlot.ION_BLUE,
                         )
                     },

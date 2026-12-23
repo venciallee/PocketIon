@@ -3,7 +3,6 @@ package dev.antigravity.android.ui.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -12,10 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Unarchive
@@ -127,7 +123,7 @@ fun ConversationContextSheetScreen(
     val pinProjectLabel = if (isProjectPinned) {
         tr("Unpin Project", "取消置顶项目")
     } else {
-        tr("Copy ID", "复制 ID")
+        tr("Pin Project", "置顶项目")
     }
     val renameLabel = tr("Rename", "重命名")
     val unreadLabel = if (isUnread) tr("Mark as read", "标为已读") else tr("Mark as unread", "标为未读")
@@ -145,7 +141,7 @@ fun ConversationContextSheetScreen(
                 key = "pin",
                 label = pinLabel,
                 testTag = "action-pin",
-                icon = Icons.Rounded.PushPin,
+                icon = LineGlyphs.Pin,
                 onClick = {
                     coordinator.toggleConversationPinned(targetCascadeId)
                     onDismiss()
@@ -158,7 +154,7 @@ fun ConversationContextSheetScreen(
                     key = "pin-project",
                     label = pinProjectLabel,
                     testTag = "action-pin-project",
-                    icon = Icons.Rounded.PushPin,
+                    icon = LineGlyphs.Pin,
                     onClick = {
                         coordinator.toggleProjectPinned(resolvedProject.id)
                         onDismiss()
@@ -195,12 +191,8 @@ fun ConversationContextSheetScreen(
                 key = "copy",
                 label = copyLabel,
                 testTag = "action-copy",
-                icon = Icons.Rounded.ContentCopy,
-                trailingIcon = if (isCopyExpanded) {
-                    LineGlyphs.ChevronDown
-                } else {
-                    LineGlyphs.ChevronRight
-                },
+                icon = LineGlyphs.Copy,
+                trailingIcon = if (isCopyExpanded) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
                 onClick = { isCopyExpanded = !isCopyExpanded },
             ),
         )
@@ -250,7 +242,7 @@ fun ConversationContextSheetScreen(
                     key = "stop",
                     label = stopLabel,
                     testTag = "action-stop",
-                    icon = Icons.Rounded.StopCircle,
+                    icon = LineGlyphs.Stop,
                     slot = PocketIonAccentSlot.AMBER,
                     onClick = {
                         coordinator.stopConversation(targetCascadeId)
@@ -264,7 +256,7 @@ fun ConversationContextSheetScreen(
                 key = "archive",
                 label = archiveLabel,
                 testTag = "action-archive",
-                icon = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                icon = LineGlyphs.Archive,
                 onClick = {
                     coordinator.setConversationArchived(targetCascadeId, isArchived = !isArchived)
                     onDismiss()
@@ -276,7 +268,7 @@ fun ConversationContextSheetScreen(
                 key = "delete",
                 label = deleteLabel,
                 testTag = "action-delete",
-                icon = Icons.Rounded.DeleteOutline,
+                icon = LineGlyphs.Trash,
                 slot = PocketIonAccentSlot.CORAL,
                 isDestructive = true,
                 onClick = { showDeleteConfirmDialog = true },
@@ -293,11 +285,6 @@ fun ConversationContextSheetScreen(
                 .fillMaxSize()
                 .background(colors.canvasObsidian),
             sheetModifier = Modifier.testTag("context-menu-sheet"),
-            contentPadding = PaddingValues(
-                start = spacing.s16,
-                end = spacing.s16,
-                bottom = spacing.s24,
-            ),
             backdrop = {
                 AgentsSidebarDrawerOverlay(
                     coordinator = coordinator,
@@ -343,8 +330,9 @@ fun ConversationContextSheetScreen(
                                     PocketIonLeadingIconBox(
                                         icon = item.icon,
                                         slot = item.slot,
+                                        containerColor = colors.androidIconBoxNeutral,
                                         iconTint = if (item.slot == PocketIonAccentSlot.NEUTRAL) {
-                                            colors.inkReading
+                                            colors.inkSecondary
                                         } else {
                                             null
                                         },

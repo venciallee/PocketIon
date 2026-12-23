@@ -3,14 +3,10 @@ package dev.antigravity.android.ui.projects
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,24 +14,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,25 +38,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonOutlinedField
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
@@ -217,18 +206,6 @@ fun CreateProjectScreen(
         if (q.isEmpty()) repos else repos.filter { it.fullName.lowercase().contains(q) }
     }
 
-    val outlinedFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.slotIonBlue,
-        unfocusedBorderColor = colors.cardBorder,
-        focusedLabelColor = colors.slotIonBlue,
-        unfocusedLabelColor = colors.inkSecondary,
-        focusedContainerColor = colors.surfaceSheetContainer,
-        unfocusedContainerColor = colors.surfaceSheetContainer,
-        focusedTextColor = colors.inkReading,
-        unfocusedTextColor = colors.inkReading,
-        cursorColor = colors.slotIonBlue,
-    )
-
     val submitProject = {
         val activeTarget = effectiveRunsOn
         if (activeTarget != null) {
@@ -270,11 +247,6 @@ fun CreateProjectScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.canvasObsidian),
-            contentPadding = PaddingValues(
-                start = spacing.s16,
-                end = spacing.s16,
-                bottom = spacing.s20,
-            ),
             footer = {
                 PocketIonPrimaryButton(
                     text = tr("Create Project", "创建项目"),
@@ -283,6 +255,7 @@ fun CreateProjectScreen(
                     enabled = canSubmit,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = spacing.s4)
                         .testTag("btn-create-project-submit"),
                 )
             },
@@ -292,19 +265,14 @@ fun CreateProjectScreen(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(spacing.s16),
+                verticalArrangement = Arrangement.spacedBy(spacing.s14),
             ) {
                 // 1. Runs on (Board 031 M3 2-segment pill or explicit 0-host / offline states)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
                 ) {
-                    Text(
-                        text = tr("Runs on", "运行环境"),
-                        style = style.typography.titleSmall,
-                        color = colors.inkSecondary,
-                        modifier = Modifier.padding(horizontal = spacing.s4),
-                    )
+                    PocketIonGroupCaption(tr("Runs on", "运行环境"))
 
                     if (!targetResolution.hasAnyAvailableTarget) {
                         PocketIonStateCard(
@@ -343,21 +311,27 @@ fun CreateProjectScreen(
                         )
                     } else {
                         val activeDesktopLabel = selectedOnlineHost?.displayName ?: tr("Desktop", "桌面设备")
-                        RuntimeSegmentedSelector(
-                            desktopLabel = activeDesktopLabel,
-                            showCloudOption = targetResolution.isCloudAvailable,
-                            isDesktopSelected = effectiveRunsOn == ProjectRuntimeTarget.MAC_BOOK_PRO,
-                            onSelectDesktop = {
+                        val cloudLabel = tr("Cloud", "云端")
+                        PocketIonSegmentedControl(
+                            options = listOfNotNull(
+                                ProjectRuntimeTarget.MAC_BOOK_PRO,
+                                ProjectRuntimeTarget.CLOUD.takeIf { targetResolution.isCloudAvailable },
+                            ),
+                            selectedOption = effectiveRunsOn,
+                            labelFor = { target ->
+                                if (target == ProjectRuntimeTarget.CLOUD) cloudLabel else activeDesktopLabel
+                            },
+                            onSelect = { target ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                runsOn = ProjectRuntimeTarget.MAC_BOOK_PRO
-                                if (selectedHostId == null) {
+                                runsOn = target
+                                if (target == ProjectRuntimeTarget.CLOUD) {
+                                    deviceRowMenuExpanded = false
+                                } else if (selectedHostId == null) {
                                     selectedHostId = targetResolution.defaultHost?.instanceId
                                 }
                             },
-                            onSelectCloud = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                deviceRowMenuExpanded = false
-                                runsOn = ProjectRuntimeTarget.CLOUD
+                            optionTestTag = { target ->
+                                if (target == ProjectRuntimeTarget.CLOUD) "runtime-cloud" else "runtime-local"
                             },
                             modifier = Modifier.testTag("runtime-segmented-row"),
                         )
@@ -372,7 +346,7 @@ fun CreateProjectScreen(
                 ) { activeTarget ->
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s16),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s14),
                     ) {
                         when (activeTarget) {
                             ProjectRuntimeTarget.MAC_BOOK_PRO -> {
@@ -402,7 +376,7 @@ fun CreateProjectScreen(
                                             },
                                             trailingContent = {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                                    imageVector = LineGlyphs.ChevronDown,
                                                     contentDescription = tr("Switch online device", "切换在线设备"),
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(style.iconSizes.toolbar),
@@ -413,7 +387,7 @@ fun CreateProjectScreen(
                                         DropdownMenu(
                                             expanded = deviceRowMenuExpanded,
                                             onDismissRequest = { deviceRowMenuExpanded = false },
-                                            containerColor = colors.surfacePopover,
+                                            containerColor = colors.surfaceMenu,
                                         ) {
                                             targetResolution.onlineHosts.forEach { host ->
                                                 val isChosen = host.instanceId == selectedOnlineHost?.instanceId
@@ -469,14 +443,9 @@ fun CreateProjectScreen(
                                 // Source section (Board 031: Desktop folder picker row only — no fake local clone/worktree)
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
                                 ) {
-                                    Text(
-                                        text = tr("Source", "项目来源"),
-                                        style = style.typography.titleSmall,
-                                        color = colors.inkSecondary,
-                                        modifier = Modifier.padding(horizontal = spacing.s4),
-                                    )
+                                    PocketIonGroupCaption(tr("Source", "项目来源"))
 
                                     PocketIonSegmentedGroup {
                                         PocketIonListRow(
@@ -492,32 +461,24 @@ fun CreateProjectScreen(
                                             },
                                             rhythm = PocketIonRowRhythm.ANDROID_M3,
                                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                                            selected = true,
                                             showChevron = true,
                                             onClick = { showFolderPicker = true },
                                             modifier = Modifier.testTag("btn-browse-folder"),
                                             leadingContent = {
                                                 PocketIonLeadingIconBox(
-                                                    icon = Icons.Rounded.FolderOpen,
+                                                    icon = SolidGlyphs.Folder,
                                                     slot = PocketIonAccentSlot.NEUTRAL,
-                                                    iconTint = colors.inkReading,
                                                 )
                                             },
                                         )
                                     }
 
-                                    OutlinedTextField(
+                                    PocketIonOutlinedField(
                                         value = localFolderPath,
                                         onValueChange = { localFolderPath = it },
-                                        label = { Text(tr("Folder path (optional)", "文件夹路径（可选）")) },
-                                        placeholder = {
-                                            Text(
-                                                text = tr("/path/to/folder on $hostName", "$hostName 上的目录绝对路径"),
-                                                style = style.typography.mono14,
-                                                color = colors.inkMuted,
-                                            )
-                                        },
-                                        trailingIcon = if (trimmedFolder.isNotEmpty()) {
+                                        label = tr("Folder path (optional)", "文件夹路径（可选）"),
+                                        placeholder = tr("/path/to/folder on $hostName", "$hostName 上的目录绝对路径"),
+                                        trailingContent = if (trimmedFolder.isNotEmpty()) {
                                             {
                                                 IconButton(
                                                     onClick = { localFolderPath = "" },
@@ -534,84 +495,54 @@ fun CreateProjectScreen(
                                         } else {
                                             null
                                         },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(radii.chip),
                                         modifier = Modifier
-                                            .fillMaxWidth()
+                                            .padding(top = spacing.s6)
                                             .testTag("input-local-folder-path"),
-                                        textStyle = style.typography.mono14.copy(color = colors.inkReading),
-                                        colors = outlinedFieldColors,
                                     )
                                 }
 
-                                OutlinedTextField(
+                                PocketIonOutlinedField(
                                     value = projectName,
                                     onValueChange = { projectName = it },
-                                    label = { Text(tr("Name", "项目名称")) },
-                                    placeholder = if (derivedNameFromFolderPath.isNotEmpty()) {
-                                        {
-                                            Text(
-                                                text = derivedNameFromFolderPath,
-                                                style = style.typography.bodyLarge,
-                                                color = colors.inkMuted,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(radii.chip),
+                                    label = tr("Name", "项目名称"),
+                                    placeholder = derivedNameFromFolderPath.takeIf { it.isNotEmpty() },
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .padding(top = spacing.s6)
                                         .testTag("input-project-name"),
-                                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                                    colors = outlinedFieldColors,
                                 )
                             }
 
                             ProjectRuntimeTarget.CLOUD -> {
-                                OutlinedTextField(
+                                PocketIonOutlinedField(
                                     value = projectName,
                                     onValueChange = { projectName = it },
-                                    label = { Text(tr("Name", "项目名称")) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(radii.chip),
+                                    label = tr("Name", "项目名称"),
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .padding(top = spacing.s6)
                                         .testTag("input-project-name"),
-                                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                                    colors = outlinedFieldColors,
                                 )
 
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    verticalArrangement = Arrangement.spacedBy(spacing.s14),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = spacing.s4),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = tr("Source · Optional", "资源 · 可选"),
-                                            style = style.typography.titleSmall,
-                                            color = colors.inkSecondary,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (sourceKind != ProjectSourceKind.NONE) {
-                                            PocketIonTextActionButton(
-                                                text = tr("Clear", "清除"),
-                                                onClick = {
-                                                    sourceKind = ProjectSourceKind.NONE
-                                                    selectedRepo = null
-                                                    driveFolderUrl = ""
-                                                },
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.testTag("btn-clear-resource"),
-                                            )
-                                        }
-                                    }
+                                    PocketIonGroupCaption(
+                                        text = tr("Source · Optional", "资源 · 可选"),
+                                        trailingContent = {
+                                            if (sourceKind != ProjectSourceKind.NONE) {
+                                                PocketIonTextActionButton(
+                                                    text = tr("Clear", "清除"),
+                                                    onClick = {
+                                                        sourceKind = ProjectSourceKind.NONE
+                                                        selectedRepo = null
+                                                        driveFolderUrl = ""
+                                                    },
+                                                    tint = colors.inkSecondary,
+                                                    modifier = Modifier.testTag("btn-clear-resource"),
+                                                )
+                                            }
+                                        },
+                                    )
 
                                     val isGithub = sourceKind == ProjectSourceKind.GITHUB_REPO
                                     val isDrive = sourceKind == ProjectSourceKind.DRIVE_FOLDER
@@ -778,17 +709,13 @@ fun CreateProjectScreen(
                                         )
                                     }
                                 } else if (sourceKind == ProjectSourceKind.DRIVE_FOLDER) {
-                                    OutlinedTextField(
+                                    PocketIonOutlinedField(
                                         value = driveFolderUrl,
                                         onValueChange = { driveFolderUrl = it },
-                                        label = { Text(tr("Google Drive folder link", "Google Drive 文件夹链接")) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(radii.chip),
+                                        label = tr("Google Drive folder link", "Google Drive 文件夹链接"),
                                         modifier = Modifier
-                                            .fillMaxWidth()
+                                            .padding(top = spacing.s6)
                                             .testTag("input-drive-url"),
-                                        textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                                        colors = outlinedFieldColors,
                                     )
                                 }
 
@@ -797,8 +724,8 @@ fun CreateProjectScreen(
                                         "Connected resources are mounted in your cloud environment. You can skip this and add resources later.",
                                         "关联的资源将挂载到云端环境中，也可以直接留空跳过。",
                                     ),
-                                    style = style.typography.bodySmall,
-                                    color = colors.inkMuted,
+                                    style = style.typography.bodyMedium,
+                                    color = colors.inkSecondary,
                                     modifier = Modifier.padding(horizontal = spacing.s4),
                                 )
                             }
@@ -830,123 +757,6 @@ fun CreateProjectScreen(
                 },
                 onDismiss = { showFolderPicker = false },
             )
-        }
-    }
-}
-
-@Composable
-private fun RuntimeSegmentedSelector(
-    desktopLabel: String,
-    showCloudOption: Boolean,
-    isDesktopSelected: Boolean,
-    onSelectDesktop: () -> Unit,
-    onSelectCloud: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val metrics = style.metrics
-    val reducedMotion = style.reducedMotion
-    val shape = RoundedCornerShape(style.radii.buttonSmall)
-
-    val desktopBg by animateColorAsState(
-        targetValue = if (isDesktopSelected) {
-            colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
-        label = "runtimeDesktopBg",
-    )
-    val cloudBg by animateColorAsState(
-        targetValue = if (!isDesktopSelected) {
-            colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
-        label = "runtimeCloudBg",
-    )
-    val selectedFg = if (colors.isDark) colors.inkReading else colors.slotIonBlueText
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(metrics.buttonSmallHeight)
-            .clip(shape)
-            .border(metrics.dividerThickness, colors.cardBorder, shape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(metrics.buttonSmallHeight)
-                .background(desktopBg)
-                .clickable(role = Role.RadioButton, onClick = onSelectDesktop)
-                .semantics { selected = isDesktopSelected }
-                .padding(horizontal = style.spacing.s8)
-                .testTag("runtime-local"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6, Alignment.CenterHorizontally),
-        ) {
-            if (isDesktopSelected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = selectedFg,
-                    modifier = Modifier.size(style.iconSizes.badge),
-                )
-            }
-            Text(
-                text = desktopLabel,
-                style = style.typography.labelLarge.copy(
-                    fontWeight = if (isDesktopSelected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = if (isDesktopSelected) selectedFg else colors.inkBody,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        if (showCloudOption) {
-            Box(
-                modifier = Modifier
-                    .width(metrics.dividerThickness)
-                    .height(metrics.buttonSmallHeight)
-                    .background(colors.cardBorder),
-            )
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(metrics.buttonSmallHeight)
-                    .background(cloudBg)
-                    .clickable(role = Role.RadioButton, onClick = onSelectCloud)
-                    .semantics { selected = !isDesktopSelected }
-                    .padding(horizontal = style.spacing.s8)
-                    .testTag("runtime-cloud"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(style.spacing.s6, Alignment.CenterHorizontally),
-            ) {
-                if (!isDesktopSelected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = selectedFg,
-                        modifier = Modifier.size(style.iconSizes.badge),
-                    )
-                }
-                Text(
-                    text = tr("Cloud", "云端"),
-                    style = style.typography.labelLarge.copy(
-                        fontWeight = if (!isDesktopSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                    color = if (!isDesktopSelected) selectedFg else colors.inkBody,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

@@ -26,11 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -84,14 +79,12 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteFolderPathUtils
-import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import dev.antigravity.shared.model.localizedTitle
@@ -364,7 +357,7 @@ fun AddContextSheetScreen(
             if (coordinator.isVerificationMode || !isCloudSession) {
                 add(
                     AddContextRowSpec(
-                        icon = Icons.Rounded.Description,
+                        icon = SolidGlyphs.File,
                         slot = PocketIonAccentSlot.VIOLET,
                         title = tr("Project files", "项目文件"),
                         subtitle = tr("@ mention from $projectDisplayName", "从 $projectDisplayName 中 @ 引用"),
@@ -391,7 +384,7 @@ fun AddContextSheetScreen(
             }
             add(
                 AddContextRowSpec(
-                    icon = Icons.Rounded.AlternateEmail,
+                    icon = SolidGlyphs.At,
                     slot = PocketIonAccentSlot.ION_BLUE,
                     title = tr("Conversations", "会话"),
                     subtitle = tr("Reference another chat", "引用其他对话"),
@@ -441,7 +434,7 @@ fun AddContextSheetScreen(
             }
             add(
                 AddContextRowSpec(
-                    icon = Icons.Rounded.Public,
+                    icon = SolidGlyphs.Globe,
                     slot = PocketIonAccentSlot.EMERALD,
                     title = tr("Browser", "浏览器"),
                     subtitle = tr("/browser · let the agent open a page", "/browser · 让智能体打开网页"),
@@ -460,7 +453,7 @@ fun AddContextSheetScreen(
             if (coordinator.isVerificationMode || (!isCloudSession && isGoogleDriveEnabled)) {
                 add(
                     AddContextRowSpec(
-                        icon = Icons.Rounded.CloudQueue,
+                        icon = SolidGlyphs.Drive,
                         slot = PocketIonAccentSlot.VIOLET,
                         title = tr("Drive", "云端硬盘"),
                         subtitle = if (coordinator.isVerificationMode) {
@@ -517,7 +510,7 @@ fun AddContextSheetScreen(
                     horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                 ) {
                     AddContextMediaTile(
-                        icon = Icons.Rounded.PhotoLibrary,
+                        icon = SolidGlyphs.Photo,
                         slot = PocketIonAccentSlot.CORAL,
                         title = tr("Photos", "相册"),
                         subtitle = tr("Library", "图库"),
@@ -531,7 +524,7 @@ fun AddContextSheetScreen(
                             .testTag("ctx-menu-photos"),
                     )
                     AddContextMediaTile(
-                        icon = Icons.Rounded.Description,
+                        icon = SolidGlyphs.File,
                         slot = PocketIonAccentSlot.CYAN,
                         title = tr("Files", "文件"),
                         subtitle = tr("On this phone", "本机存储"),
@@ -1290,7 +1283,7 @@ fun AddContextSheetScreen(
                                         .fillMaxWidth()
                                         .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
                                         .clip(rowShape)
-                                        .background(if (isChecked) colors.surfaceSelectionTint else colors.surfacePopover)
+                                        .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
                                         .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
                                         .padding(start = spacing.s12, end = spacing.s4, top = spacing.s8, bottom = spacing.s8)
                                         .testTag("context-candidate-${item.id}"),
@@ -1360,7 +1353,7 @@ fun AddContextSheetScreen(
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
                                     .clip(rowShape)
-                                    .background(if (isChecked) colors.surfaceSelectionTint else colors.surfacePopover)
+                                    .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
                                     .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
                                     .padding(horizontal = spacing.s12, vertical = spacing.s8)
                                     .testTag("context-candidate-${item.id}"),
@@ -1428,7 +1421,7 @@ fun AddContextSheetScreen(
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
                                     .clip(rowShape)
-                                    .background(if (isChecked) colors.surfaceSelectionTint else colors.surfacePopover)
+                                    .background(if (isChecked) colors.surfaceRowSelected else colors.surfacePopover)
                                     .clickable(role = Role.Checkbox) { toggleCandidateSelection(item) }
                                     .padding(horizontal = spacing.s12, vertical = spacing.s8)
                                     .testTag("context-candidate-${item.id}"),
@@ -1540,18 +1533,17 @@ private fun AddContextMediaTile(
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
             ) {
                 Text(
                     text = title,
-                    style = style.typography.bodyEmphasis,
+                    style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
-                    style = style.typography.secondary,
+                    style = style.typography.bodySmall,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

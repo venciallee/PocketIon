@@ -199,7 +199,12 @@ fun AntigravityFileIcon(
                 MitFileTypeGlyph(
                     kind = kind,
                     isGoModule = isGoModule,
-                    glyphSize = metrics.androidIconBoxFileGlyphSize,
+                    // The Go logo is wide and flat.
+                    glyphSize = if (kind == FileTypeIconKind.GO || isGoModule) {
+                        metrics.androidIconBoxWideGlyphSize
+                    } else {
+                        metrics.androidIconBoxFileGlyphSize
+                    },
                 )
             }
         }

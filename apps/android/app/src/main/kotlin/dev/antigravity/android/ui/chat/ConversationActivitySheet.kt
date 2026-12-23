@@ -87,6 +87,7 @@ import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
@@ -579,29 +580,20 @@ private fun ActivityRootContent(
 
         // M3 Outlined Segmented Tab Bar (`Tasks N` | `Swarm M`) — shown when Tasks + Swarm coexist
         if (snapshot.showsTabSwitcher) {
-            OutlinedSegmentedRadioRow(
-                items = listOf(
-                    OutlinedSegmentOption(
-                        label = tr("Tasks ${snapshot.tasks.size}", "任务 ${snapshot.tasks.size}"),
-                        accessibilityLabel = tr("Tasks ${snapshot.tasks.size}", "任务 ${snapshot.tasks.size}"),
-                        selected = effectiveTab == ConversationActivityTab.TASKS,
-                        testTag = "tab-activity-tasks",
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(ConversationActivityTab.TASKS)
-                        },
-                    ),
-                    OutlinedSegmentOption(
-                        label = "Swarm ${snapshot.swarmMemberCount}",
-                        accessibilityLabel = "Swarm ${snapshot.swarmMemberCount}",
-                        selected = effectiveTab == ConversationActivityTab.SWARM,
-                        testTag = "tab-activity-swarm",
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(ConversationActivityTab.SWARM)
-                        },
-                    ),
-                ),
+            val tasksLabel = tr("Tasks ${snapshot.tasks.size}", "任务 ${snapshot.tasks.size}")
+            PocketIonSegmentedControl(
+                options = listOf(ConversationActivityTab.TASKS, ConversationActivityTab.SWARM),
+                selectedOption = effectiveTab,
+                labelFor = { tab ->
+                    if (tab == ConversationActivityTab.TASKS) tasksLabel else "Swarm ${snapshot.swarmMemberCount}"
+                },
+                onSelect = { tab ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectTab(tab)
+                },
+                optionTestTag = { tab ->
+                    if (tab == ConversationActivityTab.TASKS) "tab-activity-tasks" else "tab-activity-swarm"
+                },
             )
         }
 

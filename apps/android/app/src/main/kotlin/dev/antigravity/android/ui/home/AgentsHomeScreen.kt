@@ -1544,7 +1544,7 @@ fun AgentsHomeScreen(
                         DropdownMenu(
                             expanded = hostMenuExpanded,
                             onDismissRequest = { hostMenuExpanded = false },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isHostOnline) {
@@ -2167,7 +2167,7 @@ fun AgentsHomeScreen(
                                 DropdownMenu(
                                     expanded = projectMenuExpanded,
                                     onDismissRequest = { projectMenuExpanded = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                                     shape = RoundedCornerShape(16.dp),
                                 ) {
                                     DropdownMenuItem(
@@ -4574,7 +4574,7 @@ fun AgentsSidebarDrawerContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(spacing.s12))
+        Spacer(modifier = Modifier.height(11.dp))
 
         // Board 028 Top nav shortcuts: Automations (Violet) & Rules & skills (Cyan)
         DrawerNavItem(
@@ -4594,8 +4594,8 @@ fun AgentsSidebarDrawerContent(
             modifier = Modifier.testTag("drawer-customizations"),
         )
         HorizontalDivider(
-            modifier = Modifier.padding(horizontal = DrawerEdge, vertical = spacing.s12),
-            color = colors.subtleDivider,
+            modifier = Modifier.padding(start = DrawerEdge, end = DrawerEdge, top = 7.dp, bottom = 3.dp),
+            color = colors.outlineControl,
         )
 
         // Scrollable Pinned & Projects list — memoized so drawer open/close state transitions
@@ -4948,7 +4948,6 @@ fun AgentsSidebarDrawerContent(
                         )
                     }
                 }
-                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-projects", heightDp = 8)
                 if (!isPinnedCollapsed) {
                     stickySectionRanges += DrawerStickySectionRange(
                         kind = DrawerStickySectionKind.PINNED,
@@ -5755,7 +5754,7 @@ private val DrawerConversationInset = 52.dp
 
 private val DrawerNavIcon = 22.dp
 private val DrawerRowIcon = 20.dp
-private val DrawerRowButton = 40.dp
+private val DrawerRowButton = 48.dp
 
 @Composable
 private fun DrawerNavItem(
@@ -5772,7 +5771,7 @@ private fun DrawerNavItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.s12)
+            .padding(horizontal = spacing.s12, vertical = 1.dp)
             .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
             .clip(RoundedCornerShape(style.radii.xxl28))
             .clickable(onClick = onClick)
@@ -5788,7 +5787,7 @@ private fun DrawerNavItem(
         )
         Text(
             text = label,
-            style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+            style = style.typography.rowTitle.copy(fontWeight = FontWeight.SemiBold),
             color = colors.inkReading,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -5797,7 +5796,7 @@ private fun DrawerNavItem(
         if (trailingCount != null) {
             Text(
                 text = "$trailingCount",
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
                 maxLines = 1,
             )
@@ -6039,7 +6038,7 @@ private fun DrawerPinnedSectionHeader(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = togglePinned)
-            .padding(start = DrawerEdge, end = 20.dp)
+            .padding(start = DrawerEdge, end = 16.dp, top = 1.dp, bottom = 1.dp)
             .semantics {
                 stateDescription = if (isCollapsed) "collapsed" else "expanded"
             }
@@ -6056,7 +6055,7 @@ private fun DrawerPinnedSectionHeader(
         ) {
             Text(
                 text = pinnedLabel,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -6101,7 +6100,7 @@ private fun DrawerPinnedSectionHeader(
                 } else {
                     tr("Collapse $pinnedLabel", "收起 $pinnedLabel")
                 },
-                tint = colors.inkMuted,
+                tint = colors.inkSecondary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -6120,7 +6119,7 @@ private fun DrawerProjectsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = DrawerEdge, end = 16.dp, top = 8.dp)
+            .padding(start = DrawerEdge, end = 16.dp, top = 1.dp, bottom = 1.dp)
             .testTag(if (isSticky) "sticky-section-projects" else "sidebar-section-projects"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -6135,7 +6134,7 @@ private fun DrawerProjectsSectionHeader(
                 } else {
                     tr("Projects", "项目")
                 },
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inkSecondary,
             )
         }
@@ -6148,7 +6147,7 @@ private fun DrawerProjectsSectionHeader(
             Icon(
                 imageVector = LineGlyphs.Filter,
                 contentDescription = tr("Display options", "显示选项"),
-                tint = colors.inkReading,
+                tint = colors.inkSecondary,
                 modifier = Modifier.size(DrawerRowIcon),
             )
         }
@@ -6161,7 +6160,7 @@ private fun DrawerProjectsSectionHeader(
             Icon(
                 imageVector = LineGlyphs.Plus,
                 contentDescription = tr("New project", "新建项目"),
-                tint = colors.inkReading,
+                tint = colors.inkSecondary,
                 modifier = Modifier.size(DrawerRowIcon),
             )
         }
@@ -6198,7 +6197,7 @@ private fun DrawerRecentsSectionHeader(
                     onClick = toggleRecents,
                     onLongClick = { recentsMenuExpanded = true },
                 )
-                .padding(start = DrawerEdge, end = 20.dp, top = 4.dp, bottom = 4.dp)
+                .padding(start = DrawerEdge, end = 16.dp, top = 1.dp, bottom = 1.dp)
                 .testTag(if (isSticky) "sticky-section-recents" else "project-header-$recentsGroupId"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -6210,7 +6209,7 @@ private fun DrawerRecentsSectionHeader(
             ) {
                 Text(
                     text = recentsLabel,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -6256,7 +6255,7 @@ private fun DrawerRecentsSectionHeader(
                     } else {
                         tr("Collapse $recentsLabel", "收起 $recentsLabel")
                     },
-                    tint = colors.inkMuted,
+                    tint = colors.inkSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -6269,8 +6268,8 @@ private fun DrawerRecentsSectionHeader(
                 Icon(
                     imageVector = LineGlyphs.Plus,
                     contentDescription = tr("New conversation", "新建会话"),
-                    tint = colors.inkLabel,
-                    modifier = Modifier.size(19.dp),
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(DrawerRowIcon),
                 )
             }
         }
@@ -6279,7 +6278,7 @@ private fun DrawerRecentsSectionHeader(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { recentsMenuExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-$recentsGroupId" else "project-context-menu-$recentsGroupId"),
             ) {
@@ -6534,7 +6533,7 @@ private fun DrawerProjectHeaderRow(
         else -> SolidGlyphs.Laptop
     }
     val leadingTint = if (isCloudProject) {
-        colors.accentPeriwinkle.copy(alpha = 0.88f)
+        colors.accentPeriwinkle
     } else {
         colors.inkSecondary
     }
@@ -6553,7 +6552,12 @@ private fun DrawerProjectHeaderRow(
                     Modifier
                 },
             )
-            .padding(start = if (nestedUnderRuntime) DrawerEdge + DrawerNestedShift else DrawerEdge, end = 20.dp),
+            .padding(
+                start = if (nestedUnderRuntime) DrawerEdge + DrawerNestedShift else DrawerEdge,
+                end = 16.dp,
+                top = 1.dp,
+                bottom = 1.dp,
+            ),
     ) {
         Row(
             modifier = Modifier
@@ -6629,7 +6633,7 @@ private fun DrawerProjectHeaderRow(
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
                         contentDescription = tr("Pinned project", "已置顶项目"),
-                        tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
+                        tint = colors.accentPeriwinkle,
                         modifier = Modifier
                             .size(13.dp)
                             .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
@@ -6679,7 +6683,7 @@ private fun DrawerProjectHeaderRow(
                         } else {
                             tr("Collapse ${project.name}", "收起 ${project.name}")
                         },
-                        tint = colors.inkMuted,
+                        tint = colors.inkSecondary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -6693,8 +6697,8 @@ private fun DrawerProjectHeaderRow(
                 Icon(
                     imageVector = LineGlyphs.Plus,
                     contentDescription = tr("New conversation in ${project.name}", "在 ${project.name} 中新建会话"),
-                    tint = colors.inkLabel,
-                    modifier = Modifier.size(19.dp),
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(DrawerRowIcon),
                 )
             }
         }
@@ -6703,7 +6707,7 @@ private fun DrawerProjectHeaderRow(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { projectMenuExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-${project.id}" else "project-context-menu-${project.id}"),
             ) {
@@ -6828,7 +6832,6 @@ private fun DrawerConversationRow(
         indentLevel >= 1 -> DrawerConversationInset
         else -> spacing.s16
     }
-    val activePillBg = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
     val pressedPillBg = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
     val containerModifier = Modifier
         .fillMaxWidth()
@@ -6837,7 +6840,7 @@ private fun DrawerConversationRow(
         .let { base ->
             when {
                 isMenuExpanded -> base.background(pressedPillBg)
-                isSelected -> base.background(activePillBg)
+                isSelected -> base.background(colors.surfaceSegmentSelected)
                 else -> base
             }
         }
@@ -6860,9 +6863,13 @@ private fun DrawerConversationRow(
             Text(
                 text = displayTitle,
                 style = style.typography.rowTitle.copy(
-                    fontWeight = if (summary.isUnread) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
                 ),
-                color = if (isSelected || summary.isUnread) colors.inkReading else colors.inkBody,
+                color = when {
+                    isSelected -> colors.inkSelected
+                    summary.isUnread -> colors.inkReading
+                    else -> colors.inkBody
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -6919,7 +6926,7 @@ internal fun DrawerConversationTrailingIndicator(
             summary.status == CortexStepStatus.BLOCKED -> {
             PocketIonBrandMark(
                 size = style.iconSizes.badge + style.spacing.s2,
-                tint = colors.inkSecondary,
+                tint = colors.inkReading,
                 status = PocketIonBrandMarkStatus.NEEDS_YOU,
                 dotKnockoutColor = colors.surfaceElevated,
             )
@@ -6957,7 +6964,7 @@ internal fun DrawerConversationTrailingIndicator(
             Text(
                 text = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang),
                 style = style.typography.bodySmall,
-                color = colors.inkMuted,
+                color = colors.inkSecondary,
                 maxLines = 1,
             )
         }
