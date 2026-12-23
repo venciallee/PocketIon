@@ -284,17 +284,31 @@ jobs:
           displays = discover_displays(udid)
           captured = []
           posture_log = []
+          skipped_postures = []
+
+          def gh_escape(text: str) -> str:
+              # GitHub workflow commands need %, CR and LF escaped to stay on one annotation.
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def skip_posture(posture_name: str, angle_arg: str, reason: str) -> bool:
+              # A skipped phase must not look like a full run: annotate it and record it in manifest.json.
+              skipped_postures.append({"posture": posture_name, "angle": angle_arg, "reason": reason})
+              print(
+                  f"::warning title=iPhone Duo posture skipped::{gh_escape(f'{posture_name} ({angle_arg}) skipped: {reason}')}",
+                  flush=True,
+              )
+              return False
 
           def set_posture(posture_name: str, angle_arg: str) -> bool:
               if not hinge_bin:
-                  print(f"  [HINGE] binary unavailable, skipping posture {posture_name}", flush=True)
-                  return False
+                  return skip_posture(posture_name, angle_arg, "hinge binary unavailable")
               # --wait returns once the UI is on the display for this angle
               cmd = [hinge_bin, "-d", udid, angle_arg, "--wait"]
               res = subprocess.run(cmd, capture_output=True, text=True)
               print(f"  [HINGE] {posture_name} ({angle_arg}) rc={res.returncode} out={res.stdout.strip()} err={res.stderr.strip()}", flush=True)
               if res.returncode != 0:
-                  return False
+                  reason = res.stderr.strip() or res.stdout.strip() or "no output"
+                  return skip_posture(posture_name, angle_arg, f"hinge exited {res.returncode}: {reason[-300:]}")
               p = subprocess.run([hinge_bin, "-d", udid, "posture"], capture_output=True, text=True)
               posture_log.append({"posture": posture_name, "angle": angle_arg, "info": p.stdout.strip()})
               print(f"  [HINGE] posture now: {p.stdout.strip()}", flush=True)
@@ -339,10 +353,13 @@ jobs:
 
           # 1. Closed / Outer Display (0 deg, 1398x2034)
           print("=== Phase 1: Outer Display (Closed 0 deg) ===", flush=True)
-          set_posture("OUTER", "close")
-          for screen_id in outer_dark_screens:
-              capture_screen(screen_id, "dark", "OUTER")
-          capture_screen("UE07_CHAT_AND_COMPOSER", "light", "OUTER")
+          # A freshly booted Home Screen can ignore a fold until an app opens (hinge's own action
+          # notes this), so open Settings first; otherwise `close --wait` can sit for 30 s and fail.
+          subprocess.run(["xcrun", "simctl", "launch", udid, "com.apple.Preferences"], check=False)
+          if set_posture("OUTER", "close"):
+              for screen_id in outer_dark_screens:
+                  capture_screen(screen_id, "dark", "OUTER")
+              capture_screen("UE07_CHAT_AND_COMPOSER", "light", "OUTER")
 
           # 2. Fully Open / Unfolded Inner Display (180 deg, 2007x2853, Regular x Regular)
           print("=== Phase 2: Unfolded Inner Display (Open 180 deg) ===", flush=True)
@@ -400,6 +417,7 @@ jobs:
                       "simulatorUDID": udid,
                       "displays": [{"id": d, "tag": t} for d, t in displays],
                       "postures": posture_log,
+                      "skippedPostures": skipped_postures,
                       "captured": [label for label, _ in captured],
                       "timingsSec": {
                           "xcodeBuild": build_sec,
@@ -412,6 +430,17 @@ jobs:
               ),
               encoding="utf-8",
           )
+
+          if skipped_postures:
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as summary:
+                      summary.write("### iPhone Duo postures skipped\n\n")
+                      for item in skipped_postures:
+                          summary.write(f"- **{item['posture']}** ({item['angle']}): {' '.join(item['reason'].split())}\n")
+          if not captured:
+              # Every posture was skipped: nothing was verified, so fail instead of passing empty.
+              raise RuntimeError(f"No iPhone Duo screenshots captured; skipped postures: {skipped_postures}")
           PY
 
       - name: Upload iPhone Duo E2E Logs & Screenshots
