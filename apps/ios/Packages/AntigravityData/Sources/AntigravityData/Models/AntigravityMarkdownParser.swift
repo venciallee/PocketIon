@@ -632,6 +632,18 @@ public enum AntigravityMarkdownParser: Sendable {
         "aside", "header", "footer", "nav", "agent-embed", "plugin-card", "credential-card"
     ]
 
+    /// Quotes, folds, carousels and inline styles inside each other go this deep; below that their marks go and their
+    /// content stays (a carousel is shown as code). Each level reads its inside once more and takes stack, and a phone
+    /// has no width for more.
+    /// Same number as `DEEPEST_NESTING` in `AntigravityMarkdownParser.kt`.
+    private static let deepestNesting = 8
+
+    /// Inline tags whose inside is literal text.
+    private static let literalInlineHTMLTags: Set<String> = ["code", "samp", "kbd", "sup", "sub"]
+
+    /// Tags of the blocks that hold other blocks.
+    private static let nestingBlockTags: Set<String> = ["blockquote", "details", "summary"]
+
     private struct ParseContext {
         var referenceLinks: [String: String] = [:]
         var footnoteDefs: [(label: String, body: String)] = []
@@ -667,7 +679,7 @@ public enum AntigravityMarkdownParser: Sendable {
         }
 
         let (cleanedSource, ctx) = extractDefinitions(from: bodySource)
-        blocks.append(contentsOf: parseBlocks(from: cleanedSource, nextId: &nextId, context: ctx))
+        blocks.append(contentsOf: parseBlocks(from: cleanedSource, nextId: &nextId, context: ctx, depth: 0))
 
         if !ctx.footnoteDefs.isEmpty {
             let items = ctx.footnoteDefs.map { def in
@@ -930,7 +942,8 @@ public enum AntigravityMarkdownParser: Sendable {
     private static func parseBlocks(
         from rawText: String,
         nextId: inout Int,
-        context: ParseContext
+        context: ParseContext,
+        depth: Int
     ) -> [MarkdownBlock] {
         let normalized = rawText
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -939,12 +952,37 @@ public enum AntigravityMarkdownParser: Sendable {
             return []
         }
 
-        let lines = normalized.components(separatedBy: "\n")
+        let canNest = depth < deepestNesting
+        var lines = normalized.components(separatedBy: "\n")
+        if !canNest {
+            lines = droppingNestingTags(lines)
+        }
         var blocks: [MarkdownBlock] = []
         var index = 0
         var listIndentStack: [Int] = []
 
-        while index < lines.count {
+        var interrupted: (lines: [String], index: Int, listIndentStack: [Int])?
+
+        /// Reads what stands behind a comment or a card on its last line on its own, then goes on with the lines below.
+        /// A loop, not a call: a line may hold thousands of them.
+        func readAlone(_ remainder: String) {
+            guard !remainder.isEmpty else { return }
+            // A remainder is one line, so nothing is left behind when it is interrupted itself.
+            if interrupted == nil {
+                interrupted = (lines, index, listIndentStack)
+            }
+            lines = [remainder]
+            index = 0
+            listIndentStack = []
+        }
+
+        while true {
+            if index >= lines.count {
+                guard let below = interrupted else { break }
+                (lines, index, listIndentStack) = below
+                interrupted = nil
+                continue
+            }
             let line = lines[index]
             let expanded = expandLeadingTabs(line)
             let leadingSpaces = countLeadingSpaces(expanded)
@@ -962,10 +1000,7 @@ public enum AntigravityMarkdownParser: Sendable {
                 if trimmed.contains("-->") {
                     let afterClose = trimmed.components(separatedBy: "-->").dropFirst().joined(separator: "-->").trimmingCharacters(in: .whitespaces)
                     index += 1
-                    if !afterClose.isEmpty {
-                        let sub = parseBlocks(from: afterClose, nextId: &nextId, context: context)
-                        blocks.append(contentsOf: sub)
-                    }
+                    readAlone(afterClose)
                     continue
                 } else {
                     index += 1
@@ -999,8 +1034,8 @@ public enum AntigravityMarkdownParser: Sendable {
                 let rawBody = codeLines.joined(separator: "\n")
                 let lowerLang = fence.language?.lowercased()
 
-                if lowerLang == "carousel" {
-                    let slides = parseCarouselSlides(rawBody, nextId: &nextId, context: context)
+                if lowerLang == "carousel", canNest {
+                    let slides = parseCarouselSlides(rawBody, nextId: &nextId, context: context, depth: depth + 1)
                     if !slides.isEmpty {
                         blocks.append(.carousel(id: allocateId(&nextId), slides: slides))
                     }
@@ -1039,9 +1074,7 @@ public enum AntigravityMarkdownParser: Sendable {
                         isStreamingIncomplete: parsedEmbed.isIncomplete
                     )
                 )
-                if !parsedEmbed.trailingRemainder.isEmpty {
-                    blocks.append(contentsOf: parseBlocks(from: parsedEmbed.trailingRemainder, nextId: &nextId, context: context))
-                }
+                readAlone(parsedEmbed.trailingRemainder)
                 continue
             }
 
@@ -1060,9 +1093,7 @@ public enum AntigravityMarkdownParser: Sendable {
                     ?? "plugin"
                 let title = parsedCard.attributes["title"] ?? parsedCard.attributes["name"]
                 blocks.append(.pluginCard(id: allocateId(&nextId), catalogId: catalogId, title: title))
-                if !parsedCard.trailingRemainder.isEmpty {
-                    blocks.append(contentsOf: parseBlocks(from: parsedCard.trailingRemainder, nextId: &nextId, context: context))
-                }
+                readAlone(parsedCard.trailingRemainder)
                 continue
             }
 
@@ -1077,22 +1108,20 @@ public enum AntigravityMarkdownParser: Sendable {
                 index = parsedCard.nextIndex
                 let data = makeCredentialCardData(from: parsedCard.attributes)
                 blocks.append(.credentialCard(id: allocateId(&nextId), data: data))
-                if !parsedCard.trailingRemainder.isEmpty {
-                    blocks.append(contentsOf: parseBlocks(from: parsedCard.trailingRemainder, nextId: &nextId, context: context))
-                }
+                readAlone(parsedCard.trailingRemainder)
                 continue
             }
 
             // 6. Collapsible HTML `<details><summary>...</summary>...</details>` Block
-            if hasCaseInsensitivePrefix(trimmed, "<details") {
+            if canNest, hasCaseInsensitivePrefix(trimmed, "<details"),
+               let parsedDetails = consumeDetailsBlock(lines: lines, startIndex: index) {
                 listIndentStack.removeAll()
-                let parsedDetails = consumeDetailsBlock(lines: lines, startIndex: index)
                 index = parsedDetails.nextIndex
                 let summaryInlines = parseInlines(
                     parsedDetails.summaryText.isEmpty ? "Details" : parsedDetails.summaryText,
                     referenceLinks: context.referenceLinks
                 )
-                let innerBlocks = parseBlocks(from: parsedDetails.innerMarkdown, nextId: &nextId, context: context)
+                let innerBlocks = parseBlocks(from: parsedDetails.innerMarkdown, nextId: &nextId, context: context, depth: depth + 1)
                 blocks.append(
                     .details(
                         id: allocateId(&nextId),
@@ -1174,15 +1203,18 @@ public enum AntigravityMarkdownParser: Sendable {
                 index += 1
                 continue
             }
-            if hasCaseInsensitivePrefix(trimmed, "<blockquote") {
-                listIndentStack.removeAll()
+            if canNest, hasCaseInsensitivePrefix(trimmed, "<blockquote") {
                 let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "blockquote")
-                index = consumed.nextIndex
-                let inner = stripOuterHTMLTag(consumed.rawHTML, tagName: "blockquote")
-                let quoteId = allocateId(&nextId)
-                let innerBlocks = parseBlocks(from: inner, nextId: &nextId, context: context)
-                blocks.append(.blockquote(id: quoteId, alert: nil, blocks: innerBlocks))
-                continue
+                // While its `>` still arrives the tag is text. Without this its inside would be itself, forever.
+                if hasWholeOpeningTag(consumed.rawHTML) {
+                    listIndentStack.removeAll()
+                    index = consumed.nextIndex
+                    let inner = stripOuterHTMLTag(consumed.rawHTML, tagName: "blockquote")
+                    let quoteId = allocateId(&nextId)
+                    let innerBlocks = parseBlocks(from: inner, nextId: &nextId, context: context, depth: depth + 1)
+                    blocks.append(.blockquote(id: quoteId, alert: nil, blocks: innerBlocks))
+                    continue
+                }
             }
             if hasCaseInsensitivePrefix(trimmed, "<ul") || hasCaseInsensitivePrefix(trimmed, "<ol") {
                 let isOrdered = hasCaseInsensitivePrefix(trimmed, "<ol")
@@ -1285,6 +1317,18 @@ public enum AntigravityMarkdownParser: Sendable {
                     }
                 }
 
+                guard canNest else {
+                    let text = droppingNestingTags(quoteLines.map(droppingQuoteMarks))
+                        .map(droppingQuoteMarks)
+                        .joined(separator: "\n")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        let inlines = parseInlines(text, referenceLinks: context.referenceLinks)
+                        blocks.append(.paragraph(id: allocateId(&nextId), inlines: inlines))
+                    }
+                    continue
+                }
+
                 var detectedAlert: MarkdownAlertKind? = nil
                 if let firstLine = quoteLines.first {
                     let firstTrim = firstLine.trimmingCharacters(in: .whitespaces)
@@ -1304,7 +1348,7 @@ public enum AntigravityMarkdownParser: Sendable {
                 }
 
                 let blockquoteId = allocateId(&nextId)
-                let innerBlocks = parseBlocks(from: quoteLines.joined(separator: "\n"), nextId: &nextId, context: context)
+                let innerBlocks = parseBlocks(from: quoteLines.joined(separator: "\n"), nextId: &nextId, context: context, depth: depth + 1)
                 blocks.append(.blockquote(id: blockquoteId, alert: detectedAlert, blocks: innerBlocks))
                 continue
             }
@@ -1578,19 +1622,41 @@ public enum AntigravityMarkdownParser: Sendable {
     private static func parseInlines(_ text: String, referenceLinks: [String: String]) -> [MarkdownInline] {
         guard !text.isEmpty else { return [] }
         let chars = Array(text)
-        return coalesceTextNodes(parseInlineSlice(chars, start: 0, end: chars.count, referenceLinks: referenceLinks))
+        return coalesceTextNodes(parseInlineSlice(chars, start: 0, end: chars.count, referenceLinks: referenceLinks, depth: 0))
     }
 
     private static func parseInlineSlice(
         _ chars: [Character],
         start: Int,
         end: Int,
-        referenceLinks: [String: String]
+        referenceLinks: [String: String],
+        depth: Int
     ) -> [MarkdownInline] {
+        let canNest = depth < deepestNesting
         var result: [MarkdownInline] = []
         var i = start
+        /// Below the deepest level: where the closing mark of a dropped pair starts, and where the text goes on.
+        var droppedCloses: [Int: Int] = [:]
+
+        /// Goes on behind a pair of marks and returns what stands between them. `nil` below the deepest level: the marks
+        /// go, and what stands between them is read here.
+        func readInside(_ inside: Range<Int>, next: Int) -> [MarkdownInline]? {
+            guard canNest else {
+                droppedCloses[inside.upperBound] = next
+                i = inside.lowerBound
+                return nil
+            }
+            i = next
+            return coalesceTextNodes(
+                parseInlineSlice(chars, start: inside.lowerBound, end: inside.upperBound, referenceLinks: referenceLinks, depth: depth + 1)
+            )
+        }
 
         while i < end {
+            if !canNest, let next = droppedCloses[i] {
+                i = next
+                continue
+            }
             let ch = chars[i]
 
             // 1. Newline -> softBreak
@@ -1646,7 +1712,7 @@ public enum AntigravityMarkdownParser: Sendable {
 
             // 4. Inline HTML, Comments, Autolinks `<https://...>` (safely preserves generics like `Array<String>`!)
             if ch == "<" {
-                if let htmlResult = parseInlineHTMLOrAutolink(chars, at: i, end: end, referenceLinks: referenceLinks) {
+                if let htmlResult = parseInlineHTMLOrAutolink(chars, at: i, end: end, referenceLinks: referenceLinks, depth: depth) {
                     result.append(contentsOf: htmlResult.nodes)
                     i = htmlResult.nextIndex
                     continue
@@ -1683,13 +1749,11 @@ public enum AntigravityMarkdownParser: Sendable {
                         if isImage {
                             let altText = String(chars[(openBracket + 1)..<closeBracket])
                             result.append(.inlineImage(alt: altText, src: parsedDest.destination))
-                        } else {
-                            let rawLabelSlice = parseInlineSlice(chars, start: openBracket + 1, end: closeBracket, referenceLinks: referenceLinks)
-                            let labelNodes = coalesceTextNodes(rawLabelSlice)
+                            i = parsedDest.nextIndex
+                        } else if let labelNodes = readInside(openBracket + 1..<closeBracket, next: parsedDest.nextIndex) {
                             let effectiveLabel: [MarkdownInline] = labelNodes.isEmpty ? [.text(parsedDest.destination)] : labelNodes
                             result.append(.link(label: effectiveLabel, destination: parsedDest.destination))
                         }
-                        i = parsedDest.nextIndex
                         continue
                     }
 
@@ -1701,9 +1765,9 @@ public enum AntigravityMarkdownParser: Sendable {
                         let fallbackKey = String(chars[(openBracket + 1)..<closeBracket]).trimmingCharacters(in: .whitespaces)
                         let lookupKey = (rawRef.isEmpty ? fallbackKey : rawRef).lowercased()
                         if let dest = referenceLinks[lookupKey] {
-                            let labelNodes = coalesceTextNodes(parseInlineSlice(chars, start: openBracket + 1, end: closeBracket, referenceLinks: referenceLinks))
-                            result.append(.link(label: labelNodes.isEmpty ? [.text(dest)] : labelNodes, destination: dest))
-                            i = refClose + 1
+                            if let labelNodes = readInside(openBracket + 1..<closeBracket, next: refClose + 1) {
+                                result.append(.link(label: labelNodes.isEmpty ? [.text(dest)] : labelNodes, destination: dest))
+                            }
                             continue
                         }
                     }
@@ -1712,9 +1776,9 @@ public enum AntigravityMarkdownParser: Sendable {
                     if !isImage, !referenceLinks.isEmpty {
                         let lookupKey = String(chars[(openBracket + 1)..<closeBracket]).trimmingCharacters(in: .whitespaces).lowercased()
                         if let dest = referenceLinks[lookupKey] {
-                            let labelNodes = coalesceTextNodes(parseInlineSlice(chars, start: openBracket + 1, end: closeBracket, referenceLinks: referenceLinks))
-                            result.append(.link(label: labelNodes.isEmpty ? [.text(dest)] : labelNodes, destination: dest))
-                            i = closeBracket + 1
+                            if let labelNodes = readInside(openBracket + 1..<closeBracket, next: closeBracket + 1) {
+                                result.append(.link(label: labelNodes.isEmpty ? [.text(dest)] : labelNodes, destination: dest))
+                            }
                             continue
                         }
                     }
@@ -1736,9 +1800,9 @@ public enum AntigravityMarkdownParser: Sendable {
                    let closeIdx = findDelimiterOutsideCode(chars, delimiter: ["~", "~"], from: innerStart, end: end),
                    closeIdx > innerStart,
                    !chars[closeIdx - 1].isWhitespace {
-                    let inner = coalesceTextNodes(parseInlineSlice(chars, start: innerStart, end: closeIdx, referenceLinks: referenceLinks))
-                    result.append(.strikethrough(inner))
-                    i = closeIdx + 2
+                    if let inner = readInside(innerStart..<closeIdx, next: closeIdx + 2) {
+                        result.append(.strikethrough(inner))
+                    }
                     continue
                 }
             }
@@ -1779,9 +1843,9 @@ public enum AntigravityMarkdownParser: Sendable {
                        afterRunIdx < end,
                        !chars[afterRunIdx].isWhitespace,
                        let closeIdx = findEmphasisClose(chars, marker: ch, count: 3, from: afterRunIdx, end: end) {
-                        let inner = coalesceTextNodes(parseInlineSlice(chars, start: afterRunIdx, end: closeIdx, referenceLinks: referenceLinks))
-                        result.append(.strong([.emphasis(inner)]))
-                        i = closeIdx + 3
+                        if let inner = readInside(afterRunIdx..<closeIdx, next: closeIdx + 3) {
+                            result.append(.strong([.emphasis(inner)]))
+                        }
                         continue
                     }
 
@@ -1789,9 +1853,9 @@ public enum AntigravityMarkdownParser: Sendable {
                        afterRunIdx < end,
                        !chars[afterRunIdx].isWhitespace,
                        let closeIdx = findEmphasisClose(chars, marker: ch, count: 2, from: afterRunIdx, end: end) {
-                        let inner = coalesceTextNodes(parseInlineSlice(chars, start: afterRunIdx, end: closeIdx, referenceLinks: referenceLinks))
-                        result.append(.strong(inner))
-                        i = closeIdx + 2
+                        if let inner = readInside(afterRunIdx..<closeIdx, next: closeIdx + 2) {
+                            result.append(.strong(inner))
+                        }
                         continue
                     }
 
@@ -1799,9 +1863,9 @@ public enum AntigravityMarkdownParser: Sendable {
                        afterRunIdx < end,
                        !chars[afterRunIdx].isWhitespace,
                        let closeIdx = findEmphasisClose(chars, marker: ch, count: 1, from: afterRunIdx, end: end) {
-                        let inner = coalesceTextNodes(parseInlineSlice(chars, start: afterRunIdx, end: closeIdx, referenceLinks: referenceLinks))
-                        result.append(.emphasis(inner))
-                        i = closeIdx + 1
+                        if let inner = readInside(afterRunIdx..<closeIdx, next: closeIdx + 1) {
+                            result.append(.emphasis(inner))
+                        }
                         continue
                     }
                 }
@@ -1825,7 +1889,8 @@ public enum AntigravityMarkdownParser: Sendable {
         _ chars: [Character],
         at start: Int,
         end: Int,
-        referenceLinks: [String: String]
+        referenceLinks: [String: String],
+        depth: Int
     ) -> (nodes: [MarkdownInline], nextIndex: Int)? {
         // 1. Inline HTML comment `<!-- ... -->`
         if start + 4 <= end,
@@ -1915,6 +1980,11 @@ public enum AntigravityMarkdownParser: Sendable {
             return ([], gtIdx + 1)
         }
 
+        // Below the deepest level the tag goes and its inside is read in place. Its closing tag goes like any stray one.
+        if depth >= deepestNesting, !literalInlineHTMLTags.contains(lowerTag) {
+            return ([], gtIdx + 1)
+        }
+
         // Paired inline tags: find matching `</tagName>`
         let bodyStart = gtIdx + 1
         if let closeRange = findClosingHTMLTag(chars, tagName: lowerTag, from: bodyStart, end: end) {
@@ -1923,19 +1993,19 @@ public enum AntigravityMarkdownParser: Sendable {
 
             switch lowerTag {
             case "b", "strong":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
                 return ([.strong(children)], nextIdx)
             case "i", "em", "cite", "var":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
                 return ([.emphasis(children)], nextIdx)
             case "s", "del", "strike":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
                 return ([.strikethrough(children)], nextIdx)
             case "u", "ins":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
                 return ([.underline(children)], nextIdx)
             case "mark":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
                 return ([.highlight(children)], nextIdx)
             case "code", "samp":
                 return ([.code(decodeEntitiesInString(innerText))], nextIdx)
@@ -1947,14 +2017,14 @@ public enum AntigravityMarkdownParser: Sendable {
                 return ([.subscriptText(decodeEntitiesInString(innerText))], nextIdx)
             case "a":
                 let dest = attrs["href"] ?? ""
-                let labelChildren = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks))
+                let labelChildren = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
                 if !dest.isEmpty {
                     return ([.link(label: labelChildren.isEmpty ? [.text(dest)] : labelChildren, destination: dest)], nextIdx)
                 }
                 return (labelChildren, nextIdx)
             default:
                 // `<span>`, `<small>`, `<abbr>`, `<q>`, or custom wrapper tags -> cleanly preserve inner content
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
                 return (children, nextIdx)
             }
         }
@@ -2327,7 +2397,7 @@ public enum AntigravityMarkdownParser: Sendable {
     private static func consumeDetailsBlock(
         lines: [String],
         startIndex: Int
-    ) -> (summaryText: String, innerMarkdown: String, isOpen: Bool, nextIndex: Int) {
+    ) -> (summaryText: String, innerMarkdown: String, isOpen: Bool, nextIndex: Int)? {
         var collected: [String] = []
         var idx = startIndex
         var depth = 0
@@ -2346,18 +2416,16 @@ public enum AntigravityMarkdownParser: Sendable {
             }
         }
 
-        let raw = collected.joined(separator: "\n")
-        var isOpen = false
-        var inner = raw
-
-        let chars = Array(raw)
-        if let openStart = chars.firstIndex(of: "<"),
-           let gtIdx = findTagClosingBracket(chars, openAt: openStart, end: chars.count) {
-            let tagInside = String(chars[(openStart + 1)..<gtIdx])
-            let (_, attrs) = parseTagNameAndAttributes(tagInside)
-            isOpen = (attrs["open"] != nil)
-            inner = String(chars[(gtIdx + 1)...])
+        // While its `>` still arrives the tag is text. Without this its inside would be itself, forever.
+        let chars = Array(collected.joined(separator: "\n"))
+        guard let openStart = chars.firstIndex(of: "<"),
+              let gtIdx = findTagClosingBracket(chars, openAt: openStart, end: chars.count) else {
+            return nil
         }
+        let tagInside = String(chars[(openStart + 1)..<gtIdx])
+        let (_, attrs) = parseTagNameAndAttributes(tagInside)
+        let isOpen = (attrs["open"] != nil)
+        var inner = String(chars[(gtIdx + 1)...])
         if let closeRange = inner.range(of: "</details>", options: [.caseInsensitive, .backwards]) {
             inner = String(inner[..<closeRange.lowerBound])
         }
@@ -2375,6 +2443,68 @@ public enum AntigravityMarkdownParser: Sendable {
         }
 
         return (summaryText, inner.trimmingCharacters(in: .whitespacesAndNewlines), isOpen, idx)
+    }
+
+    private static func hasWholeOpeningTag(_ rawHTML: String) -> Bool {
+        let chars = Array(rawHTML)
+        guard let openStart = chars.firstIndex(of: "<") else { return false }
+        return findTagClosingBracket(chars, openAt: openStart, end: chars.count) != nil
+    }
+
+    /// Takes the quote and fold tags out of lines that start with one. What stood between two tags is a block of its own.
+    private static func droppingNestingTags(_ lines: [String]) -> [String] {
+        var kept: [String] = []
+        var activeFence: (char: Character, length: Int)?
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let fence = activeFence {
+                if isClosingCodeFence(trimmed, fenceChar: fence.char, minLength: fence.length) { activeFence = nil }
+                kept.append(line)
+                continue
+            }
+            if let fence = matchCodeFenceOpening(trimmed) {
+                activeFence = (fence.char, fence.length)
+                kept.append(line)
+                continue
+            }
+            let chars = Array(trimmed)
+            guard nestingTagEnd(chars, at: 0) != nil else {
+                kept.append(line)
+                continue
+            }
+            var pieceStart = 0
+            var i = 0
+            while i < chars.count {
+                if let tagEnd = nestingTagEnd(chars, at: i) {
+                    kept.append(String(chars[pieceStart..<i]))
+                    kept.append("")
+                    pieceStart = tagEnd
+                    i = tagEnd
+                } else if chars[i] == "`" {
+                    let ticks = chars[i...].prefix { $0 == "`" }.count
+                    let close = findExactBacktickRun(chars, length: ticks, from: i + ticks, end: chars.count)
+                    i = (close ?? i) + ticks
+                } else {
+                    i += 1
+                }
+            }
+            kept.append(String(chars[pieceStart...]))
+        }
+        return kept
+    }
+
+    /// Index after the quote or fold tag that starts at `start`, `nil` when something else does.
+    private static func nestingTagEnd(_ chars: [Character], at start: Int) -> Int? {
+        guard start < chars.count, chars[start] == "<",
+              let gtIdx = findTagClosingBracket(chars, openAt: start, end: chars.count) else {
+            return nil
+        }
+        let name = chars[(start + 1)..<gtIdx].drop { $0 == "/" }.prefix { $0.isLetter }
+        return nestingBlockTags.contains(String(name).lowercased()) ? gtIdx + 1 : nil
+    }
+
+    private static func droppingQuoteMarks(_ line: String) -> String {
+        String(line.drop { $0 == ">" || $0 == " " })
     }
 
     private static func consumeHTMLTagRegion(
@@ -2407,7 +2537,8 @@ public enum AntigravityMarkdownParser: Sendable {
     private static func parseCarouselSlides(
         _ rawBody: String,
         nextId: inout Int,
-        context: ParseContext
+        context: ParseContext,
+        depth: Int
     ) -> [[MarkdownBlock]] {
         let lines = rawBody.components(separatedBy: "\n")
         var slideBuffers: [[String]] = [[]]
@@ -2439,7 +2570,7 @@ public enum AntigravityMarkdownParser: Sendable {
         for buf in slideBuffers {
             let slideRaw = buf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !slideRaw.isEmpty else { continue }
-            let slideBlocks = parseBlocks(from: slideRaw, nextId: &nextId, context: context)
+            let slideBlocks = parseBlocks(from: slideRaw, nextId: &nextId, context: context, depth: depth)
             if !slideBlocks.isEmpty {
                 slides.append(slideBlocks)
             }
