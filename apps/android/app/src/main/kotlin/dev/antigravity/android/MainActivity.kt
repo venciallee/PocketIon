@@ -37,6 +37,7 @@ import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.liveprogress.defaultLiveProgressSpecSnapshot
 import dev.antigravity.android.ui.liveprogress.formatSharedPayloadForDraft
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.ApprovalRequestReference
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.RemoteHostInstance
@@ -186,7 +187,10 @@ class MainActivity : FragmentActivity() {
         val coordinator = activeCoordinator ?: return
         coordinator.setAppForeground(true)
         if (!coordinator.isVerificationMode) {
-            // Once the user enters the app, clear any redundant background Live Update notification.
+            // Once the user enters the app, clear any background Live Update / unread queue notification
+            // and reset swipe-away dismissal suppression.
+            AppGraph.liveQueueDismissTracker.clear()
+            AppGraph.dismissTracker.clearAll()
             AgentProgressForegroundService.stop(this)
             coordinator.markLiveTasksAcknowledged()
             val triggerLabel = if (!deepLinkCascadeId.isNullOrBlank()) "deep_link" else "foreground_resume"
@@ -269,25 +273,36 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Publishes or updates the background Live Update notification when active or recently completed
-     * reachable tasks exist. Returns `true` when [AgentProgressForegroundService] is taking ownership
-     * of real-time background sync for active running/waiting tasks so `onStop()` keeps streams alive
-     * until tasks finish or the service stops.
+     * Reconciles and persists the Android Live Queue when leaving the app:
+     * - If active waiting/running tasks exist, starts [AgentProgressForegroundService] with live sync
+     *   and returns `true` so `onStop()` keeps streams alive until tasks settle.
+     * - If only unread/failed items exist, posts a normal swipeable notification directly (never
+     *   starting the foreground service) and returns `false`.
      */
     private fun publishBackgroundLiveUpdateIfNeeded(): Boolean {
         val coordinator = activeCoordinator ?: return false
         if (coordinator.isVerificationMode) return false
-        val snapshot = coordinator.liveProgressSnapshot() ?: return false
-        val hasActiveTasks = snapshot.waitingTaskCount > 0 || snapshot.runningTaskCount > 0
-        if (hasActiveTasks || snapshot.completedTaskCount > 0) {
-            AgentProgressForegroundService.startOrUpdate(
-                context = this,
-                snapshot = snapshot,
-                liveSyncEnabled = hasActiveTasks,
-            )
-            return hasActiveTasks
+        val nowMs = System.currentTimeMillis()
+        val store = AppGraph.liveQueueStore(applicationContext)
+        val previous = store.load() ?: dev.antigravity.shared.model.LiveQueueState()
+        val updated = dev.antigravity.shared.model.LiveQueue.update(
+            previous = previous,
+            summaries = coordinator.syncState.value.summaries,
+            isHostOnline = { summary -> coordinator.isHostOnlineForSummary(summary) },
+            nowEpochMs = nowMs,
+            requestIdOf = { step -> ApprovalRequestReference.of(step).encoded },
+        )
+        if (updated.isEmpty) {
+            store.clear()
+            return false
         }
-        return false
+        store.save(updated)
+        return AgentProgressForegroundService.presentQueueState(
+            context = this,
+            state = updated,
+            previousItems = previous.items,
+            nowEpochMs = nowMs,
+        )
     }
 
     private fun applyLaunchIntent(incomingIntent: Intent?) {

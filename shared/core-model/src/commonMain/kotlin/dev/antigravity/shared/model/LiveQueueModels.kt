@@ -39,6 +39,8 @@ public data class LiveQueueItem(
     public val totalSteps: Int = 0,
     public val pendingApprovalStepIndex: Int? = null,
     public val pendingApprovalCommand: String? = null,
+    /** Names the request that [pendingApprovalCommand] shows, for a Deny action to send back. Null when it is unknown. */
+    public val pendingApprovalRequestId: String? = null,
     public val activeToolAction: String = "",
     public val isHostOnline: Boolean = true,
     public val isUnread: Boolean = false,
@@ -142,12 +144,15 @@ public object LiveQueue {
      * Builds the canonically ordered, capped list of [LiveQueueItem]s from conversation summaries.
      * Groups are ordered `needsYou -> running -> failed -> unread`, newest first within each group,
      * capped at [maxItems] (default 9).
+     *
+     * [requestIdOf] names a waiting request, so that a card's Deny reaches the request the card shows.
      */
     public fun buildItems(
         summaries: List<CascadeSummary>,
         isHostOnline: (CascadeSummary) -> Boolean,
         nowEpochMs: Long,
         maxItems: Int = MAX_ITEMS,
+        requestIdOf: (CascadeStep) -> String? = { null },
     ): List<LiveQueueItem> {
         if (summaries.isEmpty() || maxItems <= 0) return emptyList()
         val seenIds = HashSet<String>(summaries.size)
@@ -160,6 +165,7 @@ public object LiveQueue {
             // The card shows the newest request, so its buttons must be checked against that one.
             val shownWaitingStep = summary.pendingWaitingSteps.lastOrNull { it.isWaitingForUser }
                 ?: summary.pendingWaitingSteps.lastOrNull()
+            val shownRequestText = shownWaitingStep?.let { WaitingInteractionPreviewFormatter.formatPreview(it) }
             candidates.add(
                 LiveQueueItem(
                     cascadeId = summary.cascadeId,
@@ -173,8 +179,11 @@ public object LiveQueue {
                     currentStepIndex = summary.currentStepIndex,
                     totalSteps = summary.totalSteps,
                     pendingApprovalStepIndex = shownWaitingStep?.stepIndex,
-                    pendingApprovalCommand = summary.pendingInteractionTitle
-                        ?: shownWaitingStep?.let { WaitingInteractionPreviewFormatter.formatPreview(it) },
+                    // The card's text and its Deny must be about the same request.
+                    pendingApprovalCommand = shownRequestText ?: summary.pendingInteractionTitle,
+                    pendingApprovalRequestId = shownWaitingStep
+                        ?.takeIf { it.isWaitingForUser && shownRequestText != null }
+                        ?.let(requestIdOf),
                     activeToolAction = summary.statusSubtitle,
                     isHostOnline = online,
                     isUnread = summary.isUnread,
@@ -195,12 +204,14 @@ public object LiveQueue {
         isHostOnline: (CascadeSummary) -> Boolean,
         nowEpochMs: Long,
         maxItems: Int = MAX_ITEMS,
+        requestIdOf: (CascadeStep) -> String? = { null },
     ): LiveQueueState {
         val nextItems = buildItems(
             summaries = summaries,
             isHostOnline = isHostOnline,
             nowEpochMs = nowEpochMs,
             maxItems = maxItems,
+            requestIdOf = requestIdOf,
         )
         return updateFromItems(
             previous = previous,
