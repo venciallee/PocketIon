@@ -364,6 +364,8 @@ public class AntigravityCoreCoordinator(
     private var liveChatStreamIsCloud: Boolean = false
     private var liveChatStreamInstanceUuidOverride: String? = null
     private var suspendedLiveChatTarget: Triple<String, Boolean, String?>? = null
+    /** Changes whenever the live chat stream is started, or stopped by the app. Late work compares it before it restarts the stream. */
+    private val liveChatStreamEpoch = MutableStateFlow(0L)
     internal var liveStreamActiveStallPollMsOverride: Long? = null
     internal var liveStreamIdleCatchUpPollMsOverride: Long? = null
     internal var liveStreamInitialFrameTimeoutMsOverride: Long? = null
@@ -5829,6 +5831,7 @@ public class AntigravityCoreCoordinator(
             (liveChatStreamIsCloud || !effectiveCloudHint)
         ) return
         val previousStreamCascadeId = liveChatStreamCascadeId
+        liveChatStreamEpoch.update { it + 1L }
         stopLiveChatStreamOnly()
         if (previousStreamCascadeId != null && previousStreamCascadeId != cascadeId) {
             cancelInFlightEarlierHistoryPages(cascadeId = previousStreamCascadeId)
@@ -6586,6 +6589,15 @@ public class AntigravityCoreCoordinator(
     public val activeLiveChatStreamCascadeId: String?
         get() = if (liveChatStreamJob?.isActive == true) liveChatStreamCascadeId else null
 
+    private fun isStreamingAnotherChat(cascadeId: String): Boolean {
+        val streaming = activeLiveChatStreamCascadeId ?: return false
+        return streaming != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(streaming, cascadeId)
+    }
+
+    /** True when another chat took over the live stream after [streamEpochAtSend], so a finished send must not take it back. */
+    private fun didAnotherChatTakeStream(cascadeId: String, streamEpochAtSend: Long): Boolean =
+        liveChatStreamEpoch.value != streamEpochAtSend && isStreamingAnotherChat(cascadeId)
+
     private fun stopLiveChatStreamOnly() {
         liveChatStreamJob?.cancel()
         liveChatStreamJob = null
@@ -6611,6 +6623,11 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun stopLiveChatStream() {
+        liveChatStreamEpoch.update { it + 1L }
+        closeLiveChatStream()
+    }
+
+    private fun closeLiveChatStream() {
         val exitingCascadeId = liveChatStreamCascadeId
         stopLiveChatStreamOnly()
         if (exitingCascadeId != null) {
@@ -8527,6 +8544,7 @@ public class AntigravityCoreCoordinator(
         selectedBranchName: String? = null,
         createNewWorktree: Boolean = false,
     ): SendMessageOutcome {
+        val streamEpochAtSend = liveChatStreamEpoch.value
         if (cascadeId.isNotBlank()) {
             clearNotificationStateForCascade(cascadeId)
         }
@@ -8729,11 +8747,13 @@ public class AntigravityCoreCoordinator(
             onInFlightSendReadyForStream = { readyCid ->
                 optimisticSendActiveUntilMsByCascadeId.update { it + (readyCid to (currentTimeMillis() + optimisticWindowMs)) }
                 conversationSyncStore.protectSummaryTemporarily(readyCid, ttlMs = optimisticWindowMs)
-                startLiveChatStream(
-                    cascadeId = readyCid,
-                    isCloud = effectiveIsCloud,
-                    instanceUuidOverride = instanceUuidOverride,
-                )
+                if (!didAnotherChatTakeStream(readyCid, streamEpochAtSend)) {
+                    startLiveChatStream(
+                        cascadeId = readyCid,
+                        isCloud = effectiveIsCloud,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )
+                }
             },
             clientMessageId = clientMessageId,
             createWorktreeBaseBranch = if (!isVerificationMode && immediateClient != null) resolvedWorktreeBaseBranch else null,
@@ -8774,6 +8794,7 @@ public class AntigravityCoreCoordinator(
             applySendMessageOutcome(
                 originalCascadeId = cascadeId,
                 outcome = outcome,
+                streamEpochAtSend = streamEpochAtSend,
                 isCloud = effectiveIsCloud,
                 instanceUuidOverride = instanceUuidOverride,
                 autoPinEnabled = autoPinEnabled,
@@ -9023,6 +9044,7 @@ public class AntigravityCoreCoordinator(
     public suspend fun retryLastFailedMessage(cascadeId: String): SendMessageOutcome? {
         val effectiveCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         val failed = chatStore.state.value.lastFailedSendByCascadeId[effectiveCid] ?: return null
+        val streamEpochAtSend = liveChatStreamEpoch.value
         val retryWindowMs = optimisticSendWindowMs(failed.isCloud)
         if (effectiveCid.isNotBlank()) {
             optimisticSendActiveUntilMsByCascadeId.update { it + (effectiveCid to (currentTimeMillis() + retryWindowMs)) }
@@ -9038,16 +9060,19 @@ public class AntigravityCoreCoordinator(
             onInFlightSendReadyForStream = { readyCid ->
                 optimisticSendActiveUntilMsByCascadeId.update { it + (readyCid to (currentTimeMillis() + retryWindowMs)) }
                 conversationSyncStore.protectSummaryTemporarily(readyCid, ttlMs = retryWindowMs)
-                startLiveChatStream(
-                    cascadeId = readyCid,
-                    isCloud = failed.isCloud,
-                    instanceUuidOverride = failed.instanceUuidOverride,
-                )
+                if (!didAnotherChatTakeStream(readyCid, streamEpochAtSend)) {
+                    startLiveChatStream(
+                        cascadeId = readyCid,
+                        isCloud = failed.isCloud,
+                        instanceUuidOverride = failed.instanceUuidOverride,
+                    )
+                }
             },
         ) ?: return null
         applySendMessageOutcome(
             originalCascadeId = effectiveCid,
             outcome = outcome,
+            streamEpochAtSend = streamEpochAtSend,
             isCloud = failed.isCloud,
             instanceUuidOverride = failed.instanceUuidOverride,
         )
@@ -9151,6 +9176,7 @@ public class AntigravityCoreCoordinator(
     private fun applySendMessageOutcome(
         originalCascadeId: String,
         outcome: SendMessageOutcome,
+        streamEpochAtSend: Long,
         isCloud: Boolean,
         instanceUuidOverride: String?,
         autoPinEnabled: Boolean = false,
@@ -9314,7 +9340,9 @@ public class AntigravityCoreCoordinator(
         val isActiveOrStreamedCascade = liveChatStreamCascadeId == effectiveCid ||
             liveChatStreamCascadeId == originalCascadeId ||
             chatStore.state.value.activeCascadeId == effectiveCid
-        if (shouldEnsurePostSendLiveStream && isActiveOrStreamedCascade) {
+        if (shouldEnsurePostSendLiveStream && isActiveOrStreamedCascade &&
+            !didAnotherChatTakeStream(effectiveCid, streamEpochAtSend)
+        ) {
             // Start or reset StreamAgentStateUpdates immediately on a fresh post-send connection
             // (including brand-new conversations and transient 502/503/504 errors where the server
             // may have accepted the turn before the gateway timed out).
@@ -11241,7 +11269,7 @@ public class AntigravityCoreCoordinator(
                         previousPinned = false,
                     )
                 }
-                if (!isVerificationMode && chatStore.state.value.activeCascadeId == cid) {
+                if (!isVerificationMode && chatStore.state.value.activeCascadeId == cid && !isStreamingAnotherChat(cid)) {
                     startLiveChatStream(cid)
                 }
             },
@@ -13931,7 +13959,8 @@ public class AntigravityCoreCoordinator(
         stopForegroundConnectivityLoop()
         stopConversationPreload()
         historyPagingEngine.cancelAllSpeculativePrefetches(reason = "app_backgrounded")
-        stopLiveChatStream()
+        // Not an app-side stop: a resume that is still running has to bring this stream back.
+        closeLiveChatStream()
         cancelInFlightEarlierHistoryPages(cascadeId = null)
         cancelPeerSummaryRefreshJobs()
         suspendedLiveChatTarget = activeStreamTarget
@@ -14357,6 +14386,7 @@ public class AntigravityCoreCoordinator(
 
     private suspend fun resyncActiveConversationAfterRecovery(forceLiveStreamRestart: Boolean) {
         if (enableForegroundHeartbeatLoop) pendingChecks.value.keys.forEach(::requestApprovalCheck)
+        val streamEpochAtStart = liveChatStreamEpoch.value
         val suspended = suspendedLiveChatTarget
         val activeCid = chatStore.state.value.activeCascadeId.ifBlank { suspended?.first.orEmpty() }
         if (activeCid.isBlank()) {
@@ -14410,7 +14440,10 @@ public class AntigravityCoreCoordinator(
         }
         val shouldRestartLiveStream = forceLiveStreamRestart &&
             (suspended?.first == activeCid || liveChatStreamCascadeId == activeCid || activeCid.isNotBlank())
-        if (shouldRestartLiveStream) {
+        // The app picks the chat to stream. If it started or stopped the stream during the read above, or already
+        // streams another chat, restarting activeCid would take live updates away from the chat on screen.
+        val appOwnsStream = liveChatStreamEpoch.value != streamEpochAtStart || isStreamingAnotherChat(activeCid)
+        if (shouldRestartLiveStream && !appOwnsStream) {
             startLiveChatStreamInternal(
                 cascadeId = activeCid,
                 isCloud = resolvedIsCloud,
