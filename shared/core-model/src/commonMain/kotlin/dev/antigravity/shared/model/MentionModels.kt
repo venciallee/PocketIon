@@ -44,6 +44,8 @@ public data class WorkspaceFileSearchItem(
     public val uri: String,
     public val isDirectory: Boolean = false,
     public val isRecent: Boolean = false,
+    /** Found by the host after the bare `@` list was already on screen; see [MentionContextEngine.orderForBrowse]. */
+    public val arrivedLate: Boolean = false,
 )
 
 /**
@@ -302,6 +304,7 @@ public object MentionContextEngine {
                         chipLabel = "@$title",
                         targetUri = file.uri.ifBlank { resolveFileUri(normPath, workspaceUri) },
                         isRecent = file.isRecent,
+                        arrivedLate = file.arrivedLate,
                     ),
                 )
             }
@@ -434,6 +437,58 @@ public object MentionContextEngine {
             .map { it.third }
 
         return limitPerCategory(ranked, maxPerSection)
+    }
+
+    /**
+     * Row order of the bare `@` list: files first, then conversations, rules, plugins. Files that the
+     * host returned after the list was already open go to the end, so rows never move under the finger.
+     */
+    public fun orderForBrowse(candidates: List<ContextCandidateItem>): List<ContextCandidateItem> {
+        fun sectionRank(item: ContextCandidateItem): Int = when (item.category) {
+            ContextCandidateCategory.FILES,
+            ContextCandidateCategory.FOLDER,
+            -> when {
+                item.arrivedLate -> 6
+                item.isRecent -> 0
+                else -> 1
+            }
+            ContextCandidateCategory.MENTIONS -> 2
+            ContextCandidateCategory.RULES -> 3
+            ContextCandidateCategory.PLUGINS -> 4
+            else -> 5
+        }
+        return candidates.sortedBy(::sectionRank)
+    }
+
+    /**
+     * Adds [incoming] files to [shown] by path: rows already shown keep their place, new ones are appended.
+     */
+    public fun mergeSearchFiles(
+        shown: List<WorkspaceFileSearchItem>,
+        incoming: List<WorkspaceFileSearchItem>,
+    ): List<WorkspaceFileSearchItem> {
+        if (incoming.isEmpty()) return shown
+        val seen = mutableSetOf<String>()
+        return (shown + incoming).filter { seen.add(it.path.trim().lowercase()) }
+    }
+
+    /**
+     * Files in [files] that match a typed `@query`, best match first; all files for a bare `@`.
+     */
+    public fun rankSearchFiles(
+        query: String,
+        files: List<WorkspaceFileSearchItem>,
+    ): List<WorkspaceFileSearchItem> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return files
+        return files
+            .mapNotNull { item -> matchRank(q, title = item.displayName, subtitle = item.path)?.let { it to item } }
+            .sortedWith(
+                compareBy<Pair<Int, WorkspaceFileSearchItem>> { it.first }
+                    .thenBy { it.second.path.length }
+                    .thenBy { it.second.path.lowercase() },
+            )
+            .map { it.second }
     }
 
     /**

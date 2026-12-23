@@ -2034,15 +2034,22 @@ extension AntigravitySessionStore {
         instanceUuidOverride: String? = nil
     ) -> Bool {
         guard !isVerificationMode else { return false }
-        guard let current = liveSlashCommands, !current.isEmpty else { return true }
-        let resolved = resolvedSlashCommandsScopeKey(
-            workspaceUris: workspaceUris,
-            instanceUuidOverride: instanceUuidOverride
+        return !hasFreshSlashCommands(
+            scopeKey: resolvedSlashCommandsScopeKey(
+                workspaceUris: workspaceUris,
+                instanceUuidOverride: instanceUuidOverride
+            ).scopeKey
         )
-        if lastSlashCommandsScopeKey != resolved.scopeKey { return true }
-        if lastSlashCommandsIncomplete { return true }
-        guard let lastDate = lastSlashCommandsFetchDate else { return true }
-        return Date().timeIntervalSince(lastDate) >= 60.0
+    }
+
+    private func hasFreshSlashCommands(scopeKey: String) -> Bool {
+        guard liveSlashCommands?.isEmpty == false,
+              lastSlashCommandsScopeKey == scopeKey,
+              !lastSlashCommandsIncomplete,
+              let lastDate = lastSlashCommandsFetchDate else {
+            return false
+        }
+        return Date().timeIntervalSince(lastDate) < 60.0
     }
 
     /// True when the last slash-command fetch failed or was incomplete and live skills are still missing/stale.
@@ -2052,8 +2059,23 @@ extension AntigravitySessionStore {
         return (liveSlashCommands?.isEmpty != false && lastSlashCommandsFailedDate != nil) || lastSlashCommandsIncomplete
     }
 
+    /// True when the `/` popup must stay open with a loading row, because a typed query has no match yet
+    /// and skills are still loading. See `SlashCommandCatalog.isAwaitingMatches`.
+    public func isAwaitingSlashMatches(draft: String, hasMatches: Bool, isRemoteAgent: Bool) -> Bool {
+        guard !isRemoteAgent, !isVerificationMode else { return false }
+        return SlashCommandCatalog.isAwaitingMatches(
+            draft: draft,
+            hasMatches: hasMatches,
+            isRefreshing: isRefreshingSlashCommands
+        )
+    }
+
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
     /// `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
+    ///
+    /// The best known list is shown at once and live results are added to it as they arrive; only the
+    /// finished catalog replaces it. Callers of the same scope share one refresh, which belongs to the
+    /// store: closing the popup does not throw away a half-finished skill download.
     public func refreshSlashCommands(
         workspaceUris: [String] = [],
         cascadeId: String? = nil,
@@ -2066,19 +2088,37 @@ extension AntigravitySessionStore {
             workspaceUris: workspaceUris,
             instanceUuidOverride: instanceUuidOverride
         )
-        let cleanedUris = resolved.cleanedUris
-        let hostKey = resolved.hostKey
         let scopeKey = resolved.scopeKey
-        let capturedGen = hostSwitchGeneration
+        if userInitiated {
+            slashMenuScopeKey = scopeKey
+            syncSlashRefreshingFlag()
+        }
+        if !force, hasFreshSlashCommands(scopeKey: scopeKey) { return }
 
-        let hasHydratedCurrent = !(liveSlashCommands?.isEmpty ?? true)
-        if !force,
-           hasHydratedCurrent,
-           !lastSlashCommandsIncomplete,
-           lastSlashCommandsScopeKey == scopeKey,
-           let lastDate = lastSlashCommandsFetchDate,
-           Date().timeIntervalSince(lastDate) < 60.0 {
-            return
+        let request = SlashRefreshRequest(
+            scopeKey: scopeKey,
+            hostKey: resolved.hostKey,
+            hostGeneration: hostSwitchGeneration,
+            workspaceUris: resolved.cleanedUris,
+            cascadeId: {
+                guard let raw = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !raw.isEmpty,
+                      !raw.hasPrefix("cas-"),
+                      !raw.hasPrefix("cascade-new-") else {
+                    return nil
+                }
+                return raw
+            }(),
+            instanceUuidOverride: instanceUuidOverride,
+            force: force,
+            userInitiated: userInitiated
+        )
+        if lastSlashCommandsScopeKey != scopeKey, mayPublishSlashCommands(for: request) {
+            liveSlashCommands = cachedSlashCommandsByHostId[resolved.hostKey]
+                .map(SlashCommandCatalog.reusableInOtherWorkspace)
+            lastSlashCommandsScopeKey = scopeKey
+            lastSlashCommandsFetchDate = nil
+            lastSlashCommandsIncomplete = false
         }
         // Never let an earlier background connect failure's cooldown block an explicit interactive `/` open.
         let cooldownApplies = !userInitiated || lastSlashCommandsFailedUserInitiated
@@ -2095,94 +2135,182 @@ extension AntigravitySessionStore {
             return
         }
 
-        let cleanCascadeId: String? = {
-            guard let raw = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !raw.isEmpty,
-                  !raw.hasPrefix("cas-"),
-                  !raw.hasPrefix("cascade-new-") else {
-                return nil
-            }
-            return raw
-        }()
-
-        isRefreshingSlashCommands = true
-        defer {
-            if hostSwitchGeneration == capturedGen {
-                isRefreshingSlashCommands = false
-            }
+        // An interactive open does not wait behind a background refresh: it starts its own, and the client
+        // joins the RPCs already in flight at the higher priority.
+        let running = slashRefreshFlights.first {
+            $0.request.scopeKey == scopeKey
+                && $0.request.hostGeneration == hostSwitchGeneration
+                && ($0.request.force || !force)
+                && ($0.request.userInitiated || !userInitiated)
         }
+        if let running {
+            await running.task?.value
+            return
+        }
+        let flight = SlashRefreshFlight(request: request)
+        slashRefreshFlights.append(flight)
+        syncSlashRefreshingFlag()
+        let task = Task { [weak self] in
+            await self?.runSlashRefresh(flight)
+            self?.finishSlashRefresh(flight)
+        }
+        flight.task = task
+        await task.value
+    }
 
-        let trimmedOverride = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let onPartial: @Sendable ([SlashCommandItem]) -> Void = { [weak self] partial in
+    /// Loads `/` for the composer the user would open next: the open chat's workspace, else the selected project's.
+    internal func prefetchSlashCommandsForVisibleComposer() async {
+        let summary = activeCascadeId.isEmpty ? nil : activeSummary
+        let workspaceUri: String
+        let originUuid: String?
+        if let summary, !summary.workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            workspaceUri = summary.workspaceUri
+            originUuid = summary.originInstanceUuid
+        } else {
+            workspaceUri = selectedWorkspaceUri
+            originUuid = selectedProject?.originInstanceUuid
+        }
+        await refreshSlashCommands(
+            workspaceUris: workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri],
+            instanceUuidOverride: originUuid?.isEmpty == false ? originUuid : nil
+        )
+    }
+
+    /// Skill lists can be several MB: composer focus loads each scope once and leaves refreshes to `/` itself.
+    internal func prefetchSlashCommandsIfNeverLoaded(workspaceUri: String, instanceUuidOverride: String?) async {
+        let workspaceUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
+        let scopeKey = resolvedSlashCommandsScopeKey(
+            workspaceUris: workspaceUris,
+            instanceUuidOverride: instanceUuidOverride
+        ).scopeKey
+        guard !loadedSlashScopeKeys.contains(scopeKey) else { return }
+        await refreshSlashCommands(workspaceUris: workspaceUris, instanceUuidOverride: instanceUuidOverride)
+    }
+
+    private func runSlashRefresh(_ flight: SlashRefreshFlight) async {
+        let request = flight.request
+        let onPartial: @Sendable ([SlashCommandItem]) -> Void = { [weak self, weak flight] partial in
             guard !partial.isEmpty else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.hostSwitchGeneration == capturedGen else { return }
-                if !hostKey.isEmpty {
-                    self.cachedSlashCommandsByHostId[hostKey] = partial
-                }
-                if self.matchesSlashCommandsActiveHost(trimmedOverride: trimmedOverride) {
-                    self.liveSlashCommands = partial
-                }
+            Task { @MainActor [weak self, weak flight] in
+                guard let self, let flight, !flight.isFinished else { return }
+                self.showPartialSlashCommands(partial, for: flight.request)
             }
         }
-
+        let result: AntigravityRPCClient.SlashCommandDiscoveryResult
         do {
-            let result: AntigravityRPCClient.SlashCommandDiscoveryResult
             if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
                 result = try await engine.fetchSlashCommandsDetailed(
-                    workspaceUris: cleanedUris,
-                    cascadeId: cleanCascadeId,
-                    instanceUuidOverride: instanceUuidOverride,
-                    userInitiated: userInitiated,
+                    workspaceUris: request.workspaceUris,
+                    cascadeId: request.cascadeId,
+                    instanceUuidOverride: request.instanceUuidOverride,
+                    force: request.force,
+                    userInitiated: request.userInitiated,
                     onPartialCommands: onPartial
                 )
             } else if let client = rpcClient {
                 result = try await client.fetchSlashCommandsDetailed(
-                    workspaceUris: cleanedUris,
-                    cascadeId: cleanCascadeId,
-                    instanceUuidOverride: instanceUuidOverride,
-                    userInitiated: userInitiated,
+                    workspaceUris: request.workspaceUris,
+                    cascadeId: request.cascadeId,
+                    instanceUuidOverride: request.instanceUuidOverride,
+                    userInitiated: request.userInitiated,
                     onPartialCommands: onPartial
                 )
             } else {
                 result = AntigravityRPCClient.SlashCommandDiscoveryResult(commands: nil, hasPartialPrimaryFailure: true)
             }
-            guard hostSwitchGeneration == capturedGen else { return }
-            if let fetched = result.commands, !fetched.isEmpty {
-                lastSlashCommandsScopeKey = scopeKey
-                lastSlashCommandsFetchDate = Date()
-                lastSlashCommandsIncomplete = result.hasPartialPrimaryFailure
-                if result.hasPartialPrimaryFailure {
-                    lastSlashCommandsFailedScopeKey = scopeKey
-                    lastSlashCommandsFailedDate = Date()
-                    lastSlashCommandsFailedUserInitiated = userInitiated
-                } else {
-                    lastSlashCommandsFailedScopeKey = nil
-                    lastSlashCommandsFailedDate = nil
-                    lastSlashCommandsFailedUserInitiated = false
-                }
-                if !hostKey.isEmpty {
-                    cachedSlashCommandsByHostId[hostKey] = fetched
-                }
-                if matchesSlashCommandsActiveHost(trimmedOverride: trimmedOverride) {
-                    liveSlashCommands = fetched
-                }
-            } else {
-                lastSlashCommandsIncomplete = true
-                lastSlashCommandsFailedScopeKey = scopeKey
-                lastSlashCommandsFailedDate = Date()
-                lastSlashCommandsFailedUserInitiated = userInitiated
-            }
         } catch is CancellationError {
             return
         } catch {
-            guard hostSwitchGeneration == capturedGen else { return }
-            lastSlashCommandsIncomplete = true
-            lastSlashCommandsFailedScopeKey = scopeKey
-            lastSlashCommandsFailedDate = Date()
-            lastSlashCommandsFailedUserInitiated = userInitiated
-            // Best-effort read; keep fallback commands cleanly.
+            // Best-effort read; keep the rows already shown and let `/` offer Retry.
+            result = AntigravityRPCClient.SlashCommandDiscoveryResult(commands: nil, hasPartialPrimaryFailure: true)
         }
+        flight.isFinished = true
+        guard !Task.isCancelled, hostSwitchGeneration == request.hostGeneration else { return }
+
+        let usable = result.commands?.isEmpty == false ? result.commands : nil
+        let isComplete = usable != nil && !result.hasPartialPrimaryFailure
+        let isShown = lastSlashCommandsScopeKey == request.scopeKey
+        if !isComplete, isShown, !lastSlashCommandsIncomplete,
+           let newerDate = lastSlashCommandsFetchDate, newerDate > flight.startedAt {
+            return
+        }
+        let completedAt = Date()
+        if isComplete {
+            if lastSlashCommandsFailedScopeKey == request.scopeKey { clearSlashFailure() }
+            if !request.hostKey.isEmpty { cachedSlashCommandsByHostId[request.hostKey] = usable }
+            loadedSlashScopeKeys.insert(request.scopeKey)
+        } else {
+            lastSlashCommandsFailedScopeKey = request.scopeKey
+            lastSlashCommandsFailedDate = completedAt
+            lastSlashCommandsFailedUserInitiated = request.userInitiated
+        }
+        guard mayPublishSlashCommands(for: request) else { return }
+        lastSlashCommandsIncomplete = !isComplete
+        if let usable {
+            if isComplete {
+                lastSlashCommandsScopeKey = request.scopeKey
+                liveSlashCommands = usable
+            } else {
+                showPartialSlashCommands(usable, for: request)
+            }
+            lastSlashCommandsFetchDate = completedAt
+        }
+    }
+
+    private func finishSlashRefresh(_ flight: SlashRefreshFlight) {
+        flight.isFinished = true
+        slashRefreshFlights.removeAll { $0 === flight }
+        syncSlashRefreshingFlag()
+    }
+
+    /// Adds discovery results that are not a full catalog to the rows on screen.
+    private func showPartialSlashCommands(_ partial: [SlashCommandItem], for request: SlashRefreshRequest) {
+        guard hostSwitchGeneration == request.hostGeneration, mayPublishSlashCommands(for: request) else { return }
+        let shown = lastSlashCommandsScopeKey == request.scopeKey ? liveSlashCommands : nil
+        let merged = SlashCommandCatalog.mergePartial(
+            base: shown ?? SlashCommandCatalog.coldStartBase,
+            partial: partial
+        )
+        lastSlashCommandsScopeKey = request.scopeKey
+        if merged != liveSlashCommands { liveSlashCommands = merged }
+    }
+
+    private func mayPublishSlashCommands(for request: SlashRefreshRequest) -> Bool {
+        guard slashMenuScopeKey == nil || slashMenuScopeKey == request.scopeKey else { return false }
+        return matchesSlashCommandsActiveHost(
+            trimmedOverride: request.instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    private func syncSlashRefreshingFlag() {
+        let isRefreshing = slashRefreshFlights.contains {
+            $0.request.hostGeneration == hostSwitchGeneration && mayPublishSlashCommands(for: $0.request)
+        }
+        if isRefreshingSlashCommands != isRefreshing { isRefreshingSlashCommands = isRefreshing }
+    }
+
+    private func clearSlashFailure() {
+        lastSlashCommandsFailedScopeKey = nil
+        lastSlashCommandsFailedDate = nil
+        lastSlashCommandsFailedUserInitiated = false
+    }
+
+    /// Forgets which scope the `/` list shows. `cancelsRefreshes` also stops running downloads (sign-out, disconnect).
+    internal func resetSlashMenuState(cancelsRefreshes: Bool = false) {
+        slashMenuScopeKey = nil
+        lastSlashCommandsScopeKey = nil
+        lastSlashCommandsFetchDate = nil
+        lastSlashCommandsIncomplete = false
+        clearSlashFailure()
+        if cancelsRefreshes {
+            for flight in slashRefreshFlights {
+                flight.isFinished = true
+                flight.task?.cancel()
+            }
+            slashRefreshFlights.removeAll()
+            loadedSlashScopeKeys.removeAll()
+        }
+        syncSlashRefreshingFlag()
     }
 
     private func matchesSlashCommandsActiveHost(trimmedOverride: String?) -> Bool {
@@ -2490,4 +2618,29 @@ extension AntigravitySessionStore {
         }
     }
 
+}
+
+/// What one `/` catalog refresh was asked to load.
+internal struct SlashRefreshRequest: Sendable {
+    let scopeKey: String
+    let hostKey: String
+    let hostGeneration: UInt64
+    let workspaceUris: [String]
+    let cascadeId: String?
+    let instanceUuidOverride: String?
+    let force: Bool
+    let userInitiated: Bool
+}
+
+/// One running `/` catalog refresh, shared by every caller that asks for the same scope.
+@MainActor
+internal final class SlashRefreshFlight {
+    let request: SlashRefreshRequest
+    let startedAt = Date()
+    var isFinished = false
+    var task: Task<Void, Never>?
+
+    init(request: SlashRefreshRequest) {
+        self.request = request
+    }
 }

@@ -907,9 +907,10 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         )
         store.applyVerifiedLiveConnection(host: hostA, client: client, handshake: handshake)
 
-        // Wait briefly for the post-connect background task group to populate liveSlashCommands
+        // Wait briefly for the post-connect background task group to finish the slash command fetch
+        // (`liveSlashCommands` already shows partial results before that).
         for _ in 0..<40 {
-            if store.liveSlashCommands != nil { break }
+            if store.cachedSlashCommandsByHostId["host-a"] != nil { break }
             try await Task.sleep(nanoseconds: 25_000_000)
         }
 

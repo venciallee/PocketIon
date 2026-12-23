@@ -339,6 +339,10 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("card-command-approval").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
 
+        // The inline demo approval opens fully visible: no scroll arrow over Deny / Allow.
+        composeRule.onNodeWithTag("btn-scroll-to-bottom").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-command-allow-biometric").assertIsDisplayed()
+
         // Approve command gate directly without biometric prompt
         if (composeRule.onAllNodesWithTag("btn-command-allow-biometric").fetchSemanticsNodes().isNotEmpty()) {
             composeRule.onNodeWithTag("btn-command-allow-biometric").performClick()
@@ -12967,6 +12971,8 @@ class AndroidInteractiveE2eTest {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
+            // Its own plugin fetch could fill the list before the gate closes, and then no loading card shows.
+            enablePostConnectHydration = false,
         )
         try {
             coordinator.isVerificationMode = false

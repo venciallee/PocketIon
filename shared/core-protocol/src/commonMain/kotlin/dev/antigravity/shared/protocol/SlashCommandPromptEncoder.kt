@@ -32,7 +32,26 @@ public object SlashCommandPromptEncoder {
      * Fast pre-check returning `true` when [message] contains at least one candidate single-segment
      * `/token` at start-of-string or immediately after whitespace (rejecting paths like `/a/b` or `foo/bar`).
      */
-    public fun containsPotentialSlashCommand(message: String): Boolean {
+    public fun containsPotentialSlashCommand(message: String): Boolean =
+        candidateTokens(message).any()
+
+    /**
+     * True when [message] holds a `/token` that is in none of [knownSlashCommands], e.g. a skill whose
+     * catalog is still loading.
+     */
+    public fun containsUnknownSlashCommand(
+        message: String,
+        knownSlashCommands: List<SlashCommandItem>,
+    ): Boolean {
+        val known = knownSlashCommands
+            .flatMapTo(mutableSetOf()) { item -> (item.aliases + item.command).map { it.lowercase() } }
+        return candidateTokens(message).any { token ->
+            val name = token.lowercase()
+            name !in known && name.trimEnd { it in TRAILING_PUNCTUATION } !in known
+        }
+    }
+
+    private fun candidateTokens(message: String): Sequence<String> = sequence {
         var i = 0
         while (i < message.length) {
             if (message[i] == '/' && (i == 0 || message[i - 1].isWhitespace())) {
@@ -42,14 +61,13 @@ public object SlashCommandPromptEncoder {
                 }
                 val token = message.substring(i, end)
                 if (token.length >= 2 && token.indexOf('/', startIndex = 1) < 0) {
-                    return true
+                    yield(token)
                 }
                 i = end
             } else {
                 i += 1
             }
         }
-        return false
     }
 
     /**

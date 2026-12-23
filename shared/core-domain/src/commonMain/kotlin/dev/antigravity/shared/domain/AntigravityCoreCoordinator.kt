@@ -57,6 +57,7 @@ import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.SkillSummary
+import dev.antigravity.shared.model.SlashCommandCatalog
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.StepWriteSemantics
@@ -142,6 +143,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.Job
@@ -152,6 +154,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -166,6 +169,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
@@ -256,6 +260,9 @@ public class AntigravityCoreCoordinator(
     private var hostSwitchGeneration: Long = 0L
     public val deviceSwitchTelemetry: DeviceSwitchTelemetryRecorder = DeviceSwitchTelemetryRecorder()
     private val cachedSlashCommandsByHostId = MutableStateFlow<Map<String, List<SlashCommandItem>>>(emptyMap())
+    private val slashCatalogByScopeKey = MutableStateFlow<Map<String, SlashCatalogEntry>>(emptyMap())
+    private val slashRefreshFlights = MutableStateFlow<List<SlashRefreshFlight>>(emptyList())
+    private val slashRefreshMutex = Mutex()
     private val cachedPermissionsByHostId = MutableStateFlow<Map<String, SyncedPermissionSettingsSnapshot>>(emptyMap())
     private val backgroundProjectIndexJobsByHostKey = MutableStateFlow<Map<String, Job>>(emptyMap())
     private val auxiliaryMetadataJobByHostKey = MutableStateFlow<Map<String, Job>>(emptyMap())
@@ -427,6 +434,8 @@ public class AntigravityCoreCoordinator(
     private var unreadablePreloadHostGeneration: Long = 0L
     private val activePreloadJobsByCascadeId = linkedMapOf<String, Job>()
     private var preloadWorkerJob: Job? = null
+    private var deferredPreloadScheduleJob: Job? = null
+    private val deferredPreloadPriorityIds = MutableStateFlow<List<String>>(emptyList())
     private val activeForegroundSyncCount = MutableStateFlow(0)
     private val activeInteractiveRequestCount = MutableStateFlow(0)
     private val uiBusyForPreload = MutableStateFlow(false)
@@ -643,8 +652,10 @@ public class AntigravityCoreCoordinator(
     }
     private var lastBackgroundAutomationsSyncMs: Long = 0L
     private val backgroundAutomationsSyncIntervalMs: Long = 120_000L
-    private var lastSlashCommandsSyncMs: Long = 0L
+    /** Scope (`host|workspaces`) whose commands are in `liveSlashCommands`. */
     private var lastSlashCommandsScopeKey: String? = null
+    /** Scope the user last opened `/` for. Background refreshes of other scopes only fill the cache. */
+    private var slashMenuScopeKey: String? = null
     private var lastSlashCommandsIncomplete: Boolean = false
     private var lastSlashCommandsFailedSyncMs: Long = 0L
     private var lastSlashCommandsFailedScopeKey: String? = null
@@ -1728,6 +1739,22 @@ public class AntigravityCoreCoordinator(
         return "$targetHostKey|${cleanedUris.joinToString(",")}" to cleanedUris
     }
 
+    private class SlashCatalogEntry(
+        val hostKey: String,
+        val commands: List<SlashCommandItem>,
+        val syncedAtMs: Long,
+        val isIncomplete: Boolean,
+    )
+
+    private class SlashRefreshFlight(
+        val scopeKey: String,
+        val hostGeneration: Long,
+        val userInitiated: Boolean,
+        val force: Boolean,
+        val partials: StateFlow<List<SlashCommandItem>?>,
+        val result: Deferred<List<SlashCommandItem>?>,
+    )
+
     /**
      * Returns `true` when the active `/` catalog is missing/empty, was fetched for a different
      * host/workspace scope, had an incomplete primary discovery (`GetSlashCommands` or
@@ -1746,12 +1773,37 @@ public class AntigravityCoreCoordinator(
         )
         if (lastSlashCommandsScopeKey != scopeKey) return true
         if (lastSlashCommandsIncomplete) return true
-        val nowMs = currentTimeMillis()
-        return lastSlashCommandsSyncMs <= 0L || (nowMs - lastSlashCommandsSyncMs) >= 60_000L
+        return freshSlashCatalog(scopeKey) == null
     }
 
     /** Returns `true` when the most recent slash-command fetch had a partial primary RPC failure. */
     public fun isLastSlashCommandsFetchIncomplete(): Boolean = lastSlashCommandsIncomplete
+
+    /** True until every primary discovery RPC has succeeded for this host and workspace. */
+    public fun isSlashCatalogIncomplete(
+        workspaceUris: List<String> = emptyList(),
+        instanceUuidOverride: String? = null,
+    ): Boolean {
+        val (scopeKey, _) = resolvedSlashCommandsScopeKey(
+            workspaceUris = workspaceUris,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        return slashCatalogByScopeKey.value[scopeKey]?.isIncomplete ?: true
+    }
+
+    /**
+     * True when the `/` popup must stay open with a loading row, because a typed query has no match yet
+     * and skills are still loading. See [SlashCommandCatalog.isAwaitingMatches].
+     */
+    public fun isAwaitingSlashMatches(
+        draft: String,
+        hasMatches: Boolean,
+        isRemoteAgent: Boolean,
+    ): Boolean = !isRemoteAgent && !isVerificationMode && SlashCommandCatalog.isAwaitingMatches(
+        draft = draft,
+        hasMatches = hasMatches,
+        isRefreshing = settingsStore.state.value.isRefreshingSlashCommands,
+    )
 
     /**
      * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
@@ -1773,6 +1825,14 @@ public class AntigravityCoreCoordinator(
         onPartialCommands = null,
     )
 
+    /**
+     * [refreshSlashCommands] with progress. Catalogs are kept per host and workspace:
+     * - a catalog younger than 60s is shown without a request, so prefetched results are used as they are;
+     * - otherwise the best known list is shown at once and live results are added to it as they arrive.
+     *
+     * Callers of the same scope share one refresh. It belongs to the coordinator, so closing the popup
+     * does not throw away a half-finished skill download.
+     */
     @Throws(Throwable::class)
     public suspend fun refreshSlashCommandsWithProgress(
         workspaceUris: List<String> = emptyList(),
@@ -1789,19 +1849,19 @@ public class AntigravityCoreCoordinator(
             instanceUuidOverride = instanceUuidOverride,
         )
         val capturedGen = hostSwitchGeneration
-        val targetHostKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
-            ?: connectionStore.state.value.activeHost?.instanceId.orEmpty()
-        val nowMs = currentTimeMillis()
-        val hasHydratedCurrent = !settingsStore.state.value.liveSlashCommands.isNullOrEmpty()
-        if (!force &&
-            hasHydratedCurrent &&
-            !lastSlashCommandsIncomplete &&
-            lastSlashCommandsScopeKey == scopeKey &&
-            lastSlashCommandsSyncMs > 0L &&
-            (nowMs - lastSlashCommandsSyncMs) < 60_000L
-        ) {
-            return settingsStore.state.value.liveSlashCommands
+        if (userInitiated) slashMenuScopeKey = scopeKey
+        if (!force) {
+            freshSlashCatalog(scopeKey)?.let { fresh ->
+                if (mayPublishSlashScope(scopeKey)) lastSlashCommandsIncomplete = false
+                publishSlashCommands(scopeKey, fresh.commands)
+                syncSlashRefreshingFlag()
+                return fresh.commands
+            }
         }
+        val targetHostKey = scopeKey.substringBefore('|')
+        val lastKnown = slashCatalogByScopeKey.value[scopeKey]?.commands
+            ?: cachedSlashCommandsByHostId.value[targetHostKey]?.let(SlashCommandCatalog::reusableInOtherWorkspace)
+        if (lastSlashCommandsScopeKey != scopeKey) publishSlashCommands(scopeKey, lastKnown)
         // Never let a background failure's cooldown block an explicit interactive `/` open.
         val cooldownApplies = !userInitiated || lastSlashCommandsFailedUserInitiated
         val failureCooldownMs = if (userInitiated) 1_500L else 5_000L
@@ -1809,67 +1869,259 @@ public class AntigravityCoreCoordinator(
             cooldownApplies &&
             lastSlashCommandsFailedScopeKey == scopeKey &&
             lastSlashCommandsFailedSyncMs > 0L &&
-            (nowMs - lastSlashCommandsFailedSyncMs) < failureCooldownMs
+            (currentTimeMillis() - lastSlashCommandsFailedSyncMs) < failureCooldownMs
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
-        if (hostSwitchGeneration == capturedGen) {
-            settingsStore.setRefreshingSlashCommands(true)
+        val flight = slashRefreshMutex.withLock {
+            // An interactive open does not wait behind a background refresh: it starts its own, and the
+            // client joins the RPCs already in flight at the higher priority.
+            slashRefreshFlights.value.firstOrNull {
+                it.scopeKey == scopeKey &&
+                    it.hostGeneration == capturedGen &&
+                    it.result.isActive &&
+                    (it.force || !force) &&
+                    (it.userInitiated || !userInitiated)
+            } ?: startSlashRefresh(
+                client = client,
+                scopeKey = scopeKey,
+                hostGeneration = capturedGen,
+                workspaceUris = cleanedUris,
+                cascadeId = cascadeId,
+                instanceUuidOverride = instanceUuidOverride,
+                force = force,
+                userInitiated = userInitiated,
+                lastKnown = lastKnown,
+            )
         }
+        syncSlashRefreshingFlag()
         return try {
-            withContext(workDispatcher) {
-                val sanitizedCascadeId = cascadeId?.trim()?.takeIf {
-                    it.isNotEmpty() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+            coroutineScope {
+                val partialRelay = onPartialCommands?.let { callback ->
+                    launch { flight.partials.collect { partial -> if (partial != null) callback(partial) } }
                 }
-                val result = client.fetchSlashCommandsDetailed(
-                    workspaceUris = cleanedUris,
-                    cascadeId = sanitizedCascadeId,
-                    instanceUuidOverride = instanceUuidOverride,
-                    userInitiated = userInitiated,
-                    forceFreshRead = force,
-                    onPartialCommands = { partial ->
-                        if (partial.isNotEmpty() && hostSwitchGeneration == capturedGen) {
-                            if (targetHostKey.isNotBlank()) {
-                                cachedSlashCommandsByHostId.update { it + (targetHostKey to partial) }
-                            }
-                            settingsStore.setLiveSlashCommands(partial)
-                            onPartialCommands?.invoke(partial)
-                        }
-                    },
-                )
-                val usable = result.commands?.takeIf { it.isNotEmpty() }
-                if (usable != null && targetHostKey.isNotBlank()) {
-                    cachedSlashCommandsByHostId.update { it + (targetHostKey to usable) }
+                try {
+                    flight.result.await()
+                } finally {
+                    partialRelay?.cancel()
                 }
-                if (hostSwitchGeneration == capturedGen) {
-                    val completedAt = currentTimeMillis()
-                    if (usable != null) {
-                        lastSlashCommandsScopeKey = scopeKey
-                        lastSlashCommandsSyncMs = completedAt
-                        lastSlashCommandsIncomplete = result.hasPartialPrimaryFailure
-                        if (result.hasPartialPrimaryFailure) {
-                            lastSlashCommandsFailedScopeKey = scopeKey
-                            lastSlashCommandsFailedSyncMs = completedAt
-                            lastSlashCommandsFailedUserInitiated = userInitiated
-                        } else {
-                            lastSlashCommandsFailedScopeKey = null
-                            lastSlashCommandsFailedSyncMs = 0L
-                            lastSlashCommandsFailedUserInitiated = false
-                        }
-                        settingsStore.setLiveSlashCommands(usable)
-                    } else {
-                        lastSlashCommandsIncomplete = true
-                        lastSlashCommandsFailedScopeKey = scopeKey
-                        lastSlashCommandsFailedSyncMs = completedAt
-                        lastSlashCommandsFailedUserInitiated = userInitiated
+            }
+        } catch (e: CancellationException) {
+            // Only a disconnect cancels the shared refresh; a cancelled caller still ends here.
+            currentCoroutineContext().ensureActive()
+            settingsStore.state.value.liveSlashCommands
+        }
+    }
+
+    private fun startSlashRefresh(
+        client: AntigravityKmpRpcClient,
+        scopeKey: String,
+        hostGeneration: Long,
+        workspaceUris: List<String>,
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        force: Boolean,
+        userInitiated: Boolean,
+        lastKnown: List<SlashCommandItem>?,
+    ): SlashRefreshFlight {
+        val startedAtMs = currentTimeMillis()
+        val hostKey = scopeKey.substringBefore('|')
+        val sanitizedCascadeId = cascadeId?.trim()?.takeIf {
+            it.isNotEmpty() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+        }
+        val base = lastKnown ?: SlashCommandCatalog.coldStartBase()
+        val partials = MutableStateFlow(lastKnown)
+        val result = scope.async(workDispatcher, start = CoroutineStart.LAZY) {
+            val discovery = client.fetchSlashCommandsDetailed(
+                workspaceUris = workspaceUris,
+                cascadeId = sanitizedCascadeId,
+                instanceUuidOverride = instanceUuidOverride,
+                userInitiated = userInitiated,
+                forceFreshRead = force,
+                onPartialCommands = { partial ->
+                    if (hostSwitchGeneration == hostGeneration) {
+                        val shown = settingsStore.state.value.liveSlashCommands
+                            .takeIf { lastSlashCommandsScopeKey == scopeKey }
+                        val merged = SlashCommandCatalog.mergePartial(base = shown ?: base, partial = partial)
+                        partials.value = merged
+                        publishSlashCommands(scopeKey, merged)
                     }
+                },
+            )
+            ensureActive()
+            val usable = discovery.commands?.takeIf { it.isNotEmpty() }
+            val isComplete = usable != null && !discovery.hasPartialPrimaryFailure
+            val newerCatalog = slashCatalogByScopeKey.value[scopeKey]
+                ?.takeIf { !it.isIncomplete && it.syncedAtMs > startedAtMs }
+            if (!isComplete && newerCatalog != null) return@async usable
+
+            val completedAt = currentTimeMillis()
+            val commands = if (isComplete) usable else usable?.let { SlashCommandCatalog.mergePartial(base, it) }
+            if (commands != null) {
+                rememberSlashCatalog(
+                    scopeKey = scopeKey,
+                    entry = SlashCatalogEntry(
+                        hostKey = hostKey,
+                        commands = commands,
+                        syncedAtMs = completedAt,
+                        isIncomplete = !isComplete,
+                    ),
+                )
+            }
+            if (isComplete && hostKey.isNotBlank()) {
+                cachedSlashCommandsByHostId.update { it + (hostKey to usable.orEmpty()) }
+            }
+            if (hostSwitchGeneration == hostGeneration) {
+                if (isComplete) {
+                    if (lastSlashCommandsFailedScopeKey == scopeKey) clearSlashFailure()
+                } else {
+                    lastSlashCommandsFailedScopeKey = scopeKey
+                    lastSlashCommandsFailedSyncMs = completedAt
+                    lastSlashCommandsFailedUserInitiated = userInitiated
                 }
-                usable
+                if (mayPublishSlashScope(scopeKey)) lastSlashCommandsIncomplete = !isComplete
+                if (commands != null) publishSlashCommands(scopeKey, commands)
             }
-        } finally {
-            if (hostSwitchGeneration == capturedGen) {
-                settingsStore.setRefreshingSlashCommands(false)
+            usable
+        }
+        val flight = SlashRefreshFlight(
+            scopeKey = scopeKey,
+            hostGeneration = hostGeneration,
+            userInitiated = userInitiated,
+            force = force,
+            partials = partials,
+            result = result,
+        )
+        slashRefreshFlights.update { it + flight }
+        result.invokeOnCompletion {
+            slashRefreshFlights.update { flights -> flights - flight }
+            syncSlashRefreshingFlag()
+        }
+        result.start()
+        return flight
+    }
+
+    private fun freshSlashCatalog(scopeKey: String): SlashCatalogEntry? =
+        slashCatalogByScopeKey.value[scopeKey]?.takeIf {
+            !it.isIncomplete && (currentTimeMillis() - it.syncedAtMs) < 60_000L
+        }
+
+    private fun rememberSlashCatalog(scopeKey: String, entry: SlashCatalogEntry) {
+        slashCatalogByScopeKey.update { catalogs ->
+            val kept = if (catalogs.size >= MAX_SLASH_CATALOG_SCOPES && scopeKey !in catalogs) {
+                catalogs - catalogs.minBy { it.value.syncedAtMs }.key
+            } else {
+                catalogs
             }
+            kept + (scopeKey to entry)
+        }
+    }
+
+    private fun mayPublishSlashScope(scopeKey: String): Boolean =
+        slashMenuScopeKey.let { it == null || it == scopeKey }
+
+    private fun publishSlashCommands(scopeKey: String, commands: List<SlashCommandItem>?) {
+        if (!mayPublishSlashScope(scopeKey)) return
+        lastSlashCommandsScopeKey = scopeKey
+        if (settingsStore.state.value.liveSlashCommands != commands) {
+            settingsStore.setLiveSlashCommands(commands)
+        }
+    }
+
+    private fun syncSlashRefreshingFlag() {
+        fun isRefreshingVisibleScope() = slashRefreshFlights.value.any {
+            it.result.isActive && it.hostGeneration == hostSwitchGeneration && mayPublishSlashScope(it.scopeKey)
+        }
+        // A refresh can finish on another thread between the check and the write: check again after writing.
+        do {
+            val isRefreshing = isRefreshingVisibleScope()
+            settingsStore.setRefreshingSlashCommands(isRefreshing)
+        } while (isRefreshing != isRefreshingVisibleScope())
+    }
+
+    private fun clearSlashFailure() {
+        lastSlashCommandsFailedScopeKey = null
+        lastSlashCommandsFailedSyncMs = 0L
+        lastSlashCommandsFailedUserInitiated = false
+    }
+
+    /** Forgets which scope the `/` list shows, but keeps the per-scope catalogs. */
+    private fun resetSlashMenuState() {
+        lastSlashCommandsScopeKey = null
+        slashMenuScopeKey = null
+        lastSlashCommandsIncomplete = false
+        clearSlashFailure()
+        syncSlashRefreshingFlag()
+    }
+
+    private fun evictSlashCatalogs(hostKeys: Set<String>) {
+        cachedSlashCommandsByHostId.update { it - hostKeys }
+        slashCatalogByScopeKey.update { catalogs -> catalogs.filterValues { it.hostKey !in hostKeys } }
+    }
+
+    /** Loads `/` for the composer the user would open next: the open chat's workspace, else the selected project's. */
+    private suspend fun prefetchSlashCommandsForVisibleComposer() {
+        val activeSummary = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() }?.let { cascadeId ->
+            conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+        }
+        val workspaces = workspaceStore.state.value
+        val selectedProject = workspaces.projects.firstOrNull { it.id == workspaces.selectedProjectId }
+        val (workspaceUri, originUuid) = if (activeSummary != null && activeSummary.workspaceUri.isNotBlank()) {
+            activeSummary.workspaceUri to activeSummary.originInstanceUuid
+        } else {
+            selectedProject?.workspaceUri to selectedProject?.originInstanceUuid
+        }
+        refreshSlashCommands(
+            workspaceUris = listOfNotNull(workspaceUri),
+            instanceUuidOverride = originUuid?.takeIf { it.isNotBlank() },
+            force = false,
+            userInitiated = false,
+        )
+    }
+
+    /**
+     * Loads what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open
+     * with content. Best effort: does nothing for cloud chats, offline hosts, or a weak network, and errors
+     * surface when the user opens the list.
+     */
+    @Throws(Throwable::class)
+    public suspend fun prewarmComposerContext(
+        workspaceUri: String? = null,
+        isCloudSession: Boolean = false,
+        instanceUuidOverride: String? = null,
+    ) {
+        if (isVerificationMode || isCloudSession) return
+        val conn = connectionStore.state.value
+        if (!conn.isConnected || conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable) return
+        val targetUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        if (targetUuid != null && !conn.isLocalHostOnline(targetUuid, null)) return
+        if (!currentNetworkBudget().allowBackgroundPreload) return
+        val workspaceUris = listOfNotNull(workspaceUri?.trim()?.takeIf { it.isNotEmpty() })
+        try {
+            coroutineScope {
+                launch {
+                    val root = resolveWorkspaceBrowseRootUri(workspaceUri, targetUuid) ?: return@launch
+                    browseMentionDirectory(
+                        directoryPath = "",
+                        workspaceRootUri = root,
+                        isCloudSession = false,
+                        instanceUuidOverride = targetUuid,
+                        forceRefresh = false,
+                        isPrewarm = true,
+                        onCachedResult = null,
+                    )
+                }
+                launch {
+                    // Skill lists can be several MB: load each scope once, and leave refreshes to `/` itself.
+                    val (scopeKey, _) = resolvedSlashCommandsScopeKey(workspaceUris, targetUuid)
+                    if (slashCatalogByScopeKey.value[scopeKey]?.isIncomplete == false) return@launch
+                    refreshSlashCommands(workspaceUris = workspaceUris, instanceUuidOverride = targetUuid)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Speculative work: the interactive open repeats the request and shows the error.
         }
     }
 
@@ -1898,12 +2150,19 @@ public class AntigravityCoreCoordinator(
                 ?: targetHostKey.takeIf { it.isNotEmpty() }?.let { cachedSlashCommandsByHostId.value[it] }
         }
 
+        // While skills are still loading, a `/skill` picked by hand may not be in the list yet.
+        val isMissingLoadingSkill = settingsStore.state.value.isRefreshingSlashCommands &&
+            SlashCommandPromptEncoder.containsUnknownSlashCommand(
+                message = message,
+                knownSlashCommands = liveCommands.orEmpty() + SlashCommandItem.allCommands,
+            )
         if (allowHydration &&
-            liveCommands.isNullOrEmpty() &&
+            (liveCommands.isNullOrEmpty() || isMissingLoadingSkill) &&
             !isCloud &&
             !isVerificationMode &&
             connectionStore.activeClient() != null
         ) {
+            val alreadyLoaded = liveCommands
             liveCommands = withTimeoutOrNull(2_000L) {
                 try {
                     refreshSlashCommands(
@@ -1920,7 +2179,7 @@ public class AntigravityCoreCoordinator(
                 } catch (_: Throwable) {
                     null
                 }
-            }
+            } ?: alreadyLoaded
         }
 
         val combined = SlashCommandItem.commands(
@@ -2007,6 +2266,47 @@ public class AntigravityCoreCoordinator(
         isCloudSession: Boolean = false,
         instanceUuidOverride: String? = null,
         forceRefresh: Boolean = false,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult? = browseMentionDirectory(
+        directoryPath = directoryPath,
+        workspaceRootUri = workspaceRootUri,
+        isCloudSession = isCloudSession,
+        instanceUuidOverride = instanceUuidOverride,
+        forceRefresh = forceRefresh,
+        isPrewarm = false,
+        onCachedResult = null,
+    )
+
+    /**
+     * [browseWorkspaceDirectoryForMention] that first hands the last known listing to [onCachedResult], so
+     * Files & Folders open with content while the refresh runs. A failed refresh keeps those rows and
+     * returns them with the error.
+     */
+    @Throws(Throwable::class)
+    public suspend fun browseWorkspaceDirectoryForMentionWithProgress(
+        directoryPath: String = "",
+        workspaceRootUri: String? = null,
+        isCloudSession: Boolean = false,
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+        onCachedResult: (dev.antigravity.shared.model.WorkspaceFileSearchResult) -> Unit,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult? = browseMentionDirectory(
+        directoryPath = directoryPath,
+        workspaceRootUri = workspaceRootUri,
+        isCloudSession = isCloudSession,
+        instanceUuidOverride = instanceUuidOverride,
+        forceRefresh = forceRefresh,
+        isPrewarm = false,
+        onCachedResult = onCachedResult,
+    )
+
+    private suspend fun browseMentionDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Boolean,
+        instanceUuidOverride: String?,
+        forceRefresh: Boolean,
+        isPrewarm: Boolean,
+        onCachedResult: ((dev.antigravity.shared.model.WorkspaceFileSearchResult) -> Unit)?,
     ): dev.antigravity.shared.model.WorkspaceFileSearchResult? {
         if (isVerificationMode || isCloudSession) {
             return null
@@ -2018,48 +2318,35 @@ public class AntigravityCoreCoordinator(
         }
         val client = connectionStore.activeClient() ?: return null
         val targetInstanceUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
-        if (cleanedDir.isEmpty() && cleanedRoot.isEmpty()) {
+        val effectiveRoot = cleanedRoot.ifEmpty { cleanedDir }.ifEmpty {
             val knownLocalWorkspaces = collectLocalWorkspaceRootsForMention(targetInstanceUuid)
-            if (knownLocalWorkspaces.isEmpty()) {
-                return null
-            }
-            if (knownLocalWorkspaces.size > 1) {
-                val rootFolders = knownLocalWorkspaces.map { (uri, label) ->
-                    val cleanName = label.trim().trimEnd('/').ifEmpty {
-                        uri.removePrefix("file://").trimEnd('/').substringAfterLast('/').ifEmpty { uri }
-                    }
-                    val path = dev.antigravity.shared.model.RemoteFolderPathUtils.fileUriToPath(uri)
-                        .trimEnd('/')
-                        .ifEmpty { cleanName }
-                        .let { "$it/" }
-                    dev.antigravity.shared.model.WorkspaceFileSearchItem(
-                        path = path,
-                        displayName = "$cleanName/",
-                        uri = uri,
-                        isDirectory = true,
-                        isRecent = false,
-                    )
-                }
-                return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = rootFolders)
-            }
-            val singleRoot = knownLocalWorkspaces[0].first
-            return withContext(Dispatchers.Default) {
-                client.browseWorkspaceDirectory(
-                    directoryPath = singleRoot,
-                    workspaceRootUri = singleRoot,
-                    instanceUuidOverride = instanceUuidOverride,
-                    forceRefresh = forceRefresh,
+            when (knownLocalWorkspaces.size) {
+                0 -> return null
+                1 -> knownLocalWorkspaces[0].first
+                else -> return dev.antigravity.shared.model.WorkspaceFileSearchResult(
+                    files = workspaceRootFolderItems(knownLocalWorkspaces),
                 )
             }
         }
-        val effectiveRoot = cleanedRoot.ifEmpty { cleanedDir }
         val effectiveDir = cleanedDir.ifEmpty { effectiveRoot }
-        return withContext(Dispatchers.Default) {
-            client.browseWorkspaceDirectory(
+        if (onCachedResult == null) {
+            return withContext(Dispatchers.Default) {
+                client.browseWorkspaceDirectory(
+                    directoryPath = effectiveDir,
+                    workspaceRootUri = effectiveRoot,
+                    instanceUuidOverride = instanceUuidOverride,
+                    forceRefresh = forceRefresh,
+                    isPrewarm = isPrewarm,
+                )
+            }
+        }
+        return relayingProgress(onCachedResult) { relay ->
+            client.browseWorkspaceDirectoryWithProgress(
                 directoryPath = effectiveDir,
                 workspaceRootUri = effectiveRoot,
                 instanceUuidOverride = instanceUuidOverride,
                 forceRefresh = forceRefresh,
+                onCachedResult = relay,
             )
         }
     }
@@ -2097,36 +2384,121 @@ public class AntigravityCoreCoordinator(
                 instanceUuidOverride = instanceUuidOverride,
             )
         }
-        if (cleanedWs.isEmpty() && result.files.isEmpty() && knownLocalWorkspaces.isNotEmpty()) {
-            val q = query.trim().lowercase()
-            val rootFolders = knownLocalWorkspaces.mapNotNull { (uri, label) ->
-                val cleanName = label.trim().trimEnd('/').ifEmpty {
-                    uri.removePrefix("file://").trimEnd('/').substringAfterLast('/').ifEmpty { uri }
-                }
-                val displayName = "$cleanName/"
-                val path = dev.antigravity.shared.model.RemoteFolderPathUtils.fileUriToPath(uri)
-                    .trimEnd('/')
-                    .ifEmpty { cleanName }
-                    .let { "$it/" }
-                if (q.isNotEmpty() &&
-                    !displayName.lowercase().contains(q) &&
-                    !path.lowercase().contains(q)
-                ) {
-                    return@mapNotNull null
-                }
-                dev.antigravity.shared.model.WorkspaceFileSearchItem(
-                    path = path,
-                    displayName = displayName,
-                    uri = uri,
-                    isDirectory = true,
-                    isRecent = false,
-                )
-            }.take(limit.coerceIn(1, 50))
+        if (result.files.isEmpty()) {
+            val rootFolders = matchingWorkspaceRootFolders(knownLocalWorkspaces, query, limit)
             if (rootFolders.isNotEmpty()) {
                 return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = rootFolders)
             }
         }
         return result
+    }
+
+    /**
+     * [searchWorkspaceFilesForMention] for the open `@` list: hands every known row to [onPartialResult]
+     * at once and again after each host answer. The returned result is the final list.
+     * See [AntigravityKmpRpcClient.searchWorkspaceFilesWithProgress].
+     */
+    @Throws(Throwable::class)
+    public suspend fun searchWorkspaceFilesForMentionWithProgress(
+        query: String,
+        workspaceUri: String? = null,
+        isCloudSession: Boolean = false,
+        instanceUuidOverride: String? = null,
+        limit: Int = 20,
+        previousFiles: List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = emptyList(),
+        typingDebounceMs: Long = 0L,
+        onPartialResult: (dev.antigravity.shared.model.WorkspaceFileSearchResult) -> Unit,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult {
+        val cleanedWs = workspaceUri?.trim().orEmpty()
+        if (isVerificationMode || isCloudSession || cleanedWs.startsWith("cloud://")) {
+            return dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
+        }
+        val client = connectionStore.activeClient()
+            ?: return dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
+        val targetInstanceUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        val knownLocalWorkspaces = if (cleanedWs.isEmpty()) {
+            collectLocalWorkspaceRootsForMention(targetInstanceUuid)
+        } else {
+            emptyList()
+        }
+        // Without one workspace to search, the project folders themselves are the first rows.
+        val rootFolders = matchingWorkspaceRootFolders(knownLocalWorkspaces, query, limit)
+        val leadingFolders = if (knownLocalWorkspaces.size > 1) rootFolders else emptyList()
+        if (leadingFolders.isNotEmpty()) {
+            onPartialResult(dev.antigravity.shared.model.WorkspaceFileSearchResult(files = leadingFolders))
+        }
+        fun withLeadingFolders(result: dev.antigravity.shared.model.WorkspaceFileSearchResult) = result.copy(
+            files = dev.antigravity.shared.model.MentionContextEngine.mergeSearchFiles(
+                shown = leadingFolders,
+                incoming = result.files,
+            ),
+        )
+        val result = relayingProgress(onPartialResult) { relay ->
+            client.searchWorkspaceFilesWithProgress(
+                query = query,
+                workspaceUri = cleanedWs.ifEmpty { knownLocalWorkspaces.singleOrNull()?.first },
+                limit = limit,
+                instanceUuidOverride = instanceUuidOverride,
+                previousFiles = previousFiles,
+                typingDebounceMs = typingDebounceMs,
+                onPartialResult = { relay(withLeadingFolders(it)) },
+            )
+        }
+        return if (result.files.isEmpty() && rootFolders.isNotEmpty()) {
+            dev.antigravity.shared.model.WorkspaceFileSearchResult(files = rootFolders)
+        } else {
+            withLeadingFolders(result)
+        }
+    }
+
+    /**
+     * Runs [block] off the main thread and delivers its progress to [onProgress] in the caller's context,
+     * in order. A cancelled caller (closed popup, next keystroke) gets nothing more.
+     */
+    private suspend fun <P, R> relayingProgress(
+        onProgress: (P) -> Unit,
+        block: suspend (relay: (P) -> Unit) -> R,
+    ): R = coroutineScope {
+        val progress = Channel<P>(Channel.CONFLATED)
+        val work = async(Dispatchers.Default) {
+            try {
+                block { progress.trySend(it) }
+            } finally {
+                progress.close()
+            }
+        }
+        for (item in progress) onProgress(item)
+        work.await()
+    }
+
+    private fun matchingWorkspaceRootFolders(
+        workspaces: List<Pair<String, String>>,
+        query: String,
+        limit: Int,
+    ): List<dev.antigravity.shared.model.WorkspaceFileSearchItem> {
+        val q = query.trim().lowercase()
+        return workspaceRootFolderItems(workspaces)
+            .filter { q.isEmpty() || it.displayName.lowercase().contains(q) || it.path.lowercase().contains(q) }
+            .take(limit.coerceIn(1, 50))
+    }
+
+    private fun workspaceRootFolderItems(
+        workspaces: List<Pair<String, String>>,
+    ): List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = workspaces.map { (uri, label) ->
+        val cleanName = label.trim().trimEnd('/').ifEmpty {
+            uri.removePrefix("file://").trimEnd('/').substringAfterLast('/').ifEmpty { uri }
+        }
+        val path = dev.antigravity.shared.model.RemoteFolderPathUtils.fileUriToPath(uri)
+            .trimEnd('/')
+            .ifEmpty { cleanName }
+            .let { "$it/" }
+        dev.antigravity.shared.model.WorkspaceFileSearchItem(
+            path = path,
+            displayName = "$cleanName/",
+            uri = uri,
+            isDirectory = true,
+            isRecent = false,
+        )
     }
 
     private fun collectLocalWorkspaceRootsForMention(targetInstanceUuid: String?): List<Pair<String, String>> {
@@ -3554,7 +3926,7 @@ public class AntigravityCoreCoordinator(
 
         val keysToEvict = cleanUuids + hostKeysToUnbind
         if (keysToEvict.isNotEmpty()) {
-            cachedSlashCommandsByHostId.update { it - keysToEvict }
+            evictSlashCatalogs(keysToEvict.toSet())
             cachedPermissionsByHostId.update { it - keysToEvict }
             consecutiveLightTimeoutsByHostKey.update { it - keysToEvict }
             backgroundProjectIndexJobsByHostKey.update { map ->
@@ -3652,7 +4024,7 @@ public class AntigravityCoreCoordinator(
         }
         val keysToEvict = allOrphanUuids + hostKeysToUnbind
         if (keysToEvict.isNotEmpty()) {
-            cachedSlashCommandsByHostId.update { it - keysToEvict }
+            evictSlashCatalogs(keysToEvict.toSet())
             cachedPermissionsByHostId.update { it - keysToEvict }
             consecutiveLightTimeoutsByHostKey.update { it - keysToEvict }
         }
@@ -6822,6 +7194,11 @@ public class AntigravityCoreCoordinator(
         if (summaryById.isEmpty()) return
 
         val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+        val syncBudget = when {
+            conn.isNetworkConstrained -> NetworkQualityBudget.forTier(NetworkQualityTier.WEAK)
+            conn.isNetworkExpensive || conn.isNetworkExpensiveOrConstrained -> NetworkQualityBudget.forTier(NetworkQualityTier.CELLULAR_5G)
+            else -> NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
+        }
         val canWarmRelayLocalSteps = !powerStateProvider.isLowPowerModeEnabled &&
             !conn.isNetworkExpensiveOrConstrained
         val activeUuid = conn.activeHost?.instanceId
@@ -6831,17 +7208,46 @@ public class AntigravityCoreCoordinator(
                 val summary = summaryById[cascadeId] ?: continue
                 if (isCloudRelay) {
                     if (isSummaryCloud(summary) || !isSummaryHostReachable(summary, conn)) continue
-                    if (summary.stepCount > MAX_CLOUD_RELAY_PRELOAD_STEP_COUNT) continue
+                    if (!syncBudget.allowBackgroundPreload && summary.stepCount > MAX_CLOUD_RELAY_PRELOAD_STEP_COUNT) continue
                     val isActiveHostLocal = summary.originInstanceUuid == null || summary.originInstanceUuid == activeUuid
                     if (!canWarmRelayLocalSteps && (!summary.needsTitleHydration || !isActiveHostLocal)) continue
                 }
-                val hasCachedSteps = !stepsById[cascadeId].isNullOrEmpty()
-                if ((!summary.needsTitleHydration || cascadeId in sync.settledEmptyTitleCascadeIds) && hasCachedSteps) continue
+                val existingSteps = stepsById[cascadeId].orEmpty()
+                val hasUpToDateCachedSteps = existingSteps.isNotEmpty() &&
+                    (summary.stepCount <= 0 || CascadeStep.coveredStepExtent(existingSteps) >= summary.stepCount)
+                if ((!summary.needsTitleHydration || cascadeId in sync.settledEmptyTitleCascadeIds) && hasUpToDateCachedSteps) continue
                 add(cascadeId)
             }
         }
         if (eligibleIds.isEmpty()) return
         scheduleConversationPreload(priorityCascadeIds = eligibleIds)
+    }
+
+    private fun scheduleDeferredConversationPreload(
+        untilMs: Long,
+        priorityCascadeIds: List<String>,
+        expectedGeneration: Long,
+    ) {
+        if (priorityCascadeIds.isNotEmpty()) {
+            deferredPreloadPriorityIds.update { prev ->
+                (priorityCascadeIds + prev).filter { it.isNotBlank() }.distinct().take(16)
+            }
+        }
+        val delayMs = (untilMs - currentTimeMillis() + 50L).coerceIn(1L, 60_000L)
+        deferredPreloadScheduleJob?.cancel()
+        deferredPreloadScheduleJob = scope.launch(workDispatcher) {
+            try {
+                delay(delayMs)
+                if (hostSwitchGeneration != expectedGeneration) return@launch
+                if (connectionStore.state.value.isNetworkingSuspended) return@launch
+                val pending = deferredPreloadPriorityIds.getAndUpdate { emptyList() }
+                scheduleConversationPreload(priorityCascadeIds = pending)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort deferred preload scheduling.
+            }
+        }
     }
 
     /**
@@ -6862,8 +7268,7 @@ public class AntigravityCoreCoordinator(
         if (powerStateProvider.isLowPowerModeEnabled ||
             powerStateProvider.isThermalThrottled ||
             powerStateProvider.isMemoryUnderPressure ||
-            uiBusyForPreload.value ||
-            currentTimeMillis() < coldStartSettlingUntilMs
+            uiBusyForPreload.value
         ) {
             return
         }
@@ -6877,12 +7282,31 @@ public class AntigravityCoreCoordinator(
         }
         if (!syncBudget.allowBackgroundPreload) return
 
+        val nowMs = currentTimeMillis()
+        val quietUntilMs = maxOf(coldStartSettlingUntilMs, recoveryPreloadQuietUntilMs)
+        if (nowMs < quietUntilMs) {
+            scheduleDeferredConversationPreload(
+                untilMs = quietUntilMs,
+                priorityCascadeIds = priorityCascadeIds,
+                expectedGeneration = hostSwitchGeneration,
+            )
+            return
+        }
+        deferredPreloadScheduleJob?.cancel()
+        deferredPreloadScheduleJob = null
+        val drainedDeferredIds = deferredPreloadPriorityIds.getAndUpdate { emptyList() }
+        val effectivePriorityIds = if (drainedDeferredIds.isEmpty()) {
+            priorityCascadeIds
+        } else {
+            (priorityCascadeIds + drainedDeferredIds).filter { it.isNotBlank() }.distinct()
+        }
+        val priorityCascadeIds = effectivePriorityIds
+
         val maxHydrateCount = if (isCloudRelay) syncBudget.maxPreloadCandidates.coerceAtMost(4) else MAX_BACKGROUND_HYDRATE_COUNT
         val maxCandidateCount = if (isCloudRelay) syncBudget.maxPreloadCandidates else maxOf(syncBudget.maxPreloadCandidates, MAX_RECENT_STEP_PRELOAD_COUNT)
         val collapsedIds = workspaceStore.state.value.collapsedProjectIds
         val sync = conversationSyncStore.state.value
         val existingStepsById = chatStore.state.value.stepsByCascadeId
-        val nowMs = currentTimeMillis()
 
         fun isRelayPreloadEligible(s: CascadeSummary): Boolean {
             if (s.isArchived) return false
@@ -7051,6 +7475,9 @@ public class AntigravityCoreCoordinator(
     }
 
     private fun stopConversationPreload() {
+        deferredPreloadScheduleJob?.cancel()
+        deferredPreloadScheduleJob = null
+        deferredPreloadPriorityIds.value = emptyList()
         preloadWorkerJob?.cancel()
         preloadWorkerJob = null
         scope.launch {
@@ -7138,6 +7565,15 @@ public class AntigravityCoreCoordinator(
                             uiBusyForPreload.first { !it }
                         }
                         if (!isDeviceResourceIdleForPreload()) {
+                            val nowLoopMs = currentTimeMillis()
+                            val quietUntilMs = maxOf(coldStartSettlingUntilMs, recoveryPreloadQuietUntilMs)
+                            if (nowLoopMs < quietUntilMs) {
+                                scheduleDeferredConversationPreload(
+                                    untilMs = quietUntilMs,
+                                    priorityCascadeIds = emptyList(),
+                                    expectedGeneration = hostSwitchGeneration,
+                                )
+                            }
                             break
                         }
                         val nextId = preloadMutex.withLock {
@@ -9950,6 +10386,9 @@ public class AntigravityCoreCoordinator(
             val updatedSummaries = transitions.map { it.updated }
             chatStore.syncSubagentWaitingStepsFromSummaries(updatedSummaries)
             chatStore.reconcileSupersededCachedWaitingSteps(updatedSummaries)
+            val activeCidForPreload = chatStore.state.value.activeCascadeId
+            val stepsByIdForPreload = chatStore.state.value.stepsByCascadeId
+            val newlyUnreadPreloadIds = mutableListOf<String>()
             for ((previous, updated) in transitions) {
                 val cid = updated.cascadeId
                 if (cid.isBlank()) continue
@@ -9974,6 +10413,19 @@ public class AntigravityCoreCoordinator(
                         targetHostId = updated.originInstanceUuid,
                     )
                 }
+                val isNonActiveConversation = cid != activeCidForPreload &&
+                    !AntigravityCloudDetector.matchesCascadeIdentifier(cid, activeCidForPreload)
+                if (!isVerificationMode && !isInitialSync && !updated.isArchived && isNonActiveConversation && updated.isUnread) {
+                    val existingSteps = stepsByIdForPreload[cid].orEmpty()
+                    val existingExtent = CascadeStep.coveredStepExtent(existingSteps)
+                    val becameUnreadOrAdvanced = previous?.isUnread != true || stepAdvanced || updated.updatedAtEpochMs > (previous?.updatedAtEpochMs ?: 0L)
+                    if (becameUnreadOrAdvanced && (existingSteps.isEmpty() || updated.stepCount > existingExtent || previous?.isUnread != true)) {
+                        newlyUnreadPreloadIds.add(cid)
+                    }
+                }
+            }
+            if (newlyUnreadPreloadIds.isNotEmpty()) {
+                scheduleConversationPreload(priorityCascadeIds = newlyUnreadPreloadIds)
             }
         }
         if (isVerificationMode || isInitialSync || transitions.isEmpty()) return
@@ -11254,15 +11706,8 @@ public class AntigravityCoreCoordinator(
             AgentsHostFilterScope.AntigravityCloud -> "cloud"
             AgentsHostFilterScope.AllHosts -> connectionStore.state.value.activeHost?.instanceId.orEmpty()
         }
-        val cachedSlashes = cachedSlashCommandsByHostId.value[targetHostId]
-        settingsStore.setLiveSlashCommands(cachedSlashes)
-        if (cachedSlashes == null) {
-            lastSlashCommandsScopeKey = null
-            lastSlashCommandsIncomplete = false
-            lastSlashCommandsFailedScopeKey = null
-            lastSlashCommandsFailedSyncMs = 0L
-            lastSlashCommandsFailedUserInitiated = false
-        }
+        settingsStore.setLiveSlashCommands(cachedSlashCommandsByHostId.value[targetHostId])
+        resetSlashMenuState()
         if (targetScope is AgentsHostFilterScope.LocalHost) {
             val cachedPerms = cachedPermissionsByHostId.value[targetHostId]
             if (cachedPerms != null) {
@@ -13695,13 +14140,10 @@ public class AntigravityCoreCoordinator(
         backgroundProjectIndexJobsByHostKey.value = emptyMap()
         auxiliaryMetadataJobByHostKey.value.values.forEach { it.cancel() }
         auxiliaryMetadataJobByHostKey.value = emptyMap()
+        slashRefreshFlights.value.forEach { it.result.cancelAndJoin() }
         cachedSlashCommandsByHostId.value = emptyMap()
-        lastSlashCommandsScopeKey = null
-        lastSlashCommandsSyncMs = 0L
-        lastSlashCommandsIncomplete = false
-        lastSlashCommandsFailedScopeKey = null
-        lastSlashCommandsFailedSyncMs = 0L
-        lastSlashCommandsFailedUserInitiated = false
+        slashCatalogByScopeKey.value = emptyMap()
+        resetSlashMenuState()
         cachedPermissionsByHostId.value = emptyMap()
         deviceSwitchTelemetry.clear()
         stopForegroundConnectivityLoop()
@@ -15252,7 +15694,7 @@ public class AntigravityCoreCoordinator(
                                 }
                                 if (settingsStore.state.value.liveSlashCommands.isNullOrEmpty()) {
                                     try {
-                                        refreshSlashCommands(force = false, userInitiated = false)
+                                        prefetchSlashCommandsForVisibleComposer()
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Throwable) {
@@ -15414,7 +15856,7 @@ public class AntigravityCoreCoordinator(
                         }
                         scope.launch {
                             try {
-                                refreshSlashCommands(force = true)
+                                prefetchSlashCommandsForVisibleComposer()
                                 recordLaunchResumeHydration("slashCommands", succeeded = true)
                             } catch (e: CancellationException) {
                                 throw e
@@ -15930,6 +16372,7 @@ public class AntigravityCoreCoordinator(
         internal const val MAX_CLOUD_RELAY_PRELOAD_STEP_COUNT: Int = 120
         private const val CLOUD_RELAY_IDLE_STREAM_DEFER_MIN_STEPS: Int = 200
         private const val PRELOAD_RETRY_COOLDOWN_MS: Long = 30_000L
+        private const val MAX_SLASH_CATALOG_SCOPES: Int = 12
         private const val OFFLINE_HOST_RECHECK_MIN_INTERVAL_MS: Long = 5_000L
         public const val DEFAULT_PROACTIVE_COOKIE_RENEWAL_INTERVAL_MS: Long = 12L * 60L * 1_000L
         public const val DEFAULT_COOKIE_EXPIRY_LEAD_TIME_MS: Long = 60L * 60L * 1_000L
