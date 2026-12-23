@@ -186,4 +186,19 @@ final class MarkdownHTMLTagsTests: XCTestCase {
         // Four times the text: about four times the time. Sixteen would be quadratic.
         XCTAssertLessThan(large, max(small, 0.005) * 10)
     }
+
+    func testAPageOnOneLineAndTagsWithoutACloseStayLinear() {
+        for sample in ["<p>a</p>", "<div><p>a</p></div>", "<h2>t</h2><p>a</p>", "text <p>", "<b>", "<code>"] {
+            func time(_ count: Int) -> TimeInterval {
+                let markdown = String(repeating: sample, count: count) + " end"
+                let start = Date()
+                XCTAssertFalse(AntigravityMarkdownParser.parse(markdown).isEmpty)
+                return Date().timeIntervalSince(start)
+            }
+            _ = time(50)
+            let small = time(500)
+            let large = time(2000)
+            XCTAssertLessThan(large, max(small, 0.005) * 10, sample)
+        }
+    }
 }

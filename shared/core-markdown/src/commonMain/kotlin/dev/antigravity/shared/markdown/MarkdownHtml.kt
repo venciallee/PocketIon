@@ -129,7 +129,8 @@ internal object MarkdownHtml {
             val close = source.indexOf(quote, i + 1)
             return if (close < 0) -1 else close + 1
         }
-        while (i < source.length && source[i] != '>' && !source[i].isWhitespace()) i += 1
+        // A `<` ends it too: `<a x=<a x=` is no tag, and reading on would read the rest of the text for each of them.
+        while (i < source.length && source[i] != '>' && source[i] != '<' && !source[i].isWhitespace()) i += 1
         return i
     }
 
@@ -219,7 +220,16 @@ internal object MarkdownHtml {
         var row = index
         var from = 0
         var i = 0
+        // The first character from `from` on that is not a space. It only moves forward within a line.
+        var ink = 0
         val startsWithTag = text.trimStart().let { startsWithBlockTag(it) || it.startsWith("<!--") }
+
+        /** Whether nothing but spaces waits before [until]. Asked for every tag, so nothing is copied or read twice. */
+        fun isBlankBefore(until: Int): Boolean {
+            if (ink < from) ink = from
+            while (ink < until && text[ink].isWhitespace()) ink += 1
+            return ink >= until
+        }
 
         fun addText(until: Int) {
             if (until <= from) return
@@ -239,7 +249,7 @@ internal object MarkdownHtml {
             }
 
             if (text.startsWith("<!--", i)) {
-                val isInSentence = text.substring(from, i).isNotBlank()
+                val isInSentence = !isBlankBefore(i)
                 val close = text.indexOf("-->", i + 4)
                 if (isInSentence && close >= 0) {
                     i = close + 3
@@ -257,6 +267,7 @@ internal object MarkdownHtml {
                 if (row >= lines.size) return row
                 text = lines[row]
                 from = text.indexOf("-->") + 3
+                ink = from
                 i = from
                 continue
             }
@@ -283,7 +294,7 @@ internal object MarkdownHtml {
                 continue
             }
             val splits = isBlock(tag.name) && when {
-                startsWithTag || text.substring(from, i).isBlank() -> true
+                startsWithTag || isBlankBefore(i) -> true
                 tag.isClose -> tag.name !in BLOCK_WRAPPERS
                 // In a sentence only a tag that is closed later means a block: "use <table> for that" is a sentence.
                 else -> tag.name == "hr" || (tag.name !in BLOCK_WRAPPERS && closes.isClosedAfter(tag.name, row, text, tag.end))
@@ -307,6 +318,7 @@ internal object MarkdownHtml {
                         if (row >= lines.size) return row
                         text = lines[row]
                         from = 0
+                        ink = 0
                         at = 0
                         continue
                     }

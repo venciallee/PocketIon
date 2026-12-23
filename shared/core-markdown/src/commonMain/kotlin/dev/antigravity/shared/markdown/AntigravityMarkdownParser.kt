@@ -39,8 +39,9 @@ public object AntigravityMarkdownParser {
     private val bulletListItemRegex = Regex("^[-*+]\\s+(.*)$")
     private val orderedListItemRegex = Regex("^(\\d+)[.)]\\s+(.*)$")
     private val blockBoundaryHeadingRegex = Regex("^#{1,6}\\s+")
-    /** Quotes, folds and lists inside each other go this deep; below that their marks go and their content stays. */
-    private const val DEEPEST_NESTING = 24
+    /** Quotes, folds and lists inside each other go this deep; below that their marks go and their content stays.
+     * Each level reads its inside once more, and a phone has no width for more. */
+    private const val DEEPEST_NESTING = 8
 
     private class IdCounter(var value: Int = 0) {
         fun next(): Int = value++

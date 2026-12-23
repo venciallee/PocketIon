@@ -246,6 +246,8 @@ class MarkdownHtmlTagsTest {
             "<table><tr><td>".repeat(10_000),
             ">".repeat(20_000) + " deep",
             "a < b ".repeat(40_000),
+            "<a x=".repeat(20_000),
+            "a <!-- c --> ".repeat(20_000),
         )
         for (sample in samples) {
             val started = TimeSource.Monotonic.markNow()
