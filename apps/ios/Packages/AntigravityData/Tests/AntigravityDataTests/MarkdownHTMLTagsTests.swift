@@ -26,7 +26,7 @@ final class MarkdownHTMLTagsTests: XCTestCase {
             return "table \(headers.map(words).joined(separator: "|")) / "
                 + rows.map { $0.map(words).joined(separator: "|") }.joined(separator: " / ")
         case .thematicBreak: return "rule"
-        case .image(_, let alt, let src, _): return "image \(alt) \(src)"
+        case .image(_, let alt, let src, let title): return "image \(title ?? alt) \(src)"
         case .details(_, let summary, let blocks, let isOpen):
             return "fold\(isOpen ? "+" : "") \(words(summary)) (\(blocks.map(line).joined(separator: "; ")))"
         case .agentEmbed(_, let src, _, _, _, _): return "embed \(src)"
@@ -169,6 +169,164 @@ final class MarkdownHTMLTagsTests: XCTestCase {
         )
     }
 
+    // MARK: - Figures
+
+    func testPicturesAndCaptionsOfAFigure() {
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\" alt=\"A\"><figcaption>One <b>two</b></figcaption></figure>"),
+            ["image One two a.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<figcaption>Cap</figcaption>\n<img src=\"a.png\">\n</figure>"),
+            ["image Cap a.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<a href=\"big.png\"><img src=\"a.png\" alt=\"A\"></a>\n<figcaption>\n<p>One</p>\n<p>two</p>\n</figcaption>\n</figure>"),
+            ["image One two a.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure><picture><source srcset=\"b.webp\"><img\n  src=\"a.png\"\n  alt=\"A\"></picture></figure>"),
+            ["image A a.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\"><img src=\"b.png\"><figcaption>Cap</figcaption></figure>"),
+            ["image  a.png", "image Cap b.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\"><figcaption>One</figcaption><img src=\"b.png\"><figcaption>Two</figcaption></figure>"),
+            ["image One a.png", "image Two b.png"]
+        )
+    }
+
+    func testAFigureInAFigureKeepsItsCaption() {
+        XCTAssertEqual(
+            outline("<figure><figure><img src=\"a.png\"><figcaption>One</figcaption></figure><figure><img src=\"b.png\"><figcaption>Two</figcaption></figure><figcaption>Both</figcaption></figure> after"),
+            ["image One a.png", "image Two b.png", "p Both", "p after"]
+        )
+    }
+
+    /// Text that is neither picture nor caption stays, in its place, and reads the same before and after the close.
+    func testAFigureKeepsWhatIsNoPicture() {
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\">\n\nalpha\n\nbravo"),
+            ["image  a.png", "p alpha", "p bravo"]
+        )
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\">\n\nalpha\n\nbravo\n</figure>\nafter"),
+            ["image  a.png", "p alpha", "p bravo", "p after"]
+        )
+        XCTAssertEqual(
+            outline("<figure>alpha<img src=\"a.png\">bravo<figcaption>Cap</figcaption>charlie</figure>"),
+            ["p alpha", "image Cap a.png", "p bravo", "p charlie"]
+        )
+        XCTAssertEqual(
+            outline("<figure><p>alpha <img src=\"a.png\" alt=\"A\"> bravo</p></figure>"),
+            ["p alpha", "image A a.png", "p bravo"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<img src=\"a.png\">\n\n## Title\n\n- one\n- two\n\n> quote"),
+            ["image  a.png", "h2 Title", "0 - one", "0 - two", "quote(p quote)"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<img src=\"a.png\">\n<table><tr><th>A</th></tr><tr><td>1</td></tr></table>\n<figcaption>Cap</figcaption>\n</figure>"),
+            ["image Cap a.png", "table A / 1"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<pre>x = 1</pre>\n<figcaption>Listing</figcaption>\n</figure>"),
+            ["code[] x = 1", "p Listing"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<img src=\"a.png\">\n\n```html\n</figure><img src=\"b.png\">\n```\n</figure>\nafter"),
+            ["image  a.png", "code[html] </figure><img src=\"b.png\">", "p after"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n\nalpha\n\n</figure>"),
+            ["p alpha"]
+        )
+    }
+
+    func testAnOpenCaptionShowsAndEndsLikeAParagraph() {
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\"><figcaption>One tw"),
+            ["image One tw a.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<img src=\"a.png\" alt=\"A\">\n<figcaption>\n<p>One"),
+            ["image One a.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\"><figcaption>Cap\n\nalpha\n\nbravo"),
+            ["image Cap a.png", "p alpha", "p bravo"]
+        )
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\"><figcaption>Cap\n<h2>Title</h2>\nalpha"),
+            ["image Cap a.png", "h2 Title", "p alpha"]
+        )
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\"><figcaption>One\n<img src=\"b.png\">\n<figcaption>Two</figcaption></figure>"),
+            ["image One a.png", "image Two b.png"]
+        )
+        XCTAssertEqual(
+            outline("<figure><figcaption>Cap\n\nalpha"),
+            ["p Cap", "p alpha"]
+        )
+        XCTAssertEqual(
+            outline("<figure><figcaption>Cap\n\nalpha\n\n<img src=\"a.png\">"),
+            ["p alpha", "image Cap a.png"]
+        )
+    }
+
+    /// Every word that has arrived is on the screen, no matter where the text ends, and no piece of a tag is (a lone `<` may be text).
+    func testAFigureCutAtEveryPosition() {
+        for text in [
+            "<figure class=\"wide\">\n<picture><source srcset=\"b.webp\"><img src=\"a.png\"></picture>\nalpha one\n\nbravo two\n\n<p>charlie</p>\n<figcaption>delta echo</figcaption>\n</figure>\n\nafter",
+            "<figure><figcaption>delta</figcaption><a href=\"b.png\"><img src=\"a.png\"></a><ul><li>alpha</li></ul>bravo</figure>after"
+        ] {
+            let open = text.range(of: ">")!.upperBound
+            for cut in text[open...].indices + [text.endIndex] {
+                let arrived = String(text[..<cut])
+                var words: [String] = []
+                var pictures = 0
+                for block in AntigravityMarkdownParser.parse(arrived) {
+                    switch block {
+                    case .image(_, _, _, let title):
+                        pictures += 1
+                        words.append(title ?? "")
+                    case .paragraph(_, let nodes), .listItem(_, _, _, let nodes): words.append(nodes.map(\.plainText).joined())
+                    default: XCTFail("\(line(block)) after \(arrived)")
+                    }
+                }
+                let expected = arrived.replacingOccurrences(of: "<[^>]*>?", with: " ", options: .regularExpression)
+                func sorted(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace).sorted() }
+                XCTAssertEqual(sorted(words.joined(separator: " ").replacingOccurrences(of: "<", with: "")), sorted(expected), arrived)
+                XCTAssertEqual(pictures, arrived.contains("a.png\">") ? 1 : 0, arrived)
+            }
+        }
+    }
+
+    func testOnlyATagIsHeldBackAtTheEndOfAFigure() {
+        for text in ["a <", "Array<S", "a <b", "<Widget", "a</Widget", "x < 3"] {
+            XCTAssertEqual(outline("<figure><img src=\"a.png\">\n\n\(text)"), ["image  a.png", "p \(text)"])
+        }
+        XCTAssertEqual(outline("<figure><img src=\"a.png\">\n```\n<fig"), ["image  a.png", "code[] <fig"])
+        XCTAssertEqual(outline("<figure><img src=\"a.png>\n\nalpha\n\nbravo").suffix(2), ["p alpha", "p bravo"])
+    }
+
+    /// A line that starts with a block tag is that block, even if the line below looks like the rule of a table.
+    func testATagAboveATableRuleKeepsItsLine() {
+        XCTAssertEqual(outline("<div>| a | b |\n|---|---|\n| 1 | 2 |\n</div>"), ["table a|b / 1|2"])
+        XCTAssertEqual(
+            outline("<figure><img src=\"a.png\">\n<figcaption>a | b</figcaption>\n---\n</figure>"),
+            ["image a | b a.png", "rule"]
+        )
+        XCTAssertEqual(
+            outline("<figure>\n<img src=\"a.png\" alt=\"{a}\"> | b\n--- | ---\n1 | 2\n</figure>"),
+            ["table {a}|b / 1|2"]
+        )
+    }
+
+    // MARK: - Pages
+
     func testAPageStaysAPage() {
         XCTAssertEqual(outline("text\n<agent-embed src=\"file:///tmp/report.html\"></agent-embed>"), ["p text", "embed file:///tmp/report.html"])
     }
@@ -188,9 +346,15 @@ final class MarkdownHTMLTagsTests: XCTestCase {
     }
 
     func testAPageOnOneLineAndTagsWithoutACloseStayLinear() {
-        for sample in ["<p>a</p>", "<div><p>a</p></div>", "<h2>t</h2><p>a</p>", "text <p>", "<b>", "<code>"] {
+        let picture = "<img src=\"a.png\">"
+        for (start, sample) in [
+            ("", "<p>a</p>"), ("", "<div><p>a</p></div>"), ("", "<h2>t</h2><p>a</p>"), ("", "text <p>"), ("", "<b>"), ("", "<code>"),
+            ("", "<figure>\(picture)"), ("", "<figure>\(picture)</figure>"), ("", "<figure>\(picture)<figcaption>a"), ("", "<figure\n"),
+            ("<figure>", "text \(picture) "), ("<figure>", "\(picture)\n\ntext\n\n"), ("<figure>", "<figcaption>a</figcaption>"),
+            ("<figure>", "<figcaption>a"), ("<figure>", "<blockquote>a</blockquote>"), ("<figure>", "a <img ")
+        ] {
             func time(_ count: Int) -> TimeInterval {
-                let markdown = String(repeating: sample, count: count) + " end"
+                let markdown = start + String(repeating: sample, count: count) + " end"
                 let start = Date()
                 XCTAssertFalse(AntigravityMarkdownParser.parse(markdown).isEmpty)
                 return Date().timeIntervalSince(start)
@@ -198,7 +362,7 @@ final class MarkdownHTMLTagsTests: XCTestCase {
             _ = time(50)
             let small = time(500)
             let large = time(2000)
-            XCTAssertLessThan(large, max(small, 0.005) * 10, sample)
+            XCTAssertLessThan(large, max(small, 0.005) * 10, start + sample)
         }
     }
 }

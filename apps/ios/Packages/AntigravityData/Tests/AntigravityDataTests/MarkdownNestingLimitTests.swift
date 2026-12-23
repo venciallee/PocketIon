@@ -165,6 +165,14 @@ final class MarkdownNestingLimitTests: XCTestCase {
         }
     }
 
+    func testThousandsOfNestedFiguresKeepTheirPictures() {
+        let figure = "<figure><img src=\"a.png\">"
+        let expected = Array(repeating: "other", count: 3_000) + ["p deep"]
+        XCTAssertEqual(outline(times(3_000, figure) + "deep"), expected)
+        XCTAssertEqual(outline(times(3_000, figure) + "deep" + times(3_000, "</figure>")), expected)
+        XCTAssertEqual(outline(times(3_000, "<figure><figcaption>") + "deep"), ["p deep"])
+    }
+
     func testThousandsOfNestedInlineMarksKeepTheirText() {
         let count = 3_000
         XCTAssertEqual(outline(times(count, "<sup>") + "deep" + times(count, "</sup>")), ["p deep"])

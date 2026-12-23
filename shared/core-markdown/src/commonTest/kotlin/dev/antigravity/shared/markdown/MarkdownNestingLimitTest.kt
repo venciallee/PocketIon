@@ -111,6 +111,8 @@ class MarkdownNestingLimitTest {
         assertEquals(listOf(nested("quote", "p deep")), outline("<blockquote>".repeat(count) + "deep" + "</blockquote>".repeat(count)))
         assertEquals(listOf(nested("fold Details ", "p deep")), outline("<details>\n".repeat(count) + "deep"))
         assertEquals(listOf("p deep"), outline("<figure>".repeat(count) + "deep" + "</figure>".repeat(count)))
+        assertEquals(List(count) { "other" } + "p deep", outline("<figure><img src=\"a.png\">".repeat(count) + "deep"))
+        assertEquals(listOf("p deep"), outline("<figure><figcaption>".repeat(count) + "deep"))
         assertEquals(listOf("p " + nested("b", "deep")), outline("<b>".repeat(count) + "deep" + "</b>".repeat(count)))
         assertEquals(listOf("p " + nested("a", "deep")), outline("[".repeat(5_000) + "deep" + "](u)".repeat(5_000)))
         assertEquals(listOf("p " + "b(a(".repeat(4) + "deep" + "))".repeat(4)), outline("<b>[".repeat(5_000) + "deep" + "](u)</b>".repeat(5_000)))

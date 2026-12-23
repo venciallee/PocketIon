@@ -468,11 +468,13 @@ internal struct MarkdownImageBlockView: View {
         self._isLoading = State(initialValue: needsAsyncDecode || (!isHttp && !trimmed.isEmpty && initialResolved == nil))
     }
 
+    /// The caption, else the alternative text, else the file's name. As on Android.
     private var captionText: String {
-        let primary = !alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? alt
-            : (title ?? (src.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)))
-        return primary.trimmingCharacters(in: .whitespacesAndNewlines)
+        for name in [title ?? "", alt] {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return src.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)
     }
 
     private var shortFileName: String {

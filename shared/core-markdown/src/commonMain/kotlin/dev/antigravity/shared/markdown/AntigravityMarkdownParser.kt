@@ -25,6 +25,9 @@ public object AntigravityMarkdownParser {
     private val footnoteDefRegex = Regex("^\\[\\^([^\\]]+)\\]:\\s*(.*)$")
     private val codeLanguageClassRegex = Regex("(?:^|\\s)(?:language|lang)-([A-Za-z0-9_+.#-]+)", RegexOption.IGNORE_CASE)
     private val htmlNestingBlocks = setOf("blockquote", "details", "figure")
+
+    /** Blocks that stay in one piece in a figure: a picture or a caption in them is theirs. */
+    private val figureRegions = htmlNestingBlocks + setOf("table", "pre", "ul", "ol")
     private val htmlTableParts = setOf("tr", "td", "th", "thead", "tbody", "tfoot")
     private val htmlLineBreakRegex = Regex("[ \\t]*\\n[ \\t]*")
     private val textAlignStyleRegex = Regex("text-align\\s*:\\s*(left|start|center|right|end)", RegexOption.IGNORE_CASE)
@@ -614,7 +617,7 @@ public object AntigravityMarkdownParser {
             "figure" -> {
                 if (depth >= DEEPEST_NESTING) return start + 1
                 val end = endOfHtmlRegion(lines, start, tag.name)
-                parseHtmlFigure(lines.subList(start + 1, end), out, idCounter, ctx, depth)
+                parseHtmlFigure(lines.subList(start + 1, end), isOpen = end == n, out, idCounter, ctx, depth)
                 return minOf(end + 1, n)
             }
 
@@ -810,35 +813,162 @@ public object AntigravityMarkdownParser {
         return tag.name == "p" || tag.name in MarkdownHtml.BLOCK_WRAPPERS
     }
 
+    /** A piece of a figure: a picture with its caption, or lines that are read like any others. */
+    private class FigurePart(val picture: MarkdownHtml.Tag?, var lines: List<String>, var caption: String? = null)
+
+    /**
+     * The pictures of a `<figure>`, each with its caption. Whatever else it holds is kept as ordinary blocks in its place,
+     * whether the figure is closed or not: no text goes when `</figure>` arrives, and none waits for it.
+     * Same rules as `parseHTMLFigure` in `AntigravityMarkdownParser.swift`.
+     */
     private fun parseHtmlFigure(
         inner: List<String>,
+        isOpen: Boolean,
         out: MutableList<MarkdownBlock>,
         idCounter: IdCounter,
         ctx: ParseContext,
         depth: Int,
     ) {
-        val captionAt = inner.indices.firstOrNull { isHtmlTag(inner, it, "figcaption", isClose = false) }
-        val captionEnd = captionAt?.let { from ->
-            (from + 1 until inner.size).firstOrNull { isHtmlTag(inner, it, "figcaption", isClose = true) } ?: inner.size
+        val lines = MarkdownHtml.isolateBlockTags(
+            lines = if (isOpen) MarkdownHtml.withoutArrivingTag(inner) { isInCode(inner, it) } else inner,
+            fenceOpen = ::matchFenceOpen,
+            isFenceClose = ::isFenceClose,
+            keepsItsLine = ::keepsItsLine,
+            isInFigure = true,
+        )
+        val parts = mutableListOf<FigurePart>()
+        // The last picture, while it has no caption.
+        var bare: FigurePart? = null
+        // The caption that came before its picture.
+        var waiting: FigurePart? = null
+        val text = mutableListOf<String>()
+
+        fun flushText() {
+            if (text.isNotEmpty()) parts.add(FigurePart(picture = null, lines = text.toList()))
+            text.clear()
         }
-        val pictures = mutableListOf<MarkdownBlock.Image>()
-        inner.forEachIndexed { index, line ->
-            if (captionAt == null || index < captionAt || index > (captionEnd ?: captionAt)) {
-                pictures.addAll(findImageTags(line, idCounter))
+
+        var i = 0
+        while (i < lines.size) {
+            val t = lines[i].trim()
+            val fence = matchFenceOpen(t)
+            if (fence != null) {
+                val end = endOfFence(lines, i, fence)
+                text.addAll(lines.subList(i, end))
+                i = end
+                continue
+            }
+            val tag = if (t.startsWith("<")) MarkdownHtml.tagAt(t, 0, isInFigure = true)?.takeIf { it.end >= 0 } else null
+            when {
+                tag == null -> text.add(lines[i])
+
+                !tag.isClose && tag.name in figureRegions -> {
+                    val end = when (tag.name) {
+                        "table", "pre" -> endOfHtmlPiece(lines, i, tag.name)
+                        else -> minOf(endOfHtmlRegion(lines, i, tag.name) + 1, lines.size)
+                    }
+                    text.addAll(lines.subList(i, end))
+                    i = end
+                    continue
+                }
+
+                // A line that starts with a picture may be the head of a pipe table.
+                tag.end < t.length -> text.add(lines[i])
+
+                tag.name == "img" && !tag.attributes["src"].isNullOrEmpty() -> {
+                    flushText()
+                    val above = waiting
+                    val picture = FigurePart(tag, lines = emptyList(), caption = above?.caption)
+                    parts.add(picture)
+                    if (above == null) bare = picture else above.lines = emptyList()
+                    waiting = null
+                }
+
+                tag.name == "figcaption" && !tag.isClose -> {
+                    flushText()
+                    val (end, next) = endOfCaption(lines, i + 1)
+                    val caption = lines.subList(i + 1, end)
+                    val words = captionWords(caption, ctx)
+                    val picture = bare
+                    if (words.isEmpty() || picture == null) {
+                        val part = FigurePart(picture = null, lines = caption, caption = words)
+                        parts.add(part)
+                        if (words.isNotEmpty() && waiting == null) waiting = part
+                    } else {
+                        picture.caption = words
+                        bare = null
+                    }
+                    i = next
+                    continue
+                }
+
+                tag.name == "picture" || tag.name == "source" || tag.name == "figcaption" -> Unit
+
+                else -> text.add(lines[i])
+            }
+            i += 1
+        }
+        flushText()
+
+        for (part in parts) {
+            val attributes = part.picture?.attributes
+            if (attributes == null) {
+                out.addAll(parseBlocks(part.lines, idCounter, ctx, depth + 1))
+            } else {
+                val title = part.caption ?: attributes["title"]
+                out.add(MarkdownBlock.Image(idCounter.next(), attributes["alt"].orEmpty(), attributes["src"].orEmpty(), title))
             }
         }
-        if (pictures.isEmpty()) {
-            out.addAll(parseBlocks(inner, idCounter, ctx, depth + 1))
-            return
+    }
+
+    /**
+     * Where the caption that starts at line [start] ends, and the line to go on with. One that is still open ends like a
+     * paragraph: at a blank line, a picture or the next block.
+     */
+    private fun endOfCaption(lines: List<String>, start: Int): Pair<Int, Int> {
+        for (i in start until lines.size) {
+            if (isHtmlTag(lines, i, "figcaption", isClose = true)) return i to i + 1
+            if (isHtmlTag(lines, i, "figcaption", isClose = false)) break
+            if (isHtmlTag(lines, i, "figure", isClose = false) || isHtmlTag(lines, i, "figure", isClose = true)) break
         }
-        val caption = if (captionAt == null || captionEnd == null) {
-            null
-        } else {
-            val text = joinHtmlText(inner, captionAt + 1, maxOf(captionAt + 1, captionEnd))
-            parseInlines(text, ctx).joinToString("") { it.plainText }.trim().takeIf { it.isNotEmpty() }
+        var end = start
+        var hasWords = false
+        while (end < lines.size) {
+            val t = lines[end].trim()
+            val tag = if (t.startsWith("<")) MarkdownHtml.tagAt(t, 0, isInFigure = true) else null
+            when {
+                t.isEmpty() -> if (hasWords) break
+                tag != null && (MarkdownHtml.isBlock(tag.name) || MarkdownHtml.isPicture(tag.name)) -> if (!isPlainWrapper(t)) break
+                matchFenceOpen(t) != null -> break
+                else -> hasWords = true
+            }
+            end += 1
         }
-        out.addAll(pictures.dropLast(1))
-        out.add(if (caption == null) pictures.last() else pictures.last().copy(title = caption))
+        return end to end
+    }
+
+    private fun captionWords(lines: List<String>, ctx: ParseContext): String {
+        val words = lines.map { it.trim() }.filterNot { it.isEmpty() || isPlainWrapper(it) }
+        return parseInlines(words.joinToString(" "), ctx).joinToString("") { it.plainText }.trim()
+    }
+
+    /** The line after the fence that opens at line [start]. */
+    private fun endOfFence(lines: List<String>, start: Int, fence: Triple<Char, Int, String>): Int {
+        var i = start + 1
+        while (i < lines.size && !isFenceClose(lines[i].trim(), fence.first, fence.second)) i += 1
+        return minOf(i + 1, lines.size)
+    }
+
+    /** Whether line [row] stands in a fence or a `<pre>`. */
+    private fun isInCode(lines: List<String>, row: Int): Boolean {
+        fun last(tag: String) = lines.subList(0, row).indexOfLast { it.contains(tag, ignoreCase = true) }
+        if (last("<pre") > last("</pre")) return true
+        var i = 0
+        while (i < row) {
+            val fence = matchFenceOpen(lines[i].trim())
+            i = if (fence == null) i + 1 else endOfFence(lines, i, fence)
+        }
+        return i > row
     }
 
     /** The pictures of a text that is nothing but `<img>` tags, or null when it holds anything else. */
