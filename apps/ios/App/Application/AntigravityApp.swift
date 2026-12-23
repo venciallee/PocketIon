@@ -82,6 +82,7 @@ public struct AntigravityApp: App {
                 NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: cascadeId)
             }
             LiveActivityCoordinator.shared.attach(store: initialStore)
+            LiveActivityCoordinator.shared.registerBackgroundExpiryRefreshTask()
             WatchConnectivityBridge.shared.activateEarly(store: initialStore)
         }
     }

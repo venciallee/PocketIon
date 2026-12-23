@@ -201,26 +201,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM=""
 
-          python3 - "${ARCHIVE_PATH}" <<'PY'
-          import plistlib, sys
-          from pathlib import Path
-
-          archive = Path(sys.argv[1])
-          info = plistlib.loads((archive / "Info.plist").read_bytes())
-          assert "ApplicationProperties" in info, "Archive is not a valid iOS App Archive (missing ApplicationProperties)"
-          app = archive / "Products/Applications/PocketIon.app"
-          for rel in [
-              "PrivacyInfo.xcprivacy",
-              "PlugIns/PocketIonLiveActivity.appex/PrivacyInfo.xcprivacy",
-              "PlugIns/PocketIonShare.appex/PrivacyInfo.xcprivacy",
-          ]:
-              assert (app / rel).is_file(), f"Missing embedded privacy manifest: {rel}"
-          # The watch app is not shipped yet (see the PocketIon dependencies in project.yml).
-          assert not (app / "Watch").exists(), "PocketIonWatch must not be embedded until the watch app ships"
-          app_plist = plistlib.loads((app / "Info.plist").read_bytes())
-          assert app_plist.get("ITSAppUsesNonExemptEncryption") is False, "ITSAppUsesNonExemptEncryption must be false"
-          print("[PASS] Verified iOS App Archive structure, 3 embedded targets (no Watch app), PrivacyInfo.xcprivacy, and export compliance.")
-          PY
+          python3 scripts/xcode_cloud.py verify-archive "${ARCHIVE_PATH}" --build-number "${BUILD_NUM}"
 
   build-and-upload-testflight:
     name: Sign with ASC API Key & Upload IPA to TestFlight

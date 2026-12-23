@@ -323,6 +323,7 @@ public data class ContextCandidateItem(
     public val isSelected: Boolean = false,
     public val targetUri: String? = null,
     public val isRecent: Boolean = false,
+    public val arrivedLate: Boolean = false,
 ) {
     public val attachmentKind: ComposerAttachmentChip.Kind
         get() = when (category) {

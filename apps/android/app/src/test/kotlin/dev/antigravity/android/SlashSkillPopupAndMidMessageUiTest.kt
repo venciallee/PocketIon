@@ -1,5 +1,8 @@
 package dev.antigravity.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -224,5 +227,28 @@ class SlashSkillPopupAndMidMessageUiTest {
         composeRule.onNodeWithTag("composer-slash-item-mobile-use").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-slash-retry").assertIsDisplayed().performClick()
         assertTrue(retried)
+    }
+
+    @Test
+    fun slashPopupShowsALoadingLineOnlyWhileSkillsAreStillLoading() {
+        var isLoading by mutableStateOf(true)
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                SlashCommandAutocompletePopup(
+                    commands = emptyList(),
+                    hasActiveQuery = true,
+                    isLoading = isLoading,
+                    onSelectCommand = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-slash-awaiting").assertIsDisplayed()
+        composeRule.onNodeWithText("Loading skills…").assertIsDisplayed()
+
+        composeRule.runOnIdle { isLoading = false }
+        composeRule.onNodeWithTag("composer-slash-popup").assertDoesNotExist()
     }
 }

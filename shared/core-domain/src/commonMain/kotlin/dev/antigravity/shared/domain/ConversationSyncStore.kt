@@ -1612,7 +1612,12 @@ public class ConversationSyncStore(
                     existing.isEffectivelyRunning != mergedItem.isEffectivelyRunning ||
                         existing.effectiveRunningBackgroundTaskCount != mergedItem.effectiveRunningBackgroundTaskCount
                     )
-                if (existing == null || existing.status != mergedItem.status || waitingKeysChanged || runningActivityChanged) {
+                val unreadAdvanced = existing != null && mergedItem.isUnread && (
+                    !existing.isUnread ||
+                        mergedItem.stepCount > existing.stepCount ||
+                        mergedItem.updatedAtEpochMs > existing.updatedAtEpochMs
+                    )
+                if (existing == null || existing.status != mergedItem.status || waitingKeysChanged || runningActivityChanged || unreadAdvanced) {
                     transitions.add(SummaryStatusTransition(previous = existing, updated = mergedItem))
                 }
                 if (mergedItem.hasResolvedTitle) {
