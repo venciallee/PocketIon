@@ -1741,9 +1741,8 @@ extension AntigravityRPCClient {
                         if rhs.uuid == activeOrigin && lhs.uuid != activeOrigin { return false }
                         return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
                     }
-                    .prefix(6)
                     .map { Optional($0.uuid) }
-                return Array(reachable)
+                return reachable
             }
             if let explicitTargetUuid {
                 if let knownInst = cachedRelayInstances.first(where: { $0.uuid == explicitTargetUuid }),
@@ -1887,8 +1886,13 @@ extension AntigravityRPCClient {
                 localError = error
             }
         } else if localTargetUuids.count > 1 {
+            let maxConcurrentHosts = 6
             let results: [Result<[AutomationItem], Error>] = await withTaskGroup(of: Result<[AutomationItem], Error>.self) { group in
-                for targetUuid in localTargetUuids {
+                var collected: [Result<[AutomationItem], Error>] = []
+                for (index, targetUuid) in localTargetUuids.enumerated() {
+                    if index >= maxConcurrentHosts, let outcome = await group.next() {
+                        collected.append(outcome)
+                    }
                     group.addTask {
                         do {
                             return .success(try await fetchLocalSidecars(for: targetUuid))
@@ -1913,7 +1917,6 @@ extension AntigravityRPCClient {
                         }
                     }
                 }
-                var collected: [Result<[AutomationItem], Error>] = []
                 for await outcome in group {
                     collected.append(outcome)
                 }

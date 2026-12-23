@@ -79,12 +79,17 @@ class ApprovalLatencyAndSubmissionLockTest {
     }
 
     @Test
-    fun freshlyVerifiedMcpApprovalDispatchesDirectlyWithoutFullTailForceSync() = runTest {
+    fun freshlyVerifiedMcpApprovalAsksTheHostOnceWithoutFullTailForceSync() = runTest {
         withContext(Dispatchers.Default) {
             val hostUuid = "host-mcp-fast"
             val cid = "cas-mcp-fast"
-            var preflightReadCount = 0
+            var singleStepReadCount = 0
+            var tailReadCount = 0
             var interactionCount = 0
+
+            val waitingMcpJson =
+                """{"type":"CORTEX_STEP_TYPE_MCP_TOOL_CALL","status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"mcp":{"serverName":"mobile-use","toolName":"mobile_doctor"}}}"""
+            val streamResp = singleStepStreamFrame(cid, stepIndex = 110, totalLength = 112, stepJson = waitingMcpJson)
 
             val engine = MockEngine { request ->
                 val path = request.url.encodedPath
@@ -99,9 +104,15 @@ class ApprovalLatencyAndSubmissionLockTest {
                         val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
                         val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
                         if (method == "StreamAgentStateUpdates") {
-                            preflightReadCount += 1
+                            singleStepReadCount += 1
+                            respond(
+                                content = streamResp,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            respond("", HttpStatusCode.NotFound)
                         }
-                        respond("", HttpStatusCode.NotFound)
                     }
                     path.endsWith("/ProxyCommand") -> {
                         val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
@@ -116,7 +127,7 @@ class ApprovalLatencyAndSubmissionLockTest {
                                 )
                             }
                             "GetCascadeTrajectorySteps" -> {
-                                preflightReadCount += 1
+                                tailReadCount += 1
                                 respond(
                                     content = proxyOk("""{"steps":[]}"""),
                                     status = HttpStatusCode.OK,
@@ -185,11 +196,9 @@ class ApprovalLatencyAndSubmissionLockTest {
                     instanceUuidOverride = hostUuid,
                 )
 
-                assertEquals(
-                    0,
-                    preflightReadCount,
-                    "Freshly live-verified MCP approval must NOT waste a pre-flight read RPC",
-                )
+                // The host does not compare the tool it is asked to allow, so a recent read is not enough.
+                assertEquals(1, singleStepReadCount, "An MCP approval must ask the host for its one step")
+                assertEquals(0, tailReadCount, "An MCP approval must NOT wait for a full-tail sync")
                 assertEquals(1, interactionCount)
             } finally {
                 coordinator.close()

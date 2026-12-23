@@ -823,6 +823,21 @@ public class ApprovalSyncCoordinator(
     }
 
     /**
+     * Whether an approval listed for [cascadeId] contradicts [reference]. A rewind reuses step numbers,
+     * so a recent read of the number alone does not confirm the request.
+     */
+    internal fun contradicts(reference: ApprovalRequestReference, hostId: String, cascadeId: String): Boolean {
+        val cid = cascadeId.trim()
+        val cleanHost = normalizeHost(hostId)
+        return _state.value.recordsByKey.values.any { rec ->
+            rec.identity.hostId == cleanHost &&
+                matchesCascade(rec.identity.cascadeId, cid) &&
+                rec.state.isActiveOnUi &&
+                reference.isContradictedBy(rec.step)
+        }
+    }
+
+    /**
      * Stricter freshness predicate for shell `RUN_COMMAND` pre-execution checks:
      * returns `true` ONLY when [stepIndex] was directly confirmed from a live step payload
      * (`STEP_STREAM` or `BOUNDED_CATCHUP`, never summary-only or disk cache) within [maxAgeMs],

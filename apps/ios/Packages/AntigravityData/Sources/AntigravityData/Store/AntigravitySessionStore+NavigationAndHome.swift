@@ -2094,6 +2094,7 @@ extension AntigravitySessionStore {
 
         availableRelayInstances = availableRelayInstances.filter { $0.uuid != cleanId }
         hosts = hosts.filter { $0.instanceId != cleanId }
+        unavailableAutomationHosts = unavailableAutomationHosts.filter { $0.instanceUuid != cleanId }
 
         if activeHost.instanceId == cleanId {
             let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
@@ -2623,7 +2624,9 @@ extension AntigravitySessionStore {
                     authoritativeSummaryLocalHostUuids: authoritativeUuids,
                     authoritativeSummaryLocalHostNames: authoritativeNames,
                     authoritativeWorkspaceLocalHostUuids: authoritativeWorkspaceUuids,
-                    authoritativeWorkspaceLocalHostNames: authoritativeWorkspaceNames
+                    authoritativeWorkspaceLocalHostNames: authoritativeWorkspaceNames,
+                    backgroundSyncHostUuids: Set(kmpSync.backgroundSyncInstanceUuids),
+                    cloudSyncsInBackground: kmpSync.cloudSyncsInBackground
                 )
             } else {
                 guard let client = rpcClient else { stage?("skip=no-client"); return false }
@@ -2908,6 +2911,7 @@ extension AntigravitySessionStore {
         let streamBackedSatisfaction = isRelayChannel && isSummaryStreamHealthy
         func isLocalSummarySyncSatisfied(_ uuid: String) -> Bool {
             authoritativeLocalUuids.contains(uuid)
+                || result.backgroundSyncHostUuids.contains(uuid)
                 || (streamBackedSatisfaction && replacedLocalUuids.contains(uuid))
         }
         let missingLocalSummaries: Bool = {
@@ -2931,6 +2935,7 @@ extension AntigravitySessionStore {
             && cloudExpected
             && !isCloudReauthRequired
             && !result.refreshedCloud
+            && !result.cloudSyncsInBackground
             && !result.cloudWarmingUp
         hasIncompleteSummarySync = missingLocalSummaries || missingCloudSummaries
         if !hasIncompleteSummarySync {
@@ -3448,6 +3453,7 @@ extension AntigravitySessionStore {
         let hostKey = DeviceSwitchTelemetryRecorder.scopeHostKey(scope)
 
         selectedHostScope = scope
+        if didChangeScope { resetAutomationReadStatus() }
 
         // Persist scope asynchronously guarded by selectionGeneration so late Host A writes never overwrite Host B.
         Task { @MainActor [weak self] in

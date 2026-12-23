@@ -234,6 +234,12 @@ public enum ConnectionPowerPolicy: Sendable {
         return isLowPowerMode ? base * 2.0 : base
     }
 
+    /// Wait before repeating a full sync that left some reachable host without summaries.
+    /// Same schedule as the shared core: 10, 20, 40, then 60 seconds.
+    public static func incompleteSyncRetryInterval(attempt: Int) -> TimeInterval {
+        min(10.0 * pow(2.0, Double(max(0, attempt))), 60.0)
+    }
+
     /// Step polling interval while an active agent turn is streaming (`stillActive == true`).
     public static func activeStreamingStepPollInterval(
         channel: RemoteConnectionChannel,

@@ -113,6 +113,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var activeToolAction: String
         public var pendingApprovalCommand: String?
         public var pendingApprovalStepIndex: Int?
+        /// Names the request shown on the card (see `ApprovalRequestReference`) for Allow and Deny to send back.
+        public var pendingApprovalRequestId: String?
         public var elapsedSeconds: Int
         public var additions: Int
         public var deletions: Int
@@ -171,6 +173,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             activeToolAction: String,
             pendingApprovalCommand: String? = nil,
             pendingApprovalStepIndex: Int? = nil,
+            pendingApprovalRequestId: String? = nil,
             elapsedSeconds: Int = 161,
             additions: Int = 128,
             deletions: Int = 14,
@@ -207,6 +210,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.activeToolAction = activeToolAction
             self.pendingApprovalCommand = pendingApprovalCommand
             self.pendingApprovalStepIndex = pendingApprovalStepIndex
+            self.pendingApprovalRequestId = pendingApprovalRequestId
             self.elapsedSeconds = elapsedSeconds
             self.additions = additions
             self.deletions = deletions
@@ -649,6 +653,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.runningTaskCount = nextRunning
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.pendingApprovalRequestId = nil
                 next.hasPendingCommandApproval = false
                 next.isJustAllowed = rpcSucceeded
                 next.isJustRead = false
@@ -665,6 +670,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.waitingTaskCount = remainingWaiting
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.pendingApprovalRequestId = nil
                 next.hasPendingCommandApproval = false
                 next.isJustAllowed = false
                 next.isJustRead = false
@@ -685,6 +691,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.runningTaskCount = remainingRunning
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.pendingApprovalRequestId = nil
                 next.hasPendingCommandApproval = false
                 next.isJustAllowed = false
                 next.isJustRead = false

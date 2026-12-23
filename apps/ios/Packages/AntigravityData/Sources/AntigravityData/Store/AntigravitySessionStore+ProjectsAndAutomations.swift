@@ -905,7 +905,9 @@ extension AntigravitySessionStore {
                 authoritativeSummaryInstanceUuids: Set<String>,
                 authoritativeWorkspaceInstanceUuids: Set<String>,
                 cloudSucceeded: Bool,
-                hasMoreCloudPages: Bool
+                hasMoreCloudPages: Bool,
+                backgroundSyncInstanceUuids: Set<String>,
+                cloudSyncsInBackground: Bool
             )
             if let kmpEngine {
                 let kmpSync = try await kmpEngine.refreshWorkspacesAndSummaries(
@@ -922,7 +924,9 @@ extension AntigravitySessionStore {
                     authoritativeSummaryInstanceUuids: Set(kmpSync.effectiveAuthoritativeSummaryInstanceUuids),
                     authoritativeWorkspaceInstanceUuids: Set(kmpSync.effectiveAuthoritativeWorkspaceInstanceUuids),
                     cloudSucceeded: kmpSync.cloudSucceeded,
-                    hasMoreCloudPages: kmpSync.hasMoreCloudPages
+                    hasMoreCloudPages: kmpSync.hasMoreCloudPages,
+                    backgroundSyncInstanceUuids: Set(kmpSync.backgroundSyncInstanceUuids),
+                    cloudSyncsInBackground: kmpSync.cloudSyncsInBackground
                 )
             } else if let client {
                 let raw = try await client.fetchFederatedWorkspacesAndSummaries(
@@ -949,7 +953,9 @@ extension AntigravitySessionStore {
                     authoritativeSummaryInstanceUuids: raw.authoritativeSummaryInstanceUuids,
                     authoritativeWorkspaceInstanceUuids: raw.succeededInstanceUuids,
                     cloudSucceeded: raw.cloudSucceeded,
-                    hasMoreCloudPages: hasMoreCloudPages
+                    hasMoreCloudPages: hasMoreCloudPages,
+                    backgroundSyncInstanceUuids: [],
+                    cloudSyncsInBackground: false
                 )
             } else {
                 return
@@ -1114,6 +1120,7 @@ extension AntigravitySessionStore {
             let streamBackedSatisfaction = isRelay && isSummaryStreamHealthy
             func isTargetedLocalSummarySatisfied(_ uuid: String) -> Bool {
                 federated.authoritativeSummaryInstanceUuids.contains(uuid)
+                    || federated.backgroundSyncInstanceUuids.contains(uuid)
                     || (streamBackedSatisfaction && federated.succeededInstanceUuids.contains(uuid))
             }
             let missingTargetedLocalSummaries: Bool = {
@@ -1129,9 +1136,12 @@ extension AntigravitySessionStore {
             let cloudExpected = !includeLocal
                 || !federated.cloudProjects.isEmpty
                 || summaries.contains(where: { $0.isCloud })
-            let missingCloudSummaries = isRelay && includeCloud && cloudExpected && !isCloudReauthRequired && !federated.cloudSucceeded && !federated.cloudWarmingUp
-            hasIncompleteSummarySync = missingTargetedLocalSummaries || missingCloudSummaries
-            if !hasIncompleteSummarySync {
+            let missingCloudSummaries = isRelay && includeCloud && cloudExpected && !isCloudReauthRequired && !federated.cloudSucceeded && !federated.cloudSyncsInBackground && !federated.cloudWarmingUp
+            let isIncomplete = missingTargetedLocalSummaries || missingCloudSummaries
+            // A Cloud-only pass inside a wider scope says nothing about a Desktop host that has not answered.
+            let skippedLocalHosts = effectiveScope == .antigravityCloud && selectedHostScope != .antigravityCloud
+            hasIncompleteSummarySync = isIncomplete || (skippedLocalHosts && hasIncompleteSummarySync)
+            if !isIncomplete {
                 if effectiveScope == .antigravityCloud {
                     lastCloudActiveSyncAt = syncCompletedAt
                 } else {
@@ -1696,29 +1706,35 @@ extension AntigravitySessionStore {
 
     // MARK: - Automations Actions (`UE06` — Native Antigravity 2.0 Sidecars)
 
-    internal static func formatAutomationError(_ error: Error, isCloudRelay: Bool = true) -> String {
+    internal static func formatAutomationError(
+        _ error: Error,
+        isCloudRelay: Bool = true,
+        language: AppLanguage
+    ) -> String {
         if let rpcErr = error as? AntigravityRPCError {
             switch rpcErr {
             case .unauthorized:
                 if isCloudRelay {
-                    return "Google 登录会话已过期，请点击下方重新登录。"
+                    return language.t(
+                        "Your Google sign-in has expired. Sign in again below.",
+                        "Google 登录会话已过期，请点击下方重新登录。"
+                    )
                 }
-                return "宿主机鉴权失败，请检查配对 Token 或重新配对。"
-            case .httpError(let code, let body):
-                let cleaned = body.trimmingCharacters(in: .whitespacesAndNewlines)
-                if cleaned.isEmpty {
-                    return "Host rejected request (HTTP \(code))."
-                }
-                return "Host error (\(code)): \(String(cleaned.prefix(160)))"
+                return language.t(
+                    "The host refused this device. Check the pairing token or pair again.",
+                    "宿主机鉴权失败，请检查配对 Token 或重新配对。"
+                )
+            case .httpError:
+                return String(ProtocolCompatibilityEngine.formatUserFacingRpcError(rpcErr).prefix(160))
             case .invalidEndpoint:
-                return "Host endpoint is unavailable."
-            case .decodingError(let msg):
-                return "Invalid response from host: \(msg)"
+                return language.t("The host can't be reached right now.", "暂时无法连接主机。")
+            case .decodingError:
+                return language.t("The host sent a reply this app can't read.", "主机返回了无法识别的内容。")
             case .interactionRejected:
-                return "Automation action was rejected by host."
+                return language.t("The host refused this action.", "主机拒绝了该操作。")
             case .interactionRejectedDetail(let msg):
                 let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? "Automation action was rejected by host." : trimmed
+                return trimmed.isEmpty ? language.t("The host refused this action.", "主机拒绝了该操作。") : trimmed
             }
         }
         return error.localizedDescription
@@ -1738,25 +1754,48 @@ extension AntigravitySessionStore {
         return false
     }
 
-    internal func recordAutomationError(_ error: Error, silent: Bool = false) {
+    /// Marks an error about an automation that does not exist yet, so it is not taken for a failed read.
+    private static let newAutomationErrorId = "new-automation"
+
+    /// Why the last action on this automation failed.
+    public func automationActionError(for automationId: String) -> String? {
+        automationsErrorAutomationId == automationId ? automationsErrorText : nil
+    }
+
+    internal func recordAutomationError(_ error: Error, silent: Bool = false, automationId: String? = nil) {
         if Self.isAutomationCancellationError(error) {
             return
         }
         let isRelay = (activeHost.channel == .cloudRelay)
-        if case AntigravityRPCError.unauthorized = error {
+        let message = Self.formatAutomationError(
+            error,
+            isCloudRelay: isRelay,
+            language: appearancePreferences.language
+        )
+        if recordExpiredSignIn(error) {
             isAutomationsAuthExpired = true
-            if isRelay {
-                isCloudReauthRequired = true
-                shouldClearCookiesOnNextCloudReauth = false
-                markBackendOffline(error: error)
-            }
-            connectionStatusText = isRelay ? "Google Sign-In Expired" : "Offline · \(activeHost.hostname) (Auth Expired)"
-            automationsErrorText = Self.formatAutomationError(error, isCloudRelay: isRelay)
+            automationsErrorText = message
+            automationsErrorAutomationId = automationId
             return
         }
         if !silent || automations.isEmpty {
-            automationsErrorText = Self.formatAutomationError(error, isCloudRelay: isRelay)
+            automationsErrorText = message
+            automationsErrorAutomationId = automationId
         }
+    }
+
+    /// Makes the app ask for a new sign-in when `error` says that the current one expired.
+    @discardableResult
+    internal func recordExpiredSignIn(_ error: Error) -> Bool {
+        guard case AntigravityRPCError.unauthorized = error else { return false }
+        let isRelay = activeHost.channel == .cloudRelay
+        if isRelay {
+            isCloudReauthRequired = true
+            shouldClearCookiesOnNextCloudReauth = false
+            markBackendOffline(error: error)
+        }
+        connectionStatusText = isRelay ? "Google Sign-In Expired" : "Offline · \(activeHost.hostname) (Auth Expired)"
+        return true
     }
 
     /// Reconciles live Cascade summary state (`running`, `waiting`, `error`, `done`) onto Automations
@@ -1879,17 +1918,18 @@ extension AntigravitySessionStore {
         }
         let engineRef = kmpEngine
         let clientRef = rpcClient
+        let readGeneration = automationsReadGeneration
         let kmpSupportsAutomations = engineRef?.supportsNativeAutomations ?? false
         let kmpHasClient = engineRef?.hasActiveBackendClient ?? false
         do {
-            async let automationsTask: (items: [AutomationItem], usedClientFallback: Bool)? = {
+            async let automationsTask: (list: AutomationListResult, usedClientFallback: Bool)? = {
                 if let engineRef {
                     do {
-                        if let kmpItems = try await engineRef.listAutomations(
+                        if let kmpList = try await engineRef.loadAutomations(
                             includeAllOnlineLocalHosts: includeAllOnlineHosts,
                             targetInstanceUuid: scopedTargetInstanceUuid
                         ) {
-                            return (kmpItems, false)
+                            return (kmpList, false)
                         }
                         let reason = Self.classifyKmpFallbackReason(
                             hasKmpEngine: true,
@@ -1920,7 +1960,7 @@ extension AntigravitySessionStore {
                         includeAllOnlineLocalHosts: includeAllOnlineHosts,
                         targetInstanceUuid: scopedTargetInstanceUuid
                     )
-                    return (swiftItems, true)
+                    return (AutomationListResult(items: swiftItems), true)
                 }
                 return nil
             }()
@@ -1934,14 +1974,22 @@ extension AntigravitySessionStore {
                 return nil
             }()
 
-            guard let result = try await automationsTask else {
+            guard let result = try await automationsTask, readGeneration == automationsReadGeneration else {
                 return
             }
             // Commit automations and clear the loading spinner immediately once the list arrives,
             // so a slow `ListTriggerOptions` probe never holds the Automations UI hostage.
-            let reconciled = Self.reconcileAutomations(result.items, with: summaries)
+            let reconciled = Self.reconcileAutomations(
+                result.list.itemsKeepingUnavailable(from: automations),
+                with: summaries
+            )
             automations = reconciled
+            if unavailableAutomationHosts != result.list.unavailableHosts {
+                unavailableAutomationHosts = result.list.unavailableHosts
+                isUnavailableAutomationsNoticeDismissed = false
+            }
             automationsErrorText = nil
+            didLastAutomationsReadFail = false
             isAutomationsAuthExpired = false
             lastAutomationsSyncAt = Date()
             if !silent {
@@ -1961,10 +2009,11 @@ extension AntigravitySessionStore {
         } catch where Self.isAutomationCancellationError(error) {
             return
         } catch {
-            if Task.isCancelled {
+            if Task.isCancelled || readGeneration != automationsReadGeneration {
                 return
             }
             recordAutomationError(error, silent: silent)
+            if automationsErrorText != nil { didLastAutomationsReadFail = true }
         }
     }
 
@@ -2337,7 +2386,7 @@ extension AntigravitySessionStore {
             } catch {
                 guard let self else { return }
                 self.automations.removeAll { $0.id == optimisticId }
-                self.recordAutomationError(error)
+                self.recordAutomationError(error, automationId: optimisticId)
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -2363,6 +2412,7 @@ extension AntigravitySessionStore {
         let trimmedCron = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedPrompt.isEmpty, !trimmedCron.isEmpty else {
             automationsErrorText = "Please enter a name, schedule, and prompt."
+            automationsErrorAutomationId = Self.newAutomationErrorId
             return false
         }
 
@@ -2458,7 +2508,7 @@ extension AntigravitySessionStore {
             }
             return true
         } catch {
-            recordAutomationError(error)
+            recordAutomationError(error, automationId: Self.newAutomationErrorId)
             return false
         }
     }
@@ -2481,6 +2531,7 @@ extension AntigravitySessionStore {
         let trimmedCron = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedPrompt.isEmpty, !trimmedCron.isEmpty else {
             automationsErrorText = "Please enter a name, schedule, and prompt."
+            automationsErrorAutomationId = automationId
             return false
         }
 
@@ -2506,7 +2557,7 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: originUuid
                 )
             } catch {
-                recordAutomationError(error)
+                recordAutomationError(error, automationId: automationId)
                 return false
             }
         }
@@ -2537,6 +2588,23 @@ extension AntigravitySessionStore {
             }
         }
         return true
+    }
+
+    /// Hides the notice only: the hosts it named still count as not read.
+    public func dismissAutomationsError() {
+        automationsErrorText = nil
+        isUnavailableAutomationsNoticeDismissed = true
+    }
+
+    /// Forgets what the last read covered. The listed automations stay until the next read.
+    internal func resetAutomationReadStatus() {
+        automationsReadGeneration &+= 1
+        didLastAutomationsReadFail = false
+        // The error was about the previous hosts, except that an expired sign-in concerns them all.
+        if automationsErrorAutomationId == nil, !isAutomationsAuthExpired { automationsErrorText = nil }
+        lastAutomationsSyncAt = nil
+        unavailableAutomationHosts = []
+        isUnavailableAutomationsNoticeDismissed = false
     }
 
     public func triggerAutomationNow(_ automationId: String) {
@@ -2622,7 +2690,7 @@ extension AntigravitySessionStore {
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
                     self.automations[currentIdx] = previous
                 }
-                self.recordAutomationError(error)
+                self.recordAutomationError(error, automationId: automationId)
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -2689,15 +2757,25 @@ extension AntigravitySessionStore {
                     break
                 }
             } else {
-                await refreshAutomations(silent: true, isScreenVisible: true)
-                if let updated = automations.first(where: { $0.id == automationId }) {
+                let read: AutomationItem?
+                do {
+                    read = try await readCloudAutomation(automationId)
+                } catch AntigravityRPCError.unauthorized(let message) {
+                    // More reads cannot succeed before the user signs in again.
+                    recordAutomationError(AntigravityRPCError.unauthorized(message), automationId: automationId)
+                    break
+                } catch {
+                    continue
+                }
+                if let updated = read {
                     let top = updated.recentRuns.first(where: { $0.status != .starting })
                     let hasNewRun = top != nil && (
                         top?.id != baselineTopRunId
                             || (updated.lastRunCascadeId != nil && updated.lastRunCascadeId != baselineCascadeId)
                             || updated.recentRuns.filter({ $0.status != .starting }).count > baselineRunCount
                     )
-                    if hasNewRun {
+                    if hasNewRun, let idx = automations.firstIndex(where: { $0.id == automationId }) {
+                        automations[idx] = Self.reconcileAutomations([updated], with: summaries).first ?? updated
                         detected = true
                         break
                     }
@@ -2717,15 +2795,30 @@ extension AntigravitySessionStore {
             }
         } else {
             // Fall back once quietly and clear stale `Starting…` placeholder if host didn't report a new event yet.
-            await refreshAutomations(silent: true, isScreenVisible: true)
-            if let idx = automations.firstIndex(where: { $0.id == automationId }),
-               automations[idx].isRunningNow,
-               automations[idx].recentRuns.first?.status == .starting {
-                automations[idx].isRunningNow = false
-                automations[idx].lastRunText = "Triggered · just now"
-                automations[idx].recentRuns.removeAll { $0.status == .starting }
+            if !isCloudTrigger { await refreshAutomations(silent: true, isScreenVisible: true) }
+            if let idx = automations.firstIndex(where: { $0.id == automationId }) {
+                let finishedRuns = automations[idx].recentRuns.filter { $0.status != .starting }
+                if finishedRuns.first?.id == baselineTopRunId {
+                    automations[idx].isRunningNow = false
+                    automations[idx].lastRunText = AutomationItem.awaitingRunReportText
+                    automations[idx].recentRuns = finishedRuns
+                }
             }
         }
+    }
+
+    /// Reads one Cloud automation without asking the Desktop hosts.
+    private func readCloudAutomation(_ automationId: String) async throws -> AutomationItem? {
+        if let engineRef = kmpEngine, engineRef.hasActiveBackendClient,
+           let list = try await engineRef.loadAutomations(
+               includeAllOnlineLocalHosts: false,
+               targetInstanceUuid: DirectOnePlatformCodec.cloudTriggerOriginUuid
+           ) {
+            return list.items.first { $0.id == automationId }
+        }
+        // The Swift client cannot read Cloud alone.
+        await refreshAutomations(silent: true, isScreenVisible: true)
+        return automations.first { $0.id == automationId }
     }
 
     private func applyTargetedSidecarRuns(
@@ -2786,7 +2879,7 @@ extension AntigravitySessionStore {
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
                     self.automations[currentIdx] = previous
                 }
-                self.recordAutomationError(error)
+                self.recordAutomationError(error, automationId: automationId)
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -2829,7 +2922,7 @@ extension AntigravitySessionStore {
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
                     self.automations[currentIdx] = previous
                 }
-                self.recordAutomationError(error)
+                self.recordAutomationError(error, automationId: automationId)
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -2886,7 +2979,7 @@ extension AntigravitySessionStore {
                 guard let self else { return }
                 let insertIdx = min(idx, self.automations.count)
                 self.automations.insert(removed, at: insertIdx)
-                self.recordAutomationError(error)
+                self.recordAutomationError(error, automationId: automationId)
                 await storeRef.saveAutomations(self.automations)
             }
         }
@@ -2934,7 +3027,7 @@ extension AntigravitySessionStore {
                 )
                 await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
-                self?.recordAutomationError(error)
+                self?.recordAutomationError(error, automationId: automationId)
             }
         }
     }

@@ -8,6 +8,7 @@ Verifies the exact protocol lifecycle used by `AntigravityRPCClient.swift` & `An
   4. Trajectory Step Retrieval (`GetCascadeTrajectorySteps` JSON `<600` steps & Binary `application/proto` `>600` steps)
   5. Face ID Command Gate (`HandleCascadeUserInteraction` 403 without biometric flag -> 200 with `faceIdVerified: true`)
   6. 5-Byte Connect Streaming Envelope (`JetboxSubscribeToSummaries`)
+  7. Companion Bridge pairing (`/pair` never shows the token without the one-time code, no CORS, token separate from upstream)
 
 Usage:
   # Self-contained E2E run (spins up local bridge automatically):
@@ -18,16 +19,25 @@ Usage:
 """
 
 import argparse
+import contextlib
+import http.client
 import importlib.util
+import io
 import json
+import os
+import re
 import secrets
+import socket
 import ssl
 import struct
+import subprocess
 import sys
 import threading
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVICE_PREFIX = "/exa.language_server_pb.LanguageServerService/"
@@ -449,6 +459,264 @@ def verify_cloud_and_offline_federation(bridge_mod):
         proxy_srv.server_close()
 
 
+@contextlib.contextmanager
+def running_server(server):
+    """Serves `server` on a background thread and yields its loopback base URL."""
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def http_exchange(url: str, method: str = "GET", headers: dict = None, body: bytes = None):
+    """Returns `(status, headers, text)` without raising on 4xx / 5xx."""
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    try:
+        with urlopen_direct(req, timeout=15) as resp:
+            return resp.status, resp.headers, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        return err.code, err.headers, err.read().decode("utf-8", errors="replace")
+
+
+def pairing_link_params(page: str) -> dict:
+    link = re.search(r'href="(pocketion://pair\?[^"]+)"', page)
+    assert link, "Pairing page has no pocketion://pair link"
+    query = urllib.parse.urlparse(link.group(1).replace("&amp;", "&")).query
+    return {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+
+
+def verify_pairing_page(bridge_mod):
+    token = f"pair-csrf-{secrets.token_hex(8)}"
+    server = bridge_mod.create_bridge_server("127.0.0.1", 0, token, workspace_root=str(ROOT))
+    with running_server(server) as base:
+        # 8a. Knowing only the address never reveals the token
+        for path in ("/", "/pair", "/pair?code=", "/pair?code=nope", "/pair?code=%F0%9F%94%91", "/health", "/other"):
+            _, _, text = http_exchange(base + path)
+            assert token not in text, f"GET {path} leaked the bridge token without a pairing code"
+        assert 'name="code"' in http_exchange(f"{base}/pair")[2], "Expected a pairing code form on /pair"
+        print("  [PASS] 8a. Bridge token is never shown without a valid pairing code", flush=True)
+
+        # 8b. No page of another origin may read a response; native clients keep their capability header
+        rpc_url = f"{base}{SERVICE_PREFIX}GetAllCascadeTrajectories"
+        auth = {"x-codeium-csrf-token": token, "Content-Type": "application/json", "Origin": "http://other.example"}
+        responses = [
+            http_exchange(f"{base}/pair", headers={"Origin": "http://other.example"}),
+            http_exchange(f"{base}/health", headers={"Origin": "http://other.example"}),
+            http_exchange(rpc_url, method="POST", headers=auth, body=b"{}"),
+            http_exchange(rpc_url, method="OPTIONS", headers={"Origin": "http://other.example"}),
+        ]
+        for _, hdrs, _ in responses:
+            cors = [name for name in hdrs if name.lower().startswith("access-control-")]
+            assert not cors, f"Unexpected CORS headers: {cors}"
+        assert responses[2][0] == 200 and "GetTurnDiff" in responses[2][1]["X-Antigravity-Bridge-Capabilities"]
+        assert responses[3][0] >= 400, f"CORS preflight must not succeed, got {responses[3][0]}"
+        print("  [PASS] 8b. No CORS headers; X-Antigravity-Bridge-Capabilities still sent", flush=True)
+
+    # 8c. The code opens the page once, with the link format both apps already parse
+    server = bridge_mod.create_bridge_server("127.0.0.1", 0, token, workspace_root=str(ROOT))
+    code = server.pairing.issue_if_needed()
+    with running_server(server) as base:
+        status, hdrs, page = http_exchange(f"{base}/pair?code={code}")
+        assert status == 200 and hdrs["Cache-Control"] == "no-store", (status, hdrs["Cache-Control"])
+        params = pairing_link_params(page)
+        assert params["url"] == base and params["csrf"] == token and params["name"], sorted(params)
+        st_rpc, _ = call_rpc_json(params["url"], "GetAllCascadeTrajectories", {}, csrf_token=params["csrf"])
+        assert st_rpc == 200, f"Token from the pairing link was rejected: {st_rpc}"
+        status, _, page = http_exchange(f"{base}/pair?code={code}")
+        assert status == 403 and token not in page, f"A used pairing code must be rejected, got {status}"
+        print("  [PASS] 8c. Pairing code works once and yields a working pocketion://pair link", flush=True)
+
+    # 8d. Wrong guesses over HTTP lock pairing, even for the right code
+    server = bridge_mod.create_bridge_server("127.0.0.1", 0, token, workspace_root=str(ROOT))
+    code = server.pairing.issue_if_needed()
+    with running_server(server) as base, contextlib.redirect_stdout(io.StringIO()) as terminal:
+        for _ in range(bridge_mod.PAIRING_MAX_WRONG_ATTEMPTS):
+            assert http_exchange(f"{base}/pair?code=wrong")[0] == 403
+        status, _, page = http_exchange(f"{base}/pair?code={code}")
+    assert status == 403 and token not in page, f"Pairing must lock after too many wrong codes, got {status}"
+    assert terminal.getvalue().count("Pairing paused") == 1, "The terminal must say once that pairing is paused"
+    print("  [PASS] 8d. Pairing locks after too many wrong codes and the terminal says so", flush=True)
+
+
+def verify_pairing_code_lifecycle(bridge_mod):
+    now = [1000.0]
+    gate = bridge_mod.PairingGate(clock=lambda: now[0])
+    ttl = bridge_mod.PAIRING_CODE_TTL_SECONDS
+
+    first = gate.issue_if_needed()
+    assert re.fullmatch(r"\d{8}", first), "Expected an 8-digit pairing code"
+    assert gate.issue_if_needed() is None, "A live code must not be replaced"
+    now[0] += ttl
+    assert not gate.redeem(first), "An expired code must be rejected"
+
+    second = gate.issue_if_needed()
+    assert second and gate.redeem(second) and not gate.redeem(second), "A code must work exactly once"
+
+    third = gate.issue_if_needed()
+    assert third, "A used code must be replaceable so a second device can pair"
+    # Loading the page without a code is not a guess
+    assert not any(gate.redeem("") for _ in range(20)) and gate.issue_if_needed() is None
+    for _ in range(bridge_mod.PAIRING_MAX_WRONG_ATTEMPTS):
+        assert not gate.redeem("wrong")
+    assert not gate.redeem(third) and gate.issue_if_needed() is None, "Lock must outlast the wrong guesses"
+    now[0] += ttl
+    fourth = gate.issue_if_needed()
+    assert fourth and gate.redeem(fourth), "Pairing must recover once the lock ends"
+    print("  [PASS] 8e. Pairing code expiry, single use, lock and recovery", flush=True)
+
+
+def verify_token_checks(bridge_mod):
+    token = f"cmp-csrf-{secrets.token_hex(8)}"
+    server = bridge_mod.create_bridge_server("127.0.0.1", 0, token, workspace_root=str(ROOT))
+    with running_server(server) as base:
+        for bad in (None, "", token[:-1], f"{token}x", token.upper(), "t\u00f6ken"):
+            status, _ = call_rpc_json(base, "GetAllCascadeTrajectories", {}, csrf_token=bad)
+            assert status == 401, f"Expected 401 for a wrong token, got {status}"
+        with mock.patch.object(bridge_mod.secrets, "compare_digest", wraps=secrets.compare_digest) as compare:
+            status, _ = call_rpc_json(base, "GetAllCascadeTrajectories", {}, csrf_token=token)
+        assert status == 200 and compare.called, "Token must be compared with secrets.compare_digest"
+
+    try:
+        bridge_mod.create_bridge_server("127.0.0.1", 0, "", workspace_root=str(ROOT)).server_close()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("A bridge without a token must refuse to start")
+    print("  [PASS] 8f. Constant-time token check; an empty bridge token is refused", flush=True)
+
+
+def verify_untrusted_requests(bridge_mod):
+    token = f"raw-csrf-{secrets.token_hex(8)}"
+    server = bridge_mod.create_bridge_server("127.0.0.1", 0, token, workspace_root=str(ROOT))
+    with running_server(server) as base:
+        address = ("127.0.0.1", server.server_port)
+
+        # The terminal shows pairing links, so a request must not be able to draw a fake one
+        with contextlib.redirect_stderr(io.StringIO()) as terminal:
+            with socket.create_connection(address, timeout=10) as raw:
+                raw.sendall(b"GET /\x1b[2J\x9b2Jfake\x07 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                while raw.recv(4096):
+                    pass
+            http_exchange(f"{base}/health")
+        log = terminal.getvalue()
+        assert "fake" in log, "Expected the request in the access log"
+        assert not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", log), "Control characters reached the terminal"
+
+        # A rejected request must not break the next one on the same connection
+        path = f"{SERVICE_PREFIX}GetAllCascadeTrajectories"
+        conn = http.client.HTTPConnection(*address, timeout=10)
+        try:
+            statuses = []
+            for candidate in ("stale-token", token):
+                conn.request("POST", path, b"{}", {"x-codeium-csrf-token": candidate, "Content-Type": "application/json"})
+                response = conn.getresponse()
+                response.read()
+                statuses.append(response.status)
+            assert statuses == [401, 200], f"Expected 401 then 200 on one connection, got {statuses}"
+
+            # An oversized body is not read for an unauthenticated client
+            conn.putrequest("POST", path)
+            conn.putheader("Content-Length", str(10**9))
+            conn.endheaders()
+            response = conn.getresponse()
+            assert response.status == 401 and response.getheader("Connection") == "close", response.status
+        finally:
+            conn.close()
+    print("  [PASS] 8g. Access log is escaped; a 401 keeps the connection usable", flush=True)
+
+
+def verify_bridge_token_stays_local(bridge_mod):
+    """The bridge token must never be sent upstream, even when the upstream token is unknown."""
+    seen_tokens = []
+
+    class RecordingUpstream(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_POST(self):
+            seen_tokens.append(self.headers.get("x-codeium-csrf-token", ""))
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    token = f"local-csrf-{secrets.token_hex(8)}"
+    with running_server(ThreadingHTTPServer(("127.0.0.1", 0), RecordingUpstream)) as upstream_base:
+        server = bridge_mod.create_bridge_server(
+            "127.0.0.1", 0, token, upstream_url=upstream_base, workspace_root=str(ROOT)
+        )
+        with running_server(server) as base:
+            call_rpc_json(base, "GetUserStatus", {}, csrf_token=token)
+    assert seen_tokens, "Upstream received no request"
+    assert token not in seen_tokens, "The bridge token was forwarded to the upstream server"
+    print("  [PASS] 8h. Bridge token is never forwarded upstream", flush=True)
+
+
+@contextlib.contextmanager
+def running_bridge_cli(*extra_args: str):
+    """Runs the real script and yields `(base_url, banner)`."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    proc = subprocess.Popen(
+        [sys.executable, "-u", str(ROOT / "scripts" / "mac-companion-bridge.py"),
+         "--bind", "127.0.0.1", "--port", str(port), *extra_args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    watchdog = threading.Timer(60, proc.kill)
+    watchdog.start()
+    try:
+        banner = ""
+        for line in proc.stdout:
+            banner += line
+            if "verify-live-rpc-flow.py" in line:
+                break
+        assert "CSRF Token" in banner, "Bridge exited before printing its banner"
+        yield f"http://127.0.0.1:{port}", banner
+    finally:
+        watchdog.cancel()
+        proc.terminate()
+        proc.wait(timeout=10)
+        proc.stdout.close()
+
+
+def verify_cli_token_and_pairing_link(bridge_mod):
+    upstream_token = f"desktop-csrf-{secrets.token_hex(8)}"
+    upstream = bridge_mod.create_bridge_server("127.0.0.1", 0, upstream_token, workspace_root=str(ROOT))
+    with running_server(upstream) as upstream_base:
+        upstream_args = ("--upstream-url", upstream_base, "--upstream-csrf", upstream_token)
+        with running_bridge_cli(*upstream_args) as (base, banner):
+            assert upstream_token not in banner, "The bridge must not reuse or print the upstream token"
+            status, _ = call_rpc_json(base, "GetAllCascadeTrajectories", {}, csrf_token=upstream_token)
+            assert status == 401, f"The upstream token must not open the bridge, got {status}"
+
+            link = re.search(r"http://\S+(/pair\?code=\d+)", banner)
+            assert link, "Banner has no one-time pairing link"
+            params = pairing_link_params(http_exchange(base + link.group(1))[2])
+            status, _ = call_rpc_json(base, "GetAllCascadeTrajectories", {}, csrf_token=params["csrf"])
+            assert status == 200, f"Paired token must reach the upstream through the bridge, got {status}"
+
+        with running_bridge_cli(*upstream_args, "--csrf", "chosen-token") as (base, _):
+            status, _ = call_rpc_json(base, "GetAllCascadeTrajectories", {}, csrf_token="chosen-token")
+            assert status == 200, f"--csrf must still set the bridge token, got {status}"
+    print("  [PASS] 8i. CLI uses its own random token, prints a one-time link, honours --csrf", flush=True)
+
+
+def verify_bridge_pairing(bridge_mod):
+    verify_pairing_page(bridge_mod)
+    verify_pairing_code_lifecycle(bridge_mod)
+    verify_token_checks(bridge_mod)
+    verify_untrusted_requests(bridge_mod)
+    verify_bridge_token_stays_local(bridge_mod)
+    verify_cli_token_and_pairing_link(bridge_mod)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default=None, help="Target Connect-RPC base URL")
@@ -477,7 +745,10 @@ def main():
     thread.start()
     try:
         run_flow(f"http://127.0.0.1:{port}", csrf, live_external=False)
-        verify_cloud_and_offline_federation(bridge_mod)
+        # A dummy key keeps the bridge from reading this machine's real desktop login token
+        with mock.patch.dict(os.environ, {"ANTIGRAVITY_API_KEY": "test-api-key"}):
+            verify_cloud_and_offline_federation(bridge_mod)
+            verify_bridge_pairing(bridge_mod)
     finally:
         server.shutdown()
         server.server_close()

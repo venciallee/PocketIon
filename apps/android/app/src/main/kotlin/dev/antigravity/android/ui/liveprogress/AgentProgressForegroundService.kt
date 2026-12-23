@@ -312,6 +312,7 @@ class AgentProgressForegroundService : Service() {
             snapshot.totalSteps,
             snapshot.activeToolAction,
             snapshot.pendingApprovalCommand.orEmpty(),
+            snapshot.pendingApprovalRequestId.orEmpty(),
             snapshot.isStale,
             resolvePreferredIsChinese(),
         ).joinToString("|")
@@ -322,11 +323,14 @@ class AgentProgressForegroundService : Service() {
             snapshot = snapshot,
             contentIntent = buildContentPendingIntent(snapshot),
             approveIntent = buildApprovePendingIntent(snapshot),
-            denyIntent = buildActionBroadcastPendingIntent(
-                action = AndroidLiveUpdateBuilder.ACTION_DENY,
-                snapshot = snapshot,
-                requestCode = REQUEST_CODE_DENY,
-            ),
+            denyIntent = snapshot.pendingApprovalRequestId?.let { approvalRequestId ->
+                buildActionBroadcastPendingIntent(
+                    action = AndroidLiveUpdateBuilder.ACTION_DENY,
+                    snapshot = snapshot,
+                    requestCode = REQUEST_CODE_DENY,
+                    approvalRequestId = approvalRequestId,
+                )
+            },
             stopIntent = buildActionBroadcastPendingIntent(
                 action = AndroidLiveUpdateBuilder.ACTION_STOP,
                 snapshot = snapshot,
@@ -365,11 +369,13 @@ class AgentProgressForegroundService : Service() {
         action: String,
         snapshot: LiveProgressSnapshot,
         requestCode: Int,
+        approvalRequestId: String? = null,
     ): PendingIntent {
         val intent = Intent(this, LiveProgressActionReceiver::class.java).apply {
             this.action = action
             putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, snapshot.cascadeId)
             putExtra(AndroidLiveUpdateBuilder.EXTRA_STEP_INDEX, snapshot.currentStepIndex)
+            approvalRequestId?.let { putExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID, it) }
         }
         return PendingIntent.getBroadcast(
             this,

@@ -240,8 +240,9 @@ public enum LiveQueue {
             guard !summary.cascadeId.isEmpty, seenIds.insert(summary.cascadeId).inserted else { continue }
             let online = isHostOnline(summary)
             guard let group = classifyGroup(summary: summary, isHostOnline: online, now: now) else { continue }
-            let firstWaitingStep = summary.pendingWaitingSteps.first(where: \.isWaitingForUser)
-                ?? summary.pendingWaitingSteps.first
+            // The card shows the newest request, so its buttons must be checked against that one.
+            let shownWaitingStep = summary.pendingWaitingSteps.last(where: \.isWaitingForUser)
+                ?? summary.pendingWaitingSteps.last
             candidates.append(
                 LiveQueueItem(
                     cascadeId: summary.cascadeId,
@@ -254,9 +255,9 @@ public enum LiveQueue {
                     branchName: summary.branchName,
                     currentStepIndex: summary.currentStepIndex,
                     totalSteps: summary.totalSteps,
-                    pendingApprovalStepIndex: firstWaitingStep?.stepIndex,
+                    pendingApprovalStepIndex: shownWaitingStep?.stepIndex,
                     pendingApprovalCommand: summary.pendingInteractionTitle
-                        ?? firstWaitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) },
+                        ?? shownWaitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) },
                     activeToolAction: summary.statusSubtitle,
                     isHostOnline: online,
                     isUnread: summary.isUnread,
