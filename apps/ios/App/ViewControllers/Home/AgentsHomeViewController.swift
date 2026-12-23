@@ -2058,6 +2058,10 @@ private struct HomeHostSwitcherMenuView: View {
     var onOpenGoogleSignIn: () -> Void
     var onOpenSettings: (() -> Void)?
 
+    /// Each host's last state other than Syncing. While a conversation runs, background checks turn a host to
+    /// Syncing and back every few seconds. The pill shows that; in the menu it would replace the open rows.
+    @State private var settledStates: [String: HostBusinessSyncState] = [:]
+
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
 
@@ -2175,9 +2179,21 @@ private struct HomeHostSwitcherMenuView: View {
         )
     }
 
+    private var liveStates: [String: HostBusinessSyncState] {
+        Dictionary(
+            pairedLocalHosts.map { ($0.instanceId, store.displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname))) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    private func menuState(of host: RemoteHostInstance) -> HostBusinessSyncState {
+        let live = store.displaySyncState(for: .localHost(id: host.instanceId, name: host.hostname))
+        return live == .syncing ? settledStates[host.instanceId] ?? live : live
+    }
+
     private func menuHost(_ host: RemoteHostInstance) -> HomeHostMenuSnapshot.Host {
         let target = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
-        let state = store.displaySyncState(for: target)
+        let state = menuState(of: host)
         let statusLabel = state.hostStatusText(lang)
         let versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, language: lang)
         let versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, language: lang)
@@ -2255,6 +2271,12 @@ private struct HomeHostSwitcherMenuView: View {
             )
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+        }
+        .onChange(of: liveStates, initial: true) { _, states in
+            for (id, state) in states where state != .syncing {
+                // A host that comes back from Offline does show Syncing.
+                settledStates[id] = state == .unavailable ? nil : state
+            }
         }
         .task(id: "\(colorScheme == .dark)-\(Int((displayScale * 10).rounded()))") {
             #if canImport(UIKit)
