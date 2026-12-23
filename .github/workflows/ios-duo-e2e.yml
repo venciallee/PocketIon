@@ -84,20 +84,18 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :shared:umbrella:assembleAntigravitySharedDebugXCFramework -Ppocketion.iosSimulatorOnly=true --build-cache --no-daemon 2>&1 | tee verification/output/duo-simulator/kmp-xcframework.log
 
-      - name: Install XcodeGen, Pillow & iPhone Duo Hinge CLI
+      - name: Install XcodeGen & Pillow
         run: |
           set -euo pipefail
           if ! command -v xcodegen >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
           fi
           python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
-          if ! command -v hinge >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install artemnovichkov/tap/hinge || {
-              git clone --depth 1 https://github.com/artemnovichkov/hinge.git /tmp/hinge-cli
-              sudo ln -sf /tmp/hinge-cli/bin/hinge /usr/local/bin/hinge
-            }
-          fi
-          hinge --help | head -n 5 || true
+
+      - name: Install iPhone Duo Hinge CLI
+        uses: artemnovichkov/hinge@ca8e26191a085807999f11224f4a858e8791bcac # v0.4.1
+        with:
+          boot: false # The capture step below boots the simulator
 
       - name: Restore Cached Xcode DerivedData (iPhone Duo incremental build)
         uses: actions/cache@v4
@@ -291,12 +289,12 @@ jobs:
               if not hinge_bin:
                   print(f"  [HINGE] binary unavailable, skipping posture {posture_name}", flush=True)
                   return False
-              cmd = [hinge_bin, "-d", udid, angle_arg]
+              # --wait returns once the UI is on the display for this angle
+              cmd = [hinge_bin, "-d", udid, angle_arg, "--wait"]
               res = subprocess.run(cmd, capture_output=True, text=True)
               print(f"  [HINGE] {posture_name} ({angle_arg}) rc={res.returncode} out={res.stdout.strip()} err={res.stderr.strip()}", flush=True)
               if res.returncode != 0:
                   return False
-              time.sleep(2.0)
               p = subprocess.run([hinge_bin, "-d", udid, "posture"], capture_output=True, text=True)
               posture_log.append({"posture": posture_name, "angle": angle_arg, "info": p.stdout.strip()})
               print(f"  [HINGE] posture now: {p.stdout.strip()}", flush=True)
