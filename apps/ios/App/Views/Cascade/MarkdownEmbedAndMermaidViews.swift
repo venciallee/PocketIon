@@ -281,6 +281,8 @@ internal struct EmbedFullScreenModalView: View {
     @Environment(\.appLanguage) private var lang
     @State private var resource: ResolvedEmbedResource?
     @State private var isLoading: Bool
+    /// Set if the sign-in was the reason why there is nothing.
+    @State private var refusal: EmbedSignInRefusal?
     @State private var showsSource = false
     @State private var unusedHeight: CGFloat = 600
     @State private var shared: SharedFile?
@@ -410,7 +412,7 @@ internal struct EmbedFullScreenModalView: View {
         } else {
             notice(MarkdownUnavailableRow(
                 name: title,
-                reason: MarkdownHostNotice.reason(store: store, language: lang),
+                reason: MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal),
                 onRetry: store == nil ? nil : { Task { await load() } }
             ))
         }
@@ -519,8 +521,16 @@ internal struct EmbedFullScreenModalView: View {
     private func load() async {
         guard resource == nil, let store, !isOnlyOnComputer else { return }
         isLoading = true
-        let fetched = await store.resolveEmbedResource(uri: src)
+        let fetched: ResolvedEmbedResource?
+        var refused: EmbedSignInRefusal?
+        do {
+            fetched = try await store.loadEmbedResource(uri: src)
+        } catch {
+            fetched = nil
+            refused = error as? EmbedSignInRefusal
+        }
         guard !Task.isCancelled else { return }
+        refusal = refused
         resource = fetched
         isLoading = false
     }
@@ -822,6 +832,7 @@ internal struct SandboxedPDFPreviewView: UIViewRepresentable {
 #endif
 
 #if canImport(AVKit) && canImport(UIKit)
+/// The system's player, over and over from the moment it opens. It pauses with the app and is gone when it closes.
 internal struct SandboxedVideoPlayerView: View {
     let binaryData: Data?
     let remoteURL: URL?
@@ -832,7 +843,8 @@ internal struct SandboxedVideoPlayerView: View {
     @Environment(\.appLanguage) private var lang
 
     var body: some View {
-        Group {
+        // One view that stays, unlike a Group: what comes and goes in it must not count as closing.
+        ZStack {
             if let player {
                 VideoPlayer(player: player)
             } else {
@@ -845,9 +857,7 @@ internal struct SandboxedVideoPlayerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onAppear {
-            preparePlayerIfNeeded()
-        }
+        .task { await open() }
         .onDisappear {
             player?.pause()
             player = nil
@@ -856,12 +866,23 @@ internal struct SandboxedVideoPlayerView: View {
                 tempFileURL = nil
             }
         }
+        .onReceive(
+            NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
+                .receive(on: DispatchQueue.main)
+        ) { ended in
+            guard let player, let item = player.currentItem, ended.object as? AVPlayerItem === item else { return }
+            player.seek(to: .zero)
+            player.play()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            player?.pause()
+        }
     }
 
-    private func preparePlayerIfNeeded() {
+    private func open() async {
         guard player == nil else { return }
         if let remoteURL {
-            player = AVPlayer(url: remoteURL)
+            play(remoteURL)
             return
         }
         guard let binaryData, !binaryData.isEmpty else { return }
@@ -869,10 +890,23 @@ internal struct SandboxedVideoPlayerView: View {
         let safeExt = ["mp4", "mov", "m4v", "webm", "mp3", "wav", "m4a", "aac", "ogg"].contains(ext) ? ext : "mp4"
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("agy-video-\(UUID().uuidString).\(safeExt)")
-        if (try? binaryData.write(to: tempURL, options: .atomic)) != nil {
-            tempFileURL = tempURL
-            player = AVPlayer(url: tempURL)
+        let isWritten = await Task.detached(priority: .userInitiated) {
+            (try? binaryData.write(to: tempURL, options: .atomic)) != nil
+        }.value
+        guard isWritten else { return }
+        // Closed in the meantime: nobody else would remove the file.
+        guard !Task.isCancelled else {
+            try? FileManager.default.removeItem(at: tempURL)
+            return
         }
+        tempFileURL = tempURL
+        play(tempURL)
+    }
+
+    private func play(_ url: URL) {
+        let player = AVPlayer(url: url)
+        self.player = player
+        player.play()
     }
 }
 #endif

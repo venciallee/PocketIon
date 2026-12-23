@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.EmbedSignInException
 
 /*
  * What a reply holds besides its words (`v2-ds-chat-render`, Android): one plain surface, one caption line, one Expand
@@ -76,13 +77,24 @@ data class EmbedHost(
 /** Who provides it: the screen that shows the conversation. Null where no computer is known. */
 val LocalEmbedHost = compositionLocalOf<EmbedHost?> { null }
 
-/** Why something that lives on the computer isn't here, in one sentence. */
+/**
+ * Why something that lives on the computer isn't here, in one sentence.
+ *
+ * @param refusal set if the sign-in was refused. That comes before "offline": without a sign-in nobody can tell whether
+ * the computer is on, and the app then lists every computer as offline.
+ */
 @Composable
-internal fun embedHostReason(): String {
-    val host = LocalEmbedHost.current ?: return tr("On your computer", "在你的电脑上")
-    val name = host.name?.takeIf { it.isNotBlank() }
+internal fun embedHostReason(refusal: EmbedSignInException? = null): String {
+    val host = LocalEmbedHost.current
+    val name = host?.name?.takeIf { it.isNotBlank() }
     return when {
-        !host.isPhoneOnline -> tr("This phone is offline", "手机当前没有网络")
+        host?.isPhoneOnline == false -> tr("This phone is offline", "手机当前没有网络")
+        refusal != null -> when {
+            !refusal.isHostRefusal -> tr("Google sign-in expired", "Google 登录已过期")
+            name != null -> tr("$name rejected access", "$name 拒绝了访问")
+            else -> tr("The host rejected access", "主机拒绝了访问")
+        }
+        host == null -> tr("On your computer", "在你的电脑上")
         name == null -> tr("On your computer, which can't be reached", "在你的电脑上，目前连接不上")
         !host.isOnline -> tr("On $name, which is offline", "在 $name 上，它目前离线")
         else -> tr("Couldn't load it from $name", "无法从 $name 加载")

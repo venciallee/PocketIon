@@ -1744,14 +1744,18 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func resolveEmbedResource(
         uri: String,
         cascadeId: String?
-    ) async -> AntigravityData.ResolvedEmbedResource? {
-        guard let kmp = try? await coordinator.resolveEmbedResource(
-            uri: uri,
-            cascadeId: cascadeId
-        ) else {
-            return nil
+    ) async throws -> AntigravityData.ResolvedEmbedResource? {
+        do {
+            guard let kmp = try await coordinator.resolveEmbedResource(
+                uri: uri,
+                cascadeId: cascadeId
+            ) else {
+                return nil
+            }
+            return KmpModelConverters.toSwiftResolvedEmbedResource(kmp)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
         }
-        return KmpModelConverters.toSwiftResolvedEmbedResource(kmp)
     }
 
     public func fetchEmbedResourceChunk(
@@ -1820,7 +1824,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var supportsNativeUserProfile: Bool { false }
     public func handleMemoryPressure(levelCode: Int) {}
     public var hasActiveBackendClient: Bool { false }
-    public func resolveEmbedResource(uri: String, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
+    public func resolveEmbedResource(uri: String, cascadeId: String?) async throws -> AntigravityData.ResolvedEmbedResource? { nil }
     public func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
     public func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> AntigravityData.SwarmBoardPayload? { nil }
     public func activateSwarmForConversation(cascadeId: String) async {}

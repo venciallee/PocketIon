@@ -407,6 +407,8 @@ internal struct MarkdownImageBlockView: View {
     @State private var isLoading: Bool
     @State private var showFullScreen: Bool = false
     @State private var retryCount = 0
+    /// Set if the sign-in was the reason why there is no picture.
+    @State private var refusal: EmbedSignInRefusal?
 
     private struct PictureTask: Equatable {
         let src: String
@@ -657,7 +659,13 @@ internal struct MarkdownImageBlockView: View {
                 targetResolved = existing
             } else if let store {
                 isLoading = true
-                targetResolved = await store.resolveEmbedResource(uri: src)
+                refusal = nil
+                do {
+                    targetResolved = try await store.loadEmbedResource(uri: src)
+                } catch {
+                    targetResolved = nil
+                    if !Task.isCancelled { refusal = error as? EmbedSignInRefusal }
+                }
                 guard !Task.isCancelled else { return }
             } else {
                 targetResolved = nil
@@ -727,7 +735,7 @@ internal struct MarkdownImageBlockView: View {
         return MarkdownUnavailableRow(
             name: shortFileName.isEmpty ? lang.t("Picture", "图片") : shortFileName,
             reason: isOnHost
-                ? MarkdownHostNotice.reason(store: store, language: lang)
+                ? MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal)
                 : lang.t("Couldn't load this picture", "无法加载这张图片"),
             onRetry: isOnHost && store != nil ? { retryCount += 1 } : nil
         )

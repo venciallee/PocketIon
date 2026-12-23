@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -73,6 +76,7 @@ import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.EmbedResourceSource
+import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.FileTypeIconKind
 import dev.antigravity.shared.model.FileTypeIconResolver
 import dev.antigravity.shared.model.ResolvedEmbedResource
@@ -91,7 +95,6 @@ import kotlinx.coroutines.withContext
  * and as tall as it is, a video is a picture with Play on it, a sound is one row, and a file is a row that opens.
  */
 
-private val VIDEO_HEIGHT = 168.dp
 private val DIAGRAM_LOADING_HEIGHT = 220.dp
 
 /** The caption under a page or a video, and the line with Expand: a loading surface is as tall as both parts. */
@@ -105,6 +108,9 @@ private val EXPAND_LINE = 40.dp
 private class EmbedLoad(initial: ResolvedEmbedResource?) {
     var resource by mutableStateOf(initial)
     var didTry by mutableStateOf(initial != null)
+
+    /** Set if the sign-in was the reason why there is nothing. */
+    var refusal by mutableStateOf<EmbedSignInException?>(null)
     var attempt by mutableIntStateOf(0)
         private set
 
@@ -128,12 +134,16 @@ private fun rememberEmbedLoad(
         if (isStreamingIncomplete) return@LaunchedEffect
         if (load.attempt == 0 && load.resource != null) return@LaunchedEffect
         val lower = src.trimStart().take(8).lowercase()
+        load.refusal = null
         val found = when {
             src.isBlank() -> null
             resolver != null -> try {
                 resolver(src)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (refused: EmbedSignInException) {
+                load.refusal = refused
+                null
             } catch (_: Exception) {
                 null
             }
@@ -308,6 +318,9 @@ object AndroidEmbedFileDetailCache {
     private val details = LruCache<String, EmbedFileDetail>(128)
     private val posters = LruCache<String, EmbedVideoPoster>(8)
 
+    /** Kept much longer than the pictures: a video that comes back into view has its height at once. */
+    private val videoRatios = LruCache<String, Float>(128)
+
     internal fun key(resource: ResolvedEmbedResource): String =
         "${resource.uri}|${resource.textContent?.length ?: 0}|${resource.binaryData?.size ?: 0}"
 
@@ -323,9 +336,17 @@ object AndroidEmbedFileDetailCache {
         posters.put(key, poster)
     }
 
+    /** Width by height of the video at this address. */
+    internal fun videoRatio(src: String): Float? = videoRatios.get(src.trim())
+
+    internal fun setVideoRatio(src: String, ratio: Float) {
+        videoRatios.put(src.trim(), ratio)
+    }
+
     fun clearAll() {
         details.evictAll()
         posters.evictAll()
+        videoRatios.evictAll()
     }
 }
 
@@ -378,7 +399,7 @@ private fun EmbedFileRow(src: String, explicitTitle: String?) {
         ReplyHoldMenu(actions = listOf(copyPath)) {
             ReplyRow(
                 name = name,
-                detail = embedHostReason(),
+                detail = embedHostReason(load.refusal),
                 modifier = Modifier.testTag("embed-file-row"),
                 trailing = if (LocalEmbedResourceResolver.current != null) {
                     {
@@ -526,7 +547,7 @@ fun MarkdownAgentEmbedCard(
     val title = remember(src, explicitTitle) { AntigravityMarkdownParser.humanReadableEmbedTitle(src, explicitTitle) }
     Box(modifier = modifier.fillMaxWidth()) {
         when {
-            isStreamingIncomplete -> ReplyLoading(name = embedName(src, explicitTitle), height = loadingHeight(src, kind))
+            isStreamingIncomplete -> EmbedLoading(src = src, name = embedName(src, explicitTitle), kind = kind)
 
             kind == MarkdownEmbedKind.SIDECAR || MarkdownDesktopOnlyLinkKind.detect(src, explicitTitle) != null ->
                 ReplyFailedRow(name = title, reason = tr("Opens on your computer only", "只能在电脑上打开"))
@@ -555,7 +576,7 @@ private fun EmbedContent(src: String, explicitTitle: String?, kind: MarkdownEmbe
 
     if (resource == null) {
         if (load.isWaiting) {
-            ReplyLoading(name = name, height = loadingHeight(src, kind))
+            EmbedLoading(src = src, name = name, kind = kind)
         } else {
             val clipboard = LocalClipboardManager.current
             val copyPath = ReplyHoldAction(label = tr("Copy path", "复制路径"), tag = "embed-copy-path") {
@@ -564,7 +585,7 @@ private fun EmbedContent(src: String, explicitTitle: String?, kind: MarkdownEmbe
             ReplyHoldMenu(actions = listOf(copyPath)) {
                 ReplyFailedRow(
                     name = name,
-                    reason = embedHostReason(),
+                    reason = embedHostReason(load.refusal),
                     actionLabel = if (LocalEmbedResourceResolver.current != null) tr("Retry", "重试") else null,
                     onAction = load::retry,
                 )
@@ -606,13 +627,27 @@ private fun EmbedContent(src: String, explicitTitle: String?, kind: MarkdownEmbe
     }
 }
 
+/** As tall as what comes, as far as that is known. */
+@Composable
+private fun EmbedLoading(src: String, name: String, kind: MarkdownEmbedKind) {
+    val videoRatio = if (kind == MarkdownEmbedKind.VIDEO) AndroidEmbedFileDetailCache.videoRatio(src) else null
+    if (videoRatio == null) {
+        ReplyLoading(name = name, height = loadingHeight(src, kind))
+    } else {
+        val limit = maxInlineHeight()
+        BoxWithConstraints {
+            ReplyLoading(name = name, height = videoHeight(maxWidth, videoRatio, limit) + CAPTION_LINE)
+        }
+    }
+}
+
 @Composable
 private fun loadingHeight(src: String, kind: MarkdownEmbedKind): Dp = when (kind) {
     MarkdownEmbedKind.HTML_WIDGET, MarkdownEmbedKind.SVG, MarkdownEmbedKind.WEB_URL -> {
         val page = pageMetrics(AndroidInlineEmbedHeightCache.height(pageKey(src)))
         page.displayHeight.dp + if (page.isTruncated) EXPAND_LINE else CAPTION_LINE
     }
-    MarkdownEmbedKind.VIDEO -> VIDEO_HEIGHT + CAPTION_LINE
+    MarkdownEmbedKind.VIDEO -> InlineEmbedSizingPolicy.UNKNOWN_VIDEO_HEIGHT.dp + CAPTION_LINE
     MarkdownEmbedKind.AUDIO -> ReplyContentMetrics.RowHeight + CAPTION_LINE
     MarkdownEmbedKind.IMAGE, MarkdownEmbedKind.SIDECAR -> ReplyContentMetrics.LoadingHeight
     MarkdownEmbedKind.PDF, MarkdownEmbedKind.DOCUMENT, MarkdownEmbedKind.MARKDOWN, MarkdownEmbedKind.GENERIC ->
@@ -629,19 +664,23 @@ private fun loadingHeight(src: String, kind: MarkdownEmbedKind): Dp = when (kind
 
 private fun pageKey(src: String): String = "embed|${src.trim()}"
 
-/** As tall as the page is, at least 140 and at most a third of the window. */
+/** The tallest a page or a video may be in a reply: a third of the window. */
 @Composable
-private fun pageMetrics(measuredHeight: Int?): InlineEmbedHeightMetrics {
+private fun maxInlineHeight(): Int {
     val window = LocalConfiguration.current
-    return InlineEmbedSizingPolicy.resolveDisplayHeight(
-        measuredHeight = measuredHeight?.toDouble(),
-        maxInlineHeight = InlineEmbedSizingPolicy.maxInlineHeight(
-            viewportHeight = window.screenHeightDp.toDouble(),
-            isCompactVertical = window.screenHeightDp in 1 until 500,
-            isExpandedWorkbench = window.screenWidthDp >= 600 && window.screenHeightDp >= 600,
-        ),
+    return InlineEmbedSizingPolicy.maxInlineHeight(
+        viewportHeight = window.screenHeightDp.toDouble(),
+        isCompactVertical = window.screenHeightDp in 1 until 500,
+        isExpandedWorkbench = window.screenWidthDp >= 600 && window.screenHeightDp >= 600,
     )
 }
+
+/** As tall as the page is, at least 140 and at most a third of the window. */
+@Composable
+private fun pageMetrics(measuredHeight: Int?): InlineEmbedHeightMetrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
+    measuredHeight = measuredHeight?.toDouble(),
+    maxInlineHeight = maxInlineHeight(),
+)
 
 /** Live, in its own colours. It never scrolls in here; its links open in the browser; it fades only if it is longer. */
 @Composable
@@ -745,21 +784,38 @@ private fun EmbedPage(src: String, name: String, resource: ResolvedEmbedResource
 
 // region A video
 
-internal class EmbedVideoPoster(val picture: ImageBitmap?, val duration: String?)
+/** [ratio] is the width of the video by its height. */
+internal class EmbedVideoPoster(val picture: ImageBitmap?, val duration: String?, val ratio: Float?)
 
-/** Its first picture with Play on it. It plays full screen. */
+private fun videoHeight(width: Dp, ratio: Float?, maxInlineHeight: Int): Dp =
+    InlineEmbedSizingPolicy.videoHeight(width.value.toDouble(), ratio?.toDouble(), maxInlineHeight).dp
+
+/** As wide as the reply, and as tall as [videoHeight] says for that width. */
+private fun Modifier.videoSize(ratio: Float?, maxInlineHeight: Int): Modifier = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val height = videoHeight(width.toDp(), ratio, maxInlineHeight).roundToPx()
+    val video = measurable.measure(Constraints.fixed(width, height))
+    layout(width, height) { video.place(0, 0) }
+}
+
+/** Its first picture with Play on it, in its own proportions within the limits of a page. It plays full screen. */
 @Composable
 private fun EmbedVideo(src: String, name: String, bytes: ByteArray?, onPlay: () -> Unit) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val key = "$src|${bytes?.size ?: 0}"
     var poster by remember(key) { mutableStateOf(AndroidEmbedFileDetailCache.poster(key)) }
+    var ratio by remember(src) { mutableStateOf(AndroidEmbedFileDetailCache.videoRatio(src)) }
     LaunchedEffect(key) {
         // Only from what is already here: a video on the web is not asked for until someone plays it.
         if (poster != null || bytes == null) return@LaunchedEffect
         val found = withContext(Dispatchers.IO) { readVideoPoster(bytes) }
         AndroidEmbedFileDetailCache.setPoster(key, found)
         poster = found
+        if (found.ratio != null && found.ratio != ratio) {
+            AndroidEmbedFileDetailCache.setVideoRatio(src, found.ratio)
+            ratio = found.ratio
+        }
     }
 
     val label = tr("Play video $name", "播放视频 $name")
@@ -767,8 +823,7 @@ private fun EmbedVideo(src: String, name: String, bytes: ByteArray?, onPlay: () 
     val duration = poster?.duration
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(VIDEO_HEIGHT)
+            .videoSize(ratio, maxInlineHeight())
             .clip(ReplyContentMetrics.SurfaceShape)
             .background(backdrop)
             .clickable(role = Role.Button, onClick = onPlay)
@@ -831,18 +886,31 @@ private class ByteArrayMediaSource(private val bytes: ByteArray) : MediaDataSour
     override fun close() = Unit
 }
 
+/** Width by height as it is seen: a video held upright is stored lying down, with a turn. */
+internal fun seenVideoRatio(width: Int?, height: Int?, rotation: Int?): Float? {
+    if (width == null || height == null || width <= 0 || height <= 0) return null
+    val isTurned = rotation == 90 || rotation == 270
+    return if (isTurned) height.toFloat() / width else width.toFloat() / height
+}
+
 private fun readVideoPoster(bytes: ByteArray): EmbedVideoPoster {
     val retriever = MediaMetadataRetriever()
     return try {
         retriever.setDataSource(ByteArrayMediaSource(bytes))
-        val length = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull()
+        fun number(key: Int): Int? = retriever.extractMetadata(key)?.toIntOrNull()
+        val length = number(MediaMetadataRetriever.METADATA_KEY_DURATION)
         val picture = retriever.getScaledFrameAtTime(200_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 720)
         EmbedVideoPoster(
             picture = picture?.asImageBitmap(),
             duration = length?.takeIf { it > 0 }?.let { formatAudioDuration(it) },
+            ratio = seenVideoRatio(
+                width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH),
+                height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT),
+                rotation = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION),
+            ) ?: picture?.let { seenVideoRatio(it.width, it.height, rotation = null) },
         )
     } catch (_: Exception) {
-        EmbedVideoPoster(picture = null, duration = null)
+        EmbedVideoPoster(picture = null, duration = null, ratio = null)
     } finally {
         runCatching { retriever.release() }
     }
@@ -970,7 +1038,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
 
                         else -> ReplyFailedRow(
                             name = name,
-                            reason = embedHostReason(),
+                            reason = embedHostReason(load.refusal),
                             actionLabel = if (LocalEmbedResourceResolver.current != null) tr("Retry", "重试") else null,
                             onAction = load::retry,
                             modifier = Modifier.padding(16.dp),

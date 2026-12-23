@@ -811,7 +811,7 @@ public enum ProtocolCompatibilityEngine: Sendable {
         return isInstanceNotRegisteredResponse(statusCode: code, body: body)
     }
 
-    private static func isResourceNotFoundResponse(statusCode: Int, body: String) -> Bool {
+    internal static func isResourceNotFoundResponse(statusCode: Int, body: String) -> Bool {
         if isTrajectoryNotFoundResponse(statusCode: statusCode, body: body) {
             return true
         }

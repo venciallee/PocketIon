@@ -271,12 +271,29 @@ internal enum MarkdownHostNotice {
         return name.isEmpty ? nil : name
     }
 
-    static func reason(store: AntigravitySessionStore?, language: AppLanguage) -> String {
+    /// `refusal` is set if the sign-in was refused. That comes before "offline": without a sign-in nobody can tell
+    /// whether the computer is on, and the app then lists every computer as offline.
+    static func reason(
+        store: AntigravitySessionStore?,
+        language: AppLanguage,
+        refusal: EmbedSignInRefusal? = nil
+    ) -> String {
         guard let store else {
             return language.t("On your computer", "在你的电脑上")
         }
         if !store.isDeviceNetworkReachable {
             return language.t("This phone is offline", "手机当前没有网络")
+        }
+        switch refusal {
+        case .google:
+            return language.t("Google sign-in expired", "Google 登录已过期")
+        case .host:
+            guard let name = computerName(store) else {
+                return language.t("The host rejected access", "主机拒绝了访问")
+            }
+            return language.t("\(name) rejected access", "\(name) 拒绝了访问")
+        case nil:
+            break
         }
         guard let name = computerName(store) else {
             return language.t("On your computer, which can't be reached", "在你的电脑上，目前连接不上")

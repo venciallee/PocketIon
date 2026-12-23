@@ -52,6 +52,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.EmbedResourceSource
+import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
@@ -15639,6 +15640,8 @@ public class AntigravityCoreCoordinator(
      * Resolves an inline `data:` URI, `http(s)://` URL, or host-local `file://` image/artifact URI
      * with a bounded in-memory cache and live backend RPC fallback (`ReadFile` / `ReadArtifactFile` /
      * `GetArtifactSnapshots` / `GetRevisionArtifact`).
+     *
+     * @throws EmbedSignInException if it can't be had because the sign-in was refused.
      */
     @Throws(Throwable::class)
     public suspend fun resolveEmbedResource(
@@ -15774,6 +15777,8 @@ public class AntigravityCoreCoordinator(
             )
         } catch (e: CancellationException) {
             throw e
+        } catch (_: AntigravityRpcError.Unauthorized) {
+            throw EmbedSignInException(isHostRefusal = client.channel != RemoteConnectionChannel.CLOUD_RELAY)
         } catch (_: Throwable) {
             null
         } ?: return null

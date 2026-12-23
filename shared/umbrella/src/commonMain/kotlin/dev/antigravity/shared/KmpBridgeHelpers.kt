@@ -27,6 +27,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DownloadUrlInteractionSpec
 import dev.antigravity.shared.model.EmbedResourceSource
+import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ExecuteUrlInteractionSpec
 import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.ForkConversationTarget
@@ -470,7 +471,7 @@ public object KmpBridgeHelpers {
 
     public fun errorKindTag(throwable: Throwable): String = when (throwable) {
         is CancellationException -> "cancelled"
-        is AntigravityRpcError.Unauthorized -> "unauthorized"
+        is AntigravityRpcError.Unauthorized, is EmbedSignInException -> "unauthorized"
         is AntigravityRpcError.InvalidEndpoint -> "invalidEndpoint"
         is AntigravityRpcError.HttpError -> "http:${throwable.statusCode}"
         is AntigravityRpcError.DecodingError -> "decoding"

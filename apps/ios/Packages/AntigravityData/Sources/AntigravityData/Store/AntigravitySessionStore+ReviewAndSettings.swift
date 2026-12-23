@@ -116,6 +116,15 @@ extension AntigravitySessionStore {
         uri: String,
         cascadeId: String? = nil
     ) async -> ResolvedEmbedResource? {
+        try? await loadEmbedResource(uri: uri, cascadeId: cascadeId)
+    }
+
+    /// `resolveEmbedResource`, for a place that tells the reason of a failure. Throws `EmbedSignInRefusal` if the
+    /// file can't be had because the sign-in was refused, and `CancellationError` if it was called off.
+    public func loadEmbedResource(
+        uri: String,
+        cascadeId: String? = nil
+    ) async throws -> ResolvedEmbedResource? {
         let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -153,26 +162,43 @@ extension AntigravitySessionStore {
         }
 
         let effectiveCascadeId = cascadeId ?? activeCascadeId
-        if let engine = kmpEngine,
-           let kmpFetched = await engine.resolveEmbedResource(
-               uri: trimmed,
-               cascadeId: effectiveCascadeId
-           ) {
-            storeResolvedEmbedInCache(kmpFetched)
-            return kmpFetched
+        let refusal: EmbedSignInRefusal = activeHost.channel == .cloudRelay ? .google : .host
+        var isRefusedByEngine = false
+        // The engine has the fresher sign-in: what it couldn't find for another reason isn't a matter of the sign-in.
+        var isEngineSignedIn = false
+        if let engine = kmpEngine {
+            do {
+                if let kmpFetched = try await engine.resolveEmbedResource(
+                    uri: trimmed,
+                    cascadeId: effectiveCascadeId
+                ) {
+                    storeResolvedEmbedInCache(kmpFetched)
+                    return kmpFetched
+                }
+                isEngineSignedIn = engine.hasActiveBackendClient
+            } catch AntigravityRPCError.unauthorized {
+                isRefusedByEngine = true
+            } catch {
+                try Task.checkCancellation()
+            }
         }
 
         guard let client = rpcClient else {
+            if isRefusedByEngine { throw refusal }
             return nil
         }
         let originUuid = summaries.first(where: { $0.cascadeId == effectiveCascadeId })?.originInstanceUuid
-        if let fetched = await client.fetchRemoteArtifactResource(
-            uri: trimmed,
-            cascadeId: effectiveCascadeId,
-            instanceUuidOverride: originUuid
-        ) {
-            storeResolvedEmbedInCache(fetched)
-            return fetched
+        do {
+            if let fetched = try await client.fetchRemoteArtifactResource(
+                uri: trimmed,
+                cascadeId: effectiveCascadeId,
+                instanceUuidOverride: originUuid
+            ) {
+                storeResolvedEmbedInCache(fetched)
+                return fetched
+            }
+        } catch AntigravityRPCError.unauthorized {
+            if !isEngineSignedIn { throw refusal }
         }
         return nil
     }
@@ -209,7 +235,7 @@ extension AntigravitySessionStore {
                 return kmpChunk
             }
             if let clientRef {
-                return await clientRef.fetchRemoteArtifactResource(
+                return try? await clientRef.fetchRemoteArtifactResource(
                     uri: targetUri,
                     cascadeId: effectiveCascadeId,
                     instanceUuidOverride: originUuid,

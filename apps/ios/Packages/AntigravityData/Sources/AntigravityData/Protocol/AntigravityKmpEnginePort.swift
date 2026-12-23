@@ -701,10 +701,11 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Resolves a host-local `file://` image/artifact URI, `data:` URI, or remote resource via KMP
     /// (`ReadFile` / `ReadArtifactFile` / `GetArtifactSnapshots` / `GetRevisionArtifact`).
+    /// Throws `AntigravityRPCError.unauthorized` if it can't be had because the sign-in was refused.
     func resolveEmbedResource(
         uri: String,
         cascadeId: String?
-    ) async -> ResolvedEmbedResource?
+    ) async throws -> ResolvedEmbedResource?
 
     /// Fetches the next 2 MB byte chunk of a truncated remote file starting at `offset` via KMP `ReadFile`.
     func fetchEmbedResourceChunk(
@@ -1523,7 +1524,7 @@ public extension AntigravityKmpEnginePort {
         nil
     }
 
-    func resolveEmbedResource(uri: String, cascadeId: String?) async -> ResolvedEmbedResource? {
+    func resolveEmbedResource(uri: String, cascadeId: String?) async throws -> ResolvedEmbedResource? {
         nil
     }
 

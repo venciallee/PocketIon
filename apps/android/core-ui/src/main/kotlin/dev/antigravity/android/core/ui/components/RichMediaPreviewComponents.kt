@@ -722,6 +722,37 @@ fun SandboxedHtmlWidgetWebView(
     )
 }
 
+/** Android's own player, over and over. It stops with the app and stays where it was. */
+internal class LoopingVideoView(context: Context) : VideoView(context) {
+    private var place = 0
+    private var isLeft = false
+
+    init {
+        // Coming back opens the video again: it goes to its place, and waits there for Play.
+        setOnPreparedListener { player ->
+            player.isLooping = true
+            if (place > 0) seekTo(place)
+            if (!isLeft) start()
+        }
+    }
+
+    fun play(uri: Uri) {
+        place = 0
+        isLeft = false
+        setVideoURI(uri)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        // Before the system takes the surface away, and the player with it.
+        if (visibility != View.VISIBLE) {
+            isLeft = true
+            if (currentPosition > 0) place = currentPosition
+            if (isPlaying) pause()
+        }
+        super.onWindowVisibilityChanged(visibility)
+    }
+}
+
 /**
  * Native Android `VideoView` player backed by scoped cache file for binary video bytes or direct URL.
  */
@@ -778,22 +809,21 @@ fun SandboxedVideoPreviewPlayer(
         AndroidView(
             modifier = modifier.background(Color.Black),
             factory = { ctx ->
-                VideoView(ctx).apply {
+                LoopingVideoView(ctx).apply {
                     val controller = MediaController(ctx)
                     controller.setAnchorView(this)
                     setMediaController(controller)
-                    setVideoURI(uri)
-                    setOnPreparedListener { mp ->
-                        mp.isLooping = false
-                        start()
-                    }
                 }
             },
             update = { vv ->
                 if (vv.tag != uri.toString()) {
                     vv.tag = uri.toString()
-                    vv.setVideoURI(uri)
+                    vv.play(uri)
                 }
+            },
+            onRelease = { vv ->
+                vv.setMediaController(null)
+                vv.stopPlayback()
             },
         )
     }

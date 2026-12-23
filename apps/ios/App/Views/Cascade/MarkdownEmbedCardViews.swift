@@ -165,6 +165,8 @@ internal struct MarkdownAgentEmbedCardView: View {
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var known: Known?
     @State private var didTry: Bool
+    /// Set if the sign-in was the reason why there is nothing.
+    @State private var refusal: EmbedSignInRefusal?
     @State private var webViewHeight: CGFloat
     @State private var isPageReady: Bool
     @State private var didPageFail = false
@@ -312,6 +314,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                 isPageReady = webViewHeight >= 40
                 didPageFail = false
                 fileDetail = nil
+                refusal = nil
             }
             .onChange(of: webViewHeight) { _, height in
                 if height >= 40 { isPageReady = true }
@@ -357,12 +360,16 @@ internal struct MarkdownAgentEmbedCardView: View {
         case .page, .picture, .video, .sound, .diagram:
             if let known {
                 loaded(known.resource)
+            } else if isWaiting, presentation == .video, let ratio = InlineVideoRatioCache.ratio(for: src) {
+                InlineVideoLayout(ratio: ratio, maxInlineHeight: maxInlineHeight, below: Self.captionHeight) {
+                    GeometryReader { MarkdownLoadingSurface(name: name, height: $0.size.height) }
+                }
             } else if isWaiting {
                 MarkdownLoadingSurface(name: name, height: loadingHeight)
             } else {
                 MarkdownUnavailableRow(
                     name: name,
-                    reason: MarkdownHostNotice.reason(store: store, language: lang),
+                    reason: MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal),
                     onRetry: store == nil ? nil : { retry() }
                 )
             }
@@ -372,7 +379,7 @@ internal struct MarkdownAgentEmbedCardView: View {
     private var loadingHeight: CGFloat {
         switch presentation {
         case .page: return displayedPage.height + Self.captionHeight
-        case .video: return InlineVideoPosterCardView.height + Self.captionHeight
+        case .video: return CGFloat(InlineEmbedSizingPolicy.unknownVideoHeight) + Self.captionHeight
         case .sound: return 60
         case .diagram: return 220
         case .picture, .file, .onComputerOnly: return 96
@@ -402,6 +409,8 @@ internal struct MarkdownAgentEmbedCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 InlineVideoPosterCardView(
                     title: name,
+                    address: src,
+                    maxInlineHeight: maxInlineHeight,
                     binaryData: resource.binaryData,
                     remoteURL: resource.source == .directNetwork ? URL(string: resource.uri) : nil,
                     onTapPlay: { showsFullScreen = true }
@@ -426,14 +435,19 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     // MARK: Page
 
+    /// The tallest a page or a video may be in a reply: a third of the window.
+    private var maxInlineHeight: Int {
+        InlineEmbedSizingPolicy.maxInlineHeight(
+            viewportHeight: Self.viewportHeight,
+            isCompactVertical: duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical,
+            isExpandedWorkbench: duoLayout.isExpandedWorkbench
+        )
+    }
+
     private var displayedPage: (height: CGFloat, isCut: Bool) {
         let metrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
             measuredHeight: webViewHeight >= 40 ? Double(webViewHeight) : nil,
-            maxInlineHeight: InlineEmbedSizingPolicy.maxInlineHeight(
-                viewportHeight: Self.viewportHeight,
-                isCompactVertical: duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical,
-                isExpandedWorkbench: duoLayout.isExpandedWorkbench
-            ),
+            maxInlineHeight: maxInlineHeight,
             minInlineHeight: InlineEmbedSizingPolicy.defaultMinInlineHeight
         )
         return (CGFloat(metrics.displayHeight), metrics.isTruncated)
@@ -517,7 +531,7 @@ internal struct MarkdownAgentEmbedCardView: View {
     private var isMissing: Bool { known == nil && !isWaiting }
 
     private var fileSubtitle: String {
-        if isMissing { return MarkdownHostNotice.reason(store: store, language: lang) }
+        if isMissing { return MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal) }
         let type = MarkdownFileDetail.typeName(of: src, language: lang)
         guard let fileDetail else { return type }
         return type + " · " + fileDetail.text(lang)
@@ -591,14 +605,21 @@ internal struct MarkdownAgentEmbedCardView: View {
         didTry = false
         let address = src
         let fetched: ResolvedEmbedResource?
+        var refused: EmbedSignInRefusal?
         if address.isDataAddress {
             fetched = await Task.detached(priority: .userInitiated) {
                 ResolvedEmbedResource.decodeDataURI(address)
             }.value
         } else {
-            fetched = await store?.resolveEmbedResource(uri: address)
+            do {
+                fetched = try await store?.loadEmbedResource(uri: address)
+            } catch {
+                fetched = nil
+                refused = error as? EmbedSignInRefusal
+            }
         }
         guard !Task.isCancelled else { return }
+        refusal = refused
         known = fetched.map(Known.init)
         if address.isDataAddress, let known { MarkdownDataAddressCache.keep(known, for: address) }
         didTry = true
@@ -772,18 +793,64 @@ private enum InlineVideoPosterCache {
     }
 }
 
+/// The width of a video by its height. Kept apart from the pictures, which are few and leave when memory is short:
+/// a video that comes back into view has its height at once.
+@MainActor
+private enum InlineVideoRatioCache {
+    private static var ratios: [String: Double] = [:]
+    private static var order: [String] = []
+    private static let maxEntries = 128
+
+    private static func key(_ address: String) -> String {
+        address.utf8.count > 512 ? "\(address.utf8.count)|\(address.hashValue)" : address
+    }
+
+    static func ratio(for address: String) -> Double? { ratios[key(address)] }
+
+    static func setRatio(_ ratio: Double, for address: String) {
+        let key = key(address)
+        if ratios.updateValue(ratio, forKey: key) == nil {
+            order.append(key)
+            if order.count > maxEntries { ratios.removeValue(forKey: order.removeFirst()) }
+        }
+    }
+}
+
+/// As wide as the reply, and as tall as the video's proportions say, within the limits of a page.
+private struct InlineVideoLayout: Layout {
+    let ratio: Double?
+    let maxInlineHeight: Int
+    /// Room for the caption, where one view stands for both.
+    var below: CGFloat = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        let height = InlineEmbedSizingPolicy.videoHeight(
+            width: Double(width),
+            aspectRatio: ratio,
+            maxInlineHeight: maxInlineHeight
+        )
+        return CGSize(width: width, height: CGFloat(height) + below)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews { subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+    }
+}
+
 /// The video's first picture, Play in the middle and how long it is. Tapping opens the player.
 internal struct InlineVideoPosterCardView: View {
     let title: String
+    let address: String
+    let maxInlineHeight: Int
     let binaryData: Data?
     let remoteURL: URL?
     let onTapPlay: () -> Void
 
-    static let height: CGFloat = 168
-
     @Environment(\.appLanguage) private var lang
     @State private var posterImage: UIImage?
     @State private var durationText: String?
+    @State private var ratio: Double?
 
     private var posterCacheKey: String {
         "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")"
@@ -791,11 +858,15 @@ internal struct InlineVideoPosterCardView: View {
 
     init(
         title: String,
+        address: String,
+        maxInlineHeight: Int,
         binaryData: Data?,
         remoteURL: URL?,
         onTapPlay: @escaping () -> Void
     ) {
         self.title = title
+        self.address = address
+        self.maxInlineHeight = maxInlineHeight
         self.binaryData = binaryData
         self.remoteURL = remoteURL
         self.onTapPlay = onTapPlay
@@ -803,6 +874,7 @@ internal struct InlineVideoPosterCardView: View {
         let cached = InlineVideoPosterCache.entry(for: key)
         self._posterImage = State(initialValue: cached?.image)
         self._durationText = State(initialValue: cached?.durationText)
+        self._ratio = State(initialValue: InlineVideoRatioCache.ratio(for: address))
     }
 
     var body: some View {
@@ -811,9 +883,7 @@ internal struct InlineVideoPosterCardView: View {
             onTapPlay()
         } label: {
             let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
-            Color.black
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.height)
+            InlineVideoLayout(ratio: ratio, maxInlineHeight: maxInlineHeight) { Color.black }
                 .overlay {
                     if let posterImage {
                         Image(uiImage: posterImage)
@@ -848,6 +918,7 @@ internal struct InlineVideoPosterCardView: View {
         .accessibilityValue(durationText ?? "")
         .task(id: posterCacheKey) {
             let key = posterCacheKey
+            ratio = InlineVideoRatioCache.ratio(for: address)
             if let cached = InlineVideoPosterCache.entry(for: key) {
                 posterImage = cached.image
                 durationText = cached.durationText
@@ -888,7 +959,7 @@ internal struct InlineVideoPosterCardView: View {
                 }()
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: 720, height: 360)
+                generator.maximumSize = CGSize(width: 720, height: 720)
                 let cgImage = try? await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600)).image
                 return (cgImage.map(UIImage.init(cgImage:)), formattedDur)
             }.value
@@ -896,6 +967,12 @@ internal struct InlineVideoPosterCardView: View {
             InlineVideoPosterCache.store(image: extracted.0, durationText: extracted.1, for: key)
             posterImage = extracted.0
             durationText = extracted.1
+            // The picture is already turned the way it is seen.
+            if let size = extracted.0?.size, size.width > 0, size.height > 0 {
+                let seen = Double(size.width / size.height)
+                InlineVideoRatioCache.setRatio(seen, for: address)
+                ratio = seen
+            }
         }
     }
 }

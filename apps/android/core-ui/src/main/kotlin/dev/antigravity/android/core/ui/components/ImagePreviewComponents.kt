@@ -100,6 +100,7 @@ import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.EmbedResourceSource
+import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.InlineMediaBudget
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.StepMediaAttachment
@@ -128,9 +129,6 @@ val LocalEmbedResourceMoreLoader = compositionLocalOf<(suspend (ResolvedEmbedRes
  * routes directly to the native Swarm sheet instead of showing the Desktop-only fallback alert.
  */
 val LocalOpenSwarmBoardHandler = compositionLocalOf<(() -> Unit)?> { null }
-
-/** Active conversation's workspace URI, so embed headers can show workspace-relative paths. */
-val LocalEmbedWorkspaceUri = compositionLocalOf<String?> { null }
 
 data class ImagePreviewItem(
     val id: String,
@@ -955,15 +953,17 @@ internal fun MarkdownInlineImageCard(
     }
     var isLoading by remember(src, targetWidth) { mutableStateOf(picture == null && src.isNotBlank()) }
     var attempt by remember(src) { mutableIntStateOf(0) }
+    var refusal by remember(src) { mutableStateOf<EmbedSignInException?>(null) }
     var showFullScreen by remember(id) { mutableStateOf(false) }
 
     LaunchedEffect(previewItem, targetWidth, resolveEmbed, attempt) {
         if (picture == null && src.isNotBlank()) {
             isLoading = true
+            refusal = null
             picture = AntigravityAndroidImageCache.loadImageBitmap(
                 item = previewItem,
                 isThumbnail = true,
-                resolveEmbedResource = resolveEmbed,
+                resolveEmbedResource = resolveEmbed?.telling { refusal = it },
                 targetWidthPx = targetWidth,
                 targetHeightPx = targetHeight,
             )
@@ -1052,11 +1052,23 @@ internal fun MarkdownInlineImageCard(
 
         else -> ReplyFailedRow(
             name = name,
-            reason = embedHostReason(),
+            reason = embedHostReason(refusal),
             actionLabel = if (resolveEmbed != null) tr("Retry", "重试") else null,
             onAction = { attempt += 1 },
             modifier = modifier,
         )
+    }
+}
+
+/** The loaders of a picture only say that there is none. This passes on that the sign-in was the reason. */
+private fun (suspend (String) -> ResolvedEmbedResource?).telling(
+    onRefused: (EmbedSignInException) -> Unit,
+): suspend (String) -> ResolvedEmbedResource? = { uri ->
+    try {
+        this(uri)
+    } catch (refusal: EmbedSignInException) {
+        onRefused(refusal)
+        throw refusal
     }
 }
 
@@ -1490,6 +1502,7 @@ private fun ZoomableImagePreviewPage(
     var reloadNonce by remember(item.id, item.uri, item.inlineBase64Data, item.binaryData) {
         mutableIntStateOf(0)
     }
+    var refusal by remember(item.id, item.uri) { mutableStateOf<EmbedSignInException?>(null) }
 
     LaunchedEffect(externalReloadNonce) {
         if (externalReloadNonce > 0 && hasFetchableSource) {
@@ -1536,9 +1549,10 @@ private fun ZoomableImagePreviewPage(
         }
 
         loadPhase = ImagePreviewLoadPhase.LOADING
+        refusal = null
         val fetched = AntigravityAndroidImageCache.loadFullImageBitmap(
             item = item,
-            resolveEmbedResource = resolveEmbed,
+            resolveEmbedResource = resolveEmbed?.telling { refusal = it },
         )
         if (fetched != null) {
             fullBitmap = fetched
@@ -1740,7 +1754,11 @@ private fun ZoomableImagePreviewPage(
                                 modifier = Modifier.size(style.iconSizes.badge),
                             )
                             Text(
-                                text = tr("Full image unavailable", "原图加载失败"),
+                                text = if (refusal != null) {
+                                    embedHostReason(refusal)
+                                } else {
+                                    tr("Full image unavailable", "原图加载失败")
+                                },
                                 style = style.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.9f),
                             )
@@ -1831,10 +1849,10 @@ private fun ZoomableImagePreviewPage(
                         )
                     }
                     Text(
-                        text = if (hasFetchableSource) {
-                            tr("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
-                        } else {
-                            tr("Image data is unavailable.", "图片数据不可用。")
+                        text = when {
+                            refusal != null -> embedHostReason(refusal)
+                            hasFetchableSource -> tr("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
+                            else -> tr("Image data is unavailable.", "图片数据不可用。")
                         },
                         style = style.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.58f),
