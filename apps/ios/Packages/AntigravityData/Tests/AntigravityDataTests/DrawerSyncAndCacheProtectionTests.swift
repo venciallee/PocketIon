@@ -609,7 +609,8 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
 
         final class PinnedDeferredSyncMockEngine: AntigravityKmpEnginePort, @unchecked Sendable {
             private let lock = NSLock()
-            private var _refreshCalls = 0
+            private var _refreshStartedAt: [Date] = []
+            private var _isRefreshHeld = true
             private var _syncedScopes: [AgentsHostFilterScope] = []
             let fullSummaries: [CascadeSummary]
             let workspaces: [WorkspaceInfo]
@@ -628,8 +629,9 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 self.relayInstances = relayInstances
             }
 
-            var refreshCalls: Int { lock.withLock { _refreshCalls } }
+            var refreshStartedAt: [Date] { lock.withLock { _refreshStartedAt } }
             var syncedScopes: [AgentsHostFilterScope] { lock.withLock { _syncedScopes } }
+            func releaseRefresh() { lock.withLock { _isRefreshHeld = false } }
 
             var engineName: String { "MockPinnedSyncEngine" }
             func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { fatalError() }
@@ -638,7 +640,10 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 HostReachabilityProbeResult(latencyMs: 20, availableRelayInstances: relayInstances, activeRelayInstance: relayInstances.first, isSelectedHostOnline: true, isCloudReachable: false)
             }
             func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult {
-                lock.withLock { _refreshCalls += 1 }
+                lock.withLock { _refreshStartedAt.append(Date()) }
+                while lock.withLock({ _isRefreshHeld }) {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
                 return KmpFederatedSyncResult(
                     workspaces: workspaces,
                     summaries: fullSummaries,
@@ -723,16 +728,29 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
             authoritativeWorkspaceInstanceUuids: [hostUuid]
         )
 
+        let connectedAt = Date()
         store.applyVerifiedLiveConnection(host: host, client: client, handshake: partialHandshake)
         XCTAssertTrue(store.hasIncompleteSummarySync, "Partial GACT handshake must mark hasIncompleteSummarySync=true")
 
+        // Keep the deferred sync running past the heartbeat's shortest wait (2 s), then let it finish.
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        mockEngine.releaseRefresh()
+
         // Deferred full sync must fire automatically and recover all 18 pinned conversations without pull-to-refresh.
-        let deadline = Date().addingTimeInterval(3.0)
-        while Date() < deadline && (store.summaries.filter { $0.isPinned }.count < 18 || store.hasIncompleteSummarySync) {
+        for _ in 0..<400 where store.summaries.filter({ $0.isPinned }).count < 18 || store.hasIncompleteSummarySync {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
 
-        XCTAssertEqual(mockEngine.refreshCalls, 1, "Deferred post-connect full sync must run automatically")
+        // The heartbeat may repeat an unfinished sync only after the retry interval. Going by the start times
+        // keeps this true on a machine so busy that the interval really does pass during the test.
+        let refreshStarts = mockEngine.refreshStartedAt
+        XCTAssertFalse(refreshStarts.isEmpty, "Deferred post-connect full sync must run automatically")
+        let earliestRepeat = connectedAt.addingTimeInterval(ConnectionPowerPolicy.incompleteSyncRetryInterval(attempt: 0))
+        XCTAssertEqual(
+            refreshStarts.dropFirst().filter { $0 < earliestRepeat }.count,
+            0,
+            "The heartbeat must not repeat a deferred sync that is still running"
+        )
         XCTAssertEqual(store.summaries.filter { $0.isPinned }.count, 18)
         XCTAssertFalse(store.hasIncompleteSummarySync)
 

@@ -2262,9 +2262,7 @@ public class ConnectionDomainStore(
                 nextReconnectAtEpochMs = if (isOnlineNow || !prev.isDeviceNetworkReachable) null else prev.nextReconnectAtEpochMs,
             )
         }
-        rotatedScopeToPersist?.let { scope ->
-            preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, "local:${scope.id}|${scope.name}")
-        }
+        rotatedScopeToPersist?.let { persistSelectedHostScopePreference(it) }
         rotatedHostToPersist?.let { (inst, originPrefix) ->
             try {
                 client.setTargetRelayInstance(inst.uuid, inst.name)
@@ -2496,7 +2494,7 @@ public class ConnectionDomainStore(
         promotedRelayInstance?.let { inst ->
             activeClient()?.setTargetRelayInstance(inst.uuid, inst.name)
             if ((_state.value.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id == inst.uuid) {
-                preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, "local:${inst.uuid}|${inst.name}")
+                persistSelectedHostScopePreference(AgentsHostFilterScope.LocalHost(inst.uuid, inst.name))
             }
         }
         hostsToPersist?.let { updated ->
@@ -2885,6 +2883,12 @@ public class ConnectionDomainStore(
         return nextSelectionGen
     }
 
+    /**
+     * Saves [scope] as the computer to restore on the next launch.
+     *
+     * Returns false if [expectedSelectionGeneration] is not, or while saving stopped being, the current
+     * selection. The saved value is then the newer selection.
+     */
     public fun persistSelectedHostScopePreference(
         scope: AgentsHostFilterScope,
         expectedSelectionGeneration: Long? = null,
@@ -2892,13 +2896,23 @@ public class ConnectionDomainStore(
         if (expectedSelectionGeneration != null && _state.value.selectionGeneration != expectedSelectionGeneration) {
             return false
         }
-        val encoded = when (scope) {
-            AgentsHostFilterScope.AllHosts -> "all"
-            AgentsHostFilterScope.AntigravityCloud -> "cloud"
-            is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
+        // Another thread may select and save a newer scope between the check above and the write below.
+        // Whoever writes last checks again, so the saved value always ends up as the current selection.
+        var savedScope = scope
+        while (true) {
+            preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, encodeHostScopePreference(savedScope))
+            val latest = _state.value
+            if (latest.selectedHostScope == savedScope) {
+                return expectedSelectionGeneration == null || latest.selectionGeneration == expectedSelectionGeneration
+            }
+            savedScope = latest.selectedHostScope
         }
-        preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, encoded)
-        return true
+    }
+
+    private fun encodeHostScopePreference(scope: AgentsHostFilterScope): String = when (scope) {
+        AgentsHostFilterScope.AllHosts -> "all"
+        AgentsHostFilterScope.AntigravityCloud -> "cloud"
+        is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
     }
 
     public fun updateTargetSwitchStatus(
@@ -3301,14 +3315,7 @@ public class ConnectionDomainStore(
                 // Best-effort knownHosts cache persistence.
             }
         }
-        nextScopeToPersist?.let { scope ->
-            val serialized = when (scope) {
-                AgentsHostFilterScope.AllHosts -> "all"
-                AgentsHostFilterScope.AntigravityCloud -> "cloud"
-                is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
-            }
-            preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, serialized)
-        }
+        nextScopeToPersist?.let { persistSelectedHostScopePreference(it) }
         replacementActiveHost?.let { nextHost ->
             if (nextHost.channel == RemoteConnectionChannel.CLOUD_RELAY && nextHost.instanceId != "unpaired") {
                 try {

@@ -11835,7 +11835,13 @@ public class AntigravityCoreCoordinator(
                 ) {
                     val targetInstance = resolveRelayTargetInstance(liveConn, targetScope)
                     val bindStart = deviceSwitchTelemetry.nowMs()
-                    client.setTargetRelayInstance(targetInstance.uuid, targetInstance.name)
+                    val bound = client.setTargetRelayInstance(targetInstance.uuid, targetInstance.name) {
+                        hostSwitchGeneration == generation
+                    }
+                    if (!bound) {
+                        deviceSwitchTelemetry.markCancelled(switchId, "superseded_before_bind")
+                        return@launch
+                    }
                     deviceSwitchTelemetry.recordSpan(
                         switchId = switchId,
                         name = "bind_relay_target",

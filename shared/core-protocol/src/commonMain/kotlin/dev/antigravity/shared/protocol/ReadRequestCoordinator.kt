@@ -1112,12 +1112,16 @@ public class ReadRequestCoordinator(
                 completeTaskFailure(task, err)
             }
         }
-        val shouldStart = mutex.withLock {
-            if (task.cancelledByGraceOrPolicy || task.finished) {
-                false
-            } else {
-                task.underlyingJob = job
-                true
+        // The task is already registered, so others may be waiting for it. Start it even if this caller is
+        // cancelled while it waits for the lock; otherwise they would wait for a read that never runs.
+        val shouldStart = withContext(NonCancellable) {
+            mutex.withLock {
+                if (task.cancelledByGraceOrPolicy || task.finished) {
+                    false
+                } else {
+                    task.underlyingJob = job
+                    true
+                }
             }
         }
         if (!shouldStart) {
@@ -1589,12 +1593,15 @@ public class ReadRequestCoordinator(
                 completeStepRangeTaskFailure(task, err)
             }
         }
-        val shouldStart = mutex.withLock {
-            if (task.cancelledByGraceOrPolicy || task.finished) {
-                false
-            } else {
-                task.underlyingJob = job
-                true
+        // Not cancellable for the same reason as in `launchInFlightTask`.
+        val shouldStart = withContext(NonCancellable) {
+            mutex.withLock {
+                if (task.cancelledByGraceOrPolicy || task.finished) {
+                    false
+                } else {
+                    task.underlyingJob = job
+                    true
+                }
             }
         }
         if (!shouldStart) {

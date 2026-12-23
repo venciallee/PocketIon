@@ -2,13 +2,16 @@ package dev.antigravity.shared.protocol
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -1107,4 +1110,77 @@ class ReadRequestCoordinatorTest {
         assertEquals(50, weakReader.await().steps.size)
         coordinator.close()
     }
+
+    private fun demoStepScope(): StepRangeScopeKey = StepRangeScopeKey(
+        accountContextHash = ReadRequestKey.hashAccountContext("demo-acct-1"),
+        channel = "relay",
+        targetHostId = "demo-mac-1",
+        resourceId = "cas-demo-long",
+        method = "GetCascadeTrajectorySteps",
+        responseFormat = "application/proto",
+        connectionGeneration = 1L,
+    )
+
+    /**
+     * Cancels the first reader at the one moment when its read is registered but not started yet: another
+     * read has taken the lock in between. A second reader of the same data must still get an answer.
+     */
+    private fun assertReadSurvivesCancelledFirstReader(
+        read: suspend (ReadRequestCoordinator, onFetch: () -> Unit) -> Unit,
+    ) = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var onNextLock: (() -> Unit)? = null
+        val coordinator = ReadRequestCoordinator(
+            // The coordinator reads the clock while it holds its lock.
+            monotonicClockMs = {
+                onNextLock?.also { onNextLock = null }?.invoke()
+                testScheduler.currentTime
+            },
+            operationTrace = OperationDiagnosticTrace(),
+            dispatcher = dispatcher,
+            delayProvider = { ms -> delay(ms) },
+        )
+        var fetches = 0
+        lateinit var firstReader: Job
+        onNextLock = {
+            launch(dispatcher, start = CoroutineStart.UNDISPATCHED) {
+                coordinator.execute(key = demoKey(method = "GetWorkspaceInfos")) { "other" }
+            }
+            onNextLock = { firstReader.cancel() }
+        }
+        firstReader = launch(dispatcher) { read(coordinator) { fetches += 1 } }
+        runCurrent()
+        assertTrue(firstReader.isCancelled)
+
+        val secondReader = launch(dispatcher) { read(coordinator) { fetches += 1 } }
+        advanceUntilIdle()
+
+        assertTrue(secondReader.isCompleted, "The second reader must not wait for a read that never started")
+        assertEquals(1, fetches)
+        secondReader.cancel()
+        coordinator.close()
+    }
+
+    @Test
+    fun readIsStartedEvenIfItsFirstReaderIsCancelledBeforeLaunch() =
+        assertReadSurvivesCancelledFirstReader { coordinator, onFetch ->
+            coordinator.execute(key = demoKey(), options = ReadExecutionOptions(ttlMs = ReadTtlPolicy.SUMMARIES_MS)) {
+                onFetch()
+                "summaries"
+            }
+        }
+
+    @Test
+    fun stepRangeReadIsStartedEvenIfItsFirstReaderIsCancelledBeforeLaunch() =
+        assertReadSurvivesCancelledFirstReader { coordinator, onFetch ->
+            coordinator.executeStepRange(
+                scopeKey = demoStepScope(),
+                requestedInterval = StepInterval(0, 3),
+                options = ReadExecutionOptions(ttlMs = ReadTtlPolicy.COMPLETED_LATEST_MS),
+                stepIndexOf = { it: Int -> it },
+            ) { delta, _ ->
+                onFetch()
+                (delta.startInclusive until delta.endExclusive).toList()
+            }
+        }
 }
