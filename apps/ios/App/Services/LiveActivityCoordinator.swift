@@ -1522,18 +1522,27 @@ public final class LiveActivityCoordinator {
     #endif
 
     /// Publishes a deterministic real `ActivityKit` Live Activity for simulator Dynamic Island capture.
-    public func startShowcaseDemoActivity() {
+    ///
+    /// Returns `"active"` once ActivityKit accepted the request, otherwise the reason it did not, so the
+    /// showcase UI test can fail with the real cause instead of capturing an empty Home Screen.
+    public func startShowcaseDemoActivity() async -> String {
         #if canImport(ActivityKit) && os(iOS)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let existingIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
-        if !existingIds.isEmpty {
-            for id in existingIds {
-                programmaticallyEndedActivityIds.insert(id)
+        // ActivityKit only accepts requests from a foreground app, and `.task` can run before activation.
+        let activationDeadline = Date().addingTimeInterval(10)
+        while UIApplication.shared.applicationState != .active {
+            guard Date() < activationDeadline, !Task.isCancelled else {
+                return "app never became active (applicationState=\(UIApplication.shared.applicationState.rawValue))"
             }
-            enqueueActivityOperation {
-                await Self.endActivities(ids: existingIds)
-            }
+            try? await Task.sleep(for: .milliseconds(100))
         }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            return "Live Activities are disabled for this app"
+        }
+        let existingIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
+        for id in existingIds {
+            programmaticallyEndedActivityIds.insert(id)
+        }
+        await Self.endActivities(ids: existingIds)
         let now = Date()
         let attributes = AntigravityActivityAttributes(
             cascadeId: "cas-rate-limiter",
@@ -1603,9 +1612,12 @@ public final class LiveActivityCoordinator {
             )
             observeActivityDismissalIfNeeded(created)
             activeCascadeId = "cas-dark-settings"
+            return "active"
         } catch {
-            // Simulator environment without Live Activity support falls back cleanly.
+            return "Activity.request failed: \(error)"
         }
+        #else
+        return "ActivityKit is unavailable"
         #endif
     }
 

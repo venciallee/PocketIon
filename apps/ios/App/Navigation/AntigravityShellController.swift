@@ -1579,13 +1579,31 @@ public struct AntigravityRootContainerView: View {
         case .modelUsage:
             ModelAndModeSheetView(store: store, initialShowUsagePage: true)
         case .liveActivityLive:
-            CascadeChatViewController(store: store)
-                .onAppear {
-                    LiveActivityCoordinator.shared.startShowcaseDemoActivity()
-                }
+            LiveActivityShowcaseScene(store: store)
         case .richMediaStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting:
             CascadeChatViewController(store: store)
         }
+    }
+}
+
+/// Starts the real showcase Live Activity and exposes its outcome to `AntigravityShowcaseUITests`
+/// through an invisible accessibility element.
+private struct LiveActivityShowcaseScene: View {
+    let store: AntigravitySessionStore
+    @State private var status = "pending"
+
+    var body: some View {
+        CascadeChatViewController(store: store)
+            .overlay(alignment: .bottom) {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("showcase-live-activity-status")
+                    .accessibilityLabel(status)
+            }
+            .task {
+                status = await LiveActivityCoordinator.shared.startShowcaseDemoActivity()
+            }
     }
 }
 
