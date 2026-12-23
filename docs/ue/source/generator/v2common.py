@@ -54,7 +54,16 @@ a{color:inherit}a:hover{opacity:.85}
 .ion-arc circle.arc{animation:ion-breathe 1.4s cubic-bezier(.45,0,.25,1) infinite}'''
 
 
+# Camera, pictures and the share sheet have their own edges; every other iOS bar starts 16 from the screen (v2-ds-margins).
+KEEP_BARS = ('v2-ios-qr-scan', 'v2-ios-share', 'v2-ios-image-preview', 'v2-ios-longtext-motion')
+
+
 def page(name, title, body, w, h, theme='dark', bg=None, font_size=15, family="Inter, system-ui, -apple-system, sans-serif"):
+    if name.startswith('v2-ios-') and name not in KEEP_BARS:
+        import re
+        body = re.sub(r'left: 12px; right: 12px; (top: (?:56|108)px|bottom: (?:28|90|126|130|325|425)px)', r'left: 16px; right: 16px; \1', body)
+        body = body.replace('position: absolute; right: 12px; top: 56px', 'position: absolute; right: 16px; top: 56px')
+        body = body.replace('position: absolute; left: 12px; bottom: 425px', 'position: absolute; left: 16px; bottom: 425px')
     t = T[theme]
     bg = bg or t['canvas']
     html = f'''<!doctype html>
