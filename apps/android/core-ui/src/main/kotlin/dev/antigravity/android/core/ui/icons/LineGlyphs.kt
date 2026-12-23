@@ -14,6 +14,7 @@ object LineGlyphs {
     val ChevronDown: ImageVector by lazy { lineGlyph("ChevronDown", CHEVRON_STROKE, "M6 9l6 6l6 -6") }
     val ChevronUp: ImageVector by lazy { lineGlyph("ChevronUp", CHEVRON_STROKE, "M6 15l6 -6l6 6") }
     val Plus: ImageVector by lazy { lineGlyph("Plus", 2f, "M12 5v14M5 12h14") }
+    val Close: ImageVector by lazy { lineGlyph("Close", 2f, "M6 6l12 12M18 6L6 18") }
     val Search: ImageVector by lazy {
         lineGlyph("Search", LINE_STROKE, "M4.5 11a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0", "M20 20l-4 -4")
     }

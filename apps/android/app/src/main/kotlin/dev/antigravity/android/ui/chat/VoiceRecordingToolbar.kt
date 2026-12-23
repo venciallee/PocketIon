@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,10 +30,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -60,10 +62,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -72,11 +77,11 @@ import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.VoiceWaveformNormalizer
-import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 /**
  * Zero-recomposition, zero-allocation live acoustic waveform feed shared between
@@ -844,7 +849,7 @@ fun VoiceComposerInputCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = spacing.s12, bottom = spacing.s8, start = spacing.s8, end = spacing.s8),
+                .padding(top = spacing.s14, bottom = spacing.s10, start = spacing.s10, end = spacing.s10),
             verticalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
             // Row 1: Live transcript (confirmed inkReading + tentative inkSecondary + caret)
@@ -868,17 +873,13 @@ fun VoiceComposerInputCard(
                                 append(tentativeTranscript)
                             }
                         }
+                        appendInlineContent(VOICE_CARET, " ")
                     }
                     Text(
                         text = annotated,
                         style = style.typography.bodyLarge,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .testTag("composer-voice-transcript"),
-                    )
-                    VoiceTranscriptCaret(
-                        color = colors.slotIonBlue,
-                        modifier = Modifier.padding(start = 2.dp),
+                        inlineContent = VoiceCaretContent,
+                        modifier = Modifier.testTag("composer-voice-transcript"),
                     )
                 } else {
                     Text(
@@ -900,7 +901,7 @@ fun VoiceComposerInputCard(
                     .fillMaxWidth()
                     .height(style.metrics.minTouchTarget),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 Box(
                     modifier = Modifier
@@ -916,9 +917,9 @@ fun VoiceComposerInputCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = LineGlyphs.Close,
                         contentDescription = cancelCd,
-                        tint = colors.inkSecondary,
+                        tint = colors.inkReading,
                         modifier = Modifier.size(style.iconSizes.composer),
                     )
                 }
@@ -941,7 +942,6 @@ fun VoiceComposerInputCard(
                 VoiceElapsedTimerText(
                     startedElapsedMs = startedElapsedMs,
                     isActive = isRecording || isStarting,
-                    modifier = Modifier.padding(horizontal = spacing.s6),
                 )
 
                 Box(
@@ -980,14 +980,18 @@ fun VoiceComposerInputCard(
     }
 }
 
-/**
- * Isolated leaf blinking caret (`2×18dp`, `slotIonBlue`) for live voice transcript (Board 060).
- */
+/** The caret right behind the last word, also when the words fill several lines. */
+private const val VOICE_CARET = "caret"
+private val VoiceCaretContent = mapOf(
+    VOICE_CARET to InlineTextContent(
+        Placeholder(width = 3.sp, height = 19.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter),
+    ) { VoiceTranscriptCaret() },
+)
+
+/** Blinks inside its own layer, so the card around it is never composed again. */
 @Composable
-private fun VoiceTranscriptCaret(
-    color: Color,
-    modifier: Modifier = Modifier,
-) {
+private fun VoiceTranscriptCaret() {
+    val color = LocalPocketIonStyle.current.colors.inkReading
     val reducedMotion = LocalReducedMotion.current
     var visible by remember { mutableIntStateOf(1) }
     LaunchedEffect(reducedMotion) {
@@ -1001,10 +1005,10 @@ private fun VoiceTranscriptCaret(
         }
     }
     Box(
-        modifier = modifier
+        modifier = Modifier
+            .fillMaxHeight()
+            .padding(start = 1.dp)
             .width(2.dp)
-            .height(18.dp)
-            .clip(RoundedCornerShape(1.dp))
             .graphicsLayer { alpha = if (visible == 1) 1f else 0.15f }
             .background(color),
     )
