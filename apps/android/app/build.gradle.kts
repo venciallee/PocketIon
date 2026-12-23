@@ -48,7 +48,7 @@ val repoDefaultVersionName = repoVersionFile
     ?.readText()
     ?.trim()
     ?.takeIf { it.isNotBlank() }
-    ?: "0.0.1"
+    ?: "0.0.3"
 
 val resolvedVersionName = (
     providers.gradleProperty("POCKETION_VERSION_NAME").orNull
