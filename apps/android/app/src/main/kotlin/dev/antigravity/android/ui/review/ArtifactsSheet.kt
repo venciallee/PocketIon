@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
@@ -77,6 +76,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -613,7 +613,7 @@ fun ArtifactsSheet(
                                                                 }
                                                             }
                                                             Icon(
-                                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                                imageVector = LineGlyphs.ChevronRight,
                                                                 contentDescription = null,
                                                                 tint = colors.inkSecondary,
                                                                 modifier = Modifier.size(style.iconSizes.toolbar),
@@ -661,7 +661,7 @@ fun ArtifactsSheet(
                                                         color = colors.inkReading,
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.inkSecondary,
                                                         modifier = Modifier.size(style.iconSizes.row),
@@ -830,7 +830,7 @@ private fun ArtifactDocumentSegmentedRow(
                 )
             }
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = LineGlyphs.ChevronRight,
                 contentDescription = null,
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(style.iconSizes.toolbar),

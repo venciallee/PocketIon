@@ -157,7 +157,7 @@ def lock_many(z=False, rows=3, read=False):
 
 
 # ---------------------------------------------------------------- Android: system templates only
-AF = 'font-family: Inter, Roboto, system-ui, sans-serif'
+AF = 'font-family: Roboto, Inter, system-ui, sans-serif'
 
 
 def chip(kind, text):
@@ -396,7 +396,7 @@ if __name__ == '__main__':
     page('v2-ios-live-lock', 'PocketIon v4 · Live queue, Lock Screen', ios_lock(lock_many()), W, H, 'dark')
     page('v2-ios-live-lock-unread', 'PocketIon v4 · Lock Screen, one unread', ios_lock(lock_one()), W, H, 'dark')
     page('v2-ios-live-motion', 'PocketIon v4 · Live queue, in motion (17 s loop)', motion(), W, H, 'dark')
-    kw = dict(family='Inter, Roboto, system-ui, sans-serif', font_size=16)
+    kw = dict(family='Roboto, Inter, system-ui, sans-serif', font_size=16)
     page('v2-and-live-needs', 'PocketIon v4 · Android live queue, needs you', and_shade(chip('needs', 'Approve'), note_('needs', 1, 3, w=388)), AW, AH, 'dark', **kw)
     page('v2-and-live-unread', 'PocketIon v4 · Android live queue, unread', and_shade('', note_('unread', 1, 2, w=388)), AW, AH, 'dark', **kw)
     page('v2-and-live-lock', 'PocketIon v4 · Android live queue, locked', and_lock(note_('needs', 1, 3, public=True, w=388)), AW, AH, 'dark', **kw)

@@ -40,6 +40,9 @@ public object InlineEmbedSizingPolicy {
     public const val PLACEHOLDER_MAX_HEIGHT: Int = 260
     public const val MAX_MEASURED_CONTENT_HEIGHT: Int = 4000
 
+    /** A video whose proportions nobody knows (yet). */
+    public const val UNKNOWN_VIDEO_HEIGHT: Int = 168
+
     /**
      * Computes the maximum inline body height (in logical pt/dp) for the given viewport height.
      */
@@ -95,5 +98,20 @@ public object InlineEmbedSizingPolicy {
             displayHeight = clamped,
             isTruncated = isTruncated,
         )
+    }
+
+    /**
+     * How tall a video is at this width: as its own proportions say, within the limits of a page.
+     *
+     * @param aspectRatio its width divided by its height, or null if unknown.
+     */
+    public fun videoHeight(width: Double, aspectRatio: Double?, maxInlineHeight: Int): Int {
+        if (aspectRatio == null || !aspectRatio.isFinite() || aspectRatio <= 0.0 || !width.isFinite() || width <= 0.0) {
+            return UNKNOWN_VIDEO_HEIGHT
+        }
+        return resolveDisplayHeight(
+            measuredHeight = (width / aspectRatio).coerceAtLeast(DEFAULT_MIN_INLINE_HEIGHT.toDouble()),
+            maxInlineHeight = maxInlineHeight,
+        ).displayHeight
     }
 }

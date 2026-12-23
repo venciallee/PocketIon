@@ -402,7 +402,7 @@ struct ChatDesktopCompatBannerSection: View {
                         }
                     }
                 )
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.bottom, 6)
                 .transition(
                     reduceMotion

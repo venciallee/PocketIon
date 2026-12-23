@@ -459,6 +459,7 @@ public final class AntigravitySessionStore {
                     activeDisplayProjectionTasks.removeValue(forKey: cid)
                     projectionEpochByCascadeId[cid] = (projectionEpochByCascadeId[cid] ?? 0) &+ 1
                     displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                    foldedTimelineByCascadeId.removeValue(forKey: cid)
                     lastProjectionIdentityByCascadeId.removeValue(forKey: cid)
                 }
                 displayItemsRevisionByCascadeId[cid] = (displayItemsRevisionByCascadeId[cid] ?? 0) &+ 1
@@ -2036,6 +2037,11 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var enableStreamingHysteresisInVerificationMode: Bool = false
 
     @ObservationIgnored internal var displayItemsCacheByCascadeId: [String: [CascadeDisplayItem]] = [:]
+    /// Folded timelines (`timelineDisplayItems`), each with the `turnFoldTracker.generation` it was folded at. Dropped
+    /// together with the conversation's steps.
+    @ObservationIgnored internal var foldedTimelineByCascadeId: [String: (timeline: FoldedTimeline, generation: UInt64)] = [:]
+    /// Which turns of the one open conversation stay unfolded. Starts over whenever a conversation is opened.
+    @ObservationIgnored internal var turnFoldTracker = TurnFoldTracker()
     @ObservationIgnored internal var lastProjectionIdentityByCascadeId: [String: String] = [:]
     @ObservationIgnored public internal(set) var stepContentRevisionByCascadeId: [String: UInt64] = [:]
     @ObservationIgnored internal var stepsStreamingDigestCacheByCascadeId: [String: StepsStreamingDigest] = [:]
@@ -2395,6 +2401,8 @@ public final class AntigravitySessionStore {
         let capturedIdentity = expectedIdentityKey ?? currentProjectionIdentityKey(for: cascadeId)
         activeDisplayProjectionTasks[cascadeId]?.cancel()
         let engine = projectionEngine
+        let foldInput = turnFoldInputForNextItems(of: cascadeId)
+        let foldGeneration = turnFoldTracker.generation
         let delayHook = projectionDelayHookForTesting
         activeDisplayProjectionTasks[cascadeId] = Task(priority: .userInitiated) { [weak self] in
             if let delayHook {
@@ -2404,7 +2412,8 @@ public final class AntigravitySessionStore {
                 cascadeId: cascadeId,
                 steps: steps,
                 epoch: nextEpoch,
-                includeEmbedHarvest: includeEmbedHarvest
+                includeEmbedHarvest: includeEmbedHarvest,
+                foldInput: foldInput
             )
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -2437,6 +2446,7 @@ public final class AntigravitySessionStore {
                     return
                 }
                 self.displayItemsCacheByCascadeId[cascadeId] = projection.displayItems
+                self.publishFoldedTimeline(projection.foldedTimeline, for: cascadeId, generation: foldGeneration)
                 self.lastProjectionIdentityByCascadeId[cascadeId] = capturedIdentity
                 if applyStepsToStore {
                     let oldWaiting = (self.stepsByCascadeId[cascadeId] ?? []).filter(\.isWaitingForUser).map(\.stepIndex)
@@ -5659,6 +5669,7 @@ public final class AntigravitySessionStore {
             stepsByCascadeId.removeValue(forKey: cid)
             confirmedServerStepsByCascadeId.removeValue(forKey: cid)
             displayItemsCacheByCascadeId.removeValue(forKey: cid)
+            foldedTimelineByCascadeId.removeValue(forKey: cid)
             overflow -= 1
         }
     }
@@ -5674,6 +5685,7 @@ public final class AntigravitySessionStore {
         for cid in Array(displayItemsCacheByCascadeId.keys) where cid != activeCascadeId {
             displayItemsCacheByCascadeId.removeValue(forKey: cid)
         }
+        foldedTimelineByCascadeId = foldedTimelineByCascadeId.filter { $0.key == activeCascadeId }
         let storeRef = projectionStore
         Task(priority: .utility) {
             await storeRef.updateProtectedCascadeIds(protected)

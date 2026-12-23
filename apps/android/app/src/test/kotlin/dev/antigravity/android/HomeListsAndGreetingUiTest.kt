@@ -1,0 +1,257 @@
+package dev.antigravity.android
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.home.HomeApproveButton
+import dev.antigravity.android.ui.home.HomeApproveState
+import dev.antigravity.android.ui.home.HomeCanvas
+import dev.antigravity.android.ui.home.HomeFoldingColumn
+import dev.antigravity.android.ui.home.HomeGreetingText
+import dev.antigravity.android.ui.home.HomeListHead
+import dev.antigravity.android.ui.home.HomeListTiming
+import dev.antigravity.android.ui.home.HomeMarkReadButton
+import dev.antigravity.android.ui.home.HomeMotion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+class HomeListsAndGreetingUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val greeting = HomeGreetingText(
+        hello = "Welcome back, Alex",
+        headline = "I’m PocketIon, your Personal Dev Agent.",
+        counts = "2 need you · 6 unread · 9 running",
+    )
+
+    private fun top(tag: String): Dp = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().top
+    private fun left(tag: String): Dp = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().left
+
+    private fun assertNear(expected: Dp, actual: Dp, tolerance: Dp = 1.dp) =
+        assertTrue("expected $expected, was $actual", (expected - actual).value.let { it in -tolerance.value..tolerance.value })
+
+    /** With the clock stopped nothing tells the composition about a new state by itself. */
+    private fun change(set: () -> Unit) {
+        set()
+        Snapshot.sendApplyNotifications()
+    }
+
+    @Test
+    fun theApproveButtonSaysWhatItDoes() {
+        var state by mutableStateOf<HomeApproveState>(HomeApproveState.Idle)
+        var taps = 0
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                HomeApproveButton(
+                    state = { state },
+                    approvable = 4,
+                    total = 5,
+                    motion = HomeMotion.NONE,
+                    onClick = { taps += 1 },
+                    modifier = Modifier.testTag("approve"),
+                )
+            }
+        }
+        val button = composeRule.onNodeWithTag("approve")
+        button.assertTextEquals("Approve 4").assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, taps)
+
+        state = HomeApproveState.Busy(done = 1, of = 4)
+        composeRule.waitForIdle()
+        button.assertTextEquals("1 of 4").assertIsNotEnabled()
+
+        state = HomeApproveState.Through
+        composeRule.waitForIdle()
+        button.assertTextEquals("Approved").assertIsNotEnabled()
+    }
+
+    @Test
+    fun theHeadIsAHeadingWithItsCount() {
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                HomeListHead(
+                    title = "Unread",
+                    count = 6,
+                    countColor = Color.Green,
+                    modifier = Modifier.testTag("head"),
+                    titleModifier = Modifier.testTag("title"),
+                    action = {
+                        HomeMarkReadButton(isRead = false, motion = HomeMotion.NONE, onClick = {}, modifier = Modifier.testTag("read"))
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("title")
+            .assertContentDescriptionEquals("Unread, 6")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithTag("read").assertTextEquals("Mark all read").assertHeightIsAtLeast(48.dp)
+        val head = composeRule.onNodeWithTag("head").getUnclippedBoundsInRoot()
+        assertNear(56.dp, head.bottom - head.top)
+    }
+
+    @Test
+    fun rowsThatLeaveFoldAndTheOthersMoveUp() {
+        composeRule.mainClock.autoAdvance = false
+        var rows by mutableStateOf(listOf("a", "b", "c"))
+        val composed = HashMap<String, Int>()
+        composeRule.setContent {
+            HomeFoldingColumn(items = rows, idOf = { it }, motion = HomeMotion.FULL, gap = 2.dp, modifier = Modifier.testTag("column")) { row, _, _ ->
+                composed[row] = (composed[row] ?: 0) + 1
+                Box(Modifier.fillMaxWidth().height(64.dp).testTag("row-$row"))
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        assertNear(132.dp, top("row-c"))
+        val before = composed["c"]
+
+        change { rows = listOf("a", "c") }
+        composeRule.mainClock.advanceTimeByFrame()
+        // It fades where it stands first.
+        composeRule.mainClock.advanceTimeBy(100)
+        assertNear(132.dp, top("row-c"))
+        composeRule.onAllNodesWithTag("row-b").assertCountEquals(0) // not read out any more
+        composeRule.mainClock.advanceTimeBy(130)
+        val halfway = top("row-c")
+        assertTrue("$halfway", halfway > 66.dp && halfway < 132.dp)
+        composeRule.mainClock.advanceTimeBy(400)
+        assertNear(66.dp, top("row-c"))
+        // Position and count of "c" changed once; folding itself recomposed nothing.
+        assertEquals((before ?: 0) + 1, composed["c"])
+    }
+
+    @Test
+    fun rowsAreGoneAtOnceWithoutMotion() {
+        var rows by mutableStateOf(listOf("a", "b"))
+        composeRule.setContent {
+            HomeFoldingColumn(items = rows, idOf = { it }, motion = HomeMotion.NONE, gap = 2.dp) { row, _, _ ->
+                Box(Modifier.fillMaxWidth().height(64.dp).testTag("row-$row"))
+            }
+        }
+        rows = listOf("b")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("row-a").assertDoesNotExist()
+        assertNear(0.dp, top("row-b"))
+    }
+
+    @Test
+    fun theGreetingTravelsAndTurnsAroundWithoutRecomposingTheLists() {
+        composeRule.mainClock.autoAdvance = false
+        var isSmall by mutableStateOf(true)
+        var listCompositions = 0
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                HomeCanvas(
+                    isSmall = isSmall,
+                    greeting = greeting,
+                    motion = HomeMotion.FULL,
+                    settleKey = "mac",
+                    modifier = Modifier.heightIn(min = 640.dp),
+                    banners = {},
+                    lists = {
+                        listCompositions += 1
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(200.dp).testTag("lists"))
+                    },
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        // The first picture is already small: 16 + 40 + 14.
+        assertNear(70.dp, left("home-greeting"))
+        assertNear(8.dp, top("home-greeting"))
+        val small = top("lists")
+        assertTrue("$small", small < 80.dp)
+        composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.counts)
+
+        change { isSmall = false }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        val composedAtStart = listCompositions
+        composeRule.mainClock.advanceTimeBy(130)
+        val onTheWay = top("lists")
+        assertTrue("$onTheWay", onTheWay > small + 20.dp && onTheWay < 400.dp)
+
+        // It changes its mind: it goes back from where it is.
+        change { isSmall = true }
+        composeRule.mainClock.advanceTimeByFrame()
+        assertNear(onTheWay, top("lists"), tolerance = 60.dp)
+        composeRule.mainClock.advanceTimeBy(1_200)
+        assertNear(small, top("lists"))
+
+        change { isSmall = false }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(1_200)
+        assertNear(16.dp, left("home-greeting"))
+        assertNear((640 - 24 - 200).dp, top("lists"))
+        composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.headline)
+        assertTrue("one composition per change, none per frame", listCompositions <= composedAtStart + 2)
+    }
+
+    @Test
+    fun anotherComputerStartsWithTheRightSize() {
+        composeRule.mainClock.autoAdvance = false
+        var host by mutableIntStateOf(0)
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                HomeCanvas(
+                    isSmall = host == 1,
+                    greeting = greeting,
+                    motion = HomeMotion.FULL,
+                    settleKey = host,
+                    modifier = Modifier.heightIn(min = 640.dp),
+                    banners = {},
+                    lists = { Box(Modifier.size(10.dp).testTag("lists")) },
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        assertNear(16.dp, left("home-greeting"))
+        change { host = 1 }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertNear(70.dp, left("home-greeting"))
+    }
+
+    @Test
+    fun foldingTakesAsLongAsTheBoardSays() {
+        assertEquals(480, HomeListTiming.leaveMs(HomeMotion.FULL))
+        assertEquals(200, HomeListTiming.leaveMs(HomeMotion.FADE))
+        assertEquals(0, HomeListTiming.leaveMs(HomeMotion.NONE))
+    }
+}

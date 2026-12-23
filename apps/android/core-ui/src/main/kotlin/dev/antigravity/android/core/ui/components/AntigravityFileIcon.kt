@@ -13,7 +13,6 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.shared.model.FileTypeIconKind
@@ -199,7 +199,12 @@ fun AntigravityFileIcon(
                 MitFileTypeGlyph(
                     kind = kind,
                     isGoModule = isGoModule,
-                    glyphSize = metrics.androidIconBoxFileGlyphSize,
+                    // The Go logo is wide and flat.
+                    glyphSize = if (kind == FileTypeIconKind.GO || isGoModule) {
+                        metrics.androidIconBoxWideGlyphSize
+                    } else {
+                        metrics.androidIconBoxFileGlyphSize
+                    },
                 )
             }
         }
@@ -239,7 +244,7 @@ private fun MitFileTypeGlyph(
     // Folder uses neutral/warm folder icon
     if (kind == FileTypeIconKind.FOLDER) {
         Icon(
-            imageVector = Icons.Rounded.Folder,
+            imageVector = SolidGlyphs.Folder,
             contentDescription = null,
             tint = colors.inkSecondary,
             modifier = Modifier.size(glyphSize),
@@ -304,7 +309,7 @@ private fun FileTypeIconKind.toMaterialSymbol(): ImageVector = when (this) {
     FileTypeIconKind.ARCHIVE -> Icons.Rounded.FolderZip
     FileTypeIconKind.DIFF -> Icons.Rounded.Difference
     FileTypeIconKind.LICENSE -> Icons.Rounded.Verified
-    FileTypeIconKind.FOLDER -> Icons.Rounded.Folder
+    FileTypeIconKind.FOLDER -> SolidGlyphs.Folder
     else -> Icons.Rounded.Description
 }
 

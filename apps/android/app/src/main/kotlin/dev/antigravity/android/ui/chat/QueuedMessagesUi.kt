@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -48,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.LongText
@@ -232,7 +232,7 @@ fun QueuedInlineMessageBubble(
     val bubbleBorder = if (isEditing) {
         BorderStroke(1.dp, colors.inkSecondary.copy(alpha = 0.45f))
     } else {
-        BorderStroke(1.dp, colors.cardBorder)
+        null
     }
 
     val lineLimit = LongTextDeviceThreshold.rememberLimit()
@@ -325,7 +325,7 @@ fun QueuedInlineMessageBubble(
                             attachments = item.attachments,
                             fallbackLabel = queuedFallbackPreviewText(item),
                             textColor = colors.inkReading.copy(alpha = bubbleAlpha),
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         )
                     }
                 }
@@ -335,7 +335,7 @@ fun QueuedInlineMessageBubble(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
                 shape = RoundedCornerShape(style.radii.lg16),
-                containerColor = colors.surfacePopover,
+                containerColor = colors.surfaceMenu,
                 tonalElevation = 0.dp,
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, colors.cardBorder),
@@ -351,7 +351,7 @@ fun QueuedInlineMessageBubble(
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Edit,
+                            imageVector = LineGlyphs.Edit,
                             contentDescription = null,
                             tint = colors.inkReading,
                             modifier = Modifier.size(20.dp),
@@ -392,7 +392,7 @@ fun QueuedInlineMessageBubble(
 }
 
 /**
- * Single right-aligned 12sp muted caption rendered beneath the last dimmed queued bubble:
+ * Single right-aligned 13sp caption rendered beneath the last dimmed queued bubble:
  * - Editing in place: `Waits for your edit`
  * - Offline: `Sends when <Host> is back`
  * - Online: `Sends after this turn · ` + bold clickable `Send now`
@@ -408,8 +408,8 @@ fun QueuedInlineCaptionRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val captionStyle = style.typography.bodySmall.copy(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
     )
 
     Row(
@@ -481,8 +481,8 @@ fun QueuedUnsentSlotRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val captionStyle = style.typography.bodySmall.copy(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
     )
     val rowTag = if (slotId != null) "queued-unsent-slot-$slotId" else "queued-unsent-slot"
     val buttonTag = if (slotId != null) "btn-queued-reedit-$slotId" else "btn-queued-reedit"
@@ -536,7 +536,7 @@ fun EditingQueuedMessageHeader(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.Edit,
+            imageVector = LineGlyphs.Edit,
             contentDescription = null,
             tint = colors.inkSecondary,
             modifier = Modifier.size(14.dp),

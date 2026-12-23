@@ -38,6 +38,9 @@ public enum InlineEmbedSizingPolicy: Sendable {
     public static let placeholderMaxHeight: Int = 260
     public static let maxMeasuredContentHeight: Int = 4000
 
+    /// A video whose proportions nobody knows (yet).
+    public static let unknownVideoHeight: Int = 168
+
     /// Computes the maximum inline body height (in logical pt) for the given viewport height.
     public static func maxInlineHeight(
         viewportHeight: Double,
@@ -88,5 +91,17 @@ public enum InlineEmbedSizingPolicy: Sendable {
             displayHeight: clamped,
             isTruncated: isTruncated
         )
+    }
+
+    /// How tall a video is at this width: as its own proportions say, within the limits of a page.
+    /// `aspectRatio` is its width divided by its height, or nil if unknown.
+    public static func videoHeight(width: Double, aspectRatio: Double?, maxInlineHeight: Int) -> Int {
+        guard let aspectRatio, aspectRatio.isFinite, aspectRatio > 0, width.isFinite, width > 0 else {
+            return unknownVideoHeight
+        }
+        return resolveDisplayHeight(
+            measuredHeight: max(Double(defaultMinInlineHeight), width / aspectRatio),
+            maxInlineHeight: maxInlineHeight
+        ).displayHeight
     }
 }

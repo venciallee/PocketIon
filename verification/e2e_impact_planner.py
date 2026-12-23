@@ -50,6 +50,12 @@ ALL_XCUITESTS: list[str] = [
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
     "testDemoChatOpensWithApprovalButtonsUncovered",
     "testLongPasteBecomesComposerCardEditRemoveAndSend",
+    # AntigravityMediaEmbedUITests.swift, an extension of the same class
+    "testShareDiagramAsPictureThroughSystemShareSheet",
+    "testVideoInlineHeightFullScreenLoopBackgroundAndRotation",
+    "testRefusedSignInOnFilesAndRetryOnLocalNetwork",
+    "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
+    "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -1529,11 +1535,16 @@ def run_self_tests() -> None:
         assert pr["esdd"]["testCases"] == ALL_ESDD_TCS
         assert pr["esdd"]["screens"] == ALL_UE_STATES
 
-    # 14. Verify ALL_XCUITESTS matches AntigravityInteractiveUITests.swift method names 1:1
+    # 14. Verify ALL_XCUITESTS matches the class's method names 1:1, its extension included
     repo_root = Path(__file__).resolve().parents[1]
-    uitest_swift = repo_root / "tests" / "ios-ui" / "AntigravityInteractiveUITests.swift"
-    if uitest_swift.exists():
-        swift_methods = re.findall(r"func\s+(test\w+)\s*\(\)", uitest_swift.read_text(encoding="utf-8"))
+    uitest_files = [
+        repo_root / "tests" / "ios-ui" / name
+        for name in ("AntigravityInteractiveUITests.swift", "AntigravityMediaEmbedUITests.swift")
+    ]
+    if all(f.exists() for f in uitest_files):
+        swift_methods = [
+            m for f in uitest_files for m in re.findall(r"func\s+(test\w+)\s*\(\)", f.read_text(encoding="utf-8"))
+        ]
         assert swift_methods == ALL_XCUITESTS, (
             f"ALL_XCUITESTS drift detected!\n  Swift:   {swift_methods}\n  Planner: {ALL_XCUITESTS}"
         )

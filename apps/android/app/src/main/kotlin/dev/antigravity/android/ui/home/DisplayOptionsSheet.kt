@@ -3,13 +3,10 @@ package dev.antigravity.android.ui.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
@@ -27,6 +25,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -59,11 +58,6 @@ fun DisplayOptionsOverlayScreen(
         modifier = modifier.background(colors.canvasObsidian),
         sheetModifier = Modifier.testTag("display-options-sheet"),
         scrimTestTag = "display-options-scrim",
-        contentPadding = PaddingValues(
-            start = spacing.s16,
-            end = spacing.s16,
-            bottom = spacing.s24,
-        ),
         backdrop = {
             AgentsSidebarDrawerOverlay(
                 coordinator = coordinator,
@@ -107,11 +101,11 @@ fun DisplayOptionsSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                start = spacing.s16,
-                end = spacing.s16,
+                start = spacing.s12,
+                end = spacing.s12,
                 bottom = spacing.s24,
             ),
-        verticalArrangement = Arrangement.spacedBy(spacing.s16),
+        verticalArrangement = Arrangement.spacedBy(spacing.s14),
     ) {
         PocketIonSheetHeader(
             title = tr("Display options", "显示选项"),
@@ -150,30 +144,17 @@ private fun DisplayOptionsSheetBody(
     val labelCreated = tr("Created", "创建时间")
     val labelTitle = tr("Title", "标题")
 
-    val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = colors.monochromeCtaForeground,
-        checkedTrackColor = colors.switchActiveTrack,
-        checkedBorderColor = colors.switchActiveTrack,
-        uncheckedThumbColor = colors.inkSecondary,
-        uncheckedTrackColor = colors.surfaceWell,
-        uncheckedBorderColor = colors.cardBorder,
-    )
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(spacing.s16),
+        verticalArrangement = Arrangement.spacedBy(spacing.s14),
     ) {
         // Section 1: Group by (`Project` | `Host` | `None`)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            Text(
-                text = tr("Group by", "分组方式"),
-                style = style.typography.titleSmall,
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = spacing.s4),
-            )
+            PocketIonGroupCaption(tr("Group by", "分组方式"))
             PocketIonSegmentedControl(
                 options = listOf(
                     DisplayGroupBy.PROJECT,
@@ -199,14 +180,9 @@ private fun DisplayOptionsSheetBody(
         // Section 2: Sort by (`Updated` | `Created` | `Title`)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            Text(
-                text = tr("Sort by", "排序方式"),
-                style = style.typography.titleSmall,
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = spacing.s4),
-            )
+            PocketIonGroupCaption(tr("Sort by", "排序方式"))
             PocketIonSegmentedControl(
                 options = listOf(
                     ConversationSortField.LAST_UPDATED,
@@ -242,7 +218,7 @@ private fun DisplayOptionsSheetBody(
                     }
                 },
                 trailingContent = {
-                    Switch(
+                    PocketIonSwitch(
                         checked = options.autoPinOnMessage,
                         onCheckedChange = { checked ->
                             coordinator.workspaceStore.updateDisplayOptions {
@@ -250,7 +226,6 @@ private fun DisplayOptionsSheetBody(
                             }
                         },
                         modifier = Modifier.testTag("switch-auto-pin"),
-                        colors = switchColors,
                     )
                 },
             )
@@ -264,7 +239,7 @@ private fun DisplayOptionsSheetBody(
                     }
                 },
                 trailingContent = {
-                    Switch(
+                    PocketIonSwitch(
                         checked = options.archivedOnly,
                         onCheckedChange = { checked ->
                             coordinator.workspaceStore.updateDisplayOptions {
@@ -272,7 +247,6 @@ private fun DisplayOptionsSheetBody(
                             }
                         },
                         modifier = Modifier.testTag("switch-archived-only"),
-                        colors = switchColors,
                     )
                 },
             )
@@ -283,7 +257,7 @@ private fun DisplayOptionsSheetBody(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.s4),
+                    .padding(start = spacing.s16, end = spacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {

@@ -25,14 +25,14 @@ def ln(inner, size, color, sw=1.8):
 
 
 GLYPH = {
-    'stop': '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
+    'stop': S['stop_o'],
     'overview': S['diff'],
-    'pin': '<path d="M9 3.5h6l-1 5.4 3.5 3.3v1.3h-4.4V19L12 20.5 10.9 19v-5.5H6.5v-1.3L10 8.9z"/>',
-    'unread': '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>',
+    'pin': S['pushpin'],
+    'unread': S['unread'],
     'rename': S['edit'], 'fork': S['branch'], 'export': S['share'], 'sync': S['refresh'],
-    'tasks': '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15h4.5"/>',
+    'tasks': S['tasks'],
     'copy': S['copy'],
-    'archive': '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+    'archive': S['archive'],
     'delete': S['trash'],
 }
 
@@ -126,13 +126,13 @@ def ios_home_bg(th, pressed=1):
     rows = [('amber', 'Add rate limiter', 'Run a command · 3m'), ('blue', 'Dark mode settings', 'Swapping colours for tokens'), ('emerald', 'Fix flaky test', 'Done · 12m')]
     out = ''
     for i, (tn, a, b) in enumerate(rows):
-        out += (f'<div style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 14px; border-radius: 20px; background: {t["card"]}; border: 1px solid {t["hair"]}; '
+        out += (f'<div style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 16px; border-radius: 20px; background: {t["card"]}; border: 1px solid {t["hair"]}; '
                 f'{"opacity: 0;" if i == pressed else ""}">{dot(tone(th, tn), 8)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">{a}</span>'
                 f'<span style="font-size: 13px; color: {t["sec"]}">{b}</span></span></div>')
     head = (f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 2">'
             f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro", "Host", h=40, fs=14)}{gbtn(th, ic("search", 20), "Search")}</div>')
-    return (mist(th, 150) + head + f'<div style="position: absolute; left: 16px; right: 16px; top: 132px; display: flex; flex-direction: column; gap: 8px">'
-            f'<span style="font-size: 13px; font-weight: 600; color: {t["sec"]}; padding: 0 4px">Running</span>{out}</div>')
+    return margins(mist(th, 150) + head + f'<div style="position: absolute; left: 16px; right: 16px; top: 132px; display: flex; flex-direction: column; gap: 8px">'
+            f'<span style="font-size: 13px; font-weight: 600; color: {t["sec"]}">Running</span>{out}</div>')
 
 
 def ios_home_menu(th):
@@ -166,7 +166,7 @@ def and_menu_panel(groups, width=264, sub=None):
             if id_ == 'overview' and sub:
                 trail = f'<span style="{MONO}; font-size: 13px; color: {t["sec"]}">{sub}</span>'
             html += (f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px 0 16px; box-sizing: border-box; color: {c}">'
-                     f'{ln(GLYPH[id_], 22, c if id_ == "delete" else t["sec"], 1.9)}<span style="flex: 1; text-align: left; font-size: 16px">{label}</span>{trail}</button>')
+                     f'{ln(S["share_and"] if id_ == "export" else GLYPH[id_], 22, c if id_ == "delete" else t["sec"], 1.9)}<span style="flex: 1; text-align: left; font-size: 16px">{label}</span>{trail}</button>')
     return f'<section role="menu" style="width: {width}px; border-radius: 16px; padding: 8px 0; background: #2B2C2F; box-shadow: 0 6px 24px rgba(0,0,0,0.5)">{html}</section>'
 
 
@@ -184,11 +184,11 @@ def and_home_menu():
                 f'<span style="font-size: 14px; color: {t["sec"]}">{b}</span></span></div>')
     hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("menu", 24, sw=2), "Menu")}'
            f'<span style="flex: 1; font-size: 22px">MacBook Pro</span>{A.icon_btn(ic("search", 22), "Search")}</div>')
-    lst = f'<div style="position: absolute; left: 12px; right: 12px; top: 128px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 500; color: {t["sec"]}; padding: 0 16px 8px">Running</span>{out}</div>'
-    return hdr + lst + f'<div style="position: absolute; left: 56px; top: 286px; z-index: 5">{and_menu_panel(rows_for("l", running=True), width=250)}</div>'
+    lst = f'<div style="position: absolute; left: 12px; right: 12px; top: 128px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 500; color: {t["sec"]}; padding: 0 0 8px">Running</span>{out}</div>'
+    return bars(hdr + lst) + f'<div style="position: absolute; left: 56px; top: 286px; z-index: 5">{and_menu_panel(rows_for("l", running=True), width=250)}</div>'
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-menu-chat-light', 'PocketIon v4 · ••• menu grows from the button (light)', ios_chat_menu('light'), W, H, 'light')
 page('v2-ios-menu-chat', 'PocketIon v4 · ••• menu grows from the button', ios_chat_menu('dark'), W, H, 'dark')
 page('v2-ios-menu-home-light', 'PocketIon v4 · Long-press a row → the same menu (light)', ios_home_menu('light'), W, H, 'light')
@@ -214,7 +214,7 @@ def mini(n, title, see, body, th='dark', S=0.5, w0=W, h0=H, fam='Inter, system-u
 ARROW = (f'<div aria-hidden="true" style="flex: none; width: 22px; align-self: center; margin-top: 90px; color: {D["muted"]}">'
          f'<svg width="22" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h18M14 2l6 6-6 6"/></svg></div>')
 GAP = '<div style="width: 22px; flex: none"></div>'
-AM = dict(S=0.475, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)
+AM = dict(S=0.475, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)
 
 row1 = (mini('Before', 'Today', 'The ••• turns into a grey disc, a popover with an arrow hangs off it, “Background Tasks & Swar…” is cut.', ios_before('light'), 'light', bad=True)
         + GAP + mini('1', 'Tap •••', 'The menu grows out of the button. Same glass circle as the left button; no disc, no arrow.', ios_chat_menu('light'), 'light')

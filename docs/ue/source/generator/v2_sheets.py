@@ -56,6 +56,7 @@ def model(th):
         if i:
             others.append(div(th, 16))
         others.append(f'<button role="radio" aria-checked="false" style="width: 100%; display: flex; align-items: center; min-height: 48px; padding: 0 16px; box-sizing: border-box; font-size: 16px">{n}</button>')
+    others += [div(th, 16), f'<button aria-expanded="false" style="width: 100%; display: flex; align-items: center; min-height: 48px; padding: 0 16px; box-sizing: border-box; font-size: 15px; color: {t["sec"]}"><span style="flex: 1; text-align: left">More models</span>{ic("chev_d", 15, t["muted"], 2.4)}</button>']
 
     def quota(lbl, pct):
         return (f'<div style="flex: 1; border-radius: 18px; {lg_card(th)}; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">'
@@ -101,7 +102,9 @@ def context(th='dark'):
     rows = [row('violet', 'doc', 'Files', 'Browse workspace files'), div(th),
             row('neutral', 'folder', 'Folder', 'Attach a workspace directory'), div(th),
             row('blue', 'at', 'Mentions', 'Rules, conversations & plugins'), div(th),
-            row('emerald', 'globe', 'Browser', 'Browser workflow agent', f'<span style="height: 30px; padding: 0 11px; border-radius: 15px; background: {t["well"]}; font-size: 13px; font-weight: 600; display: flex; align-items: center; {MONO}">/browser</span>')]
+            row('cyan', 'slash', 'Actions', 'Commands, skills & workflows'), div(th),
+            row('emerald', 'globe', 'Browser', 'Browser workflow agent', f'<span style="height: 30px; padding: 0 11px; border-radius: 15px; background: {t["well"]}; font-size: 13px; font-weight: 600; display: flex; align-items: center; {MONO}">/browser</span>'), div(th),
+            row('violet', 'drive', 'Drive', 'Search Google Drive with @drive:')]
     inner = header(th, 'Add Context', '', gbtn(th, ic('close', 18, sw=2.4), 'Close', size=40, nested=True)) + f'''
     <div style="display: flex; gap: 10px">{tile('coral', 'photo', 'Photos', 'Photo Library')}{tile('cyan', 'clip', 'Device Files', 'PDF, doc, media')}</div>
     <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 4px"><span style="font-size: 13px; font-weight: 600; color: {t['sec']}">Workspace &amp; tools</span><span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid {t['hair2']}; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: {t['sec']}">{dot(tone(th, 'emerald'), 7)}MacBook Pro</span></div>

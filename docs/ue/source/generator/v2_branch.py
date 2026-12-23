@@ -149,7 +149,7 @@ def search(plat):
 
 
 for plat, pref, W_, H_ in (('ios', 'v2-ios', 390, 844), ('and', 'v2-and', 412, 915)):
-    fam = {} if plat == 'ios' else dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+    fam = {} if plat == 'ios' else dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
     lab = '' if plat == 'ios' else 'Android '
     page(f'{pref}-branch-picker', f'PocketIon v2 · {lab}Branch picker', picker(plat), W_, H_, th, **fam)
     page(f'{pref}-branch-more', f'PocketIon v2 · {lab}Branch picker · next page', scrolled(plat), W_, H_, th, **fam)
