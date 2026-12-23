@@ -1194,7 +1194,7 @@ public enum AntigravityMarkdownParser: Sendable {
                 listIndentStack.removeAll()
                 let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "pre")
                 resume(at: consumed.nextIndex, remainder: consumed.remainder)
-                let (lang, codeText) = extractPreCodeBlock(consumed.rawHTML)
+                let (lang, codeText) = extractPreCodeBlock(consumed.rawHTML, isClosed: consumed.isClosed)
                 blocks.append(.codeBlock(id: allocateId(&nextId), language: lang, code: codeText))
                 continue
             }
@@ -1260,7 +1260,7 @@ public enum AntigravityMarkdownParser: Sendable {
                     // While its `>` still arrives the tag is text. Without this its inside would be itself, forever.
                     if hasWholeOpeningTag(consumed.rawHTML) {
                         listIndentStack.removeAll()
-                        let inner = stripOuterHTMLTag(consumed.rawHTML, tagName: "blockquote")
+                        let inner = stripOuterHTMLTag(consumed.rawHTML, tagName: "blockquote", isClosed: consumed.isClosed)
                         let quoteId = allocateId(&nextId)
                         let innerBlocks = parseBlocks(from: inner, nextId: &nextId, context: context, depth: depth + 1)
                         blocks.append(.blockquote(id: quoteId, alert: nil, blocks: innerBlocks))
@@ -2472,9 +2472,7 @@ public enum AntigravityMarkdownParser: Sendable {
         let (_, attrs) = parseTagNameAndAttributes(tagInside)
         let isOpen = (attrs["open"] != nil)
         var inner = String(chars[(gtIdx + 1)...])
-        if region.isClosed, let closeRange = inner.range(of: "</details>", options: [.caseInsensitive, .backwards]) {
-            inner = String(inner[..<closeRange.lowerBound])
-        }
+        if region.isClosed { inner = droppingClosingTag(inner, tagName: "details") }
 
         var summaryText = ""
         // Only the fold's own summary: one that belongs to a fold inside it comes after that fold's `<details`.
@@ -2853,8 +2851,8 @@ public enum AntigravityMarkdownParser: Sendable {
         return results
     }
 
-    private static func extractPreCodeBlock(_ rawHTML: String) -> (language: String?, code: String) {
-        var inner = stripOuterHTMLTag(rawHTML, tagName: "pre")
+    private static func extractPreCodeBlock(_ rawHTML: String, isClosed: Bool) -> (language: String?, code: String) {
+        var inner = stripOuterHTMLTag(rawHTML, tagName: "pre", isClosed: isClosed)
         var lang: String? = nil
         let trimmed = inner.trimmingCharacters(in: .whitespacesAndNewlines)
         if hasCaseInsensitivePrefix(trimmed, "<code") {
@@ -2870,7 +2868,7 @@ public enum AntigravityMarkdownParser: Sendable {
                         }
                     }
                 }
-                inner = stripOuterHTMLTag(trimmed, tagName: "code")
+                inner = droppingClosingTag(String(chars[(gt + 1)...]), tagName: "code", before: "</pre")
             }
         }
         return (lang, decodeEntitiesInString(inner))
@@ -3020,18 +3018,24 @@ public enum AntigravityMarkdownParser: Sendable {
         }
     }
 
-    private static func stripOuterHTMLTag(_ rawHTML: String, tagName: String) -> String {
+    /// - Parameter isClosed: `false` while the tag's own close is missing. The last close then belongs to a tag inside.
+    private static func stripOuterHTMLTag(_ rawHTML: String, tagName: String, isClosed: Bool) -> String {
         let trimmed = rawHTML.trimmingCharacters(in: .whitespacesAndNewlines)
         let chars = Array(trimmed)
         var inner = trimmed
         if chars.first == "<", let gt = findTagClosingBracket(chars, openAt: 0, end: chars.count) {
             inner = String(chars[(gt + 1)...])
         }
-        let closeToken = "</\(tagName.lowercased())>"
-        if let closeRange = inner.range(of: closeToken, options: [.caseInsensitive, .backwards]) {
-            inner = String(inner[..<closeRange.lowerBound])
-        }
-        return inner
+        return isClosed ? droppingClosingTag(inner, tagName: tagName) : inner
+    }
+
+    /// Takes the closing tag off the end of `text`, also while its `>` still arrives. One with text behind it closes
+    /// something else and stays.
+    /// - Parameter next: the tag that follows it and may be half there.
+    private static func droppingClosingTag(_ text: String, tagName: String, before next: String = "") -> String {
+        guard let close = text.range(of: "</\(tagName)", options: [.caseInsensitive, .backwards]) else { return text }
+        let rest = text[close.upperBound...].drop { $0.isWhitespace || $0 == ">" }
+        return next.hasPrefix(rest.lowercased()) ? String(text[..<close.lowerBound]) : text
     }
 
     private static func matchSetextUnderline(_ rawLine: String) -> Int? {
