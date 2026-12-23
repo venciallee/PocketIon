@@ -12927,6 +12927,8 @@ class AndroidInteractiveE2eTest {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
+            // Its own plugin fetch could fill the list before the gate closes, and then no loading card shows.
+            enablePostConnectHydration = false,
         )
         try {
             coordinator.isVerificationMode = false

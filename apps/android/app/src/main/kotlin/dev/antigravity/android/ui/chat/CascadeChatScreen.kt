@@ -1172,7 +1172,9 @@ fun CascadeChatScreen(
     var mentionBrowseFilter by remember(activeCascadeId) { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
     var mentionHostSearchResult by remember(activeCascadeId) { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
     var isSearchingMentionHostFiles by remember(activeCascadeId) { mutableStateOf(false) }
+    var mentionSearchScope by remember(activeCascadeId) { mutableStateOf<Pair<String, String?>?>(null) }
     var mentionSearchRetryNonce by remember(activeCascadeId) { mutableStateOf(0) }
+    var isComposerInputFocused by remember { mutableStateOf(false) }
     val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
         dev.antigravity.shared.model.MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
@@ -2496,6 +2498,7 @@ fun CascadeChatScreen(
                     onSelectHighlightedAutocomplete = {
                         chatAutocompleteActionHolder.selectHighlighted?.invoke() == true
                     },
+                    onInputFocusChanged = { isComposerInputFocused = it },
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp),
                 )
             }
@@ -3541,14 +3544,25 @@ fun CascadeChatScreen(
                 }
             }
 
-            val chatMentionContext = remember(localDraftText, isMentionPopupDismissed, chatSlashMatches) {
-                if (isMentionPopupDismissed || chatSlashMatches.isNotEmpty()) {
+            // Also stays open, with a loading line, while a typed `/query` waits for skills that are still loading.
+            val isChatSlashPopupOpen = chatSlashMatches.isNotEmpty() || (
+                !isSlashPopupDismissed &&
+                    settingsState.isRefreshingSlashCommands &&
+                    coordinator.isAwaitingSlashMatches(
+                        draft = localDraftText,
+                        hasMatches = false,
+                        isRemoteAgent = resolvedIsCloud,
+                    )
+                )
+
+            val chatMentionContext = remember(localDraftText, isMentionPopupDismissed, isChatSlashPopupOpen) {
+                if (isMentionPopupDismissed || isChatSlashPopupOpen) {
                     null
                 } else {
                     dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(localDraftText)
                 }
             }
-            val isChatAutocompleteOpen = chatSlashMatches.isNotEmpty() || chatMentionContext != null
+            val isChatAutocompleteOpen = isChatSlashPopupOpen || chatMentionContext != null
             LaunchedEffect(isChatAutocompleteOpen) {
                 isChatAutocompleteVisible = isChatAutocompleteOpen
                 if (!isChatAutocompleteOpen) {
@@ -6165,7 +6179,23 @@ fun CascadeChatScreen(
                 ?: activePendingDraft?.originInstanceUuid?.takeIf { it.isNotBlank() }
                 ?: (connectionState.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
 
-            val isChatSlashPopupOpen = chatSlashMatches.isNotEmpty()
+            // Loads what `@`, Files, Folders, and `/` show first, once the keyboard has settled.
+            LaunchedEffect(
+                isComposerInputFocused,
+                resolvedIsCloud,
+                connectionState.isConnected,
+                effectiveMentionWorkspaceUri,
+                effectiveMentionOriginUuid,
+            ) {
+                if (!isComposerInputFocused || resolvedIsCloud || !connectionState.isConnected) return@LaunchedEffect
+                delay(COMPOSER_PREWARM_DELAY_MS)
+                coordinator.prewarmComposerContext(
+                    workspaceUri = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() },
+                    isCloudSession = resolvedIsCloud,
+                    instanceUuidOverride = effectiveMentionOriginUuid,
+                )
+            }
+
             LaunchedEffect(
                 isChatSlashPopupOpen,
                 resolvedIsCloud,
@@ -6218,20 +6248,26 @@ fun CascadeChatScreen(
                     return@LaunchedEffect
                 }
                 isSearchingMentionHostFiles = true
-                if (ctx.query.isNotEmpty()) {
-                    kotlinx.coroutines.delay(180L)
+                val searchScope = effectiveMentionWorkspaceUri to effectiveMentionOriginUuid
+                if (mentionSearchScope != searchScope) {
+                    mentionSearchScope = searchScope
+                    mentionHostSearchResult = dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
                 }
                 mentionHostSearchResult = try {
-                    coordinator.searchWorkspaceFilesForMention(
+                    coordinator.searchWorkspaceFilesForMentionWithProgress(
                         query = ctx.query,
                         workspaceUri = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() },
                         isCloudSession = resolvedIsCloud,
                         instanceUuidOverride = effectiveMentionOriginUuid,
+                        previousFiles = mentionHostSearchResult.files,
+                        typingDebounceMs = if (ctx.query.isEmpty()) 0L else 180L,
+                        onPartialResult = { mentionHostSearchResult = it },
                     )
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (err: Throwable) {
                     dev.antigravity.shared.model.WorkspaceFileSearchResult(
+                        files = mentionHostSearchResult.files,
                         errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
                     )
                 }
@@ -6285,7 +6321,7 @@ fun CascadeChatScreen(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            if (chatSlashMatches.isNotEmpty()) {
+                            if (isChatSlashPopupOpen) {
                                 isSlashPopupDismissed = true
                                 isSlashPopupForced = false
                             } else {
@@ -6295,7 +6331,7 @@ fun CascadeChatScreen(
                         .testTag("chat-autocomplete-dismiss-backdrop"),
                 )
 
-                if (chatSlashMatches.isNotEmpty()) {
+                if (isChatSlashPopupOpen) {
                     val hasActiveChatSlashQuery = !isSlashPopupForced &&
                         !SlashCommandItem.activeSlashContext(localDraftText)?.query.isNullOrEmpty()
                     val canRetryChatSlash = !resolvedIsCloud &&
@@ -7121,6 +7157,7 @@ private fun ChatComposerCard(
     onStop: () -> Unit = {},
     onSendWithStrategy: (MessageDeliveryStrategy?) -> Unit,
     onSelectHighlightedAutocomplete: (() -> Boolean)? = null,
+    onInputFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -7457,7 +7494,10 @@ private fun ChatComposerCard(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = inputMinHeight)
                                 .focusRequester(inputFocusRequester)
-                                .onFocusChanged { isInputFocused = it.isFocused }
+                                .onFocusChanged {
+                                    isInputFocused = it.isFocused
+                                    onInputFocusChanged(it.isFocused)
+                                }
                                 .onPreviewKeyEvent { keyEvent ->
                                     if (keyEvent.type == KeyEventType.KeyDown &&
                                         (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&

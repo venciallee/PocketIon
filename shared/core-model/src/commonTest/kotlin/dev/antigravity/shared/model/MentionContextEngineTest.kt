@@ -259,4 +259,49 @@ class MentionContextEngineTest {
         val row = built.firstOrNull { it.id == "conv:cas-sub-1" }
         assertEquals("ledger-svc · 2h ago", row?.subtitle)
     }
+
+    @Test
+    fun browseOrderPutsFilesThatArrivedLateBelowRowsAlreadyOnScreen() {
+        fun file(path: String, isRecent: Boolean = false, late: Boolean = false) = WorkspaceFileSearchItem(
+            path = path,
+            displayName = path.substringAfterLast('/'),
+            uri = "file:///Users/dev/app/$path",
+            isRecent = isRecent,
+            arrivedLate = late,
+        )
+        val rule = RuleSummary(name = "style", preview = "Use tabs")
+        fun rows(files: List<WorkspaceFileSearchItem>) = MentionContextEngine.orderForBrowse(
+            MentionContextEngine.buildCandidates(
+                query = "",
+                isCloudSession = false,
+                hostSearchFiles = files,
+                rules = listOf(rule),
+            ),
+        ).map { it.id }
+
+        val before = rows(listOf(file("README.md")))
+        val after = rows(listOf(file("README.md"), file("src/Late.kt", isRecent = true, late = true)))
+        assertEquals(listOf("file:README.md", "rule:style"), before)
+        assertEquals(before, after.take(before.size), "Rows on screen must not move")
+        assertEquals("file:src/Late.kt", after.last())
+
+        // The next time the list opens, the same file is a normal recent file again.
+        assertEquals("file:src/Late.kt", rows(listOf(file("README.md"), file("src/Late.kt", isRecent = true))).first())
+    }
+
+    @Test
+    fun searchFileMergeDeduplicatesByPathAndRankingDropsNonMatches() {
+        fun file(path: String) = WorkspaceFileSearchItem(path = path, displayName = path.substringAfterLast('/'), uri = "")
+        val merged = MentionContextEngine.mergeSearchFiles(
+            shown = listOf(file("a.kt"), file("b.kt")),
+            incoming = listOf(file("B.kt"), file("c.kt")),
+        )
+        assertEquals(listOf("a.kt", "b.kt", "c.kt"), merged.map { it.path })
+        assertEquals(
+            listOf("App.kt", "src/MyApp.kt"),
+            MentionContextEngine.rankSearchFiles("app", listOf(file("src/MyApp.kt"), file("zz.md"), file("App.kt")))
+                .map { it.path },
+        )
+        assertEquals(merged, MentionContextEngine.rankSearchFiles(" ", merged))
+    }
 }
