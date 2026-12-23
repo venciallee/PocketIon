@@ -358,6 +358,25 @@ class DesignTests(unittest.TestCase):
         self.assertFalse(row.done)
         self.assertIn("missing owner confirmation", row.status)
 
+    def test_push_to_main_records_a_pr_merged_before_any_refresh(self):
+        self.command("approve", self.card)
+        repo = {"id": 1}
+        merged = {**self.pr, "number": 21, "state": "closed", "base": {"ref": "main", "repo": repo},
+                  "head": {**self.pr["head"], "repo": repo}}
+        fork = {**merged, "number": 22, "head": {"ref": f"design/8-{self.settings}", "repo": {"id": 2}}}
+        self.gh.return_value = json.dumps(dict(state="MERGED", isDraft=False, statusCheckRollup=[],
+                                               mergeCommit={"oid": "1234567890abcdef"}))
+        replies = {"commits/abc/pulls": [merged, fork], "issues/8/comments?per_page=100": self.comments}
+        with patch("upstream_delivery.issues", return_value=[self.issue]), \
+                patch("upstream_delivery.open_prs", return_value={}), \
+                patch("upstream_delivery.api", side_effect=replies.__getitem__), \
+                patch.dict("os.environ", GITHUB_EVENT_NAME="push", GITHUB_SHA="abc"):
+            delivery.plan(0, "sync")
+        rows = queue.tasks(self.issue["body"])
+        self.assertTrue(rows[self.card].done)
+        self.assertIn("PR #21 · design-approved · Merged 1234567890", rows[self.card].status)
+        self.assertEqual(rows[self.settings].status, "design-needed")
+
     def test_no_guessing_or_bot_claims(self):
         self.pr.update(head={"ref": "feat/chat"}, body=f"Refs #8\nUpstream: #9 {self.card}")
         self.assertEqual(self.sync()[self.card].status, "design-needed")

@@ -29,6 +29,7 @@ public final class WatchConnectivityBridge: NSObject {
         var cascadeId: String?
         let messageText: String
         let createdAt: Date
+        var isRejected = false
     }
 
     private static let minCoalescedPushInterval: TimeInterval = 0.35
@@ -133,8 +134,12 @@ public final class WatchConnectivityBridge: NSObject {
         }
         var statuses: [WatchQueuedMessageStatus] = []
         for entry in trackedWatchMessages.values {
-            let cid = entry.cascadeId
+            let cid = entry.cascadeId.map(store.currentCascadeId)
             let trimmedText = entry.messageText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if entry.isRejected {
+                statuses.append(WatchQueuedMessageStatus(commandId: entry.commandId, cascadeId: cid, state: .failed, updatedAt: now))
+                continue
+            }
             if let cid,
                let failed = store.lastFailedSendByCascadeId[cid],
                failed.message.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedText {
@@ -342,12 +347,11 @@ public final class WatchConnectivityBridge: NSObject {
                 }
             }()
 
-            let resolved = await store.resolveShownApproval(
+            let outcome = await store.resolveApprovalFromWatch(
                 targetCid,
                 requestId: command.approvalRequestId,
                 allow: true,
-                biometricVerified: true,
-                decisionOverride: decision
+                decision: decision
             )
             let projected = projectSnapshot(from: store)
             let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
@@ -358,10 +362,10 @@ public final class WatchConnectivityBridge: NSObject {
                 prebuiltSnapshot: updatedSnapshot,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
-            if !resolved {
+            if let reason = outcome.rejectionReason {
                 return WatchCommandAck(
                     accepted: false,
-                    reason: "Not sent · Try again",
+                    reason: reason,
                     updatedSnapshot: updatedSnapshot
                 )
             }
@@ -372,11 +376,11 @@ public final class WatchConnectivityBridge: NSObject {
             if !targetCid.isEmpty {
                 NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: targetCid)
             }
-            let resolved = await store.resolveShownApproval(
+            let outcome = await store.resolveApprovalFromWatch(
                 targetCid,
                 requestId: command.approvalRequestId,
                 allow: false,
-                decisionOverride: .reject
+                decision: .reject
             )
             let projected = projectSnapshot(from: store)
             let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
@@ -387,10 +391,10 @@ public final class WatchConnectivityBridge: NSObject {
                 prebuiltSnapshot: updatedSnapshot,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
-            if !resolved {
+            if let reason = outcome.rejectionReason {
                 return WatchCommandAck(
                     accepted: false,
-                    reason: "Not sent · Try again",
+                    reason: reason,
                     updatedSnapshot: updatedSnapshot
                 )
             }
@@ -404,13 +408,7 @@ public final class WatchConnectivityBridge: NSObject {
                 guard waitingStep.asksOnlyForReview else {
                     return WatchCommandAck(accepted: false, reason: "An action is waiting · Review it first")
                 }
-                let resolved = await store.resolveWaitingApprovalForConversation(
-                    targetCid,
-                    allow: true,
-                    preferredStepIndex: command.stepIndex,
-                    biometricVerified: true,
-                    decisionOverride: .allowWithFaceID
-                )
+                let outcome = await store.proceedPlanFromWatch(targetCid, preferredStepIndex: command.stepIndex)
                 let projected = projectSnapshot(from: store)
                 let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
                 lastPushedSnapshot = nil
@@ -420,10 +418,10 @@ public final class WatchConnectivityBridge: NSObject {
                     prebuiltSnapshot: updatedSnapshot,
                     suppressLiveMessage: replyWillDeliverSnapshot
                 )
-                if !resolved {
+                if let reason = outcome.rejectionReason {
                     return WatchCommandAck(
                         accepted: false,
-                        reason: "Not sent · Try again",
+                        reason: reason,
                         updatedSnapshot: updatedSnapshot
                     )
                 }
@@ -465,7 +463,8 @@ public final class WatchConnectivityBridge: NSObject {
             }
 
             let projected = projectSnapshot(from: store)
-            let freshSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            let packed = WatchConnectivityCodec.compactSnapshotForWire(projected)
+            let freshSnapshot = packed?.snapshot ?? projected
             lastPushedSnapshot = nil
             pushSnapshotNow(
                 from: store,
@@ -473,27 +472,56 @@ public final class WatchConnectivityBridge: NSObject {
                 prebuiltSnapshot: freshSnapshot,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
-            return WatchCommandAck(accepted: true, updatedSnapshot: freshSnapshot)
+            let open = store.refreshedWatchDetail(
+                for: focusCascadeId,
+                knownStamp: command.knownDetailStamp,
+                snapshotBytes: packed?.data.count ?? WatchConnectivityCodec.maxWirePayloadBytes
+            )
+            return WatchCommandAck(
+                accepted: true,
+                updatedSnapshot: freshSnapshot,
+                sessionDetail: open?.detail,
+                detailStamp: open?.stamp
+            )
 
         case .fetchSessionDetail:
             guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
                 return WatchCommandAck(accepted: false, reason: "Missing session id")
             }
-            await store.hydrateStepsForWatchDetail(cascadeId: cascadeId)
-            let detail = WatchCompanionProjector.projectSessionDetail(cascadeId: cascadeId, from: store)
+            let reply = if let cursor = command.beforeStepIndex {
+                await store.watchEarlierHistory(for: cascadeId, beforeStepIndex: cursor)
+            } else {
+                await store.watchDetail(for: cascadeId)
+            }
             return WatchCommandAck(
-                accepted: detail != nil,
-                reason: detail == nil ? "Session unavailable" : nil,
-                sessionDetail: detail
+                accepted: reply.detail != nil,
+                reason: reply.detail == nil ? "Session unavailable" : nil,
+                sessionDetail: reply.detail,
+                detailFailure: reply.failure
             )
 
         case .selectDevice, .sendVoiceReply, .createVoiceTask, .acceptAllChanges, .openOnPhone:
-            return handleIncomingCommand(
+            if command.kind == .sendVoiceReply, let cascadeId = command.cascadeId, !cascadeId.isEmpty {
+                await store.prepareReplyFromWatch(to: cascadeId)
+            }
+            let ack = handleIncomingCommand(
                 command,
                 deliveredViaQueuedTransfer: deliveredViaQueuedTransfer,
                 replyWillDeliverSnapshot: replyWillDeliverSnapshot,
                 now: now
             )
+            #if canImport(UIKit) && os(iOS)
+            if command.kind == .sendVoiceReply || command.kind == .createVoiceTask {
+                // The Watch gets its answer now. Stay awake until the message is out, then report how it went.
+                keepBackgroundTaskAlive = true
+                Task { @MainActor [weak self, weak store] in
+                    await store?.finishPendingSends()
+                    if let self, let store { self.pushSnapshotNow(from: store) }
+                    bgTaskBox.endIfNeeded()
+                }
+            }
+            #endif
+            return ack
         }
     }
 
@@ -547,39 +575,45 @@ public final class WatchConnectivityBridge: NSObject {
             guard !trimmed.isEmpty else {
                 return WatchCommandAck(accepted: false, reason: "Empty message")
             }
-            if let cascadeId = command.cascadeId, !cascadeId.isEmpty, store.activeCascadeId != cascadeId {
-                store.selectCascade(cascadeId)
+            let targetCid = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
+            // The Watch may deliver one message twice, live and queued. Send it once.
+            if trackedWatchMessages[command.id] == nil {
+                let isAccepted = store.sendReplyFromWatch(trimmed, to: targetCid, messageId: command.id)
+                trackedWatchMessages[command.id] = TrackedWatchMessage(
+                    commandId: command.id,
+                    cascadeId: targetCid,
+                    messageText: trimmed,
+                    createdAt: now,
+                    isRejected: !isAccepted
+                )
             }
-            let resolvedCascadeId = (command.cascadeId?.isEmpty == false) ? command.cascadeId! : store.activeCascadeId
-            trackedWatchMessages[command.id] = TrackedWatchMessage(
-                commandId: command.id,
-                cascadeId: resolvedCascadeId,
-                messageText: trimmed,
-                createdAt: now
-            )
-            store.composerDraftText = trimmed
-            store.sendCurrentDraft()
 
         case .createVoiceTask:
             let trimmed = command.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmed.isEmpty else {
                 return WatchCommandAck(accepted: false, reason: "Empty request")
             }
-            let previousScope = store.selectedHostScope
-            if let deviceId = command.deviceId, !deviceId.isEmpty {
-                applyDeviceSelection(deviceId, in: store)
+            // Delivered twice, live and queued, must not start two tasks.
+            if trackedWatchMessages[command.id] == nil {
+                let previousScope = store.selectedHostScope
+                if let deviceId = command.deviceId, !deviceId.isEmpty {
+                    applyDeviceSelection(deviceId, in: store)
+                }
+                let taskId = store.createTaskFromWatch(
+                    trimmed,
+                    title: WatchRemoteCommand.derivedTaskTitle(from: trimmed)
+                )
+                if previousScope == .allHosts {
+                    store.selectHostScope(.allHosts)
+                }
+                trackedWatchMessages[command.id] = TrackedWatchMessage(
+                    commandId: command.id,
+                    cascadeId: taskId,
+                    messageText: trimmed,
+                    createdAt: now,
+                    isRejected: taskId == nil
+                )
             }
-            let title = WatchRemoteCommand.derivedTaskTitle(from: trimmed)
-            store.createNewCascade(title: title, initialPrompt: trimmed)
-            if previousScope == .allHosts {
-                store.selectHostScope(.allHosts)
-            }
-            trackedWatchMessages[command.id] = TrackedWatchMessage(
-                commandId: command.id,
-                cascadeId: store.activeCascadeId,
-                messageText: trimmed,
-                createdAt: now
-            )
 
         case .proceedPlan:
             if let cascadeId = command.cascadeId, !cascadeId.isEmpty, store.activeCascadeId != cascadeId {
@@ -656,7 +690,13 @@ public final class WatchConnectivityBridge: NSObject {
             prebuiltSnapshot: updatedSnapshot,
             suppressLiveMessage: replyWillDeliverSnapshot
         )
-        return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
+        // Also reported in the snapshot, for messages that came through the queue and get no answer.
+        let isRejected = trackedWatchMessages[command.id]?.isRejected == true
+        return WatchCommandAck(
+            accepted: !isRejected,
+            reason: isRejected ? "Not sent · Try again" : nil,
+            updatedSnapshot: updatedSnapshot
+        )
     }
 
     private func applyDeviceSelection(_ deviceId: String?, in store: AntigravitySessionStore) {

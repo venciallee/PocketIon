@@ -50,9 +50,17 @@ object AppGraph {
 
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + appExceptionHandler)
     val dismissTracker: LiveUpdateDismissTracker = LiveUpdateDismissTracker()
+    val liveQueueDismissTracker: dev.antigravity.android.core.platform.LiveQueueDismissTracker =
+        dev.antigravity.android.core.platform.LiveQueueDismissTracker()
 
     @Volatile
     var isAppInForeground: Boolean = false
+
+    @Volatile
+    var isLiveQueueCardActive: Boolean = false
+
+    @Volatile
+    var isLiveProgressForegroundServiceRunning: Boolean = false
 
     /**
      * Maps Android `ComponentCallbacks2.onTrimMemory` levels into KMP + Android image/projection
@@ -98,6 +106,9 @@ object AppGraph {
 
     @Volatile
     private var projectionStorageInstance: AndroidProjectionStorage? = null
+
+    @Volatile
+    private var liveQueueStoreInstance: dev.antigravity.android.core.platform.AndroidLiveQueueStore? = null
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -249,5 +260,15 @@ object AppGraph {
         projectionStorageInstance?.let { return it }
         init(context)
         return requireNotNull(projectionStorageInstance)
+    }
+
+    fun liveQueueStore(context: Context): dev.antigravity.android.core.platform.AndroidLiveQueueStore {
+        liveQueueStoreInstance?.let { return it }
+        synchronized(lock) {
+            liveQueueStoreInstance?.let { return it }
+            return dev.antigravity.android.core.platform.AndroidLiveQueueStore(context.applicationContext).also {
+                liveQueueStoreInstance = it
+            }
+        }
     }
 }

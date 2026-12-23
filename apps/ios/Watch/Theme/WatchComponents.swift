@@ -143,6 +143,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
     public var bottomDockClearance: CGFloat?
     public var scrollable: Bool
     public var usesFullWidthControlRow: Bool
+    public var scrollBehavior: WatchScrollBehavior?
     @ViewBuilder public var leftControl: () -> LeftControl
     @ViewBuilder public var rightControl: () -> RightControl
     @ViewBuilder public var bodyContent: () -> BodyContent
@@ -155,6 +156,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         bottomDockClearance: CGFloat? = nil,
         scrollable: Bool = true,
         usesFullWidthControlRow: Bool = false,
+        scrollBehavior: WatchScrollBehavior? = nil,
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder rightControl: @escaping () -> RightControl,
         @ViewBuilder bodyContent: @escaping () -> BodyContent,
@@ -166,6 +168,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         self.bottomDockClearance = bottomDockClearance
         self.scrollable = scrollable
         self.usesFullWidthControlRow = usesFullWidthControlRow
+        self.scrollBehavior = scrollBehavior
         self.leftControl = leftControl
         self.rightControl = rightControl
         self.bodyContent = bodyContent
@@ -191,8 +194,10 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                     .accessibilityIdentifier("watch.frame.body")
                     .padding(.top, WatchMetrics.contentStartY)
                     .padding(.bottom, scrollBottomClearance)
+                    .coordinateSpace(.named(WatchScrollBehavior.contentSpace))
                 }
                 .contentMargins(.vertical, 0, for: .scrollContent)
+                .modifier(WatchScrollBehaviorModifier(behavior: scrollBehavior))
                 .mask(
                     VStack(spacing: 0) {
                         Color.clear

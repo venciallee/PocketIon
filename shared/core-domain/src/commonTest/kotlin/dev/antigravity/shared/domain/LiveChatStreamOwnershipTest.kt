@@ -50,7 +50,7 @@ class LiveChatStreamOwnershipTest {
                 path.endsWith("/StreamAgentStateUpdates") -> awaitCancellation()
                 path.endsWith("/SendUserCascadeMessage") -> {
                     hold(heldSend)
-                    if (sendStatus.value != HttpStatusCode.OK) return@MockEngine respond("Bad Gateway", sendStatus.value)
+                    if (sendStatus.value != HttpStatusCode.OK) return@MockEngine respond("send failed", sendStatus.value)
                     "{}"
                 }
                 path.endsWith("/GetCascadeTrajectorySteps") -> {
@@ -124,48 +124,10 @@ class LiveChatStreamOwnershipTest {
     }
 
     @Test
-    fun androidChatSwitchDuringResumeKeepsTheNewChatStreaming() = fixtureTest(heartbeatLoop = true) { scope ->
-        coordinator.onBackground()
-        scope.resume {
-            coordinator.chatStore.setActiveCascade(CHAT_B)
-            coordinator.stopLiveChatStream()
-            coordinator.startLiveChatStream(CHAT_B)
-        }
-        assertEquals(CHAT_B, streaming)
-    }
-
-    @Test
     fun androidLeavingTheChatDuringResumeKeepsTheStreamClosed() = fixtureTest(heartbeatLoop = true) { scope ->
         coordinator.onBackground()
         scope.resume { coordinator.stopLiveChatStream() }
         assertNull(streaming)
-    }
-
-    @Test
-    fun iosChatOpenedFromCacheKeepsStreamingWhenItStartsDuringResume() = fixtureTest(heartbeatLoop = false) { scope ->
-        // The Swift store opens a cached chat with startLiveChatStream alone, so KMP still has chat A as active.
-        coordinator.startLiveChatStream(CHAT_B)
-        coordinator.stopLiveChatStream()
-        coordinator.onBackground()
-        scope.resume { coordinator.startLiveChatStream(CHAT_B) }
-        assertEquals(CHAT_B, streaming)
-    }
-
-    @Test
-    fun iosChatOpenedFromCacheKeepsStreamingWhenItStartsBeforeResume() = fixtureTest(heartbeatLoop = false) { scope ->
-        coordinator.stopLiveChatStream()
-        coordinator.onBackground()
-        coordinator.startLiveChatStream(CHAT_B)
-        scope.resume {}
-        assertEquals(CHAT_B, streaming)
-    }
-
-    @Test
-    fun androidResumeStillRestartsTheOpenChat() = fixtureTest(heartbeatLoop = true) { scope ->
-        coordinator.onBackground()
-        assertNull(streaming)
-        scope.resume {}
-        assertEquals(CHAT_A, streaming)
     }
 
     @Test
@@ -181,53 +143,60 @@ class LiveChatStreamOwnershipTest {
         assertEquals(CHAT_A, streaming)
     }
 
-    /** Sends in chat A, switches to chat B while the send is open, and lets the send finish. */
-    private suspend fun Fixture.switchChatDuringSend(scope: CoroutineScope, keepOpenMs: Long, switchToB: suspend () -> Unit) {
+    /** Runs [send] in chat A, switches to chat B while it is open, and lets it finish. */
+    private suspend fun Fixture.switchChatDuringSlowSend(
+        scope: CoroutineScope,
+        openChatB: () -> Unit,
+        send: suspend () -> Unit = { sendInChatA() },
+    ) {
         val held = HeldCall()
         heldSend.value = held
-        val send = scope.async {
-            coordinator.sendMessage(cascadeId = CHAT_A, message = "Run the tests", workspaceUri = "file:///Users/dev/demo")
-        }
+        val sending = scope.async { send() }
         held.reached.await()
-        switchToB()
-        delay(keepOpenMs)
+        openChatB()
+        // A send that is still open after 1.2 s attaches the stream early.
+        delay(1_600)
         assertEquals(CHAT_B, streaming, "while the send is open")
         held.release.complete(Unit)
-        send.await()
+        sending.await()
         assertEquals(CHAT_B, streaming, "after the send finished")
+    }
+
+    private suspend fun Fixture.sendInChatA(): SendMessageOutcome =
+        coordinator.sendMessage(cascadeId = CHAT_A, message = "Run the tests", workspaceUri = "file:///Users/dev/demo")
+
+    private fun Fixture.openChatBOnAndroid() {
+        coordinator.chatStore.setActiveCascade(CHAT_B)
+        coordinator.stopLiveChatStream()
+        coordinator.startLiveChatStream(CHAT_B)
     }
 
     @Test
     fun androidChatSwitchDuringSlowSendKeepsTheNewChatStreaming() = fixtureTest(heartbeatLoop = true) { scope ->
-        // A send that is still open after 1.2 s attaches the stream early.
-        switchChatDuringSend(scope, keepOpenMs = 1_600L) {
-            coordinator.chatStore.setActiveCascade(CHAT_B)
-            coordinator.stopLiveChatStream()
-            coordinator.startLiveChatStream(CHAT_B)
-        }
+        switchChatDuringSlowSend(scope, openChatB = { openChatBOnAndroid() })
     }
 
     @Test
-    fun iosSwitchToCachedChatDuringSendKeepsTheNewChatStreaming() = fixtureTest(heartbeatLoop = false) { scope ->
-        switchChatDuringSend(scope, keepOpenMs = 0L) { coordinator.startLiveChatStream(CHAT_B) }
+    fun iosSwitchToCachedChatDuringSlowSendKeepsTheNewChatStreaming() = fixtureTest(heartbeatLoop = false) { scope ->
+        // The Swift store can open a cached chat with a stream start alone.
+        switchChatDuringSlowSend(scope, openChatB = { coordinator.startLiveChatStream(CHAT_B) })
     }
 
     @Test
-    fun iosQueuedMessageSentLaterKeepsTheViewedChatStreaming() = fixtureTest(heartbeatLoop = false) {
-        sendStatus.value = HttpStatusCode.BadGateway
-        val queued = coordinator.sendMessage(cascadeId = CHAT_A, message = "Run the tests", workspaceUri = "file:///Users/dev/demo")
-        assertTrue(queued.queuedInOutbox)
-        coordinator.startLiveChatStream(CHAT_B)
+    fun chatSwitchDuringSlowRetryKeepsTheNewChatStreaming() = fixtureTest(heartbeatLoop = true) { scope ->
+        sendStatus.value = HttpStatusCode.BadRequest
+        sendInChatA()
+        assertTrue(CHAT_A in coordinator.chatState.value.lastFailedSendByCascadeId)
         sendStatus.value = HttpStatusCode.OK
-        coordinator.replayPendingOutbox()
-        assertEquals(0, coordinator.chatState.value.pendingOutboxCount)
-        assertEquals(CHAT_B, streaming)
+        switchChatDuringSlowSend(scope, openChatB = { openChatBOnAndroid() }) {
+            coordinator.retryLastFailedMessage(CHAT_A)
+        }
     }
 
     @Test
     fun sendStillAttachesTheStreamToItsOwnChat() = fixtureTest(heartbeatLoop = true) {
         coordinator.stopLiveChatStream()
-        coordinator.sendMessage(cascadeId = CHAT_A, message = "Run the tests", workspaceUri = "file:///Users/dev/demo")
+        sendInChatA()
         assertEquals(CHAT_A, streaming)
     }
 

@@ -76,6 +76,20 @@ private struct WatchChatStreamContentView: View {
     @Bindable var store: WatchAppStore
     let session: WatchSessionSnapshot
     var onBack: () -> Void
+    /// Starts without an edge: a position tied to one ignores the first move to an offset.
+    @State private var scrollPosition = ScrollPosition()
+    @State private var place = WatchScrollPlace()
+    @State private var lastSeenMessageId: String?
+    @State private var isOpening = true
+    @State private var lastReplyTop: CGFloat?
+
+    private struct OpeningStep: Equatable {
+        var isLoaded: Bool
+        var top: CGFloat?
+    }
+
+    /// Long enough for a page of messages to be laid out.
+    private static let openingSettleTime: Duration = .milliseconds(300)
 
     private var sessionLinkState: WatchLinkState {
         store.linkState(for: session)
@@ -83,6 +97,62 @@ private struct WatchChatStreamContentView: View {
 
     private var renderedMessages: [WatchChatBubbleItem] {
         store.displayedMessages(for: session)
+    }
+
+    private var transcript: WatchTranscript? {
+        store.transcripts[session.cascadeId]
+    }
+
+    /// Messages that arrived below while the user was reading further up.
+    private var unseenCount: Int {
+        guard !place.isAtEnd, let lastSeenMessageId,
+              let seen = renderedMessages.lastIndex(where: { $0.id == lastSeenMessageId }) else { return 0 }
+        return renderedMessages.count - 1 - seen
+    }
+
+    /// The reply to start reading at. Nil opens at the end: at a command to approve, or at your own message.
+    private var openingReplyId: String? {
+        guard isOpening, activePendingApproval == nil, let last = renderedMessages.last, !last.isUser else { return nil }
+        return last.id
+    }
+
+    /// Your last message, while the conversation has not confirmed it yet.
+    private var justSentText: String? {
+        guard let last = renderedMessages.last, last.isUser, last.stepIndex == nil else { return nil }
+        return last.text
+    }
+
+    private var hasNewerPage: Bool { transcript?.hasNewerPage == true }
+
+    private func showLatest() {
+        store.showLatestMessages(for: session.cascadeId)
+        scrollPosition.scrollTo(edge: .bottom)
+    }
+
+    private var scrollBehavior: WatchScrollBehavior {
+        WatchScrollBehavior(
+            position: $scrollPosition,
+            isOpening: $isOpening,
+            openingTop: openingReplyId == nil ? nil : lastReplyTop,
+            pageAbove: transcript?.lastChange == .earlier ? transcript?.earlierCursor ?? 0 : nil,
+            onPlaceChange: { newPlace in
+                if newPlace != place {
+                    place = newPlace
+                    if newPlace.isAtEnd {
+                        lastSeenMessageId = renderedMessages.last?.id
+                        if hasNewerPage { showLatest() }
+                    }
+                }
+                loadEarlier(from: newPlace)
+            },
+            onScrollingChange: { store.isChatScrolling = $0 }
+        )
+    }
+
+    /// Takes the place as an argument: `place` can still hold the previous one right after it is set.
+    private func loadEarlier(from place: WatchScrollPlace) {
+        guard !isOpening, place.isNearStart else { return }
+        store.loadEarlierMessages(for: session.cascadeId)
     }
 
     private var activePendingApproval: WatchPendingApproval? {
@@ -114,6 +184,7 @@ private struct WatchChatStreamContentView: View {
         WatchFrame(
             title: session.title,
             hasBottomDock: activePendingApproval != nil,
+            scrollBehavior: scrollBehavior,
             leftControl: {
                 WatchGlassCircleButton(
                     systemName: "chevron.left",
@@ -147,7 +218,7 @@ private struct WatchChatStreamContentView: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        if let approval = activePendingApproval {
+                        if let approval = activePendingApproval, transcript?.messages.isEmpty != false {
                             approvalSummaryWords(approval)
                         } else if renderedMessages.isEmpty {
                             if store.isLoadingSessionDetail(for: session.cascadeId) {
@@ -166,20 +237,19 @@ private struct WatchChatStreamContentView: View {
                                         .foregroundStyle(WatchTheme.soft)
                                         .fixedSize(horizontal: false, vertical: true)
                                 } else {
-                                    Button {
-                                        store.requestSessionDetailIfNeeded(for: session.cascadeId, force: true)
-                                    } label: {
-                                        Text("Tap to load messages")
-                                            .watchFont(.glance, weight: .semibold)
-                                            .foregroundStyle(WatchTheme.blue)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("watch.chat.retryDetail")
+                                    retryDetailButton
                                 }
                             }
                         } else {
+                            if store.hasEarlierMessages(for: session.cascadeId) {
+                                earlierRow
+                            }
                             ForEach(renderedMessages) { message in
                                 messageRow(message)
+                            }
+                            if !session.hasHydratedDetails, store.detailFailureByCascadeId[session.cascadeId] != nil,
+                               !store.isLoadingSessionDetail(for: session.cascadeId) {
+                                retryDetailButton
                             }
                         }
 
@@ -226,10 +296,36 @@ private struct WatchChatStreamContentView: View {
             store.advertiseHandoff(cascadeId: session.cascadeId, target: .chat)
             store.requestSessionDetailIfNeeded(for: session.cascadeId)
         }
+        .onDisappear { store.isChatScrolling = false }
         .onChange(of: store.isPhoneReachable) { _, reachable in
             if reachable {
                 store.requestSessionDetailIfNeeded(for: session.cascadeId)
+                loadEarlier(from: place)
             }
+        }
+        .onChange(of: transcript) { old, new in
+            if hasNewerPage, place.isAtEnd {
+                showLatest()
+                return
+            }
+            // A page of tool steps can add nothing to read. Then nothing scrolls either, so go on from here.
+            guard place.isNearStart, let old, let new, old.earlierCursor != new.earlierCursor,
+                  old.messages.count == new.messages.count else { return }
+            store.loadEarlierMessages(for: session.cascadeId)
+        }
+        .onChange(of: renderedMessages.last?.id, initial: true) { _, last in
+            if place.isAtEnd || isOpening { lastSeenMessageId = last }
+        }
+        .onChange(of: justSentText) { _, text in
+            if text != nil { scrollPosition.scrollTo(edge: .bottom) }
+        }
+        .task(id: OpeningStep(isLoaded: transcript != nil, top: lastReplyTop)) {
+            guard transcript != nil, (try? await Task.sleep(for: Self.openingSettleTime)) != nil else { return }
+            isOpening = false
+        }
+        .onChange(of: isOpening) { loadEarlier(from: place) }
+        .overlay(alignment: .bottom) {
+            if unseenCount > 0 || hasNewerPage { newMessagesPill }
         }
     }
 
@@ -324,6 +420,71 @@ private struct WatchChatStreamContentView: View {
         .accessibilityIdentifier("watch.chat.pendingApprovalBanner")
     }
 
+    /// Same height in every state, so messages below never move when it changes.
+    private var earlierRow: some View {
+        let load = store.earlierLoads[session.cascadeId]
+        return Group {
+            if case .failed(let failure) = load {
+                Button {
+                    store.loadEarlierMessages(for: session.cascadeId, isRetry: true)
+                } label: {
+                    Text(WatchAppStore.retryLabel(for: failure))
+                        .watchFont(.glance, weight: .semibold)
+                        .foregroundStyle(WatchTheme.blue)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("watch.chat.retryEarlier")
+            } else if !store.canReachPhone {
+                Text("Earlier ones need iPhone")
+                    .accessibilityIdentifier("watch.chat.earlierNeedsPhone")
+            } else if load == .loading {
+                HStack(spacing: WatchMetrics.pair) {
+                    ProgressView()
+                        .tint(WatchTheme.soft)
+                        .fixedSize()
+                    Text("Loading earlier…")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("watch.chat.loadingEarlier")
+            } else {
+                Color.clear
+            }
+        }
+        .watchFont(.glance)
+        .foregroundStyle(WatchTheme.soft)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: WatchMetrics.control)
+    }
+
+    private var newMessagesPill: some View {
+        Button(action: showLatest) {
+            Label(hasNewerPage ? "Latest" : "\(unseenCount) new", systemImage: "arrow.down")
+                .watchFont(.glance, weight: .semibold)
+                .foregroundStyle(WatchTheme.ink)
+                .padding(.horizontal, WatchMetrics.padding)
+                .padding(.vertical, WatchMetrics.sibling)
+                .background(WatchTheme.platterPressed, in: .capsule)
+                .background(.black, in: .capsule)
+        }
+        .buttonStyle(WatchTactileButtonStyle())
+        .padding(.bottom, activePendingApproval == nil ? WatchMetrics.pair : WatchMetrics.button + WatchMetrics.padding * 2)
+        .accessibilityIdentifier("watch.chat.newMessages")
+    }
+
+    private var retryDetailButton: some View {
+        Button {
+            store.requestSessionDetailIfNeeded(for: session.cascadeId, force: true)
+        } label: {
+            Text(WatchAppStore.retryLabel(for: store.detailFailureByCascadeId[session.cascadeId]))
+                .watchFont(.glance, weight: .semibold)
+                .foregroundStyle(WatchTheme.blue)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("watch.chat.retryDetail")
+    }
+
     @ViewBuilder
     private func messageRow(_ message: WatchChatBubbleItem) -> some View {
         if message.isUser {
@@ -357,6 +518,24 @@ private struct WatchChatStreamContentView: View {
                 .foregroundStyle(WatchTheme.ink)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    if message.id == openingReplyId {
+                        Color.clear.onGeometryChange(for: CGFloat.self) {
+                            $0.frame(in: .named(WatchScrollBehavior.contentSpace)).minY
+                        } action: {
+                            lastReplyTop = $0
+                        }
+                    }
+                }
+            if message.isTruncated {
+                WatchQuietLink(
+                    "Full reply on iPhone",
+                    systemName: "iphone",
+                    accessibilityId: "watch.chat.fullReply"
+                ) {
+                    store.openOnPhone(cascadeId: session.cascadeId, target: .chat)
+                }
+            }
         }
     }
 
