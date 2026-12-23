@@ -5,6 +5,7 @@ import android.media.MediaPlayer
 import android.view.View
 import android.view.ViewGroup
 import android.widget.VideoView
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -17,7 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.lifecycle.Lifecycle
 import dev.antigravity.android.core.ui.components.AndroidEmbedFileDetailCache
 import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
@@ -58,7 +60,7 @@ import org.robolectric.shadows.util.DataSource
 class EmbedSignInAndVideoUiTest {
 
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val laptop = EmbedHost(name = "MacBook Pro")
     private var markdown by mutableStateOf("")
@@ -227,6 +229,32 @@ class EmbedSignInAndVideoUiTest {
         // The system opens the video again when the app comes back: it waits for Play.
         composeRule.runOnUiThread { shadowOf(shown).onPreparedListener.onPrepared(player) }
         assertFalse(shown.isPlaying)
+    }
+
+    /** The system may take the surface, and the player with it, before it says that the window is gone. */
+    @Test
+    fun videoKeepsItsPlaceWhenThePlayerIsGoneBeforeTheWindow() {
+        show(VIDEO, resolver = ::video)
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithTag("embed-video").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithTag("embed-video").performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { shownVideo() != null }
+        val shown = shownVideo()!!
+        composeRule.runOnUiThread {
+            shadowOf(shown).onPreparedListener.onPrepared(RecordingPlayer())
+            shown.seekTo(1_500)
+        }
+
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        composeRule.runOnUiThread {
+            // What VideoView says once its player is released.
+            shown.seekTo(0)
+            shown.stopPlayback()
+            shown.dispatchWindowVisibilityChanged(View.GONE)
+            shadowOf(shown).onPreparedListener.onPrepared(RecordingPlayer())
+        }
+        assertEquals(1_500, shown.currentPosition)
+        assertFalse("It waits for Play", shown.isPlaying)
     }
 
     private class RecordingPlayer : MediaPlayer() {
