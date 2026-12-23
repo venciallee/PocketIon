@@ -21,6 +21,14 @@ What it does automatically on macOS:
 5. Implements Mac-local companion RPCs (`OpenWorkspaceInFinder`, `GetTurnDiff` via
    `git diff`, `CreateProjectWorkspace`, and `Automations` persistence).
 6. Supports `--standalone-sandbox` when testing without Antigravity Desktop open.
+
+Pairing a phone:
+- The bridge creates its own random token on every start (`--csrf` sets a fixed one). It is separate from
+  Antigravity Desktop's token, so a phone has to pair again after a bridge restart unless `--csrf` is used.
+- Open the `/pair?code=...` link printed in this terminal on the phone, or open `/pair` and type the code.
+  A code works once, for 10 minutes. When it is used or expired, opening `/pair` prints a new one here.
+  After 5 wrong codes, pairing pauses until those 10 minutes are over.
+- Traffic is plain HTTP, so anyone who can record it can read the token. Use a network you trust, or Tailscale.
 """
 
 from __future__ import annotations
@@ -43,6 +51,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -67,6 +76,11 @@ BRIDGE_CAPABILITY_METHODS = (
     "SetAutomationPaused",
     "SearchWorkspaceFiles",
 )
+
+PAIRING_CODE_DIGITS = 8
+PAIRING_CODE_TTL_SECONDS = 600
+PAIRING_MAX_WRONG_ATTEMPTS = 5
+MAX_REJECTED_BODY_BYTES = 64 * 1024
 
 _IGNORED_SCAN_DIRS = frozenset({
     ".git",
@@ -2298,6 +2312,107 @@ def enrich_summary_entry(
     return enriched
 
 
+def secrets_match(candidate: str, expected: str) -> bool:
+    """Constant-time comparison. Encodes first because `compare_digest` rejects non-ASCII `str`."""
+    return secrets.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+
+class PairingGate:
+    """One-time code that must be presented before `/pair` shows the bridge token.
+
+    At most one code exists per `PAIRING_CODE_TTL_SECONDS` window unless it is used, so wrong guesses are
+    limited to `PAIRING_MAX_WRONG_ATTEMPTS` per window, no matter how often `/pair` is opened.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._code = ""
+        self._window_ends_at: float | None = None
+        self._wrong_attempts = 0
+
+    def issue_if_needed(self) -> str | None:
+        """Returns a new code, or None while the current one is still valid or pairing is locked."""
+        with self._lock:
+            now = self._clock()
+            if self._window_ends_at is not None and now < self._window_ends_at:
+                return None
+            self._code = "".join(secrets.choice("0123456789") for _ in range(PAIRING_CODE_DIGITS))
+            self._window_ends_at = now + PAIRING_CODE_TTL_SECONDS
+            self._wrong_attempts = 0
+            return self._code
+
+    def is_locked(self) -> bool:
+        """True after too many wrong codes, until the current window ends."""
+        with self._lock:
+            return not self._code and self._window_ends_at is not None and self._clock() < self._window_ends_at
+
+    def redeem(self, candidate: str) -> bool:
+        """Consumes the code if `candidate` matches it. An empty candidate is not counted as a guess."""
+        with self._lock:
+            if not candidate or not self._code or self._clock() >= self._window_ends_at:
+                return False
+            if secrets_match(candidate, self._code):
+                self._code = ""
+                self._window_ends_at = None
+                return True
+            self._wrong_attempts += 1
+            if self._wrong_attempts >= PAIRING_MAX_WRONG_ATTEMPTS:
+                self._code = ""
+            return False
+
+
+def render_pair_page(hostname: str, mode_badge: str, content_html: str) -> bytes:
+    """Wraps already escaped `content_html` in the pairing page layout."""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pair PocketIon · {html.escape(hostname)}</title>
+<style>
+  body {{
+    margin: 0; padding: 28px 18px; background: #090A0D; color: #F5F7FA;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  }}
+  .card {{
+    max-width: 440px; margin: 0 auto; background: #14161C; border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 22px; padding: 22px 18px;
+  }}
+  .badge {{
+    display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600;
+    color: #57C88A; background: rgba(87,200,138,0.12); padding: 5px 11px; border-radius: 999px;
+  }}
+  .dot {{ width: 8px; height: 8px; border-radius: 50%; background: #57C88A; }}
+  h1 {{ font-size: 24px; margin: 14px 0 6px; letter-spacing: -0.4px; }}
+  p {{ font-size: 14px; color: #8E93A2; line-height: 1.45; margin: 0 0 18px; }}
+  .cta {{
+    display: block; text-align: center; text-decoration: none; background: #8EB4FF; color: #0A0E17;
+    font-size: 16px; font-weight: 700; padding: 15px 18px; border-radius: 16px; margin-bottom: 18px;
+  }}
+  button.cta {{ width: 100%; border: 0; font-family: inherit; margin: 14px 0 0; }}
+  .code {{
+    display: block; box-sizing: border-box; width: 100%; background: #1B1D23; color: #F5F7FA;
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 12px; padding: 13px 14px; margin-top: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; letter-spacing: 3px;
+  }}
+  .field {{
+    background: #1B1D23; border-radius: 12px; padding: 10px 12px; margin-top: 9px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all;
+  }}
+  .label {{ font-size: 10.5px; color: #7C8190; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 4px; }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge"><span class="dot"></span>{html.escape(mode_badge)}</div>
+    <h1>Pair with {html.escape(hostname)}</h1>
+{content_html}
+  </div>
+</body>
+</html>""".encode("utf-8")
+
+
 def create_bridge_server(
     bind_host: str,
     bind_port: int,
@@ -2308,6 +2423,9 @@ def create_bridge_server(
     extra_backends: list[dict] = None,
     auto_discover: bool = None,
 ):
+    if not bridge_csrf:
+        raise ValueError("bridge_csrf is required: without it every request would be accepted")
+    pairing = PairingGate()
     has_upstream = bool(upstream_url) or bool(extra_backends)
     state = CompanionState(workspace_root or os.getcwd(), is_live_proxy=has_upstream)
     ssl_ctx = make_unverified_ssl_context()
@@ -2316,7 +2434,7 @@ def create_bridge_server(
         state=state,
         ssl_ctx=ssl_ctx,
         explicit_url=upstream_url,
-        explicit_csrf=upstream_csrf or bridge_csrf,
+        explicit_csrf=upstream_csrf,
         extra_backends=extra_backends,
         auto_discover=should_auto_discover,
     )
@@ -2325,7 +2443,7 @@ def create_bridge_server(
     upstream_default_model, upstream_valid_models = (
         query_upstream_default_model(
             primary["upstream_url"],
-            primary.get("upstream_csrf") or bridge_csrf,
+            primary.get("upstream_csrf") or "",
             desktop_api_key,
         )
         if primary
@@ -2336,19 +2454,14 @@ def create_bridge_server(
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt, *args):
-            sys.stderr.write(f"[Bridge] {self.address_string()} - {fmt % args}\n")
+            # Escaped, because this terminal shows pairing links and a request must not be able to draw one
+            message = (fmt % args).encode("unicode_escape").decode("ascii")
+            sys.stderr.write(f"[Bridge] {self.address_string()} - {message}\n")
 
-        def _send_cors(self):
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header(
-                "Access-Control-Allow-Headers",
-                "Content-Type, Connect-Protocol-Version, x-codeium-csrf-token, Accept, Cookie",
-            )
-            self.send_header(
-                "Access-Control-Expose-Headers",
-                "X-Antigravity-Bridge-Capabilities, X-Antigravity-Desktop-Version",
-            )
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        def _send_bridge_headers(self):
+            """Metadata for the native apps. No CORS headers: no web page may read bridge responses."""
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.send_header(
                 "X-Antigravity-Bridge-Capabilities",
                 ",".join(BRIDGE_CAPABILITY_METHODS),
@@ -2363,12 +2476,6 @@ def create_bridge_server(
             )
             if detected_ver:
                 self.send_header("X-Antigravity-Desktop-Version", detected_ver)
-
-        def do_OPTIONS(self):
-            self.send_response(204)
-            self._send_cors()
-            self.send_header("Content-Length", "0")
-            self.end_headers()
 
         def do_GET(self):
             parsed_path = urllib.parse.urlparse(self.path).path
@@ -2419,76 +2526,77 @@ def create_bridge_server(
                 return
 
             if parsed_path in ("/", "/pair"):
+                self._handle_pair_page()
+                return
+
+            self._write_json(404, {"error": "Not found"})
+
+        def _handle_pair_page(self):
+            """Shows the pairing link for a valid one-time code, otherwise a form asking for the code."""
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            code = query.get("code", [""])[0].strip()
+            hostname = socket.gethostname()
+            was_locked = pairing.is_locked()
+            if pairing.redeem(code):
+                status = 200
                 host_hdr = self.headers.get("Host") or f"{detect_lan_ip()}:{self.server.server_port}"
                 endpoint = f"http://{host_hdr}"
-                hostname = socket.gethostname()
                 pair_uri = (
                     f"pocketion://pair?"
                     f"url={urllib.parse.quote(endpoint, safe='')}"
                     f"&csrf={urllib.parse.quote(bridge_csrf, safe='')}"
                     f"&name={urllib.parse.quote(hostname, safe='')}"
                 )
-                backends = federation.get_backends()
-                mode_badge = f"LIVE DESKTOP PROXY ({len(backends)} BACKEND{'S' if len(backends) != 1 else ''})" if backends else "COMPANION SANDBOX"
-                page = f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Pair PocketIon · {html.escape(hostname)}</title>
-<style>
-  body {{
-    margin: 0; padding: 28px 18px; background: #090A0D; color: #F5F7FA;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  }}
-  .card {{
-    max-width: 440px; margin: 0 auto; background: #14161C; border: 1px solid rgba(255,255,255,0.09);
-    border-radius: 22px; padding: 22px 18px;
-  }}
-  .badge {{
-    display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600;
-    color: #57C88A; background: rgba(87,200,138,0.12); padding: 5px 11px; border-radius: 999px;
-  }}
-  .dot {{ width: 8px; height: 8px; border-radius: 50%; background: #57C88A; }}
-  h1 {{ font-size: 24px; margin: 14px 0 6px; letter-spacing: -0.4px; }}
-  p {{ font-size: 14px; color: #8E93A2; line-height: 1.45; margin: 0 0 18px; }}
-  .cta {{
-    display: block; text-align: center; text-decoration: none; background: #8EB4FF; color: #0A0E17;
-    font-size: 16px; font-weight: 700; padding: 15px 18px; border-radius: 16px; margin-bottom: 18px;
-  }}
-  .field {{
-    background: #1B1D23; border-radius: 12px; padding: 10px 12px; margin-top: 9px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all;
-  }}
-  .label {{ font-size: 10.5px; color: #7C8190; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 4px; }}
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="badge"><span class="dot"></span>{html.escape(mode_badge)}</div>
-    <h1>Pair with {html.escape(hostname)}</h1>
-    <p>Install <strong>PocketIon</strong> on this iPhone via Xcode, then tap the button below to connect over Wi-Fi and sync your Mac workspaces.</p>
+                content = f"""    <p>Install <strong>PocketIon</strong> on this iPhone via Xcode, then tap the button below to connect over Wi-Fi and sync your Mac workspaces.</p>
     <a class="cta" href="{html.escape(pair_uri)}">Open &amp; Pair in PocketIon</a>
     <div class="field"><div class="label">Host Endpoint</div>{html.escape(endpoint)}</div>
-    <div class="field"><div class="label">x-codeium-csrf-token</div>{html.escape(bridge_csrf)}</div>
-  </div>
-</body>
-</html>"""
-                body_bytes = page.encode("utf-8")
-                self.send_response(200)
-                self._send_cors()
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body_bytes)))
-                self.end_headers()
-                self.wfile.write(body_bytes)
-                return
+    <div class="field"><div class="label">x-codeium-csrf-token</div>{html.escape(bridge_csrf)}</div>"""
+            else:
+                status = 403 if code else 200
+                new_code = pairing.issue_if_needed()
+                if new_code:
+                    print(f"[*] New pairing code: {new_code} (works once, valid for {PAIRING_CODE_TTL_SECONDS // 60} minutes)", flush=True)
+                elif not was_locked and pairing.is_locked():
+                    print(
+                        f"[!] Pairing paused for up to {PAIRING_CODE_TTL_SECONDS // 60} minutes: too many wrong codes, "
+                        f"the last one from {self.address_string()}. The App Deep Link above still works.",
+                        flush=True,
+                    )
+                intro = (
+                    "That code did not work. Codes work once and expire, and pairing pauses for up to "
+                    f"{PAIRING_CODE_TTL_SECONDS // 60} minutes after {PAIRING_MAX_WRONG_ATTEMPTS} wrong codes. "
+                    "Use the latest code shown in the bridge's terminal window on your Mac."
+                    if code
+                    else "Enter the pairing code shown in the bridge's terminal window on your Mac."
+                )
+                content = f"""    <p>{html.escape(intro)}</p>
+    <form action="/pair" method="get">
+      <label class="label" for="code">Pairing code</label>
+      <input class="code" id="code" name="code" inputmode="numeric" autocomplete="off" maxlength="{PAIRING_CODE_DIGITS}" required autofocus>
+      <button class="cta" type="submit">Continue</button>
+    </form>"""
 
-            self._write_json(404, {"error": "Not found"})
+            backends = federation.get_backends()
+            mode_badge = f"LIVE DESKTOP PROXY ({len(backends)} BACKEND{'S' if len(backends) != 1 else ''})" if backends else "COMPANION SANDBOX"
+            body_bytes = render_pair_page(hostname, mode_badge, content)
+            self.send_response(status)
+            self._send_bridge_headers()
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body_bytes)))
+            self.end_headers()
+            self.wfile.write(body_bytes)
 
         def do_POST(self):
             # 1. Enforce `x-codeium-csrf-token` authentication
             client_csrf = self.headers.get("x-codeium-csrf-token", "")
-            if bridge_csrf and client_csrf != bridge_csrf:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not secrets_match(client_csrf, bridge_csrf):
+                # An unread body would be parsed as the next request on this keep-alive connection
+                if length <= MAX_REJECTED_BODY_BYTES:
+                    self.rfile.read(max(length, 0))
+                else:
+                    self.close_connection = True
                 self._write_json(
                     401,
                     {
@@ -2498,7 +2606,6 @@ def create_bridge_server(
                 )
                 return
 
-            length = int(self.headers.get("Content-Length", "0"))
             raw_body = self.rfile.read(length) if length > 0 else b""
             parsed_path = urllib.parse.urlparse(self.path).path
             if not parsed_path.startswith(SERVICE_PREFIX):
@@ -2892,7 +2999,7 @@ def create_bridge_server(
                 end_frame = encode_connect_frame(b"{}", flags=0x02)
                 payload = frame1 + end_frame
                 self.send_response(200)
-                self._send_cors()
+                self._send_bridge_headers()
                 self.send_header("Content-Type", "application/connect+json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -3256,7 +3363,7 @@ def create_bridge_server(
             headers = {
                 "Content-Type": content_type,
                 "Connect-Protocol-Version": self.headers.get("Connect-Protocol-Version", "1"),
-                "x-codeium-csrf-token": chosen_backend.get("upstream_csrf") or bridge_csrf,
+                "x-codeium-csrf-token": chosen_backend.get("upstream_csrf") or "",
             }
             if "Accept" in self.headers:
                 headers["Accept"] = self.headers["Accept"]
@@ -3342,7 +3449,7 @@ def create_bridge_server(
                                 chosen_backend, backends, req_obj, resp_bytes
                             )
                         self.send_response(resp.status)
-                        self._send_cors()
+                        self._send_bridge_headers()
                         self.send_header("Content-Type", resp_ct)
                         self.send_header("Content-Length", str(len(resp_bytes)))
                         self.end_headers()
@@ -3408,7 +3515,7 @@ def create_bridge_server(
                         self._handle_standalone_rpc(method, raw_body, content_type)
                         return
                     self.send_response(e.code)
-                    self._send_cors()
+                    self._send_bridge_headers()
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(err_body)))
                     self.end_headers()
@@ -3477,7 +3584,7 @@ def create_bridge_server(
                 end_frame = encode_connect_frame(b"{}", flags=0x02)
                 payload = frame1 + end_frame
                 self.send_response(200)
-                self._send_cors()
+                self._send_bridge_headers()
                 self.send_header("Content-Type", "application/connect+json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -3500,7 +3607,7 @@ def create_bridge_server(
                 else:
                     proto_bytes = state.encode_live_steps_protobuf(live_steps[step_offset:])
                 self.send_response(200)
-                self._send_cors()
+                self._send_bridge_headers()
                 self.send_header("Content-Type", "application/proto")
                 self.send_header("Content-Length", str(len(proto_bytes)))
                 self.end_headers()
@@ -3975,7 +4082,7 @@ def create_bridge_server(
         def _write_json(self, status: int, data: dict):
             encoded = json.dumps(data).encode("utf-8")
             self.send_response(status)
-            self._send_cors()
+            self._send_bridge_headers()
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
@@ -3985,14 +4092,16 @@ def create_bridge_server(
         allow_reuse_address = True
         daemon_threads = True
 
-    return ReusableThreadingHTTPServer((bind_host, bind_port), BridgeHandler)
+    server = ReusableThreadingHTTPServer((bind_host, bind_port), BridgeHandler)
+    server.pairing = pairing
+    return server
 
 
 def main():
     parser = argparse.ArgumentParser(description="Antigravity iOS — Mac Companion Bridge")
     parser.add_argument("--bind", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8787, help="Port to expose (default: 8787)")
-    parser.add_argument("--csrf", default=None, help="Override x-codeium-csrf-token")
+    parser.add_argument("--csrf", default=None, help="Fixed token for this bridge (default: a new random one on every start)")
     parser.add_argument("--upstream-url", default=None, help="Explicit upstream language_server URL")
     parser.add_argument("--upstream-csrf", default=None, help="Explicit upstream language_server CSRF token")
     parser.add_argument(
@@ -4030,7 +4139,10 @@ def main():
                 flush=True,
             )
 
-    bridge_csrf = args.csrf or upstream_csrf or f"agy-ios-{secrets.token_hex(12)}"
+    if upstream_url and not upstream_csrf:
+        print("[!] No upstream token: Antigravity Desktop may reject requests. Pass --upstream-csrf.", flush=True)
+
+    bridge_csrf = args.csrf or f"agy-ios-{secrets.token_hex(12)}"
     lan_ip = detect_lan_ip()
     endpoint = f"http://{lan_ip}:{args.port}"
     hostname = socket.gethostname()
@@ -4061,8 +4173,12 @@ def main():
     )
     print(f"  LAN Endpoint  : {endpoint}", flush=True)
     print(f"  CSRF Token    : {bridge_csrf}", flush=True)
-    print(f"  iPhone Safari : {endpoint}/pair   (1-Tap Pair on Physical iPhone)", flush=True)
-    print(f"  iOS Deep Link : {pair_uri}", flush=True)
+    print(
+        f"  Pair a Phone  : {endpoint}/pair?code={server.pairing.issue_if_needed()}"
+        f"   (works once, valid for {PAIRING_CODE_TTL_SECONDS // 60} minutes)",
+        flush=True,
+    )
+    print(f"  App Deep Link : {pair_uri}", flush=True)
     print("-" * 74, flush=True)
     print("  Quick CLI Verification:", flush=True)
     print(f"    python3 verification/verify-live-rpc-flow.py --url {endpoint} --csrf {bridge_csrf} --read-only", flush=True)
