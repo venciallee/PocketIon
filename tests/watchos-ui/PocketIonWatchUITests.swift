@@ -191,6 +191,33 @@ final class PocketIonWatchUITests: XCTestCase {
         element.tap()
     }
 
+    /// The name that Home shows for 3 s. Identifier and text are matched in one query, because the name can fold
+    /// away between finding it and reading it.
+    private func activeDeviceLabel(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons
+            .matching(identifier: "watch.home.activeDeviceLabel")
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", name))
+            .firstMatch
+    }
+
+    /// A tap opens Devices only while Home shows the active name; after 3 s it just shows the name again.
+    /// A slow simulator can miss that window, so this gets a second, quicker try.
+    private func openDevicesFromHome(
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let title = app.staticTexts["Devices"]
+        let button = app.buttons["watch.home.devicesButton"]
+        button.tap()
+        if !title.waitForExistence(timeout: 4) {
+            // The name has folded again by now: one tap shows it, the next one opens Devices.
+            button.tap()
+            button.tap()
+        }
+        XCTAssertTrue(title.waitForExistence(timeout: 6), "Expected Devices to open from Home", file: file, line: line)
+    }
+
     // MARK: - WTC-01 & WTC-02: Sessions Home & Online Devices Switching
 
     func testWTC01_WTC02_HomeSessionsAndDeviceSwitching() {
@@ -212,15 +239,11 @@ final class PocketIonWatchUITests: XCTestCase {
 
         // Tap 1 on top-left Devices button expands Name out; Tap 2 opens W02_DEVICES.
         app.buttons["watch.home.devicesButton"].tap()
-        let activeDeviceBtn = app.buttons["watch.home.activeDeviceLabel"]
-        XCTAssertTrue(activeDeviceBtn.waitForExistence(timeout: 4))
         XCTAssertTrue(
-            activeDeviceBtn.label.localizedCaseInsensitiveContains("MacBook Pro"),
-            "Active device label should read MacBook Pro, got \(activeDeviceBtn.label)"
+            activeDeviceLabel("MacBook Pro", in: app).waitForExistence(timeout: 4),
+            "Expected Home to show MacBook Pro as the active device"
         )
-        app.buttons["watch.home.devicesButton"].tap()
-
-        XCTAssertTrue(app.staticTexts["Devices"].waitForExistence(timeout: 6))
+        openDevicesFromHome(in: app)
         XCTAssertTrue(app.buttons["watch.devices.back"].exists)
         XCTAssertTrue(app.buttons["watch.devices.row.all"].exists)
         XCTAssertTrue(app.buttons["watch.devices.row.macbook-pro"].exists)
@@ -235,23 +258,16 @@ final class PocketIonWatchUITests: XCTestCase {
 
         // Select Cloud -> returns to W01_SESSIONS, expands Name out for Cloud, and filters list to Cloud.
         tapScrollingIfNeeded(app.buttons["watch.devices.row.cloud"], in: app)
-        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
-        let activeAfterSwitch = app.buttons["watch.home.activeDeviceLabel"]
-        XCTAssertTrue(activeAfterSwitch.waitForExistence(timeout: 4))
         XCTAssertTrue(
-            activeAfterSwitch.label.localizedCaseInsensitiveContains("Cloud"),
-            "Active device label should read Cloud, got \(activeAfterSwitch.label)"
+            activeDeviceLabel("Cloud", in: app).waitForExistence(timeout: 6),
+            "Expected Home to show Cloud as the active device after picking it"
         )
+        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["watch.home.session.cas-dark-mode-settings"].waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["watch.home.session.cas-rate-limiter"].exists)
 
-        // Open Devices again (1 tap while Name out, or 2 taps if already settled) and select All hosts.
-        let devicesTitle = app.staticTexts["Devices"]
-        app.buttons["watch.home.devicesButton"].tap()
-        if !devicesTitle.exists && app.buttons["watch.home.activeDeviceLabel"].waitForExistence(timeout: 1.5) {
-            app.buttons["watch.home.devicesButton"].tap()
-        }
-        XCTAssertTrue(devicesTitle.waitForExistence(timeout: 6))
+        // Open Devices again and select All hosts.
+        openDevicesFromHome(in: app)
         tapScrollingIfNeeded(app.buttons["watch.devices.row.all"], in: app)
         XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["watch.home.session.cas-rate-limiter"].waitForExistence(timeout: 4))
