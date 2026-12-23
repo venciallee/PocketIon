@@ -438,7 +438,12 @@ def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_sta
         elif raw_tests == ["all"]:
             xcuitests = list(planner.ALL_XCUITESTS)
         else:
+            unknown = [t for t in raw_tests if t not in planner.ALL_XCUITESTS]
+            if unknown:
+                # xcodebuild passes when a name matches no test.
+                raise SystemExit(f"No such UI test: {', '.join(unknown)}")
             xcuitests = raw_tests
+            run_watchos_sim = False
 
     if args.screens is not None:
         s_val = args.screens.strip()

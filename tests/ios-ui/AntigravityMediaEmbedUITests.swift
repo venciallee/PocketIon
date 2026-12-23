@@ -241,18 +241,24 @@ extension AntigravityInteractiveUITests {
         try require(expand.waitForExistence(timeout: 30), "A diagram that is cut must have a button to expand it")
         RunLoop.current.run(until: Date().addingTimeInterval(1))
 
-        // 1. In the reply: a drag that starts on the diagram moves the conversation, down and up again.
+        // 1. In the reply: a drag that starts on the diagram moves the conversation, down and up again. Every time:
+        // one in several drags used to be lost.
         let start = expand.frame
         let onDiagram = CGPoint(x: start.minX - 120, y: start.minY - 120)
-        drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: 140))
-        let movedDown = expand.frame.minY - start.minY
-        XCTAssertTrue(
-            (84...160).contains(movedDown),
-            "The conversation must move with a finger that starts on the diagram: 140 pt, not \(movedDown)"
-        )
-        drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: -140))
-        let movedBack = expand.frame.minY - start.minY
-        XCTAssertLessThan(abs(movedBack), 40, "The same drag upwards must lead back")
+        var moves: [String] = []
+        for round in 1...3 {
+            let before = expand.frame.minY
+            drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: 140))
+            let movedDown = expand.frame.minY - before
+            XCTAssertTrue(
+                (84...160).contains(movedDown),
+                "The conversation must move with a finger that starts on the diagram: 140 pt, not \(movedDown) (\(round))"
+            )
+            drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: -140))
+            let movedBack = expand.frame.minY - before
+            XCTAssertLessThan(abs(movedBack), 40, "The same drag upwards must lead back (\(round))")
+            moves.append("\(movedDown) and back to \(movedBack)")
+        }
         XCTAssertFalse(
             app.buttons["mermaid-fullscreen-done"].firstMatch.exists,
             "A drag is no tap: it must not open the diagram"
@@ -297,7 +303,7 @@ extension AntigravityInteractiveUITests {
         XCTAssertGreaterThan(pinched.width, fit.width * 1.3, "Two fingers moving apart must enlarge the diagram")
         attachScreenshot(named: "Diagram_Pinched")
         print(
-            "[UITEST-DIAG] diagram: conversation \(movedDown) of 140 pt and back to \(movedBack); "
+            "[UITEST-DIAG] diagram: conversation of 140 pt \(moves.joined(separator: ", ")); "
                 + "full screen \(movedUp) of 80 pt up, \(movedLeft) of 60 pt left; "
                 + "step \(fit.width) pt wide, \(zoomed.width) by button, \(pinched.width) by two fingers"
         )
