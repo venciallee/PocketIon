@@ -4,7 +4,7 @@ on:
     branches: ["claude/friendly-einstein-tnuoyj"]
 permissions: {}
 concurrency:
-  group: tmp-island-probe
+  group: tmp-island-probe-fix
   cancel-in-progress: true
 jobs:
   probe:
@@ -13,8 +13,8 @@ jobs:
       matrix:
         include:
           - { device: "iPhone 18 Pro", simple: "0" }
-          - { device: "iPhone 17 Pro", simple: "0" }
-          - { device: "iPhone 18 Pro", simple: "1" }
+          - { device: "iPhone 17", simple: "0" }
+          - { device: "iPhone 17", simple: "1" }
     runs-on: xcode-27
     timeout-minutes: 80
     permissions:
@@ -51,15 +51,10 @@ jobs:
           if [ "$SIMPLE" = 1 ]; then python3 - <<'PY'
           import re
           p="apps/ios/Extensions/LiveActivity/AntigravityLiveActivityWidget.swift"; s=open(p).read()
-          a=s.index("            } compactLeading: {"); b=s.index("            .widgetURL(fallbackURL)\n            .keylineTint")
-          s=s[:a]+"""            } compactLeading: {
-                          Image(systemName: "star.fill").foregroundStyle(.yellow)
-                      } compactTrailing: {
-                          Text("4/7").foregroundStyle(.white)
-                      } minimal: {
-                          Image(systemName: "star.fill").foregroundStyle(.yellow)
-                      }
-          """+s[b:]
+          for x, y in ((".leading", ".trailing"), (".trailing", ".leading")):
+              a = f"                .padding({x}, PocketIonSpacing.s4)\n                .widgetURL(frontURL)\n"
+              assert s.count(a) == 1
+              s = s.replace(a, f"                .frame(maxWidth: .infinity, alignment: {y})\n" + a)
           open(p,"w").write(s)
           PY
           fi
