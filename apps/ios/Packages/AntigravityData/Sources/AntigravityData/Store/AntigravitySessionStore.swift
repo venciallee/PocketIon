@@ -1117,6 +1117,8 @@ public final class AntigravitySessionStore {
             }
         }
     }
+    /// Relay computers removed on this device, with the removal time. See `withoutRemovedHosts(_:)`.
+    @ObservationIgnored internal var removedRelayHosts: [String: Date] = [:]
     @ObservationIgnored private var _deletingHostIds: Set<String> = []
     public var deletingHostIds: Set<String> {
         get {
@@ -3271,7 +3273,7 @@ public final class AntigravitySessionStore {
                 shouldClearCookiesOnNextCloudReauth = false
                 connectionErrorText = nil
                 if !snapshot.availableRelayInstances.isEmpty {
-                    availableRelayInstances = snapshot.availableRelayInstances
+                    availableRelayInstances = withoutRemovedHosts(snapshot.availableRelayInstances)
                 }
             }
             if isRelaySnapshot,
@@ -3291,7 +3293,7 @@ public final class AntigravitySessionStore {
                     hosts[idx] = updated
                 }
                 if !snapshot.availableRelayInstances.isEmpty {
-                    availableRelayInstances = snapshot.availableRelayInstances
+                    availableRelayInstances = withoutRemovedHosts(snapshot.availableRelayInstances)
                 }
                 connectionStatusText = "Syncing · \(resolvedName)..."
             }

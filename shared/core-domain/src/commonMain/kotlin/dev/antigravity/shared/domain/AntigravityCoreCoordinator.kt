@@ -3831,7 +3831,7 @@ public class AntigravityCoreCoordinator(
 
     /**
      * Permanently deletes an offline host from Google Cloud Relay (`ApiService/DeleteInstance`)
-     * and prunes it from persisted local caches.
+     * and prunes it from persisted local caches. A failure is shown to the user before it is rethrown.
      */
     @Throws(Throwable::class)
     public suspend fun deleteOfflineHost(instanceUuid: String): Boolean = withContext(workDispatcher) {
@@ -3842,10 +3842,17 @@ public class AntigravityCoreCoordinator(
             ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
         preDeleteConn.availableRelayInstances.firstOrNull { it.uuid == cleanId }?.name?.trim()
             ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
-        val deleted = connectionStore.deleteOfflineHost(
-            instanceUuid = cleanId,
-            isVerificationMode = isVerificationMode,
-        )
+        val deleted = try {
+            connectionStore.deleteOfflineHost(
+                instanceUuid = cleanId,
+                isVerificationMode = isVerificationMode,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            reportHostRemovalFailure(cleanId, hostName = targetHostnames.firstOrNull().orEmpty(), error = e)
+            throw e
+        }
         if (deleted && cleanId.isNotEmpty()) {
             purgeDeletedHostStateAndCaches(
                 instanceUuids = setOf(cleanId),
@@ -3853,6 +3860,28 @@ public class AntigravityCoreCoordinator(
             )
         }
         deleted
+    }
+
+    /** Posted as action feedback: `errorText` describes the connection and the next good sync clears it. */
+    private fun reportHostRemovalFailure(instanceUuid: String, hostName: String, error: Throwable) {
+        postActionFeedback(
+            ActionFeedback.failedHostRemoval(
+                id = nextActionFeedbackId("remove-host-fail"),
+                hostName = hostName,
+                failure = hostRemovalFailure(error),
+            ),
+            onAction = {
+                scope.launch {
+                    try {
+                        deleteOfflineHost(instanceUuid)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Already reported by the call above.
+                    }
+                }
+            },
+        )
     }
 
     /**
@@ -3946,8 +3975,9 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun pruneOrphanedCloudRelayHostsIfAuthoritative(
-        authoritativeInstances: List<RelayInstanceInfo>,
+        listedInstances: List<RelayInstanceInfo>,
     ) {
+        val authoritativeInstances = connectionStore.withoutRemovedHosts(listedInstances)
         if (authoritativeInstances.isEmpty()) return
         val conn = connectionStore.state.value
         if (conn.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY) return
