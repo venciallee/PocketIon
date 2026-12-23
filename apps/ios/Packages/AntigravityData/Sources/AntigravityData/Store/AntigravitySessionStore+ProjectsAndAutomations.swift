@@ -377,10 +377,11 @@ extension AntigravitySessionStore {
         initialAttachments: [ComposerAttachmentChip] = [],
         isCloudOverride: Bool? = nil,
         selectedBranchName: String? = nil,
-        createNewWorktree: Bool = false
+        createNewWorktree: Bool = false,
+        keepingUnsentDraft unsentDraftId: String? = nil
     ) -> String {
         discardPendingDraftConversation()
-        discardUnsentEmptyLocalDrafts()
+        discardUnsentEmptyLocalDrafts(excluding: unsentDraftId)
         let hasInitialPayload = (initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             || !initialAttachments.isEmpty
         if !initialAttachments.isEmpty {
@@ -573,7 +574,8 @@ extension AntigravitySessionStore {
     public func createNewCascade(
         title: String = "New Agentic Session",
         branchName: String? = nil,
-        initialPrompt: String? = nil
+        initialPrompt: String? = nil,
+        keepingUnsentDraft unsentDraftId: String? = nil
     ) {
         let slug: String = {
             if AntigravityCloudDetector.isExplicitNoProjectSelection(selectedProjectId) {
@@ -602,7 +604,9 @@ extension AntigravitySessionStore {
             }
             return isVerificationMode ? "ledger-svc" : AntigravityCloudDetector.noProjectDisplayName
         }()
-        let newId = createConversationInProject(slug, title: title, initialPrompt: nil)
+        let newId = createConversationInProject(
+            slug, title: title, initialPrompt: nil, keepingUnsentDraft: unsentDraftId
+        )
         if let branchName, let idx = summaries.firstIndex(where: { $0.cascadeId == newId }) {
             summaries[idx].branchName = branchName
         }

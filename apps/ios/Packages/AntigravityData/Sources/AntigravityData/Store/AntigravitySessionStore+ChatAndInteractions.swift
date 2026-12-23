@@ -99,6 +99,40 @@ extension AntigravitySessionStore {
         composerAttachments.removeAll { $0.id == chipId }
     }
 
+    /// The error banner belongs to the open conversation. Another one shows its failure when opened.
+    private func showSendFailure(_ message: String, in cascadeId: String) {
+        guard isOpenConversation(cascadeId) else { return }
+        stepLoadErrorText = Self.formatSendBannerMessage(message)
+    }
+
+    private func isOpenConversation(_ cascadeId: String) -> Bool {
+        let open = currentCascadeId(for: activeCascadeId)
+        let id = currentCascadeId(for: cascadeId)
+        return id == open || AntigravityCloudDetector.matchesCascadeIdentifier(id, open)
+    }
+
+    /// Follows a conversation after a message or an answer was sent to it. Only one can be followed,
+    /// and the Watch can do this while another one is on screen here, so that one goes first.
+    private func followAfterSending(
+        _ cascadeId: String,
+        pollUntilIdle: Bool,
+        forceRefresh: Bool = false,
+        bypassIdleCache: Bool = false,
+        cancelInFlight: Bool = true
+    ) {
+        if !isOpenConversation(cascadeId) {
+            if case .cascadeChat = activeRoute { return }
+            if activeStepSyncCascadeId == activeCascadeId { return }
+        }
+        syncStepsForCascade(
+            cascadeId,
+            pollUntilIdle: pollUntilIdle,
+            forceRefresh: forceRefresh,
+            bypassIdleCache: bypassIdleCache,
+            cancelInFlight: cancelInFlight
+        )
+    }
+
     @discardableResult
     public func sendCurrentDraft(
         bypassStreamingQueue: Bool = false,
@@ -960,7 +994,7 @@ extension AntigravitySessionStore {
                             await storeRef.saveFailedSend(failedRecord)
                             self.inFlightClientMessageIds.remove(clientMessageId)
                             self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
-                            self.stepLoadErrorText = Self.formatSendBannerMessage(formatted)
+                            self.showSendFailure(formatted, in: targetCascadeId)
                             if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                                 self.summaries[sumIdx].status = .error
                                 self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
@@ -1240,7 +1274,7 @@ extension AntigravitySessionStore {
                         // (`forceRefresh: false`) instead of discarding 0..N cached history. Never force a
                         // full refresh for a mid-turn Steer, which would drop the optimistic steered message.
                         // Never cancel an in-flight history load (sending while the conversation is loading).
-                        self.syncStepsForCascade(
+                        self.followAfterSending(
                             targetCascadeId,
                             pollUntilIdle: true,
                             forceRefresh: engineRef == nil && !resolvedDeliveryStrategy.isSteer,
@@ -1404,7 +1438,7 @@ extension AntigravitySessionStore {
                         await storeRef.saveFailedSend(failedRecord)
                         self.inFlightClientMessageIds.remove(clientMessageId)
                         self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
-                        self.stepLoadErrorText = Self.formatSendBannerMessage(formatted)
+                        self.showSendFailure(formatted, in: targetCascadeId)
                         if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                             self.summaries[sumIdx].status = .error
                             self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
@@ -3569,7 +3603,7 @@ extension AntigravitySessionStore {
             }
             syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
             if !isNetworkingSuspended {
-                syncStepsForCascade(resolvedCid, pollUntilIdle: effectiveAllow, forceRefresh: false, bypassIdleCache: true)
+                followAfterSending(resolvedCid, pollUntilIdle: effectiveAllow, bypassIdleCache: true)
             }
             onWatchCompanionStateDidChange?(true)
             return true
@@ -3598,7 +3632,7 @@ extension AntigravitySessionStore {
                 )
                 syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
                 if !isNetworkingSuspended {
-                    syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: false, bypassIdleCache: true)
+                    followAfterSending(resolvedCid, pollUntilIdle: false, bypassIdleCache: true)
                 }
                 onWatchCompanionStateDidChange?(true)
                 return true

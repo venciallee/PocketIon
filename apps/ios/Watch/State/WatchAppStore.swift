@@ -89,7 +89,9 @@ public final class WatchAppStore {
     public private(set) var verificationToastLog: [String] = []
 
     // MARK: - Navigation & Sheet State
-    public var navigationPath: [WatchNavigationDestination] = []
+    public var navigationPath: [WatchNavigationDestination] = [] {
+        didSet { dropClosedTranscripts() }
+    }
     public var isVoiceSheetPresented: Bool = false
     /// `nil` means creating a brand-new task (`To: New task`), matching the top-right mic CTA on `W01_SESSIONS`.
     /// Non-nil targets an existing session (from `W03` chat FAB or `W08` Reply by voice).
@@ -102,6 +104,16 @@ public final class WatchAppStore {
     public var proceededArtifactIds: Set<String> = []
     public var isAuthorizingApproval: Bool = false
     public var loadingDetailCascadeIds: Set<String> = []
+    /// Conversations whose last load failed, until a later load succeeds.
+    public var detailFailureByCascadeId: [String: WatchDetailFailure] = [:]
+    /// Messages of open conversations. See `WatchAppStore+Transcript`.
+    var transcripts: [String: WatchTranscript] = [:]
+    var earlierLoads: [String: WatchEarlierLoad] = [:]
+    /// Set by the open chat, so that earlier messages wait until it has come to rest.
+    @ObservationIgnored var isChatScrolling = false
+    @ObservationIgnored var detailStamps: [String: Int] = [:]
+    @ObservationIgnored var verificationEarlierFailures = 0
+    private static let detailRetryDelays: [Duration] = [.seconds(2), .seconds(5)]
 
     // MARK: - Path A Voice Engine
     public let voiceEngine = WatchVoiceEngine()
@@ -333,6 +345,7 @@ public final class WatchAppStore {
             navigationPath = [.devices]
         case .chatStream:
             navigationPath = [.chat(cascadeId: WatchVerificationFixtures.rateLimiterCascadeId)]
+            openVerificationLongChatIfRequested()
         case .artifactSummary:
             navigationPath = [
                 .chat(cascadeId: WatchVerificationFixtures.rateLimiterCascadeId),
@@ -644,7 +657,8 @@ public final class WatchAppStore {
 
     /// Chat bubbles rendered in `W03_CHAT_STREAM`, merging locally queued/failed Watch replies cleanly.
     public func displayedMessages(for session: WatchSessionSnapshot) -> [WatchChatBubbleItem] {
-        var messages = session.recentMessages
+        var messages = transcripts[session.cascadeId]?.displayMessages(preview: session.recentMessages)
+            ?? session.recentMessages
         let existingCommandIds = Set(messages.compactMap(\.commandId))
         let locals = localQueuedMessages(for: session.cascadeId)
         for item in locals where !existingCommandIds.contains(item.commandId) {
@@ -676,12 +690,12 @@ public final class WatchAppStore {
         loadingDetailCascadeIds.contains(cascadeId)
     }
 
-    /// Fetches full chat messages / artifact / diff details from iPhone on demand when the user opens
-    /// a lightweight historical session row whose details were omitted from the main snapshot.
+    /// Loads the latest messages, walkthrough and changes from iPhone when a conversation is opened.
+    /// List rows only carry a short preview, which stays on screen until this arrives.
     public func requestSessionDetailIfNeeded(for cascadeId: String, force: Bool = false) {
         guard !isVerificationMode, !cascadeId.isEmpty else { return }
         guard let existing = snapshot.sessions.first(where: { $0.cascadeId == cascadeId }) else { return }
-        if !force && existing.hasHydratedDetails {
+        if !force && existing.hasHydratedDetails && transcripts[cascadeId] != nil {
             return
         }
         guard isPhoneReachable else { return }
@@ -691,27 +705,22 @@ public final class WatchAppStore {
         detailFetchGenerationByCascadeId[cascadeId] = nextGen
         loadingDetailCascadeIds.insert(cascadeId)
 
-        let command = WatchRemoteCommand(kind: .fetchSessionDetail, cascadeId: cascadeId)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let ack = await self.sendLiveCommandWithReply(command)
+            var (ack, failure) = await self.fetchSessionDetail(cascadeId)
+            for delay in Self.detailRetryDelays where failure?.allowsAutomaticRetry == true {
+                try? await Task.sleep(for: delay)
+                guard self.isPhoneReachable, self.detailFetchGenerationByCascadeId[cascadeId] == nextGen else { break }
+                (ack, failure) = await self.fetchSessionDetail(cascadeId)
+            }
             guard self.detailFetchGenerationByCascadeId[cascadeId] == nextGen else { return }
             self.loadingDetailCascadeIds.remove(cascadeId)
+            self.detailFailureByCascadeId[cascadeId] = failure
             if let detail = ack.sessionDetail {
+                if self.transcripts[cascadeId] == nil { await self.waitForScrollToStop() }
                 self.applyHydratedSessionDetail(detail)
             }
         }
-    }
-
-    /// Merges an on-demand hydrated `WatchSessionSnapshot` into `snapshot.sessions` in place.
-    public func applyHydratedSessionDetail(_ detail: WatchSessionSnapshot) {
-        guard let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == detail.cascadeId }) else {
-            return
-        }
-        var hydrated = detail
-        hydrated.hasHydratedDetails = true
-        snapshot.sessions[idx] = hydrated
-        persistCachedSnapshot()
     }
 
     public var isVoiceNewTask: Bool {
@@ -997,9 +1006,9 @@ public final class WatchAppStore {
                 showToast(link.queuedToastText, showsClockIcon: true)
             } else {
                 if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == targetId }) {
-                    snapshot.sessions[idx].recentMessages.append(
-                        WatchChatBubbleItem(isUser: true, isVoiceInput: true, text: text)
-                    )
+                    let bubble = Self.sentBubble(for: command)
+                    snapshot.sessions[idx].recentMessages.append(bubble)
+                    echoSentMessage(bubble, in: targetId)
                     snapshot.sessions[idx].status = .running
                     snapshot.sessions[idx].statusSubtitle = "Running"
                 }
@@ -1035,7 +1044,7 @@ public final class WatchAppStore {
                 deviceId: targetDeviceId,
                 text: text
             )
-            let newId = "cas-watch-\(command.id.prefix(6).lowercased())"
+            let newId = Self.placeholderTaskId(for: command)
             let newTitle = WatchRemoteCommand.derivedTaskTitle(from: text)
 
             isVoiceListening = false
@@ -1074,9 +1083,7 @@ public final class WatchAppStore {
                     hostId: targetDeviceId,
                     hostName: targetDeviceName,
                     hostOnline: targetOnline,
-                    recentMessages: [
-                        WatchChatBubbleItem(isUser: true, isVoiceInput: true, text: text)
-                    ]
+                    recentMessages: [Self.sentBubble(for: command)]
                 )
                 snapshot.sessions.insert(newSession, at: 0)
                 WatchHaptics.success()
@@ -1113,9 +1120,9 @@ public final class WatchAppStore {
             persistQueuedMessages()
             if !existing.isNewTask,
                let sIdx = snapshot.sessions.firstIndex(where: { $0.cascadeId == existing.cascadeId }) {
-                snapshot.sessions[sIdx].recentMessages.append(
-                    WatchChatBubbleItem(isUser: true, isVoiceInput: true, text: existing.text)
-                )
+                let bubble = Self.sentBubble(for: freshCommand)
+                snapshot.sessions[sIdx].recentMessages.append(bubble)
+                echoSentMessage(bubble, in: existing.cascadeId)
                 snapshot.sessions[sIdx].status = .running
                 snapshot.sessions[sIdx].statusSubtitle = "Running"
                 persistCachedSnapshot()
@@ -1599,7 +1606,11 @@ public final class WatchAppStore {
 
         let effectiveFocusId = focusCascadeId ?? focusedCascadeId
         guard let data = WatchConnectivityCodec.encodeCommand(
-            WatchRemoteCommand(kind: .requestRefresh, cascadeId: effectiveFocusId)
+            WatchRemoteCommand(
+                kind: .requestRefresh,
+                cascadeId: effectiveFocusId,
+                knownDetailStamp: effectiveFocusId.flatMap { detailStamps[$0] }
+            )
         ) else {
             refreshInitialSyncRunningState()
             return
@@ -1622,7 +1633,10 @@ public final class WatchAppStore {
                     self.isRefreshingFromPhone = false
                     self.isPhoneReachable = true
                     if let updated = ack.updatedSnapshot {
-                        self.applyReceivedSnapshot(updated)
+                        self.applyReceivedSnapshot(updated, refetchesOpenChat: ack.sessionDetail == nil)
+                        if let detail = ack.sessionDetail {
+                            self.applyHydratedSessionDetail(detail, stamp: ack.detailStamp)
+                        }
                     } else if !ack.accepted && allowColdWakeRetry {
                         self.scheduleColdWakeRefreshRetry()
                     }
@@ -1865,7 +1879,7 @@ public final class WatchAppStore {
 
     /// Sends a live-only command (approvals, denials, proceed, accept-all) via `sendMessage` with reply handler.
     /// NEVER falls back to `transferUserInfo`.
-    private func sendLiveCommandWithReply(_ command: WatchRemoteCommand) async -> WatchCommandAck {
+    func sendLiveCommandWithReply(_ command: WatchRemoteCommand) async -> WatchCommandAck {
         guard !isVerificationMode else {
             return WatchCommandAck(accepted: true)
         }
@@ -1911,13 +1925,76 @@ public final class WatchAppStore {
               let data = WatchConnectivityCodec.encodeCommand(command) else { return }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         if session.isReachable {
-            session.sendMessageNonisolated(payload, replyHandler: nil) { _ in
-                WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
-            }
+            session.sendMessageNonisolated(
+                payload,
+                replyHandler: { [weak self] reply in
+                    let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
+                    Task { @MainActor [weak self] in self?.handleMessageAck(ack, for: command) }
+                },
+                errorHandler: { [weak self] _ in
+                    // iPhone drops the second copy if this one did arrive.
+                    WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
+                    Task { @MainActor [weak self] in self?.keepUnsentMessage(command, as: .queued) }
+                }
+            )
         } else {
             session.transferUserInfo(payload)
         }
         #endif
+    }
+
+    private static func sentBubble(for command: WatchRemoteCommand) -> WatchChatBubbleItem {
+        WatchChatBubbleItem(id: "sent-\(command.id)", isUser: true, isVoiceInput: true, text: command.text ?? "")
+    }
+
+    private static func placeholderTaskId(for command: WatchRemoteCommand) -> String {
+        "cas-watch-\(command.id.prefix(6).lowercased())"
+    }
+
+    /// iPhone's answer to a reply or a new task.
+    func handleMessageAck(_ ack: WatchCommandAck, for command: WatchRemoteCommand) {
+        if !ack.accepted {
+            keepUnsentMessage(command, as: .failed)
+            WatchHaptics.failure()
+            showToast(ack.reason ?? "Not sent · Try again")
+        }
+        if let updated = ack.updatedSnapshot { applyReceivedSnapshot(updated) }
+    }
+
+    /// Takes back "Sent": the message stays on the Watch as queued or as "Not sent · Send again".
+    func keepUnsentMessage(_ command: WatchRemoteCommand, as state: WatchQueuedDeliveryState) {
+        if let idx = queuedMessages.firstIndex(where: { $0.commandId == command.id }) {
+            queuedMessages[idx].state = state
+        } else {
+            let isNewTask = command.kind == .createVoiceTask
+            let bubbleId = Self.sentBubble(for: command).id
+            let cascadeId = isNewTask ? Self.placeholderTaskId(for: command) : command.cascadeId ?? ""
+            let text = command.text ?? ""
+            let title = isNewTask
+                ? WatchRemoteCommand.derivedTaskTitle(from: text)
+                : session(for: cascadeId)?.title ?? ""
+            queuedMessages.append(WatchLocalQueuedMessage(
+                commandId: command.id,
+                cascadeId: cascadeId,
+                deviceId: command.deviceId,
+                isNewTask: isNewTask,
+                title: title,
+                text: text,
+                createdAt: command.createdAt,
+                state: state,
+                rowReason: WatchLinkState.phoneUnreachable.queuedRowSuffix,
+                bubbleReason: WatchLinkState.phoneUnreachable.queuedBubbleSuffix
+            ))
+            if isNewTask {
+                snapshot.sessions.removeAll { $0.cascadeId == cascadeId }
+            } else if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == cascadeId }) {
+                snapshot.sessions[idx].recentMessages.removeAll { $0.id == bubbleId }
+                transcripts[cascadeId] = transcripts[cascadeId]?.removingEcho(id: bubbleId)
+            }
+            persistCachedSnapshot()
+        }
+        persistQueuedMessages()
+        scheduleQueueExpiryCheckIfNeeded()
     }
 
     private func sendCommand(_ command: WatchRemoteCommand) {
@@ -1938,19 +2015,14 @@ public final class WatchAppStore {
         #endif
     }
 
-    fileprivate func applyReceivedSnapshot(_ nextSnapshot: WatchCompanionSnapshot) {
+    fileprivate func applyReceivedSnapshot(_ nextSnapshot: WatchCompanionSnapshot, refetchesOpenChat: Bool = true) {
         guard !isVerificationMode else { return }
         if hasSyncedFromPhone && nextSnapshot.generatedAt < snapshot.generatedAt {
             return
         }
         let previousById = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.cascadeId, $0) })
         let hadPriorSync = hasSyncedFromPhone
-        let viewedChatCascadeIds: Set<String> = Set(navigationPath.compactMap { route in
-            switch route {
-            case .chat(let cid), .artifact(let cid), .changes(let cid): return cid
-            case .devices: return nil
-            }
-        })
+        let viewedChatCascadeIds = refetchesOpenChat ? openCascadeIds : []
 
         var mergedSnapshot = nextSnapshot
         var refreshViewedCascadeIds: [String] = []
@@ -2165,7 +2237,7 @@ public final class WatchAppStore {
         return (try? decoder.decode([WatchLocalQueuedMessage].self, from: data)) ?? []
     }
 
-    private func persistCachedSnapshot() {
+    func persistCachedSnapshot() {
         guard !isVerificationMode,
               let data = WatchConnectivityCodec.encodeSnapshot(snapshot) else { return }
         UserDefaults.standard.set(data, forKey: Self.cachedSnapshotDefaultsKey)

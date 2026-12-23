@@ -228,30 +228,33 @@ extension AntigravitySessionStore {
         } else { return nil }
     }
 
-    public func checkPendingApproval(_ cid: String) async {
-        guard !isNetworkingSuspended, isDeviceNetworkReachable, let check = pendingApprovalChecks[cid],
-              checkingApprovalIDs.insert(check.id).inserted else { return }
+    /// `allowWhileSuspended` is for Watch requests, which prepare their own background transport.
+    /// Returns the error when the result could not be read.
+    @discardableResult
+    public func checkPendingApproval(_ cid: String, allowWhileSuspended: Bool = false) async -> (any Error)? {
+        guard allowWhileSuspended || !isNetworkingSuspended, isDeviceNetworkReachable, let check = pendingApprovalChecks[cid],
+              checkingApprovalIDs.insert(check.id).inserted else { return nil }
         defer { checkingApprovalIDs.remove(check.id) }
         let step = check.step
         let source = step.effectiveApprovalTargetCascadeId
         let index = step.sourceStepIndex ?? step.stepIndex
-        guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return }
+        guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return nil }
         let live: CascadeStep?
         do {
             live = try await readApprovalStep(cid, step: step, owner: check.owner, cloud: check.cloud)
         } catch {
             recordConnectionDiagnostic(code: "approval-check", detail: "step=\(index) error=\(DrawerRefreshJournal.failure(error))")
-            return
+            return error
         }
         guard let live, live.cascadeId == source, live.stepIndex == index,
               live.isWaitingForUser || [.done, .cancelled, .error].contains(live.status),
               check.trajectory == nil || live.sourceTrajectoryId == nil || check.trajectory == live.sourceTrajectoryId,
-              pendingApprovalChecks[cid]?.id == check.id else { return }
+              pendingApprovalChecks[cid]?.id == check.id else { return nil }
         let sum = summaries.firstIndex { $0.cascadeId == cid }
         if let sum {
-            guard summaries[sum].originInstanceUuid == check.owner else { return }
+            guard summaries[sum].originInstanceUuid == check.owner else { return nil }
             if !step.isSubagentWaitingStep, let tid = check.trajectory,
-               let current = summaries[sum].trajectoryId, tid != current { return }
+               let current = summaries[sum].trajectoryId, tid != current { return nil }
         }
         // Never replace the conversation with a one-step page or turn DONE into approval success.
         let hostId = check.owner ?? (check.cloud ? "cloud" : activeHost.instanceId)
@@ -304,5 +307,6 @@ extension AntigravitySessionStore {
         pendingApprovalChecks.removeValue(forKey: cid)
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-check", detail: "step=\(index) waiting=\(live.isWaitingForUser)")
+        return nil
     }
 }
