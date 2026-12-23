@@ -4480,14 +4480,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostPill.waitForExistence(timeout: 8))
         XCTAssertTrue(searchButton.waitForExistence(timeout: 8))
 
+        // Right after connecting, a background check turns Online into Syncing for a moment and back.
+        // The value and the label are two reads, so wait until both show the settled state.
         XCTAssertTrue(
-            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" },
-            "Host switcher pill must reach Online before opening menu"
-        )
-        XCTAssertEqual(
-            hostPill.label,
-            "Mac",
-            "Host switcher pill must preserve live accessibility label while keeping anchor decoupled from visual capsule"
+            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
+            "Host switcher pill must settle on Online and its live accessibility label before opening menu (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
         )
         XCTAssertLessThanOrEqual(
             sidebarButton.frame.maxX,
@@ -4541,10 +4538,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         server.setSimulatedOffline(false)
         XCTAssertTrue(
             // Reconnect waits on the offline probe backoff; this test asserts menu anchoring, not recovery latency.
-            // It may say "Syncing" once more in between, so value and label have to agree at the same time.
             waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
-            "Host switcher pill and its label must recover to Online while menu is open "
-                + "(value \(String(describing: hostPill.value)), label \(hostPill.label))"
+            "Host switcher pill must recover to Online and its plain label while menu is open (value=\(String(describing: hostPill.value)), label=\(hostPill.label))"
         )
         let recoveredFrame = allHostsOption.frame
         XCTAssertLessThanOrEqual(
