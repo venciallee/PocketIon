@@ -191,6 +191,17 @@ internal fun shouldSnapListToBottomOnTailFollow(
     return isInitialAnchor || didBackfillHistoryPrepend || isAutoScrollPinnedToBottom
 }
 
+/**
+ * Verification / offline-demo chats never tail-follow, and they render the approval card inline
+ * (live chats dock it above the composer). Open those chats at the bottom so neither the composer
+ * nor the scroll-to-bottom arrow covers Deny / Allow.
+ */
+internal fun shouldOpenDemoChatAtInlineApproval(
+    isVerificationMode: Boolean,
+    hasPendingApproval: Boolean,
+    hasRenderedRows: Boolean,
+): Boolean = isVerificationMode && hasPendingApproval && hasRenderedRows
+
 // -----------------------------------------------------------------------------
 // P0-4: Separated Body Completeness Predicates & Extended ChatOpenTimeline Tracker
 // -----------------------------------------------------------------------------

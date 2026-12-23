@@ -47,6 +47,7 @@ ALL_XCUITESTS: list[str] = [
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
     "testHomeUnreadSectionMarkAllReadAndUndo",
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
+    "testDemoChatOpensWithApprovalButtonsUncovered",
     "testLongPasteBecomesComposerCardEditRemoveAndSend",
 ]
 
@@ -631,6 +632,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposeFABStartCascadeAndStreamedReply",
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
+            "testDemoChatOpensWithApprovalButtonsUncovered",
+            "testLongTextMessageCardOpenCopyAndPreserveScroll",
+            "testLongPasteBecomesComposerCardEditRemoveAndSend",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -672,6 +676,8 @@ def classify_file(path: str) -> dict[str, Any]:
             "testLiveAddContextWebParityEndToEnd",
             "testQueuedMessagesInlineBubblesAndSendNowOrder",
             "testExpandedComposerModelChipShowsFullNameWithoutClipping",
+            "testLongTextMessageCardOpenCopyAndPreserveScroll",
+            "testLongPasteBecomesComposerCardEditRemoveAndSend",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]

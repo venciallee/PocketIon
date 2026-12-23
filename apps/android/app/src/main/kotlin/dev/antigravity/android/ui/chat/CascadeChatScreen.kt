@@ -4946,6 +4946,15 @@ fun CascadeChatScreen(
                     }
                 }
 
+                val opensAtInlineDemoApproval = shouldOpenDemoChatAtInlineApproval(
+                    isVerificationMode = coordinator.isVerificationMode,
+                    hasPendingApproval = pendingWaitingStep != null,
+                    hasRenderedRows = renderedRows.isNotEmpty(),
+                )
+                LaunchedEffect(activeCascadeId, opensAtInlineDemoApproval) {
+                    if (opensAtInlineDemoApproval) snapListToBottom(maxPasses = 4, requiredSettledFrames = 2)
+                }
+
                 // Manual sentinel tap triggers explicit local expansion via the same prepare/commit path.
                 LaunchedEffect(activeCascadeId, olderMessagesLoadNonce) {
                     if (olderMessagesLoadNonce <= 0 || isPullRefreshing) return@LaunchedEffect
