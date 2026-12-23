@@ -1564,22 +1564,29 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(Set(allSnap.sessions.map(\.cascadeId)), Set(["cas-mbp", "cas-studio", "cas-cloud"]))
         XCTAssertTrue(allSnap.sessions.first(where: { $0.cascadeId == "cas-mbp" })?.statusSubtitle.hasPrefix("MacBook Pro · ") == true)
 
-        // 2. Specific local host scope -> only that host's sessions appear, without redundant host prefix.
+        // 2. Specific local host scope -> active host filters to its sessions while up to 4 per other host are cached for instant Watch switching.
         store.selectHostScope(.localHost(id: "mac-1", name: "MacBook Pro"))
         let mbpSnap = WatchCompanionProjector.project(from: store)
         XCTAssertEqual(mbpSnap.activeDeviceId, "mac-1")
         XCTAssertEqual(mbpSnap.activeDeviceKind, .laptop)
+        XCTAssertEqual(mbpSnap.showsAllHosts, false)
         XCTAssertEqual(mbpSnap.devices.first(where: { $0.id == "all" })?.isSelected, false)
         XCTAssertEqual(mbpSnap.devices.first(where: { $0.id == "mac-1" })?.isSelected, true)
-        XCTAssertEqual(mbpSnap.sessions.map(\.cascadeId), ["cas-mbp"])
-        XCTAssertEqual(mbpSnap.sessions.first?.statusSubtitle, "2 of 5")
+        let mbpDisplayed = mbpSnap.sessions.filter { $0.belongsToActiveHost(in: mbpSnap) }
+        XCTAssertEqual(mbpDisplayed.map(\.cascadeId), ["cas-mbp"])
+        XCTAssertEqual(mbpDisplayed.first?.statusSubtitle, "2 of 5")
+        XCTAssertTrue(mbpSnap.sessions.contains(where: { $0.cascadeId == "cas-studio" && $0.hostId == "studio-2" }))
+        XCTAssertTrue(mbpSnap.sessions.contains(where: { $0.cascadeId == "cas-cloud" && $0.hostId == "cloud" }))
 
-        // 3. Cloud scope -> only Cloud sessions appear.
+        // 3. Cloud scope -> active host filters to Cloud sessions without a redundant "Cloud · " prefix.
         store.selectHostScope(.antigravityCloud)
         let cloudSnap = WatchCompanionProjector.project(from: store)
         XCTAssertEqual(cloudSnap.activeDeviceId, "cloud")
         XCTAssertEqual(cloudSnap.activeDeviceKind, .cloud)
-        XCTAssertEqual(cloudSnap.sessions.map(\.cascadeId), ["cas-cloud"])
+        XCTAssertEqual(cloudSnap.showsAllHosts, false)
+        let cloudDisplayed = cloudSnap.sessions.filter { $0.belongsToActiveHost(in: cloudSnap) }
+        XCTAssertEqual(cloudDisplayed.map(\.cascadeId), ["cas-cloud"])
+        XCTAssertEqual(cloudDisplayed.first?.statusSubtitle, "1 of 3")
 
         // 4. Single concrete host (no Cloud) -> no redundant All hosts entry.
         store.hosts = [macBook]

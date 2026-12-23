@@ -191,41 +191,87 @@ final class PocketIonWatchUITests: XCTestCase {
         element.tap()
     }
 
+    /// The name that Home shows for 3 s. Identifier and text are matched in one query, because the name can fold
+    /// away between finding it and reading it.
+    private func activeDeviceLabel(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons
+            .matching(identifier: "watch.home.activeDeviceLabel")
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", name))
+            .firstMatch
+    }
+
+    /// A tap opens Devices only while Home shows the active name; after 3 s it just shows the name again.
+    /// A slow simulator can miss that window, so this gets a second, quicker try.
+    private func openDevicesFromHome(
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let title = app.staticTexts["Devices"]
+        let button = app.buttons["watch.home.devicesButton"]
+        button.tap()
+        if !title.waitForExistence(timeout: 4) {
+            // The name has folded again by now: one tap shows it, the next one opens Devices.
+            button.tap()
+            button.tap()
+        }
+        XCTAssertTrue(title.waitForExistence(timeout: 6), "Expected Devices to open from Home", file: file, line: line)
+    }
+
     // MARK: - WTC-01 & WTC-02: Sessions Home & Online Devices Switching
 
     func testWTC01_WTC02_HomeSessionsAndDeviceSwitching() {
         let app = launchWatchApp(verifyScene: "W01_SESSIONS")
 
-        XCTAssertTrue(app.staticTexts["Agents"].waitForExistence(timeout: 8))
+        let homeTitle = app.staticTexts["watch.home.title"]
+        XCTAssertTrue(homeTitle.waitForExistence(timeout: 8))
+        XCTAssertEqual(homeTitle.label, "PocketIon")
+        XCTAssertTrue(app.staticTexts["PocketIon"].exists)
         XCTAssertTrue(app.buttons["watch.home.devicesButton"].exists)
         XCTAssertTrue(app.buttons["watch.home.voiceButton"].exists)
-        let activeDeviceBtn = app.buttons["watch.home.activeDeviceLabel"]
-        XCTAssertTrue(activeDeviceBtn.exists)
 
+        // MacBook Pro is active initially: MacBook Pro sessions show, Cloud session is filtered out.
         let rateLimiterBtn = app.buttons["watch.home.session.cas-rate-limiter"]
         XCTAssertTrue(rateLimiterBtn.waitForExistence(timeout: 5))
         XCTAssertTrue(rateLimiterBtn.label.localizedCaseInsensitiveContains("Rate limiter"))
         XCTAssertTrue(rateLimiterBtn.label.localizedCaseInsensitiveContains("Approve command"))
-        XCTAssertTrue(waitForTextAnywhere("Dark mode settings", in: app, timeout: 4))
+        XCTAssertFalse(app.buttons["watch.home.session.cas-dark-mode-settings"].exists)
 
-        // Tap top-left Devices button -> W02_DEVICES
+        // Tap 1 on top-left Devices button expands Name out; Tap 2 opens W02_DEVICES.
         app.buttons["watch.home.devicesButton"].tap()
-        XCTAssertTrue(app.staticTexts["Devices"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["watch.devices.back"].exists)
-        XCTAssertTrue(app.buttons["watch.devices.row.macbook-pro"].exists)
-        XCTAssertTrue(app.buttons["watch.devices.row.cloud"].exists)
-        XCTAssertTrue(app.buttons["watch.devices.row.office-imac"].exists)
-
-        // Select Cloud -> returns to W01_SESSIONS and updates active device label
-        tapScrollingIfNeeded(app.buttons["watch.devices.row.cloud"], in: app)
-        XCTAssertTrue(app.staticTexts["Agents"].waitForExistence(timeout: 6))
-        // "Cloud" also appears in a session subtitle, so check the active device label itself.
-        let activeAfterSwitch = app.buttons["watch.home.activeDeviceLabel"]
-        XCTAssertTrue(activeAfterSwitch.waitForExistence(timeout: 5))
         XCTAssertTrue(
-            activeAfterSwitch.label.localizedCaseInsensitiveContains("Cloud"),
-            "Active device label should read Cloud, got \(activeAfterSwitch.label)"
+            activeDeviceLabel("MacBook Pro", in: app).waitForExistence(timeout: 4),
+            "Expected Home to show MacBook Pro as the active device"
         )
+        openDevicesFromHome(in: app)
+        XCTAssertTrue(app.buttons["watch.devices.back"].exists)
+        XCTAssertTrue(app.buttons["watch.devices.row.all"].exists)
+        XCTAssertTrue(app.buttons["watch.devices.row.macbook-pro"].exists)
+        XCTAssertTrue(ensureVisible(app.buttons["watch.devices.row.cloud"], in: app, maxSwipes: 2))
+        XCTAssertTrue(ensureVisible(app.buttons["watch.devices.row.office-imac"], in: app, maxSwipes: 3))
+
+        // Tapping offline host keeps Devices open and shows offline toast.
+        tapScrollingIfNeeded(app.buttons["watch.devices.row.office-imac"], in: app)
+        XCTAssertTrue(waitForToast("Office iMac is offline", in: app))
+        XCTAssertTrue(app.staticTexts["Devices"].exists)
+        waitForToastToClear(in: app)
+
+        // Select Cloud -> returns to W01_SESSIONS, expands Name out for Cloud, and filters list to Cloud.
+        tapScrollingIfNeeded(app.buttons["watch.devices.row.cloud"], in: app)
+        XCTAssertTrue(
+            activeDeviceLabel("Cloud", in: app).waitForExistence(timeout: 6),
+            "Expected Home to show Cloud as the active device after picking it"
+        )
+        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["watch.home.session.cas-dark-mode-settings"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["watch.home.session.cas-rate-limiter"].exists)
+
+        // Open Devices again and select All hosts.
+        openDevicesFromHome(in: app)
+        tapScrollingIfNeeded(app.buttons["watch.devices.row.all"], in: app)
+        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["watch.home.session.cas-rate-limiter"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["watch.home.session.cas-dark-mode-settings"].waitForExistence(timeout: 4))
     }
 
     // MARK: - WTC-03 & WTC-04: Chat Stream -> Artifact Walkthrough -> See Changes
@@ -354,7 +400,7 @@ final class PocketIonWatchUITests: XCTestCase {
         app.buttons["watch.voice.stopButton"].tap()
         sendButton.tap()
 
-        XCTAssertTrue(app.staticTexts["Agents"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
     }
 
     // MARK: - WTC-08 & WTC-09: Approval Notification Allow / Deny / Reply by Voice
@@ -366,7 +412,7 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(appAllow.staticTexts["watch.approval.command"].exists)
         XCTAssertTrue(appAllow.buttons["watch.approval.deny"].exists)
         tapScrollingIfNeeded(appAllow.buttons["watch.approval.allow"], in: appAllow)
-        XCTAssertTrue(appAllow.staticTexts["Agents"].waitForExistence(timeout: 6))
+        XCTAssertTrue(appAllow.staticTexts["PocketIon"].waitForExistence(timeout: 6))
 
         // Branch 2: Reply by voice transitions straight into W07_VOICE_INPUT
         let appReply = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
@@ -415,7 +461,7 @@ final class PocketIonWatchUITests: XCTestCase {
         )
 
         app.buttons["watch.voice.sendButton"].tap()
-        XCTAssertTrue(app.staticTexts["Agents"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))
         XCTAssertTrue(waitForTextAnywhere("Fix flaky webhook retries", in: app, timeout: 5))
     }
 
@@ -502,11 +548,11 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(appNonCommand.buttons["watch.chat.voiceFab"].waitForExistence(timeout: 6))
         XCTAssertTrue(appNonCommand.staticTexts["Rate limiter"].exists)
 
-        // 5. Allow returns to where you came from (Agents home)
+        // 5. Allow returns to where you came from (PocketIon home)
         let appAllow = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION")
         XCTAssertTrue(appAllow.buttons["watch.approval.allow"].waitForExistence(timeout: 8))
         appAllow.buttons["watch.approval.allow"].tap()
-        XCTAssertTrue(appAllow.staticTexts["Agents"].waitForExistence(timeout: 6))
+        XCTAssertTrue(appAllow.staticTexts["PocketIon"].waitForExistence(timeout: 6))
     }
 
     // MARK: - WTC-18: Watch v4 Frame Layout & Snapshot Verification (Clock Band + Control Row Non-Overlap)
@@ -543,10 +589,11 @@ final class PocketIonWatchUITests: XCTestCase {
                 "Scene \(scene) control row minY (\(controlFrame.minY)) overlaps top clock band"
             )
 
-            let pageTitle = app.staticTexts["watch.frame.pageTitle"]
+            let pageTitleId = (scene == "W01_SESSIONS") ? "watch.home.title" : "watch.frame.pageTitle"
+            let pageTitle = app.staticTexts[pageTitleId]
             XCTAssertTrue(
                 pageTitle.waitForExistence(timeout: 6),
-                "Scene \(scene) must render clock-band pageTitle"
+                "Scene \(scene) must render clock-band pageTitle (\(pageTitleId))"
             )
             XCTAssertLessThanOrEqual(
                 pageTitle.frame.maxY,

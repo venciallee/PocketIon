@@ -565,11 +565,15 @@ public final class WatchConnectivityBridge: NSObject {
             guard !trimmed.isEmpty else {
                 return WatchCommandAck(accepted: false, reason: "Empty request")
             }
+            let previousScope = store.selectedHostScope
             if let deviceId = command.deviceId, !deviceId.isEmpty {
                 applyDeviceSelection(deviceId, in: store)
             }
             let title = WatchRemoteCommand.derivedTaskTitle(from: trimmed)
             store.createNewCascade(title: title, initialPrompt: trimmed)
+            if previousScope == .allHosts {
+                store.selectHostScope(.allHosts)
+            }
             trackedWatchMessages[command.id] = TrackedWatchMessage(
                 commandId: command.id,
                 cascadeId: store.activeCascadeId,
