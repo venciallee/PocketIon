@@ -921,7 +921,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                     .widgetURL(focusURL)
                 }
             } compactLeading: {
-                // Compact views must hug their content: with `maxWidth: .infinity`, iOS 27 leaves the island empty.
+                // Compact views must hug their content: with `maxWidth: .infinity`, iPhone 18 Pro's narrower island stays empty.
                 PocketIonLiveStatusMark(
                     phase: frontEffectivePhase,
                     size: 22,
