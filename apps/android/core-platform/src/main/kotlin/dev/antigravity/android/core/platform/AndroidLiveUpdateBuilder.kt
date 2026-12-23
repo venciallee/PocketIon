@@ -103,6 +103,7 @@ object AndroidLiveUpdateBuilder {
 
     const val EXTRA_CASCADE_ID: String = "com.thousandtimes.pocketion.extra.CASCADE_ID"
     const val EXTRA_STEP_INDEX: String = "com.thousandtimes.pocketion.extra.STEP_INDEX"
+    const val EXTRA_APPROVAL_REQUEST_ID: String = "com.thousandtimes.pocketion.extra.APPROVAL_REQUEST_ID"
 
     private const val SEGMENT_UNIT: Int = 10
     // PocketIon v2 Tokens (Boards 001 & 142)
@@ -161,6 +162,36 @@ object AndroidLiveUpdateBuilder {
     fun alertNotificationId(cascadeId: String): Int {
         val hash = cascadeId.trim().hashCode() and 0x0FFF_FFFF
         return 50_000 + (hash % 100_000)
+    }
+
+    /** Shown when a notification decision did not reach the host, so the tap never fails silently. */
+    fun buildDecisionNotSentNotification(
+        context: Context,
+        contentIntent: PendingIntent,
+        isChinese: Boolean = false,
+        needsSignIn: Boolean = false,
+    ): Notification {
+        ensureChannels(context)
+        val body = decisionNotSentText(isChinese = isChinese, needsSignIn = needsSignIn)
+        return NotificationCompat.Builder(context, CHANNEL_WAITING_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(COLOR_WAITING)
+            .setContentTitle(if (isChinese) "操作未发送" else "Decision not sent")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setGroup(GROUP_STATUS_ALERTS)
+            .build()
+    }
+
+    internal fun decisionNotSentText(isChinese: Boolean, needsSignIn: Boolean): String = when {
+        needsSignIn && isChinese -> "Google 登录已过期。打开应用重新登录后再决定。"
+        needsSignIn -> "Your Google sign-in expired. Open the app, sign in again, then decide."
+        isChinese -> "这条请求可能已变化，或暂时无法确认。打开对话查看后再决定。"
+        else -> "This request may have changed or could not be confirmed. Open the conversation to review it."
     }
 
     fun buildStatusAlertSpec(

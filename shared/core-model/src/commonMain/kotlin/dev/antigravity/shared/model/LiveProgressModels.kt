@@ -57,6 +57,8 @@ public data class LiveProgressSnapshot(
     public val isStale: Boolean = false,
     public val lastUpdatedAtEpochMs: Long = 0L,
     public val actionFeedback: String? = null,
+    /** Names the request shown here, for a Deny action to send back. Null when it is unknown. */
+    public val pendingApprovalRequestId: String? = null,
 ) {
     /**
      * Returns true when this active snapshot has explicitly been flagged stale or has exceeded

@@ -2160,6 +2160,7 @@ public class CascadeChatDomainStore(
             if (current == filtered) {
                 prev
             } else {
+                unreadApprovalRequest.onStepsChanged(cascadeId, before = current, after = filtered)
                 val nextMap = if (filtered.isEmpty()) {
                     prev.pendingSubagentWaitingStepsByCascadeId - cascadeId
                 } else {
@@ -2192,6 +2193,7 @@ public class CascadeChatDomainStore(
                 val existing = nextMap[cid].orEmpty()
                 if (summaryExtra.isNotEmpty()) {
                     if (existing != summaryExtra) {
+                        unreadApprovalRequest.onStepsChanged(cid, before = existing, after = summaryExtra)
                         nextMap[cid] = summaryExtra
                         changed = true
                     }
@@ -5724,6 +5726,23 @@ public class CascadeChatDomainStore(
         return if (claimed) approvalKey else null
     }
 
+    internal val unreadApprovalRequest = UnreadApprovalRequest(AntigravityCoreCoordinator.UNREAD_REQUEST_HOLD_MS, ::currentTimeMillis)
+
+    /** Says on the card of the request, and in the open chat, why a decision was not carried out. */
+    internal fun showApprovalFailure(cascadeId: String, approvalKey: String, error: Throwable) {
+        val detail = ProtocolCompatibilityEngine.formatUserFacingRpcError(error).trim()
+        _state.update { prev ->
+            prev.copy(
+                approvalFailureByKey = prev.approvalFailureByKey + (approvalKey to detail),
+                stepLoadErrorText = if (prev.activeCascadeId == cascadeId) {
+                    "Approval failed: $detail"
+                } else {
+                    prev.stepLoadErrorText
+                },
+            )
+        }
+    }
+
     internal fun endApprovalSubmission(approvalKey: String) {
         if (approvalKey.isEmpty()) return
         _state.update { prev ->
@@ -5747,6 +5766,7 @@ public class CascadeChatDomainStore(
         summaryTrajectoryId: String? = null,
         isCloud: Boolean = false,
         submissionAlreadyClaimed: Boolean = false,
+        onAlreadySettled: (Throwable) -> Unit = {},
     ): CascadeUserInteractionPayload {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         invalidateFreshness(targetCascadeId)
@@ -5867,6 +5887,7 @@ public class CascadeChatDomainStore(
                         },
                     )
                 }
+                onAlreadySettled(e)
                 return payload
             }
             // A missing reply does not establish failure. Never resurrect a gate advanced by a stream.
@@ -5889,17 +5910,7 @@ public class CascadeChatDomainStore(
                     projectionStorage.saveSteps(targetCascadeId, rolledBack)
                 }
             }
-            val detail = ProtocolCompatibilityEngine.formatUserFacingRpcError(e).trim()
-            _state.update { prev ->
-                prev.copy(
-                    approvalFailureByKey = prev.approvalFailureByKey + (approvalKey to detail),
-                    stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId) {
-                        "Approval failed: $detail"
-                    } else {
-                        prev.stepLoadErrorText
-                    },
-                )
-            }
+            showApprovalFailure(targetCascadeId, approvalKey, e)
             throw e
         } finally {
             _state.update { prev ->
@@ -6895,6 +6906,7 @@ public class CascadeChatDomainStore(
             val displayItems = CascadeDisplayItem.buildDisplayItems(merged)
             val nextRev = ++nextTimelineRevision
             val contentChanged = previousStepsSnapshot != merged
+            if (contentChanged) unreadApprovalRequest.onStepsChanged(cascadeId, before = previousStepsSnapshot, after = merged)
             val nextContentRev = if (contentChanged) bumpContentRevision(cascadeId) else contentRevision(cascadeId)
             val computedChangedInterval = changedIntervalHint ?: computeChangedInterval(previousStepsSnapshot, merged)
             var racedWithNewOptimisticTurn = false

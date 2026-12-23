@@ -3522,6 +3522,9 @@ public struct CascadeChatViewController: View {
             .task(id: store.activeCascadeId) {
                 await handleActiveCascadeTask()
             }
+            .task(id: "\(store.activeCascadeId)|\(store.activeSteps.isEmpty)") {
+                await prewarmInlineWebPreviews()
+            }
             .onDisappear {
                 handleChatDisappear()
             }
@@ -3603,6 +3606,15 @@ public struct CascadeChatViewController: View {
                 verifyEndToEnd: false
             )
         }
+    }
+
+    @MainActor
+    private func prewarmInlineWebPreviews() async {
+        #if canImport(WebKit) && canImport(UIKit)
+        guard !store.isVerificationMode else { return }
+        TurnDiffReviewViewController.warmUpListTypes()
+        await InlineWebPreviewPrewarmer.prewarmIfNeeded(for: store.activeSteps) { store.isUiBusyForPreload }
+        #endif
     }
 
     private func handleChatDisappear() {

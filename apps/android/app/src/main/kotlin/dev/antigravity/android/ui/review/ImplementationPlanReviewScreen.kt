@@ -56,7 +56,6 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
-import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
 import kotlinx.coroutines.CancellationException
@@ -122,7 +121,8 @@ fun ImplementationPlanReviewScreen(
         }
     }
     val waitingStep = remember(chatState.activeSteps) {
-        chatState.activeSteps.lastOrNull { it.status == CortexStepStatus.WAITING }
+        // This screen shows the plan, so approving it must not run an action that waits separately.
+        chatState.activeSteps.lastOrNull { it.asksOnlyForReview }
     }
     val isAwaitingReview = isVerify || (livePlanArtifact != null && (livePlanArtifact.requestFeedback || waitingStep != null))
     val activeSummary = remember(syncState.summaries, activeCascadeId) {

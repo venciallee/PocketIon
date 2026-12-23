@@ -1,0 +1,356 @@
+import XCTest
+@testable import AntigravityData
+
+/// Automation failures must be visible: a host that could not be read keeps its last known list, a refused
+/// "Run Now" says why, and an accepted run that the host has not reported yet is not shown as finished.
+@MainActor
+final class AutomationFailureReportingTests: XCTestCase {
+    private static let hostA = "host-a-demo"
+    private static let hostB = "host-b-demo"
+    private static let cloud = DirectOnePlatformCodec.cloudTriggerOriginUuid
+
+    func testUnreachableHostKeepsItsLastKnownAutomationsAndIsNamed() async {
+        let itemA = Self.item("auto-a", host: Self.hostA)
+        let itemB = Self.item("auto-b", host: Self.hostB)
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .success(AutomationListResult(items: [itemA, itemB])),
+            .success(AutomationListResult(
+                items: [itemA],
+                unavailableHosts: [UnavailableAutomationHost(instanceUuid: Self.hostB, name: "Demo B")]
+            )),
+            .success(AutomationListResult(items: [itemA])),
+        ]))
+
+        await store.refreshAutomations()
+        XCTAssertEqual(store.unavailableAutomationHostNames, [])
+
+        await store.refreshAutomations()
+        XCTAssertEqual(store.automations.map(\.id), ["auto-a", "auto-b"])
+        XCTAssertEqual(store.unavailableAutomationHostNames, ["Demo B"])
+
+        // Once the host answers again, an automation deleted there really disappears.
+        await store.refreshAutomations()
+        XCTAssertEqual(store.automations.map(\.id), ["auto-a"])
+        XCTAssertEqual(store.unavailableAutomationHostNames, [])
+    }
+
+    func testListIsNotReportedAsLoadedUntilAHostHasAnswered() async {
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .failure(AntigravityRPCError.httpError(statusCode: 503, body: "unavailable")),
+            .success(AutomationListResult(items: [])),
+        ]))
+
+        await store.refreshAutomations()
+        XCTAssertFalse(store.hasLoadedAutomations)
+        XCTAssertFalse((store.automationsErrorText ?? "").isEmpty)
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.hasLoadedAutomations)
+        XCTAssertNil(store.automationsErrorText)
+    }
+
+    func testExpiredSignInIsSurfacedEvenOnASilentRefresh() async {
+        let store = makeStore(
+            AutomationEngineDouble(listOutcomes: [.failure(AntigravityRPCError.unauthorized("Unauthenticated"))]),
+            automations: [Self.item("auto-a", host: Self.hostA)]
+        )
+
+        await store.refreshAutomations(silent: true, isScreenVisible: true)
+
+        XCTAssertTrue(store.isAutomationsAuthExpired)
+        XCTAssertFalse((store.automationsErrorText ?? "").isEmpty)
+        XCTAssertEqual(store.automations.map(\.id), ["auto-a"])
+    }
+
+    func testAcceptedRunWithoutAReportSaysItIsAwaitingOne() async throws {
+        let item = Self.item("auto-a", host: Self.hostA)
+        let store = makeStore(
+            AutomationEngineDouble(listOutcomes: [.success(AutomationListResult(items: [item]))]),
+            automations: [item]
+        )
+
+        store.triggerAutomationNow("auto-a")
+        try await waitUntil { store.automations.first?.isAwaitingRunReport == true }
+
+        XCTAssertEqual(store.automations.first?.isRunningNow, false)
+        XCTAssertNil(store.automationsErrorText)
+    }
+
+    func testRefusedRunRestoresTheAutomationAndShowsTheReason() async throws {
+        let item = Self.item("auto-a", host: Self.hostA)
+        let store = makeStore(
+            AutomationEngineDouble(
+                listOutcomes: [.success(AutomationListResult(items: [item]))],
+                triggerError: AntigravityRPCError.interactionRejectedDetail("Sidecar is disabled")
+            ),
+            automations: [item]
+        )
+
+        store.triggerAutomationNow("auto-a")
+        try await waitUntil { store.automationsErrorText != nil }
+
+        XCTAssertEqual(store.automationsErrorText, "Sidecar is disabled")
+        XCTAssertEqual(store.automations.first?.isRunningNow, false)
+        XCTAssertEqual(store.automations.first?.isAwaitingRunReport, false)
+    }
+
+    func testActionErrorBelongsToItsAutomationOnly() async throws {
+        let items = [Self.item("auto-a", host: Self.hostA), Self.item("auto-b", host: Self.hostA)]
+        let store = makeStore(
+            AutomationEngineDouble(
+                listOutcomes: [.success(AutomationListResult(items: items))],
+                triggerError: AntigravityRPCError.interactionRejectedDetail("Sidecar is disabled")
+            ),
+            automations: items
+        )
+
+        store.triggerAutomationNow("auto-a")
+        try await waitUntil { store.automationsErrorText != nil }
+
+        XCTAssertEqual(store.automationActionError(for: "auto-a"), "Sidecar is disabled")
+        XCTAssertNil(store.automationActionError(for: "auto-b"))
+    }
+
+    func testEmptyListIsNotConfirmedWhileAHostIsOffline() async {
+        let offline = UnavailableAutomationHost(instanceUuid: Self.hostB, name: "Demo B", isOffline: true)
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .success(AutomationListResult(items: [], unavailableHosts: [offline])),
+            .success(AutomationListResult(items: [])),
+        ]))
+
+        await store.refreshAutomations()
+        XCTAssertFalse(store.hasCompleteAutomationList)
+        XCTAssertEqual(store.offlineAutomationHostNames, ["Demo B"])
+        XCTAssertEqual(store.unavailableAutomationHostNames, [], "Being offline is not a failure")
+
+        await store.refreshAutomations()
+        XCTAssertTrue(store.hasCompleteAutomationList)
+    }
+
+    func testDismissingTheNoticeDoesNotConfirmAnEmptyList() async {
+        let failed = UnavailableAutomationHost(instanceUuid: Self.hostB, name: "Demo B")
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .success(AutomationListResult(items: [], unavailableHosts: [failed])),
+        ]))
+        await store.refreshAutomations()
+
+        store.dismissAutomationsError()
+
+        XCTAssertTrue(store.isUnavailableAutomationsNoticeDismissed)
+        XCTAssertFalse(store.hasCompleteAutomationList)
+    }
+
+    func testSwitchingScopeForgetsWhatTheLastReadCovered() async {
+        let failed = UnavailableAutomationHost(instanceUuid: Self.hostB, name: "Demo B")
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .success(AutomationListResult(items: [], unavailableHosts: [failed])),
+        ]))
+        store.selectedHostScope = .allHosts
+        await store.refreshAutomations()
+
+        store.selectHostScope(.localHost(id: Self.hostA, name: "Demo A"))
+
+        XCTAssertEqual(store.unavailableAutomationHostNames, [])
+        XCTAssertFalse(store.hasLoadedAutomations)
+    }
+
+    func testSwitchingScopeForgetsTheErrorOfThePreviousHosts() async {
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .failure(AntigravityRPCError.httpError(statusCode: 503, body: "unavailable")),
+        ]))
+        store.selectedHostScope = .allHosts
+        await store.refreshAutomations()
+        XCTAssertNotNil(store.automationsErrorText)
+
+        store.resetAutomationReadStatus()
+
+        XCTAssertNil(store.automationsErrorText)
+    }
+
+    func testAnItemThatWasReadIsNotAddedAgainFromAnUnavailableHost() {
+        let item = Self.item("auto-cloud", host: "cloud:demo")
+        let result = AutomationListResult(
+            items: [item],
+            unavailableHosts: [UnavailableAutomationHost(instanceUuid: "cloud:demo", name: "Cloud")]
+        )
+        XCTAssertEqual(result.itemsKeepingUnavailable(from: [item]).map(\.id), ["auto-cloud"])
+    }
+
+    func testDismissingALoadErrorDoesNotConfirmAnEmptyList() async {
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .success(AutomationListResult(items: [])),
+            .failure(AntigravityRPCError.httpError(statusCode: 503, body: "unavailable")),
+            .success(AutomationListResult(items: [])),
+        ]))
+        await store.refreshAutomations()
+        XCTAssertTrue(store.hasCompleteAutomationList)
+        await store.refreshAutomations()
+
+        store.dismissAutomationsError()
+
+        XCTAssertNil(store.automationsErrorText)
+        XCTAssertFalse(store.hasCompleteAutomationList)
+        await store.refreshAutomations()
+        XCTAssertTrue(store.hasCompleteAutomationList)
+    }
+
+    func testAnAnswerAboutThePreviousHostsIsDropped() async {
+        let engine = AutomationEngineDouble(listOutcomes: [
+            .success(AutomationListResult(items: [Self.item("auto-a", host: Self.hostA)])),
+        ])
+        let store = makeStore(engine)
+        engine.beforeAnswer = { await store.resetAutomationReadStatus() }
+
+        await store.refreshAutomations()
+
+        XCTAssertEqual(store.automations.map(\.id), [])
+        XCTAssertFalse(store.hasLoadedAutomations)
+        XCTAssertFalse(store.isLoadingAutomations)
+    }
+
+    func testAHostThatNeedsASignInIsNamedSeparately() async {
+        let cloud = UnavailableAutomationHost(instanceUuid: Self.cloud, name: "Cloud", needsSignIn: true)
+        let store = makeStore(AutomationEngineDouble(listOutcomes: [
+            .success(AutomationListResult(items: [], unavailableHosts: [cloud])),
+        ]))
+
+        await store.refreshAutomations()
+
+        XCTAssertEqual(store.signInRequiredAutomationHostNames, ["Cloud"])
+        XCTAssertEqual(store.unavailableAutomationHostNames, [])
+        XCTAssertFalse(store.hasCompleteAutomationList)
+    }
+
+    func testRunningACloudAutomationReadsOnlyCloudAndKeepsTheOthers() async throws {
+        let cloudItem = Self.item("auto-cloud", host: Self.cloud)
+        var finished = cloudItem
+        finished.recentRuns = [
+            AutomationRunRecord(
+                id: "run-1", status: .succeeded, relativeTimeLabel: "just now", summaryText: "Done", cascadeId: "chat-1"
+            )
+        ]
+        let engine = AutomationEngineDouble(listOutcomes: [.success(AutomationListResult(items: [finished]))])
+        let store = makeStore(engine, automations: [Self.item("auto-a", host: Self.hostA), cloudItem])
+
+        store.triggerAutomationNow("auto-cloud")
+        try await waitUntil { store.automations.last?.recentRuns.first?.id == "run-1" }
+
+        XCTAssertEqual(store.automations.map(\.id), ["auto-a", "auto-cloud"])
+        XCTAssertEqual(engine.loadTargets, [Self.cloud])
+    }
+
+    func testAnExpiredSignInEndsTheWaitForACloudRun() async throws {
+        let engine = AutomationEngineDouble(listOutcomes: [.failure(AntigravityRPCError.unauthorized("Unauthenticated"))])
+        let store = makeStore(engine, automations: [Self.item("auto-cloud", host: Self.cloud)])
+
+        store.triggerAutomationNow("auto-cloud")
+        try await waitUntil { store.automations.first?.isAwaitingRunReport == true }
+
+        XCTAssertTrue(store.isAutomationsAuthExpired)
+        XCTAssertEqual(engine.loadTargets, [Self.cloud], "Reading again cannot succeed before a new sign-in")
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() {
+            guard Date() < deadline else { return XCTFail("Timed out waiting for the store") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func makeStore(_ engine: AutomationEngineDouble, automations: [AutomationItem] = []) -> AntigravitySessionStore {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let host = RemoteHostInstance(
+            instanceId: Self.hostA,
+            hostname: "Demo A",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(Self.hostA)")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            automations: automations,
+            projectionStore: LocalProjectionStore(storageDirectory: directory)
+        )
+        store.kmpEngine = engine
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.selectedTab = .automations
+        store.automationRunNowPollDelaysSeconds = [0.01, 0.01]
+        return store
+    }
+
+    private static func item(_ id: String, host: String) -> AutomationItem {
+        AutomationItem(
+            id: id,
+            title: id,
+            projectSlug: "This Computer",
+            scheduleSummary: "Daily 19:00",
+            section: .scheduled,
+            nextRunText: "Today, 19:00",
+            lastRunText: "Succeeded · 1h ago",
+            originInstanceUuid: host
+        )
+    }
+}
+
+private final class AutomationEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var listOutcomes: [Result<AutomationListResult, Error>]
+    private let triggerError: Error?
+    private var recordedTargets: [String?] = []
+    var beforeAnswer: (@Sendable () async -> Void)?
+    var loadTargets: [String?] { lock.withLock { recordedTargets } }
+
+    init(listOutcomes: [Result<AutomationListResult, Error>], triggerError: Error? = nil) {
+        self.listOutcomes = listOutcomes
+        self.triggerError = triggerError
+    }
+
+    var supportsNativeAutomations: Bool { true }
+
+    /// Answers in order, then keeps repeating the last answer.
+    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult? {
+        let outcome = lock.withLock {
+            recordedTargets.append(targetInstanceUuid)
+            return listOutcomes.count > 1 ? listOutcomes.removeFirst() : listOutcomes[0]
+        }
+        await beforeAnswer?()
+        return try outcome.get()
+    }
+
+    func triggerAutomationNow(automationId: String, instanceUuidOverride: String?) async throws -> Bool {
+        if let triggerError { throw triggerError }
+        return true
+    }
+
+    func fetchSidecarRunRecords(sidecarId: String, instanceUuidOverride: String?) async throws -> [AutomationRunRecord]? { [] }
+
+    var engineName: String { "AutomationEngineDouble" }
+    func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.interactionRejected }
+    func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.interactionRejected }
+    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+        HostReachabilityProbeResult(latencyMs: 20, availableRelayInstances: [])
+    }
+    func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult { throw AntigravityRPCError.interactionRejected }
+    func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+    func forceSyncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+    func fetchBinaryStepDelta(cascadeId: String, startIndex: Int, knownStepCount: Int, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+    func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "chat-new" }
+    func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
+        KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+    }
+    func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload { throw AntigravityRPCError.interactionRejected }
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+    func syncSelectedHostScope(_ scope: AgentsHostFilterScope) {}
+    func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+    func onBackground() {}
+    func onForeground() async {}
+    func disconnectAndClearCredentials() async {}
+}
