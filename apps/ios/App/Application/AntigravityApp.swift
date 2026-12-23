@@ -52,6 +52,8 @@ public struct AntigravityApp: App {
                 let defaults = UserDefaults.standard
                 defaults.removeObject(forKey: "antigravity.ios.composerDrafts.v1")
                 defaults.removeObject(forKey: "antigravity.ios.selectedProjectByScope.v1")
+                defaults.removeObject(forKey: "antigravity.ios.permissionPreset.local")
+                defaults.removeObject(forKey: "antigravity.ios.permissionPreset.remote")
                 defaults.removeObject(forKey: "antigravity.kmp.composerDrafts.v1")
                 // The on-disk projection cache (Swift LocalProjectionStore and KMP kmp_storage) also
                 // survives a relaunch. A summary cached by the previous test, or by the previous
