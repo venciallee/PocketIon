@@ -72,33 +72,20 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -195,6 +182,8 @@ import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
@@ -213,7 +202,6 @@ import dev.antigravity.android.ui.chat.resolvePromptCapsuleColors
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Public
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
@@ -1516,9 +1504,9 @@ fun AgentsHomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .height(style.metrics.filterPillHeight)
-                                        .padding(start = spacing.s10, end = if (showHostChevron) spacing.s8 else spacing.s12),
+                                        .padding(start = spacing.s8, end = spacing.s12),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                 ) {
                                     if (isConnectingToHost) {
                                         PocketIonBrandRingSpinner(
@@ -1543,10 +1531,10 @@ fun AgentsHomeScreen(
                                     )
                                     if (showHostChevron) {
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = tr("Switch host", "切换主机"),
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -1688,7 +1676,7 @@ fun AgentsHomeScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (isCloudSelected) Icons.Rounded.Cloud else Icons.Outlined.Cloud,
+                                        imageVector = if (isCloudSelected) SolidGlyphs.Cloud else Icons.Outlined.Cloud,
                                         contentDescription = null,
                                         tint = hostScopeMenuIconTint(colors = colors, isSelected = isCloudSelected),
                                     )
@@ -1796,10 +1784,10 @@ fun AgentsHomeScreen(
                             .testTag("btn-search"),
                     ) {
                         Icon(
-                            imageVector = if (isSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                            imageVector = if (isSearchOpen) Icons.Rounded.Close else LineGlyphs.Search,
                             contentDescription = tr("Search conversations", "搜索会话"),
                             tint = colors.inkReading,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(style.iconSizes.composer),
                         )
                     }
                 } else {
@@ -1966,7 +1954,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.testTag("btn-exit-demo-mode"),
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.Rounded.ChevronRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.accentPeriwinkle,
                                                         modifier = Modifier.size(16.dp),
@@ -2009,7 +1997,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.Rounded.ChevronRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.accentPeriwinkle,
                                                         modifier = Modifier.size(20.dp),
@@ -2112,7 +2100,8 @@ fun AgentsHomeScreen(
                                     }
                                 }
                                 .testTag("home-composer-card"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            // The chips are 32dp in a 48dp touch target, so 4dp here is 12dp to the input box.
+                            verticalArrangement = Arrangement.spacedBy(spacing.s4),
                         ) {
                         // Top project + branch lightweight capsules (step aside while @ or / list is open)
                         if (!isHomeAutocompleteOpen) {
@@ -2124,7 +2113,7 @@ fun AgentsHomeScreen(
                                         reducedMotion = style.reducedMotion,
                                     ),
                                 )
-                                .padding(top = spacing.s8, bottom = spacing.s4),
+                                .padding(top = spacing.s8),
                             spacing = 8.dp,
                         ) {
                             Box {
@@ -2140,15 +2129,15 @@ fun AgentsHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s8),
+                                            .padding(start = spacing.s8, end = spacing.s12),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Icon(
                                             imageVector = when {
                                                 selectedProject == null -> Icons.Rounded.FolderOff
-                                                isSelectedProjectCloud -> Icons.Rounded.Cloud
-                                                else -> Icons.Outlined.Folder
+                                                isSelectedProjectCloud -> SolidGlyphs.Cloud
+                                                else -> LineGlyphs.Folder
                                             },
                                             contentDescription = when {
                                                 selectedProject == null -> tr("No Project", "无项目")
@@ -2167,10 +2156,10 @@ fun AgentsHomeScreen(
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.badge),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -2272,7 +2261,7 @@ fun AgentsHomeScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Computer,
+                                                    imageVector = SolidGlyphs.Laptop,
                                                     contentDescription = null,
                                                     tint = colors.statusDone,
                                                     modifier = Modifier.size(13.dp),
@@ -2301,7 +2290,7 @@ fun AgentsHomeScreen(
                                                 DropdownMenuItem(
                                                     leadingIcon = {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Folder,
+                                                            imageVector = SolidGlyphs.Folder,
                                                             contentDescription = null,
                                                             tint = colors.inkSecondary,
                                                             modifier = Modifier.size(16.dp),
@@ -2348,7 +2337,7 @@ fun AgentsHomeScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Cloud,
+                                                    imageVector = SolidGlyphs.Cloud,
                                                     contentDescription = null,
                                                     tint = colors.accentPeriwinkle,
                                                     modifier = Modifier.size(13.dp),
@@ -2366,7 +2355,7 @@ fun AgentsHomeScreen(
                                                 DropdownMenuItem(
                                                     leadingIcon = {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Cloud,
+                                                            imageVector = SolidGlyphs.Cloud,
                                                             contentDescription = null,
                                                             tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
                                                             modifier = Modifier.size(16.dp),
@@ -2437,7 +2426,7 @@ fun AgentsHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s8),
+                                            .padding(start = spacing.s8, end = spacing.s12),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
@@ -2456,10 +2445,10 @@ fun AgentsHomeScreen(
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.badge),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -2651,9 +2640,9 @@ fun AgentsHomeScreen(
                                                     ) {
                                                         Icon(
                                                             imageVector = when (workflowName.lowercase()) {
-                                                                "automation" -> Icons.Rounded.Schedule
+                                                                "automation" -> SolidGlyphs.Clock
                                                                 "browser" -> Icons.Rounded.Public
-                                                                else -> Icons.Rounded.AutoAwesome
+                                                                else -> SolidGlyphs.Sparkle
                                                             },
                                                             contentDescription = null,
                                                             tint = homeSlashPalette.iconTint,
@@ -2721,7 +2710,7 @@ fun AgentsHomeScreen(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Add,
+                                                        imageVector = LineGlyphs.Plus,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
                                                         tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
@@ -2878,7 +2867,7 @@ fun AgentsHomeScreen(
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Outlined.Mic,
+                                                            imageVector = LineGlyphs.Mic,
                                                             contentDescription = tr("Dictate message", "语音听写"),
                                                             tint = colors.inkSecondary,
                                                             modifier = Modifier.size(style.iconSizes.composer),
@@ -2930,7 +2919,7 @@ fun AgentsHomeScreen(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Add,
+                                                        imageVector = LineGlyphs.Plus,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
                                                         tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
@@ -2978,7 +2967,7 @@ fun AgentsHomeScreen(
                                                             contentAlignment = Alignment.Center,
                                                         ) {
                                                             Icon(
-                                                                imageVector = Icons.Outlined.Mic,
+                                                                imageVector = LineGlyphs.Mic,
                                                                 contentDescription = tr("Dictate message", "语音听写"),
                                                                 tint = colors.inkSecondary,
                                                                 modifier = Modifier.size(style.iconSizes.composer),
@@ -4089,7 +4078,7 @@ private fun GlobalSearchModalSheet(
                     } else {
                         tr("No results for \"$trimmedQuery\"", "未找到与“$trimmedQuery”匹配的内容")
                     },
-                    icon = Icons.Rounded.Search,
+                    icon = LineGlyphs.Search,
                     iconSlot = PocketIonAccentSlot.NEUTRAL,
                 )
             }
@@ -4134,9 +4123,9 @@ private fun GlobalSearchModalSheet(
                                 PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                                     Icon(
                                         imageVector = if (proj.runtime == ProjectRuntimeTarget.CLOUD) {
-                                            Icons.Rounded.Cloud
+                                            SolidGlyphs.Cloud
                                         } else {
-                                            Icons.Rounded.Folder
+                                            SolidGlyphs.Folder
                                         },
                                         contentDescription = null,
                                         tint = colors.inkSecondary,
@@ -4269,7 +4258,7 @@ fun AgentsSidebarDrawerOverlay(
     val colors = style.colors
     val scrimColor = style.glass.drawerScrimColor
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvasObsidian),
@@ -4296,7 +4285,7 @@ fun AgentsSidebarDrawerOverlay(
         Surface(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.84f)
+                .width(sidebarDrawerWidth(maxWidth))
                 .align(Alignment.CenterStart)
                 .testTag("sidebar-drawer"),
             shape = RoundedCornerShape(
@@ -4326,6 +4315,9 @@ fun AgentsSidebarDrawerOverlay(
         }
     }
 }
+
+/** The drawer as drawn on a 412dp screen, and never more than 84% of a narrower one. */
+internal fun sidebarDrawerWidth(available: Dp): Dp = minOf(available * 0.84f, 336.dp)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -4509,19 +4501,19 @@ fun AgentsSidebarDrawerContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(spacing.androidRowSingleLineHeight)
-                .padding(start = spacing.s16, end = spacing.s8),
+                .padding(start = DrawerEdge, end = spacing.s20),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             Surface(
                 modifier = Modifier.size(spacing.s32),
                 shape = RoundedCornerShape(radii.chip),
-                color = colors.surfacePopover,
+                color = if (colors.isDark) colors.canvasObsidian else colors.surfaceElevated,
                 border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     PocketIonBrandMark(
-                        size = style.iconSizes.row,
+                        size = spacing.s24,
                         tint = colors.inkReading,
                     )
                 }
@@ -4536,7 +4528,7 @@ fun AgentsSidebarDrawerContent(
             )
             if (onOpenSearch != null) {
                 PocketIonTopBarIconButton(
-                    icon = Icons.Rounded.Search,
+                    icon = LineGlyphs.Search,
                     contentDescription = tr("Search conversations", "搜索会话"),
                     onClick = onOpenSearch,
                     tint = colors.inkReading,
@@ -4556,7 +4548,7 @@ fun AgentsSidebarDrawerContent(
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
             modifier = Modifier
-                .padding(horizontal = spacing.s12)
+                .padding(horizontal = spacing.s16)
                 .defaultMinSize(minHeight = style.metrics.buttonMediumHeight)
                 .testTag("btn-new-conversation"),
         ) {
@@ -4568,7 +4560,7 @@ fun AgentsSidebarDrawerContent(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Edit,
+                    imageVector = LineGlyphs.Edit,
                     contentDescription = null,
                     tint = colors.inkReading,
                     modifier = Modifier.size(style.iconSizes.toolbar),
@@ -4582,11 +4574,11 @@ fun AgentsSidebarDrawerContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(spacing.s8))
+        Spacer(modifier = Modifier.height(spacing.s12))
 
         // Board 028 Top nav shortcuts: Automations (Violet) & Rules & skills (Cyan)
         DrawerNavItem(
-            icon = Icons.Rounded.Schedule,
+            icon = SolidGlyphs.Clock,
             iconTint = colors.slotViolet,
             label = tr("Automations", "自动化"),
             trailingCount = automationsCount.takeIf { it > 0 },
@@ -4594,15 +4586,17 @@ fun AgentsSidebarDrawerContent(
             modifier = Modifier.testTag("drawer-automations"),
         )
         DrawerNavItem(
-            icon = Icons.Rounded.Extension,
+            icon = SolidGlyphs.Puzzle,
             iconTint = colors.slotCyan,
             label = tr("Rules & skills", "规则与技能"),
             trailingCount = rulesSkillsCount.takeIf { it > 0 },
             onClick = onOpenCustomizations,
             modifier = Modifier.testTag("drawer-customizations"),
         )
-
-        Spacer(modifier = Modifier.height(spacing.s6))
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = DrawerEdge, vertical = spacing.s12),
+            color = colors.subtleDivider,
+        )
 
         // Scrollable Pinned & Projects list — memoized so drawer open/close state transitions
         // never recompute project grouping on the settle-animation frame.
@@ -5215,7 +5209,7 @@ fun AgentsSidebarDrawerContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(
-                                        start = 20.dp,
+                                        start = DrawerEdge,
                                         end = 12.dp,
                                         top = if (entry.isFirstSection) 6.dp else 12.dp,
                                         bottom = 3.dp,
@@ -5229,7 +5223,7 @@ fun AgentsSidebarDrawerContent(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (entry.isCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
+                                        imageVector = if (entry.isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
                                         contentDescription = null,
                                         tint = headerIconTint,
                                         modifier = Modifier.size(14.dp),
@@ -5298,7 +5292,7 @@ fun AgentsSidebarDrawerContent(
                                         if (entry.nestedUnderRuntime) {
                                             Modifier.runtimeTreeGuide(
                                                 lineColor = colors.cardBorder,
-                                                xOffset = 27.dp,
+                                                xOffset = DrawerGuideX,
                                                 isLastInGroup = entry.isLastRowInSection,
                                             )
                                         } else {
@@ -5579,10 +5573,6 @@ fun AgentsSidebarDrawerContent(
         }
 
         // Board 028 Bottom Host Identity & Settings Footer (`56dp`, status dot + 2-line host + 48dp Settings gear)
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = spacing.s16),
-            color = colors.subtleDivider,
-        )
         val drawerState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode)
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
             (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline)
@@ -5602,7 +5592,7 @@ fun AgentsSidebarDrawerContent(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
                 .clickable(onClick = onOpenSettings)
-                .padding(start = spacing.s20, end = spacing.s8, top = spacing.s6, bottom = spacing.s6)
+                .padding(start = DrawerEdge, end = spacing.s20, top = spacing.s6, bottom = spacing.s6)
                 .testTag("drawer-settings"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
@@ -5618,7 +5608,7 @@ fun AgentsSidebarDrawerContent(
             ) {
                 Text(
                     text = drawerHostTitle,
-                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                    style = style.typography.titleMedium,
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -5632,11 +5622,11 @@ fun AgentsSidebarDrawerContent(
                 )
             }
             PocketIonTopBarIconButton(
-                icon = Icons.Rounded.Settings,
+                icon = SolidGlyphs.Gear,
                 contentDescription = tr("Settings", "设置"),
                 onClick = onOpenSettings,
                 tint = colors.inkSecondary,
-                iconSize = style.iconSizes.composer,
+                iconSize = DrawerNavIcon,
             )
         }
     }
@@ -5751,6 +5741,22 @@ private object SidebarDrawerProjectionCache {
     }
 }
 
+/** Where every line of the drawer starts: headings, icons, pinned conversations, the host. */
+private val DrawerEdge = 28.dp
+
+/** Nested one level in, below a project's name. */
+private val DrawerNestedShift = 18.dp
+
+/** The guide line runs down from the middle of the 14dp icon of a device heading. */
+private val DrawerGuideX = 35.dp
+
+/** A project's conversations: their text starts just right of the project's name. */
+private val DrawerConversationInset = 52.dp
+
+private val DrawerNavIcon = 22.dp
+private val DrawerRowIcon = 20.dp
+private val DrawerRowButton = 40.dp
+
 @Composable
 private fun DrawerNavItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -5772,13 +5778,13 @@ private fun DrawerNavItem(
             .clickable(onClick = onClick)
             .padding(horizontal = spacing.s16, vertical = spacing.s12),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s14),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = iconTint,
-            modifier = Modifier.size(style.iconSizes.composer),
+            modifier = Modifier.size(DrawerNavIcon),
         )
         Text(
             text = label,
@@ -5791,7 +5797,7 @@ private fun DrawerNavItem(
         if (trailingCount != null) {
             Text(
                 text = "$trailingCount",
-                style = style.typography.labelMedium,
+                style = style.typography.secondary,
                 color = colors.inkSecondary,
                 maxLines = 1,
             )
@@ -5801,7 +5807,7 @@ private fun DrawerNavItem(
 
 private fun Modifier.runtimeTreeGuide(
     lineColor: Color,
-    xOffset: Dp = 27.dp,
+    xOffset: Dp = DrawerGuideX,
     isLastInGroup: Boolean = false,
 ): Modifier = drawBehind {
     val x = xOffset.toPx()
@@ -6033,7 +6039,7 @@ private fun DrawerPinnedSectionHeader(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = togglePinned)
-            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
+            .padding(start = DrawerEdge, end = 20.dp)
             .semantics {
                 stateDescription = if (isCollapsed) "collapsed" else "expanded"
             }
@@ -6044,16 +6050,13 @@ private fun DrawerPinnedSectionHeader(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 34.dp),
+                .heightIn(min = DrawerRowButton),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = pinnedLabel,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = MaterialTheme.typography.titleSmall,
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -6088,11 +6091,11 @@ private fun DrawerPinnedSectionHeader(
         IconButton(
             onClick = togglePinned,
             modifier = Modifier
-                .size(34.dp)
+                .size(DrawerRowButton)
                 .testTag(if (isSticky) "sticky-btn-toggle-pinned" else "btn-toggle-pinned"),
         ) {
             Icon(
-                imageVector = if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
+                imageVector = if (isCollapsed) LineGlyphs.ChevronRight else LineGlyphs.ChevronDown,
                 contentDescription = if (isCollapsed) {
                     tr("Expand $pinnedLabel", "展开 $pinnedLabel")
                 } else {
@@ -6117,7 +6120,7 @@ private fun DrawerProjectsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = DrawerEdge, end = 16.dp, top = 8.dp)
             .testTag(if (isSticky) "sticky-section-projects" else "sidebar-section-projects"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -6132,10 +6135,7 @@ private fun DrawerProjectsSectionHeader(
                 } else {
                     tr("Projects", "项目")
                 },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = MaterialTheme.typography.titleSmall,
                 color = colors.inkSecondary,
             )
         }
@@ -6146,10 +6146,10 @@ private fun DrawerProjectsSectionHeader(
                 .testTag(if (isSticky) "sticky-btn-display-options" else "btn-display-options"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.FilterList,
+                imageVector = LineGlyphs.Filter,
                 contentDescription = tr("Display options", "显示选项"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(20.dp),
+                tint = colors.inkReading,
+                modifier = Modifier.size(DrawerRowIcon),
             )
         }
         IconButton(
@@ -6159,10 +6159,10 @@ private fun DrawerProjectsSectionHeader(
                 .testTag(if (isSticky) "sticky-btn-create-project" else "btn-create-project"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.Add,
+                imageVector = LineGlyphs.Plus,
                 contentDescription = tr("New project", "新建项目"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(22.dp),
+                tint = colors.inkReading,
+                modifier = Modifier.size(DrawerRowIcon),
             )
         }
     }
@@ -6198,7 +6198,7 @@ private fun DrawerRecentsSectionHeader(
                     onClick = toggleRecents,
                     onLongClick = { recentsMenuExpanded = true },
                 )
-                .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                .padding(start = DrawerEdge, end = 20.dp, top = 4.dp, bottom = 4.dp)
                 .testTag(if (isSticky) "sticky-section-recents" else "project-header-$recentsGroupId"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -6210,10 +6210,7 @@ private fun DrawerRecentsSectionHeader(
             ) {
                 Text(
                     text = recentsLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style = MaterialTheme.typography.titleSmall,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -6249,11 +6246,11 @@ private fun DrawerRecentsSectionHeader(
             IconButton(
                 onClick = toggleRecents,
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(DrawerRowButton)
                     .testTag(if (isSticky) "sticky-project-toggle-$recentsGroupId" else "project-toggle-$recentsGroupId"),
             ) {
                 Icon(
-                    imageVector = if (isRecentsCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
+                    imageVector = if (isRecentsCollapsed) LineGlyphs.ChevronRight else LineGlyphs.ChevronDown,
                     contentDescription = if (isRecentsCollapsed) {
                         tr("Expand $recentsLabel", "展开 $recentsLabel")
                     } else {
@@ -6266,11 +6263,11 @@ private fun DrawerRecentsSectionHeader(
             IconButton(
                 onClick = { onNewConversation(recentsTargetProjectId) },
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(DrawerRowButton)
                     .testTag(if (isSticky) "sticky-project-add-$recentsGroupId" else "project-add-$recentsGroupId"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = LineGlyphs.Plus,
                     contentDescription = tr("New conversation", "新建会话"),
                     tint = colors.inkLabel,
                     modifier = Modifier.size(19.dp),
@@ -6290,7 +6287,7 @@ private fun DrawerRecentsSectionHeader(
                     text = { Text(tr("New conversation", "新建会话"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6532,9 +6529,9 @@ private fun DrawerProjectHeaderRow(
     }
     var projectMenuExpanded by remember(project.id, isSticky) { mutableStateOf(false) }
     val leadingIcon = when {
-        nestedUnderRuntime -> Icons.Rounded.Folder
-        isCloudProject -> Icons.Rounded.Cloud
-        else -> Icons.Rounded.Computer
+        nestedUnderRuntime -> SolidGlyphs.Folder
+        isCloudProject -> SolidGlyphs.Cloud
+        else -> SolidGlyphs.Laptop
     }
     val leadingTint = if (isCloudProject) {
         colors.accentPeriwinkle.copy(alpha = 0.88f)
@@ -6549,14 +6546,14 @@ private fun DrawerProjectHeaderRow(
                 if (nestedUnderRuntime) {
                     Modifier.runtimeTreeGuide(
                         lineColor = colors.cardBorder,
-                        xOffset = 27.dp,
+                        xOffset = DrawerGuideX,
                         isLastInGroup = !isSticky && isLastProjectInSection && !hasVisibleItems,
                     )
                 } else {
                     Modifier
                 },
             )
-            .padding(start = if (nestedUnderRuntime) 38.dp else 20.dp, end = 12.dp),
+            .padding(start = if (nestedUnderRuntime) DrawerEdge + DrawerNestedShift else DrawerEdge, end = 20.dp),
     ) {
         Row(
             modifier = Modifier
@@ -6574,20 +6571,19 @@ private fun DrawerProjectHeaderRow(
                     },
                     onLongClick = { projectMenuExpanded = true },
                 )
-                .padding(top = 6.dp, bottom = 4.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .semantics {
                     stateDescription = if (isCloudProject) "cloud" else "local"
                 }
                 .testTag(if (isSticky) "sticky-project-header-${project.id}" else "project-header-${project.id}"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = leadingTint,
                 modifier = Modifier
-                    .size(17.dp)
+                    .size(DrawerRowIcon)
                     .semantics {
                         stateDescription = if (isCloudProject) "cloud" else "local"
                     }
@@ -6599,7 +6595,9 @@ private fun DrawerProjectHeaderRow(
                 ""
             }
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -6609,11 +6607,8 @@ private fun DrawerProjectHeaderRow(
                 ) {
                     Text(
                         text = displayProjectName,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkSecondary,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -6674,11 +6669,11 @@ private fun DrawerProjectHeaderRow(
                         )
                     },
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(DrawerRowButton)
                         .testTag(if (isSticky) "sticky-project-toggle-${project.id}" else "project-toggle-${project.id}"),
                 ) {
                     Icon(
-                        imageVector = if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
+                        imageVector = if (isCollapsed) LineGlyphs.ChevronRight else LineGlyphs.ChevronDown,
                         contentDescription = if (isCollapsed) {
                             tr("Expand ${project.name}", "展开 ${project.name}")
                         } else {
@@ -6692,11 +6687,11 @@ private fun DrawerProjectHeaderRow(
             IconButton(
                 onClick = { onNewConversation(project.id) },
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(DrawerRowButton)
                     .testTag(if (isSticky) "sticky-project-add-${project.id}" else "project-add-${project.id}"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = LineGlyphs.Plus,
                     contentDescription = tr("New conversation in ${project.name}", "在 ${project.name} 中新建会话"),
                     tint = colors.inkLabel,
                     modifier = Modifier.size(19.dp),
@@ -6758,7 +6753,7 @@ private fun DrawerProjectHeaderRow(
                     text = { Text(tr("New conversation in project", "在项目中新建会话"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6791,7 +6786,7 @@ private fun DrawerProjectHeaderRow(
                         text = { Text(tr("Reveal in Finder on Mac", "在 Mac 访达中显示"), color = colors.inkReading) },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.Computer,
+                                imageVector = SolidGlyphs.Laptop,
                                 contentDescription = null,
                                 tint = colors.inkSecondary,
                                 modifier = Modifier.size(18.dp),
@@ -6828,17 +6823,16 @@ private fun DrawerConversationRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val outerStartPadding = if (indentLevel >= 2) spacing.s32 else spacing.s12
+    val outerStartPadding = if (indentLevel >= 2) spacing.s12 + DrawerNestedShift else spacing.s12
     val innerStartPadding = when {
-        indentLevel >= 2 -> spacing.s24
-        indentLevel == 1 -> spacing.s40
+        indentLevel >= 1 -> DrawerConversationInset
         else -> spacing.s16
     }
     val activePillBg = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
     val pressedPillBg = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
     val containerModifier = Modifier
         .fillMaxWidth()
-        .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
+        .padding(start = outerStartPadding, end = spacing.s12, top = 1.dp, bottom = 1.dp)
         .clip(RoundedCornerShape(style.radii.drawer))
         .let { base ->
             when {
@@ -6855,7 +6849,7 @@ private fun DrawerConversationRow(
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(
                     start = innerStartPadding,
-                    end = spacing.s14,
+                    end = spacing.s16,
                     top = spacing.s12,
                     bottom = spacing.s12,
                 )
@@ -6866,9 +6860,9 @@ private fun DrawerConversationRow(
             Text(
                 text = displayTitle,
                 style = style.typography.rowTitle.copy(
-                    fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (summary.isUnread) FontWeight.Medium else FontWeight.Normal,
                 ),
-                color = colors.inkReading,
+                color = if (isSelected || summary.isUnread) colors.inkReading else colors.inkBody,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),

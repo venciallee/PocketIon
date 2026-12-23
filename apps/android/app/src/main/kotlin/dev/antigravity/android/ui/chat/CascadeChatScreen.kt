@@ -37,6 +37,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,29 +72,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.ForkLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Warning
@@ -1696,7 +1688,7 @@ fun CascadeChatScreen(
                                     )
                                 } else if (resolvedIsCloud) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Cloud,
+                                        imageVector = SolidGlyphs.Cloud,
                                         contentDescription = null,
                                         tint = colors.slotIonBlue,
                                         modifier = Modifier
@@ -1796,7 +1788,7 @@ fun CascadeChatScreen(
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
                                             Icon(
-                                                imageVector = if (resolvedIsCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
+                                                imageVector = if (resolvedIsCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
                                                 contentDescription = null,
                                                 tint = colors.inkSecondary,
                                                 modifier = Modifier.size(20.dp),
@@ -1847,7 +1839,7 @@ fun CascadeChatScreen(
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Folder,
+                                                imageVector = SolidGlyphs.Folder,
                                                 contentDescription = null,
                                                 tint = colors.inkSecondary,
                                                 modifier = Modifier.size(20.dp),
@@ -3668,9 +3660,9 @@ fun CascadeChatScreen(
                                 Icon(
                                     imageVector = when {
                                         isPendingDraftSendBlocked && isNoInternet -> Icons.Rounded.WifiOff
-                                        isPendingDraftSendBlocked -> Icons.Rounded.Computer
-                                        isAutomationDraft -> Icons.Rounded.AutoAwesome
-                                        else -> Icons.Rounded.AutoAwesome
+                                        isPendingDraftSendBlocked -> SolidGlyphs.Laptop
+                                        isAutomationDraft -> SolidGlyphs.Sparkle
+                                        else -> SolidGlyphs.Sparkle
                                     },
                                     contentDescription = null,
                                     tint = if (isPendingDraftSendBlocked) colors.statusError else colors.accentPeriwinkle,
@@ -4121,7 +4113,7 @@ fun CascadeChatScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            imageVector = SolidGlyphs.Sparkle,
                                             contentDescription = null,
                                             tint = colors.accentPeriwinkle,
                                             modifier = Modifier.size(16.dp),
@@ -5531,7 +5523,8 @@ fun CascadeChatScreen(
                         top = 6.dp,
                         bottom = 20.dp,
                     ),
-                    verticalArrangement = Arrangement.Top,
+                    // A short conversation sits above the input box, so the answer stays where it is when the work folds.
+                    verticalArrangement = Arrangement.Bottom,
                 ) {
                     // Stable-key, constant-height top status slot (Item 10):
                     // Present whenever renderedRows is non-empty so transitioning between
@@ -6698,7 +6691,7 @@ fun CascadeChatScreen(
                         )
                     }
                 }
-                Switch(
+                PocketIonSwitch(
                     checked = !effectiveConversationOnly,
                     onCheckedChange = { revertFiles ->
                         if (supportsConversationOnly) {
@@ -7089,7 +7082,7 @@ private fun DraftTargetSelectorBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = LineGlyphs.ChevronDown,
                         contentDescription = null,
                         tint = colors.inkSecondary,
                         modifier = Modifier.size(14.dp),
@@ -7166,7 +7159,7 @@ private fun DraftTargetSelectorBar(
                             .background(dotColor),
                     )
                     Icon(
-                        imageVector = Icons.Rounded.Computer,
+                        imageVector = SolidGlyphs.Laptop,
                         contentDescription = null,
                         tint = if (isTargetHostOnline) colors.inkSecondary else colors.statusError,
                         modifier = Modifier.size(14.dp),
@@ -7180,7 +7173,7 @@ private fun DraftTargetSelectorBar(
                     )
                     if (canSwitchHosts) {
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = LineGlyphs.ChevronDown,
                             contentDescription = tr("Switch target device", "切换目标设备"),
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(14.dp),
@@ -7218,7 +7211,7 @@ private fun DraftTargetSelectorBar(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.Computer,
+                                    imageVector = SolidGlyphs.Laptop,
                                     contentDescription = null,
                                     tint = if (hostOnline) colors.inkSecondary else colors.inkMuted,
                                 )
@@ -7467,9 +7460,9 @@ private fun ChatComposerCard(
                             ) {
                                 Icon(
                                     imageVector = when (workflowName.lowercase()) {
-                                        "automation" -> Icons.Rounded.Schedule
+                                        "automation" -> SolidGlyphs.Clock
                                         "browser" -> Icons.Rounded.Public
-                                        else -> Icons.Rounded.AutoAwesome
+                                        else -> SolidGlyphs.Sparkle
                                     },
                                     contentDescription = null,
                                     tint = slashPalette.iconTint,
@@ -7531,7 +7524,7 @@ private fun ChatComposerCard(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = LineGlyphs.Plus,
                                 contentDescription = tr("Add context", "添加上下文"),
                                 tint = colors.inkReading,
                                 modifier = Modifier.size(style.iconSizes.composer),
@@ -7679,7 +7672,7 @@ private fun ChatComposerCard(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Mic,
+                                    imageVector = LineGlyphs.Mic,
                                     contentDescription = tr("Dictate message", "语音听写"),
                                     tint = colors.inkSecondary,
                                     modifier = Modifier.size(style.iconSizes.composer),
@@ -7728,7 +7721,7 @@ private fun ChatComposerCard(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = LineGlyphs.Plus,
                                 contentDescription = tr("Add context and permissions", "添加上下文与权限"),
                                 tint = colors.inkReading,
                                 modifier = Modifier.size(style.iconSizes.composer),
@@ -7779,7 +7772,7 @@ private fun ChatComposerCard(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Mic,
+                                        imageVector = LineGlyphs.Mic,
                                         contentDescription = tr("Dictate message", "语音听写"),
                                         tint = colors.inkSecondary,
                                         modifier = Modifier.size(style.iconSizes.composer),

@@ -63,6 +63,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -722,9 +724,25 @@ fun SandboxedHtmlWidgetWebView(
     )
 }
 
+/** Where a video is. It outlives the player, which turning the phone replaces. */
+private class VideoPlace(private var savedMs: Int) {
+    var player: LoopingVideoView? = null
+    val milliseconds: Int get() = player?.placeMs ?: savedMs
+
+    fun leave() {
+        savedMs = milliseconds
+        player = null
+    }
+
+    companion object {
+        val Saver = Saver<VideoPlace, Int>(save = { it.milliseconds }, restore = { VideoPlace(it) })
+    }
+}
+
 /** Android's own player, over and over. It stops with the app and stays where it was. */
 internal class LoopingVideoView(context: Context) : VideoView(context) {
     private var place = 0
+    val placeMs: Int get() = currentPosition.takeIf { it > 0 } ?: place
     private var isLeft = false
 
     init {
@@ -736,8 +754,8 @@ internal class LoopingVideoView(context: Context) : VideoView(context) {
         }
     }
 
-    fun play(uri: Uri) {
-        place = 0
+    fun play(uri: Uri, fromMs: Int = 0) {
+        place = fromMs
         isLeft = false
         setVideoURI(uri)
     }
@@ -746,7 +764,7 @@ internal class LoopingVideoView(context: Context) : VideoView(context) {
         // Before the system takes the surface away, and the player with it.
         if (visibility != View.VISIBLE) {
             isLeft = true
-            if (currentPosition > 0) place = currentPosition
+            place = placeMs
             if (isPlaying) pause()
         }
         super.onWindowVisibilityChanged(visibility)
@@ -766,6 +784,7 @@ fun SandboxedVideoPreviewPlayer(
     val context = LocalContext.current
     var playableUri by remember(binaryData, remoteUrl) { mutableStateOf<Uri?>(null) }
     var tempFile by remember { mutableStateOf<File?>(null) }
+    val place = rememberSaveable(fileNameHint, remoteUrl, saver = VideoPlace.Saver) { VideoPlace(0) }
 
     LaunchedEffect(binaryData, remoteUrl, fileNameHint) {
         tempFile?.delete()
@@ -818,10 +837,12 @@ fun SandboxedVideoPreviewPlayer(
             update = { vv ->
                 if (vv.tag != uri.toString()) {
                     vv.tag = uri.toString()
-                    vv.play(uri)
+                    vv.play(uri, fromMs = place.milliseconds)
+                    place.player = vv
                 }
             },
             onRelease = { vv ->
+                place.leave()
                 vv.setMediaController(null)
                 vv.stopPlayback()
             },

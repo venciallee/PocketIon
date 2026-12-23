@@ -56,7 +56,7 @@ class HomeListsAndGreetingUiTest {
     val composeRule = createComposeRule()
 
     private val greeting = HomeGreetingText(
-        hello = "Welcome back, Alex.",
+        hello = "Welcome back, Alex",
         headline = "I’m PocketIon, your Personal Dev Agent.",
         counts = "2 need you · 6 unread · 9 running",
     )

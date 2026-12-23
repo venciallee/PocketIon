@@ -23,9 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -50,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -426,7 +425,7 @@ fun PocketIonListRow(
                 }
                 if (showChevron) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        imageVector = LineGlyphs.ChevronRight,
                         contentDescription = null,
                         tint = colors.inkSecondary,
                         modifier = Modifier.size(style.iconSizes.toolbar),
@@ -544,7 +543,7 @@ fun PocketIonCollapsibleDisclosureCard(
             ) {
                 header()
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = toggleContentDescription,
                     tint = colors.inkSecondary,
                     modifier = Modifier
@@ -648,7 +647,7 @@ fun PocketIonCollapsibleCodeWell(
                     horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = LineGlyphs.ChevronDown,
                         contentDescription = null,
                         tint = colors.inkReading,
                         modifier = Modifier

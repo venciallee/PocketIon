@@ -21,20 +21,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,9 +62,12 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -259,12 +257,13 @@ fun ProjectRulesAndSkillsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.s16),
-                verticalArrangement = Arrangement.spacedBy(spacing.s4),
+                    .padding(horizontal = spacing.s16)
+                    .padding(top = spacing.s4),
+                verticalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 Text(
                     text = if (isGlobalCustomizations) tr("Plugins", "插件") else tr("Rules & skills", "规则与技能"),
-                    style = style.typography.headlineMedium,
+                    style = style.typography.headlineLarge,
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -348,7 +347,7 @@ fun ProjectRulesAndSkillsScreen(
                                 "No installed plugins match \"$searchQuery\".",
                                 "没有已安装插件匹配“$searchQuery”。",
                             ),
-                            icon = Icons.Rounded.Search,
+                            icon = LineGlyphs.Search,
                             iconSlot = PocketIonAccentSlot.NEUTRAL,
                             modifier = Modifier.testTag("customizations-empty-card"),
                         )
@@ -524,7 +523,7 @@ fun ProjectRulesAndSkillsScreen(
                                             segmentPosition = PocketIonSegmentedPosition.forIndex(idx, visibleSkills.size),
                                             leadingContent = {
                                                 PocketIonLeadingIconBox(
-                                                    icon = if (isPluginSkill) Icons.Rounded.Extension else Icons.Rounded.AutoAwesome,
+                                                    icon = if (isPluginSkill) SolidGlyphs.Puzzle else SolidGlyphs.Sparkle,
                                                     slot = PocketIonAccentSlot.CYAN,
                                                 )
                                             },
@@ -800,7 +799,7 @@ private fun LiveCustomizationsStateCard(
                     "This Antigravity Desktop host does not expose remote plugin inventory.",
                     "当前连接的 Antigravity 桌面端主机暂不支持远程查询插件列表。",
                 ),
-                icon = Icons.Rounded.Extension,
+                icon = SolidGlyphs.Puzzle,
                 iconSlot = PocketIonAccentSlot.NEUTRAL,
                 onRetry = onRetry,
             )
@@ -837,7 +836,7 @@ private fun LiveCustomizationsStateCard(
                         "请在 Antigravity 桌面端 → 插件中安装。",
                     )
                 },
-                icon = Icons.Rounded.Extension,
+                icon = SolidGlyphs.Puzzle,
                 iconSlot = PocketIonAccentSlot.NEUTRAL,
                 modifier = Modifier.testTag("customizations-empty-card"),
             )
@@ -942,33 +941,16 @@ private fun PluginCatalogRow(
         segmentPosition = segmentPosition,
         leadingContent = {
             PocketIonLeadingIconBox(
-                icon = Icons.Rounded.Extension,
+                icon = SolidGlyphs.Puzzle,
                 slot = if (hasError) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.CYAN,
             )
         },
         trailingContent = {
             if (supportsToggle) {
-                Switch(
+                PocketIonSwitch(
                     checked = plugin.isEnabled,
                     onCheckedChange = onToggle,
                     modifier = Modifier.testTag("switch-plugin-${plugin.id}"),
-                    thumbContent = if (plugin.isEnabled) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                            )
-                        }
-                    } else null,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.canvasObsidian,
-                        checkedIconColor = colors.slotEmerald,
-                        checkedTrackColor = colors.slotEmerald,
-                        uncheckedThumbColor = colors.inkMuted,
-                        uncheckedTrackColor = colors.surfaceWell,
-                        uncheckedBorderColor = colors.inkMuted,
-                    ),
                 )
             } else {
                 PocketIonStatusPill(
@@ -1018,12 +1000,12 @@ private fun TokenLegendItem(color: Color, label: String) {
     val style = LocalPocketIonStyle.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
     ) {
-        StatusDot(color = color, size = style.spacing.s8, glow = false)
+        StatusDot(color = color, size = style.spacing.s6, glow = false)
         Text(
             text = label,
-            style = style.typography.labelMedium,
+            style = style.typography.bodySmall,
             color = style.colors.inkSecondary,
         )
     }

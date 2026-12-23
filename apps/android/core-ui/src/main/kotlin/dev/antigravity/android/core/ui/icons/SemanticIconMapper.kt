@@ -5,7 +5,6 @@ import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AddComment
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Brush
@@ -15,7 +14,6 @@ import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Forum
@@ -33,7 +31,6 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QuestionAnswer
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SyncAlt
@@ -44,6 +41,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.ui.graphics.vector.ImageVector
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.SemanticIcon
@@ -70,7 +68,7 @@ fun SemanticIcon.toMaterialIcon(): ImageVector = when (this) {
     SemanticIcon.EMBED_DOCUMENT -> Icons.Rounded.Description
     SemanticIcon.EMBED_MARKDOWN -> Icons.Rounded.Description
     SemanticIcon.EMBED_WEB_LINK -> Icons.Rounded.Public
-    SemanticIcon.EMBED_SIDECAR -> Icons.Rounded.Extension
+    SemanticIcon.EMBED_SIDECAR -> SolidGlyphs.Puzzle
     SemanticIcon.EMBED_ARTIFACT -> Icons.AutoMirrored.Rounded.InsertDriveFile
 
     // Permission Presets (Board 001 + Board 100)
@@ -90,10 +88,10 @@ fun SemanticIcon.toMaterialIcon(): ImageVector = when (this) {
     SemanticIcon.COMMAND_TEAMWORK -> Icons.Rounded.Groups
     SemanticIcon.COMMAND_WORKFLOW -> Icons.Rounded.AccountTree
     SemanticIcon.COMMAND_SIDE_QUESTION -> Icons.Rounded.Forum
-    SemanticIcon.COMMAND_SCHEDULE -> Icons.Rounded.Schedule
+    SemanticIcon.COMMAND_SCHEDULE -> SolidGlyphs.Clock
     SemanticIcon.COMMAND_BROWSER -> Icons.Rounded.Explore
-    SemanticIcon.COMMAND_LEARN -> Icons.Rounded.AutoAwesome
-    SemanticIcon.COMMAND_PLUGIN -> Icons.Rounded.Extension
+    SemanticIcon.COMMAND_LEARN -> SolidGlyphs.Sparkle
+    SemanticIcon.COMMAND_PLUGIN -> SolidGlyphs.Puzzle
     SemanticIcon.COMMAND_CUSTOMIZATIONS -> Icons.Rounded.Tune
     SemanticIcon.COMMAND_GUIDE -> Icons.AutoMirrored.Rounded.MenuBook
     SemanticIcon.COMMAND_AUTOMATION -> Icons.Rounded.History

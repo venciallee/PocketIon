@@ -47,22 +47,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
@@ -72,8 +65,6 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
@@ -143,6 +134,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -563,7 +556,7 @@ internal fun CascadeStepItemView(
                         }
                     }
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = LineGlyphs.ChevronRight,
                         contentDescription = null,
                         tint = colors.inkMuted,
                         modifier = Modifier.size(16.dp),
@@ -1028,7 +1021,7 @@ internal fun UserInputStepView(
                                         PocketIonBrandRingSpinner(size = 11.dp)
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Rounded.Schedule,
+                                            imageVector = SolidGlyphs.Clock,
                                             contentDescription = null,
                                             tint = colors.statusWaiting,
                                             modifier = Modifier.size(12.dp),
@@ -1124,7 +1117,7 @@ internal fun UserInputStepView(
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.Edit,
+                                            imageVector = LineGlyphs.Edit,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(16.dp),
@@ -3931,7 +3924,7 @@ private fun CollapsibleApprovalCommandWell(
                     color = colors.inkSecondary,
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = null,
                     tint = colors.inkSecondary,
                     modifier = Modifier
@@ -4053,7 +4046,7 @@ private fun PlannerResponseStepView(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
+                        imageVector = LineGlyphs.ChevronDown,
                         contentDescription = null,
                         tint = colors.inkMuted,
                         modifier = Modifier
@@ -4307,7 +4300,7 @@ private fun PlannerResponseStepView(
                                                 ),
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = if (isWorktree) ChatGlyphs.Branch else Icons.Rounded.Folder,
+                                                    imageVector = if (isWorktree) ChatGlyphs.Branch else SolidGlyphs.Folder,
                                                     contentDescription = null,
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(18.dp),
@@ -4472,7 +4465,7 @@ private fun PlannerResponseStepView(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = LineGlyphs.ChevronRight,
                         contentDescription = tr("Open Plan Review", "打开计划审查"),
                         tint = colors.inkMuted,
                         modifier = Modifier.size(18.dp),
@@ -4582,7 +4575,7 @@ private fun ErrorMessageStepCard(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = LineGlyphs.ChevronRight,
                     contentDescription = null,
                     tint = colors.inkMuted,
                     modifier = Modifier
@@ -4801,7 +4794,7 @@ private fun ErrorDetailDisclosureSection(
                 color = colors.inkSecondary,
             )
             Icon(
-                imageVector = Icons.Rounded.ExpandMore,
+                imageVector = LineGlyphs.ChevronDown,
                 contentDescription = null,
                 tint = colors.inkMuted,
                 modifier = Modifier
@@ -5032,7 +5025,7 @@ private fun ProcessLayerStepRow(
         )
         if (showChevron) {
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = LineGlyphs.ChevronRight,
                 contentDescription = null,
                 tint = colors.inkMuted,
                 modifier = Modifier.size(14.dp),
@@ -5387,7 +5380,7 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = null,
                     tint = colors.inkMuted,
                     modifier = Modifier

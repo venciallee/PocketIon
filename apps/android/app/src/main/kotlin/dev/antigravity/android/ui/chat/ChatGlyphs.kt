@@ -1,12 +1,7 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
-import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.icons.lineGlyph
 
 /**
  * The line glyphs of a conversation as on `v2-ds-chat-type`: the chevrons of the work line, the actions under a reply,
@@ -55,25 +50,6 @@ internal object ChatGlyphs {
         "M7.5 13.5l3.6 6.3a1.6 1.6 0 0 0 3 -0.9l-0.6 -4h5a1.8 1.8 0 0 0 1.8 -2.1l-1.2 -6.6a2 2 0 0 0 -2 -1.7H7.5",
     )
 
-    private fun glyph(name: String, strokeWidth: Float, vararg paths: String, isFilled: Boolean = false): ImageVector {
-        val ink = SolidColor(Color.Black)
-        return ImageVector.Builder(
-            name = "Chat.$name",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            for (path in paths) {
-                addPath(
-                    pathData = addPathNodes(path),
-                    fill = if (isFilled) ink else null,
-                    stroke = ink,
-                    strokeLineWidth = strokeWidth,
-                    strokeLineCap = StrokeCap.Round,
-                    strokeLineJoin = StrokeJoin.Round,
-                )
-            }
-        }.build()
-    }
+    private fun glyph(name: String, strokeWidth: Float, vararg paths: String, isFilled: Boolean = false): ImageVector =
+        lineGlyph("Chat.$name", strokeWidth, *paths, isFilled = isFilled)
 }

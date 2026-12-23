@@ -108,6 +108,13 @@ enum class PocketIonAccentSlot {
 @Immutable
 data class PocketIonTypographyScale(
     // Official 11-tier Android Material 3 type scale (`v2-ds-standard`)
+    /** 32sp / 40sp · 400 — M3 headlineLarge (large page titles below the top bar). */
+    val headlineLarge: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 32.sp,
+        lineHeight = 40.sp,
+    ),
     /** 28sp / 36sp · 400 — M3 headlineMedium. */
     val headlineMedium: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,

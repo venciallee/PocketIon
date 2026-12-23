@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
@@ -186,7 +186,7 @@ fun DesktopCompatBanner(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
+                                    imageVector = LineGlyphs.ChevronRight,
                                     contentDescription = null,
                                     tint = colors.inkReading,
                                     modifier = Modifier.size(15.dp),

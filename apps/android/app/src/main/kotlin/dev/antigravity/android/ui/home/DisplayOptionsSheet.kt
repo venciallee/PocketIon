@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +25,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -150,14 +149,6 @@ private fun DisplayOptionsSheetBody(
     val labelCreated = tr("Created", "创建时间")
     val labelTitle = tr("Title", "标题")
 
-    val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = colors.monochromeCtaForeground,
-        checkedTrackColor = colors.switchActiveTrack,
-        checkedBorderColor = colors.switchActiveTrack,
-        uncheckedThumbColor = colors.inkSecondary,
-        uncheckedTrackColor = colors.surfaceWell,
-        uncheckedBorderColor = colors.cardBorder,
-    )
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -242,7 +233,7 @@ private fun DisplayOptionsSheetBody(
                     }
                 },
                 trailingContent = {
-                    Switch(
+                    PocketIonSwitch(
                         checked = options.autoPinOnMessage,
                         onCheckedChange = { checked ->
                             coordinator.workspaceStore.updateDisplayOptions {
@@ -250,7 +241,6 @@ private fun DisplayOptionsSheetBody(
                             }
                         },
                         modifier = Modifier.testTag("switch-auto-pin"),
-                        colors = switchColors,
                     )
                 },
             )
@@ -264,7 +254,7 @@ private fun DisplayOptionsSheetBody(
                     }
                 },
                 trailingContent = {
-                    Switch(
+                    PocketIonSwitch(
                         checked = options.archivedOnly,
                         onCheckedChange = { checked ->
                             coordinator.workspaceStore.updateDisplayOptions {
@@ -272,7 +262,6 @@ private fun DisplayOptionsSheetBody(
                             }
                         },
                         modifier = Modifier.testTag("switch-archived-only"),
-                        colors = switchColors,
                     )
                 },
             )

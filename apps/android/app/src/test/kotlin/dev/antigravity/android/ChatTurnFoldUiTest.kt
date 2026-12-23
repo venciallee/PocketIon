@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -160,24 +161,46 @@ class ChatTurnFoldUiTest {
 
     @Test
     fun theLineStaysAndItsWorkOpensUnderIt() {
-        val coordinator = open(work + answer, isRunning = false)
-        assertEquals(1, lines().fetchSemanticsNodes().size)
-        lines()[0].assertHeightIsAtLeast(48.dp)
+        val coordinator = open(earlier + work + answer, isRunning = false)
         val before = lines()[0].getUnclippedBoundsInRoot().top
 
         lines()[0].performClick()
         settle()
 
         assertNear(before, lines()[0].getUnclippedBoundsInRoot().top)
-        // Whole notes, the stretch of two commands as one row, and what failed.
+        assertTrue(top("Looking at the lock order.") > before)
+        composeRule.onNodeWithText("Looking at the lock order.", useUnmergedTree = true).assertIsDisplayed()
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun aShortConversationSitsOnTheInputBoxAndGrowsUpwards() {
+        val coordinator = open(work + answer, isRunning = false)
+        assertEquals(1, lines().fetchSemanticsNodes().size)
+        lines()[0].assertHeightIsAtLeast(48.dp)
+        val line = lines()[0].getUnclippedBoundsInRoot().top
+        val answerBefore = top("Fixed, and the branch")
+        val screen = composeRule.onRoot().getUnclippedBoundsInRoot()
+        assertTrue("the line is at $line of ${screen.bottom}", line > screen.bottom / 2)
+
+        lines()[0].performClick()
+        settle()
+
+        // Whole notes, the stretch of two commands as one row, and what failed. All of it is on the screen.
         composeRule.onNodeWithText("Looking at the lock order.", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Tests pass. Pushing the branch.", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("1 failed", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("make lint", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        assertNear(answerBefore, top("Fixed, and the branch"))
 
         composeRule.onNodeWithText("Ran 2 commands", substring = true, useUnmergedTree = true).performClick()
         settle()
         composeRule.onNodeWithText("make lint", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        lines()[0].performClick()
+        settle()
+        assertNear(line, lines()[0].getUnclippedBoundsInRoot().top)
+        assertNear(answerBefore, top("Fixed, and the branch"))
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 

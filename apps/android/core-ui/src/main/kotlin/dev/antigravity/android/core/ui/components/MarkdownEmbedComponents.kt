@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -386,7 +387,7 @@ private fun EmbedFileRow(src: String, explicitTitle: String?) {
         }
     }
 
-    var showsFile by remember(src) { mutableStateOf(false) }
+    var showsFile by rememberSaveable(src) { mutableStateOf(false) }
     var showsMenu by remember(src) { mutableStateOf(false) }
     if (showsFile) {
         EmbedFullScreen(load = load, uri = src, explicitTitle = explicitTitle, onDismiss = { showsFile = false })
@@ -569,7 +570,7 @@ private fun EmbedContent(src: String, explicitTitle: String?, kind: MarkdownEmbe
     val load = rememberEmbedLoad(src)
     val resource = load.resource
     val name = remember(src, explicitTitle) { embedName(src, explicitTitle) }
-    var showsFullScreen by remember(src) { mutableStateOf(false) }
+    var showsFullScreen by rememberSaveable(src) { mutableStateOf(false) }
     if (showsFullScreen) {
         EmbedFullScreen(load = load, uri = src, explicitTitle = explicitTitle, onDismiss = { showsFullScreen = false })
     }

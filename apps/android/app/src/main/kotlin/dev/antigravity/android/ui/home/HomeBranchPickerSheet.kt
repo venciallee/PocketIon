@@ -25,13 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,6 +60,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityRunningArcIndicator
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ChatGlyphs
@@ -239,14 +237,6 @@ fun HomeBranchPickerSheet(
         label = "branch-picker-sheet-height",
     )
 
-    val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = colors.monochromeCtaForeground,
-        checkedTrackColor = colors.switchActiveTrack,
-        checkedBorderColor = colors.switchActiveTrack,
-        uncheckedThumbColor = colors.inkSecondary,
-        uncheckedTrackColor = colors.surfaceWell,
-        uncheckedBorderColor = colors.cardBorder,
-    )
 
     val searchPlaceholder = if (totalCount > 0) {
         tr("Search $totalCount branches", "搜索 $totalCount 个分支")
@@ -290,7 +280,7 @@ fun HomeBranchPickerSheet(
             horizontalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {
             Icon(
-                imageVector = if (isCloudProject) Icons.Rounded.Cloud else Icons.Rounded.Folder,
+                imageVector = if (isCloudProject) SolidGlyphs.Cloud else SolidGlyphs.Folder,
                 contentDescription = null,
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(15.dp),
@@ -450,10 +440,9 @@ fun HomeBranchPickerSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Switch(
+                PocketIonSwitch(
                     checked = createNewWorktree,
                     onCheckedChange = { createNewWorktree = it },
-                    colors = switchColors,
                     modifier = Modifier.testTag("home-branch-new-worktree-toggle"),
                 )
             }

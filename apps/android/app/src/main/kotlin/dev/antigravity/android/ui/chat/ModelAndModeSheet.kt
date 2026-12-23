@@ -35,20 +35,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,9 +88,12 @@ import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -634,9 +632,9 @@ fun ModelAndModeSheetScreen(
                                             )
                                             Icon(
                                                 imageVector = if (showMoreModels) {
-                                                    Icons.Rounded.KeyboardArrowUp
+                                                    LineGlyphs.ChevronUp
                                                 } else {
-                                                    Icons.Rounded.KeyboardArrowDown
+                                                    LineGlyphs.ChevronDown
                                                 },
                                                 contentDescription = null,
                                                 tint = colors.inkMuted,
@@ -723,7 +721,7 @@ fun ModelAndModeSheetScreen(
                                     horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                                 ) {
                                     QuotaMetricTile(
-                                        icon = Icons.Rounded.Schedule,
+                                        icon = SolidGlyphs.Clock,
                                         value = "${quota.geminiWeeklyPercent.coerceIn(0, 100)}%",
                                         label = tr("Weekly quota", "每周额度"),
                                         onClick = openUsageSubpage,
@@ -876,7 +874,7 @@ private fun OrchestratorSwitchCard(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s16),
             ) {
                 PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = SolidGlyphs.Sparkle,
                     slot = PocketIonAccentSlot.ION_BLUE,
                 )
                 Column(
@@ -898,17 +896,9 @@ private fun OrchestratorSwitchCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Switch(
+                PocketIonSwitch(
                     checked = checked,
                     onCheckedChange = onToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.monochromeCtaForeground,
-                        checkedTrackColor = colors.switchActiveTrack,
-                        checkedBorderColor = Color.Transparent,
-                        uncheckedThumbColor = colors.inkMuted,
-                        uncheckedTrackColor = colors.surfaceWell,
-                        uncheckedBorderColor = colors.inkMuted,
-                    ),
                 )
             }
 

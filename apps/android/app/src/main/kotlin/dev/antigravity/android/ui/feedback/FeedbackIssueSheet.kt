@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NorthEast
@@ -25,7 +24,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,6 +54,8 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -329,7 +329,7 @@ fun FeedbackIssueSheet(
                                 color = PocketIonAccentSlot.ION_BLUE.textColor(colors),
                             )
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = LineGlyphs.ChevronRight,
                                 contentDescription = null,
                                 tint = PocketIonAccentSlot.ION_BLUE.textColor(colors),
                                 modifier = Modifier.size(16.dp),
@@ -365,7 +365,7 @@ fun FeedbackIssueSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Switch(
+                                PocketIonSwitch(
                                     checked = draft.includeVersions,
                                     onCheckedChange = { draft = draft.copy(includeVersions = it) },
                                     modifier = Modifier.testTag("switch-feedback-versions"),
@@ -395,7 +395,7 @@ fun FeedbackIssueSheet(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Switch(
+                                    PocketIonSwitch(
                                         checked = draft.includeLastError,
                                         onCheckedChange = { draft = draft.copy(includeLastError = it) },
                                         modifier = Modifier.testTag("switch-feedback-last-error"),

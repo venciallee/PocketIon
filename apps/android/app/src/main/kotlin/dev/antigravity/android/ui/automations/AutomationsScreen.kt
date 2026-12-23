@@ -25,27 +25,21 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,8 +53,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -76,7 +70,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -102,11 +95,14 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -215,7 +211,7 @@ fun AutomationsScreen(
         }
     }
 
-    var promptInput by rememberSaveable { mutableStateOf("") }
+    val promptInput = rememberTextFieldState()
     var sectionFilter by rememberSaveable { mutableStateOf<AutomationSectionKind?>(null) }
     var expandedMenuAutomationId by remember(initialExpandedMenuAutomationId) {
         mutableStateOf(initialExpandedMenuAutomationId)
@@ -308,14 +304,14 @@ fun AutomationsScreen(
     }
 
     fun submitQuickCreate() {
-        val text = promptInput.trim()
+        val text = promptInput.text.toString().trim()
         if (!coordinator.isVerificationMode) {
-            promptInput = ""
+            promptInput.clearText()
             onCreateWithPrompt(text)
             return
         }
         if (text.isEmpty()) return
-        promptInput = ""
+        promptInput.clearText()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             coordinator.workspaceStore.createAutomationFromPrompt(
                 client = null,
@@ -375,7 +371,7 @@ fun AutomationsScreen(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = spacing.s32),
-                verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                verticalArrangement = Arrangement.spacedBy(spacing.s4),
             ) {
                 // 1. Minimal Top Bar (Board 130: Hamburger left | + create right)
                 PocketIonTopAppBar(
@@ -391,7 +387,7 @@ fun AutomationsScreen(
                     },
                     actions = {
                         PocketIonTopBarIconButton(
-                            icon = Icons.Rounded.Add,
+                            icon = LineGlyphs.Plus,
                             contentDescription = tr("New automation", "新建自动化"),
                             onClick = { onCreateWithPrompt("") },
                             tint = colors.inkReading,
@@ -409,19 +405,18 @@ fun AutomationsScreen(
                     // 2. Large Display Heading (Board 130)
                     Text(
                         text = tr("Automations", "自动化"),
-                        style = style.typography.headlineMedium,
+                        style = style.typography.headlineLarge,
                         color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = spacing.s12),
+                        modifier = Modifier.padding(horizontal = spacing.s16),
                     )
 
                     // 3. Single-line M3 FilterChip strip
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = spacing.s4),
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
                         AutomationFilterChip(
@@ -465,7 +460,7 @@ fun AutomationsScreen(
                                     },
                                     trailingIcon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.ExpandMore,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -573,40 +568,39 @@ fun AutomationsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = spacing.s4)
                                 .testTag("automation-create-card"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             OutlinedTextField(
-                                value = promptInput,
-                                onValueChange = { promptInput = it },
+                                state = promptInput,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("input-automation-prompt"),
-                                singleLine = true,
+                                labelPosition = TextFieldLabelPosition.Attached(alwaysMinimize = true),
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 shape = RoundedCornerShape(radii.sm8),
                                 label = {
                                     Text(
                                         text = tr("Create with Prompt", "通过提示词创建"),
-                                        style = style.typography.labelMedium,
+                                        style = style.typography.bodySmall,
                                     )
                                 },
                                 placeholder = {
                                     Text(
                                         text = tr("Every weekday at 9, summarize…", "每个工作日 9 点总结…"),
-                                        style = style.typography.bodyMedium,
+                                        style = style.typography.bodyLarge,
                                         color = colors.inkMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
-                                textStyle = style.typography.bodyMedium.copy(color = colors.inkReading),
+                                textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { submitQuickCreate() }),
+                                onKeyboardAction = { submitQuickCreate() },
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = colors.slotIonBlue,
-                                    unfocusedBorderColor = colors.cardBorder,
+                                    unfocusedBorderColor = colors.inkMuted.copy(alpha = 0.66f),
                                     focusedLabelColor = colors.slotIonBlue,
                                     unfocusedLabelColor = colors.inkSecondary,
                                     focusedContainerColor = colors.canvasObsidian,
@@ -771,7 +765,7 @@ fun AutomationsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(spacing.s12),
                                 ) {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Schedule,
+                                        icon = SolidGlyphs.Clock,
                                         slot = PocketIonAccentSlot.VIOLET,
                                     )
                                     Column(
@@ -822,11 +816,11 @@ fun AutomationsScreen(
                                 )
                                 PocketIonPrimaryButton(
                                     text = tr("Create with Prompt", "用提示词创建"),
-                                    leadingIcon = Icons.Rounded.AutoAwesome,
+                                    leadingIcon = SolidGlyphs.Sparkle,
                                     size = PocketIonButtonSize.REGULAR_48,
                                     onClick = {
-                                        val seed = promptInput.trim()
-                                        promptInput = ""
+                                        val seed = promptInput.text.toString().trim()
+                                        promptInput.clearText()
                                         onCreateWithPrompt(seed)
                                     },
                                     modifier = Modifier
@@ -1019,14 +1013,14 @@ private fun AutomationSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = style.spacing.s12)
+            .padding(horizontal = style.spacing.s16)
             .padding(top = style.spacing.s6),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
         Text(
             text = title,
-            style = style.typography.eyebrow,
+            style = style.typography.titleSmall,
             color = style.colors.inkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1035,8 +1029,8 @@ private fun AutomationSectionHeader(
         if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
-                style = style.typography.labelMedium,
-                color = style.colors.inkMuted,
+                style = style.typography.secondary,
+                color = style.colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1081,18 +1075,19 @@ private fun AutomationSegmentedRow(
                 role = Role.Button,
                 onClick = onOpenDetail,
             )
-            .padding(start = spacing.androidRowLeadingInset, end = spacing.s8, top = spacing.s10, bottom = spacing.s10)
+            .padding(start = spacing.androidRowLeadingInset, end = spacing.s12, top = spacing.s10, bottom = spacing.s10)
             .testTag("automation-card-${item.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         PocketIonLeadingIconBox(
-            icon = Icons.Rounded.Schedule,
+            icon = SolidGlyphs.Clock,
             slot = iconSlot,
         )
 
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = spacing.s16, end = spacing.s4),
             verticalArrangement = Arrangement.spacedBy(spacing.s2),
         ) {
             Text(
@@ -1369,7 +1364,7 @@ private fun AutomationFilterChip(
             selectedLabelColor = colors.inkReading,
             selectedLeadingIconColor = colors.inkReading,
             containerColor = Color.Transparent,
-            labelColor = colors.inkSecondary,
+            labelColor = colors.inkReading,
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
@@ -1417,7 +1412,7 @@ private fun AutomationRowActionControls(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Outlined.PlayArrow,
+                        imageVector = LineGlyphs.Play,
                         contentDescription = tr("Run ${item.title} now", "立即运行 ${item.title}"),
                         tint = colors.inkSecondary,
                         modifier = Modifier.size(style.iconSizes.row),
@@ -1506,36 +1501,12 @@ private fun AutomationRowActionControls(
             }
         }
 
-        AutomationEmeraldSwitch(
+        PocketIonSwitch(
             checked = isEnabled,
             onCheckedChange = onToggleEnabled,
-            modifier = Modifier
-                .scale(0.82f)
-                .testTag("toggle-automation-${item.id}"),
+            modifier = Modifier.testTag("toggle-automation-${item.id}"),
         )
     }
-}
-
-@Composable
-private fun AutomationEmeraldSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalPocketIonStyle.current.colors
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = colors.inkOnPrimaryCta,
-            checkedTrackColor = colors.slotEmerald,
-            checkedBorderColor = Color.Transparent,
-            uncheckedThumbColor = colors.inkSecondary,
-            uncheckedTrackColor = colors.surfaceWell,
-            uncheckedBorderColor = colors.cardBorder,
-        ),
-    )
 }
 
 @Composable
@@ -1668,7 +1639,7 @@ fun AutomationDetailScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = spacing.s32),
-            verticalArrangement = Arrangement.spacedBy(spacing.s14),
+            verticalArrangement = Arrangement.spacedBy(spacing.s4),
         ) {
             // 1. Minimal Top App Bar (Board 131: Back | Edit + Overflow)
             PocketIonTopAppBar(
@@ -1681,7 +1652,7 @@ fun AutomationDetailScreen(
                 },
                 actions = {
                     PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Edit,
+                        icon = LineGlyphs.Edit,
                         contentDescription = tr("Edit automation", "编辑自动化"),
                         onClick = { onEdit(automation.id) },
                         tint = colors.inkReading,
@@ -1741,16 +1712,14 @@ fun AutomationDetailScreen(
                 // 2. Large Display Title (Board 131)
                 Text(
                     text = automation.title,
-                    style = style.typography.headlineMedium,
+                    style = style.typography.headlineLarge,
                     color = colors.inkReading,
-                    modifier = Modifier.padding(horizontal = spacing.s12),
+                    modifier = Modifier.padding(horizontal = spacing.s16),
                 )
 
                 // 3. Control Row: Emerald Switch + Active/Paused left | Run Now pill right
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s12),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -1764,7 +1733,7 @@ fun AutomationDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                     ) {
-                        AutomationEmeraldSwitch(
+                        PocketIonSwitch(
                             checked = !isPaused,
                             onCheckedChange = { togglePaused() },
                         )
@@ -1786,7 +1755,7 @@ fun AutomationDetailScreen(
                             automation.isRunningNow -> tr("Running…", "运行中…")
                             else -> tr("Run Now", "立即运行")
                         },
-                        leadingIcon = if (automation.isRunningNow) null else Icons.Rounded.PlayArrow,
+                        leadingIcon = if (automation.isRunningNow) null else LineGlyphs.Play,
                         isLoading = automation.isRunningNow,
                         size = PocketIonButtonSize.SMALL_40,
                         onClick = {
@@ -1807,7 +1776,7 @@ fun AutomationDetailScreen(
                         showChevron = true,
                         leadingContent = {
                             PocketIonLeadingIconBox(
-                                icon = Icons.Rounded.Schedule,
+                                icon = SolidGlyphs.Clock,
                                 slot = PocketIonAccentSlot.NEUTRAL,
                             )
                         },
@@ -1820,7 +1789,7 @@ fun AutomationDetailScreen(
                         showChevron = true,
                         leadingContent = {
                             PocketIonLeadingIconBox(
-                                icon = Icons.Rounded.AutoAwesome,
+                                icon = SolidGlyphs.Sparkle,
                                 slot = PocketIonAccentSlot.NEUTRAL,
                             )
                         },
@@ -1832,7 +1801,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.s12),
+                        .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
@@ -1859,19 +1828,19 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.s12)
+                        .padding(horizontal = spacing.s16)
                         .padding(top = spacing.s4),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = tr("Instructions", "执行指令"),
-                        style = style.typography.eyebrow,
+                        style = style.typography.titleSmall,
                         color = colors.inkSecondary,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
                         text = tr("Edit", "编辑"),
-                        style = style.typography.eyebrow.copy(fontWeight = FontWeight.Medium),
+                        style = style.typography.titleSmall,
                         color = colors.slotIonBlueText,
                         modifier = Modifier
                             .clip(RoundedCornerShape(radii.sm8))
@@ -1900,20 +1869,20 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.s12)
+                        .padding(horizontal = spacing.s16)
                         .padding(top = spacing.s4),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = tr("Runs · ${automation.recentRuns.size}", "运行记录 · ${automation.recentRuns.size}"),
-                        style = style.typography.eyebrow,
+                        style = style.typography.titleSmall,
                         color = colors.inkSecondary,
                         modifier = Modifier.weight(1f),
                     )
                     if (automation.recentRuns.size > 5) {
                         Text(
                             text = if (showAllRuns) tr("Show less", "收起") else tr("All runs", "全部记录"),
-                            style = style.typography.eyebrow.copy(fontWeight = FontWeight.Medium),
+                            style = style.typography.titleSmall,
                             color = colors.slotIonBlueText,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(radii.sm8))
@@ -1931,7 +1900,7 @@ fun AutomationDetailScreen(
                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
                             leadingContent = {
                                 PocketIonLeadingIconBox(
-                                    icon = Icons.Rounded.Schedule,
+                                    icon = SolidGlyphs.Clock,
                                     slot = PocketIonAccentSlot.NEUTRAL,
                                 )
                             },
@@ -2256,7 +2225,7 @@ fun AutomationEditScreen(
                     textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.slotIonBlue,
-                        unfocusedBorderColor = colors.cardBorder,
+                        unfocusedBorderColor = colors.inkMuted.copy(alpha = 0.66f),
                         focusedLabelColor = colors.slotIonBlue,
                         unfocusedLabelColor = colors.inkSecondary,
                         focusedContainerColor = colors.surfaceSheetContainer,
@@ -2296,7 +2265,7 @@ fun AutomationEditScreen(
                             showChevron = true,
                             leadingContent = {
                                 PocketIonLeadingIconBox(
-                                    icon = Icons.Rounded.AutoAwesome,
+                                    icon = SolidGlyphs.Sparkle,
                                     slot = PocketIonAccentSlot.NEUTRAL,
                                 )
                             },
@@ -2376,7 +2345,7 @@ fun AutomationEditScreen(
                             showChevron = true,
                             leadingContent = {
                                 PocketIonLeadingIconBox(
-                                    icon = Icons.Rounded.Folder,
+                                    icon = SolidGlyphs.Folder,
                                     slot = PocketIonAccentSlot.NEUTRAL,
                                 )
                             },
@@ -2463,7 +2432,7 @@ fun AutomationEditScreen(
                             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Schedule,
+                                imageVector = LineGlyphs.Clock,
                                 contentDescription = null,
                                 tint = colors.inkSecondary,
                                 modifier = Modifier.size(style.iconSizes.row),
@@ -2674,7 +2643,7 @@ private fun SchedulePickerPill(
                 maxLines = 1,
             )
             Icon(
-                imageVector = Icons.Rounded.ExpandMore,
+                imageVector = LineGlyphs.ChevronDown,
                 contentDescription = null,
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(style.iconSizes.badge),

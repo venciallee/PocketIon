@@ -32,16 +32,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
@@ -98,6 +94,8 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -658,7 +656,7 @@ private fun ActivityRootContent(
                                 "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。",
                             )
                         },
-                        icon = if (isSwarmFocused) Icons.Rounded.AutoAwesome else Icons.Rounded.Terminal,
+                        icon = if (isSwarmFocused) SolidGlyphs.Sparkle else Icons.Rounded.Terminal,
                         iconSlot = PocketIonAccentSlot.ION_BLUE,
                         actionText = if (isSwarmFocused) tr("Refresh Swarm", "刷新 Swarm") else null,
                         actionIcon = if (isSwarmFocused) Icons.Rounded.Refresh else null,
@@ -869,7 +867,7 @@ private fun ActivityRootContent(
                                     color = colors.inkSecondary,
                                 )
                                 Icon(
-                                    imageVector = if (isFinishedExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                                    imageVector = if (isFinishedExpanded) LineGlyphs.ChevronDown else LineGlyphs.ChevronRight,
                                     contentDescription = null,
                                     tint = colors.inkSecondary,
                                     modifier = Modifier.size(style.iconSizes.badge),
@@ -914,7 +912,7 @@ internal data class ActivityTaskLeadBadge(
 
 internal fun activityTaskKindIcon(kind: ActivityTaskKind): ImageVector = when (kind) {
     ActivityTaskKind.SHELL -> Icons.Rounded.Terminal
-    ActivityTaskKind.SUBAGENT -> Icons.Rounded.AutoAwesome
+    ActivityTaskKind.SUBAGENT -> SolidGlyphs.Sparkle
     ActivityTaskKind.WORKFLOW -> Icons.Rounded.AccountTree
     ActivityTaskKind.BACKGROUND -> Icons.Rounded.Bolt
 }
@@ -1110,7 +1108,7 @@ private fun SwarmHierarchyTreeSection(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = SolidGlyphs.Sparkle,
                     slot = PocketIonAccentSlot.ION_BLUE,
                 )
                 Column(
@@ -1369,10 +1367,10 @@ private fun ActivityTaskDetailContent(
                             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             task.cwd?.takeIf { it.isNotBlank() }?.let { cwd ->
-                                DetailMetadataChip(icon = Icons.Rounded.Folder, text = cwd, monospace = true)
+                                DetailMetadataChip(icon = SolidGlyphs.Folder, text = cwd, monospace = true)
                             }
                             task.modelLabel?.takeIf { it.isNotBlank() }?.let { model ->
-                                DetailMetadataChip(icon = Icons.Rounded.AutoAwesome, text = model, monospace = false)
+                                DetailMetadataChip(icon = SolidGlyphs.Sparkle, text = model, monospace = false)
                             }
                             task.durationLabel?.takeIf { it.isNotBlank() }?.let { dur ->
                                 DetailMetadataChip(icon = null, text = dur, monospace = true)

@@ -21,19 +21,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,8 +58,11 @@ import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -286,14 +284,6 @@ fun RemoteFolderPickerDialog(
         breadcrumbScrollState.animateScrollTo(breadcrumbScrollState.maxValue)
     }
 
-    val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = colors.monochromeCtaForeground,
-        checkedTrackColor = colors.switchActiveTrack,
-        checkedBorderColor = colors.switchActiveTrack,
-        uncheckedThumbColor = colors.inkSecondary,
-        uncheckedTrackColor = colors.surfaceWell,
-        uncheckedBorderColor = colors.cardBorder,
-    )
 
     val resolvedHostLabel = targetHostName.ifBlank { tr("Desktop", "桌面设备") }
     val manualTrimmed = manualPathInput.trim()
@@ -332,7 +322,7 @@ fun RemoteFolderPickerDialog(
                 ),
                 headerTrailingContent = {
                     PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Edit,
+                        icon = LineGlyphs.Edit,
                         contentDescription = tr("Enter path manually", "手动输入路径"),
                         onClick = {
                             if (!isEditingPathManually) {
@@ -462,7 +452,7 @@ fun RemoteFolderPickerDialog(
                             breadcrumbs.forEachIndexed { idx, crumb ->
                                 if (idx > 0) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        imageVector = LineGlyphs.ChevronRight,
                                         contentDescription = null,
                                         tint = colors.inkMuted,
                                         modifier = Modifier.size(style.iconSizes.badge),
@@ -622,7 +612,7 @@ fun RemoteFolderPickerDialog(
                                             } else {
                                                 null
                                             },
-                                            icon = Icons.Rounded.Folder,
+                                            icon = SolidGlyphs.Folder,
                                             iconSlot = PocketIonAccentSlot.NEUTRAL,
                                             actionText = if (hiddenCount > 0 && !showHiddenFolders) {
                                                 tr("Show hidden folders", "显示隐藏目录")
@@ -659,7 +649,7 @@ fun RemoteFolderPickerDialog(
                                             modifier = Modifier.testTag("folder-row-${entry.name}"),
                                             leadingContent = {
                                                 PocketIonLeadingIconBox(
-                                                    icon = Icons.Rounded.Folder,
+                                                    icon = SolidGlyphs.Folder,
                                                     slot = PocketIonAccentSlot.NEUTRAL,
                                                     iconTint = if (entry.isHidden) {
                                                         colors.inkMuted
@@ -684,11 +674,10 @@ fun RemoteFolderPickerDialog(
                     containerColor = colors.surfacePopover,
                     onClick = { showHiddenFolders = !showHiddenFolders },
                     trailingContent = {
-                        Switch(
+                        PocketIonSwitch(
                             checked = showHiddenFolders,
                             onCheckedChange = { showHiddenFolders = it },
                             modifier = Modifier.testTag("btn-toggle-hidden-folders"),
-                            colors = switchColors,
                         )
                     },
                 )

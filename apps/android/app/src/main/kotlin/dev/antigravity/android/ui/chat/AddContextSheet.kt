@@ -26,11 +26,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
@@ -73,6 +71,8 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -377,7 +377,7 @@ fun AddContextSheetScreen(
                 )
                 add(
                     AddContextRowSpec(
-                        icon = Icons.Rounded.Folder,
+                        icon = SolidGlyphs.Folder,
                         slot = PocketIonAccentSlot.NEUTRAL,
                         title = tr("Folder", "文件夹"),
                         subtitle = tr("Whole directory", "整个目录"),
@@ -1043,7 +1043,7 @@ fun AddContextSheetScreen(
                     breadcrumbs.forEachIndexed { idx, crumb ->
                         if (idx > 0) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                imageVector = LineGlyphs.ChevronRight,
                                 contentDescription = null,
                                 tint = colors.inkMuted,
                                 modifier = Modifier.size(style.iconSizes.badge),
@@ -1276,7 +1276,7 @@ fun AddContextSheetScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        imageVector = LineGlyphs.ChevronRight,
                                         contentDescription = null,
                                         tint = colors.inkMuted,
                                         modifier = Modifier.size(style.iconSizes.row),
@@ -1337,7 +1337,7 @@ fun AddContextSheetScreen(
                                         modifier = Modifier.testTag("btn-ctx-open-dir-${item.id}"),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            imageVector = LineGlyphs.ChevronRight,
                                             contentDescription = tr("Open $cleanName", "打开 $cleanName"),
                                             tint = colors.inkMuted,
                                         )

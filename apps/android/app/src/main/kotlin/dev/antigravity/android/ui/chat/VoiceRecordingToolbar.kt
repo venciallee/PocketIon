@@ -30,11 +30,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -67,6 +65,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.LocalReducedMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
@@ -400,7 +399,7 @@ fun ComposerMorphingToolbar(
                 )
             }
             Icon(
-                imageVector = Icons.Rounded.Add,
+                imageVector = LineGlyphs.Plus,
                 contentDescription = if (isVoiceActive) cancelCd else addCd,
                 tint = leftIconTint,
                 modifier = Modifier
@@ -499,7 +498,7 @@ fun ComposerMorphingToolbar(
 
                 if (micAlpha > 0.01f) {
                     Icon(
-                        imageVector = Icons.Rounded.Mic,
+                        imageVector = LineGlyphs.Mic,
                         contentDescription = if (!isVoiceActive) dictateCd else null,
                         tint = micIconTint,
                         modifier = Modifier
@@ -673,7 +672,7 @@ fun VoiceRecordingToolbar(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Add,
+                imageVector = LineGlyphs.Plus,
                 contentDescription = cancelCd,
                 tint = colors.inkReading,
                 modifier = Modifier

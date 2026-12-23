@@ -27,11 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,6 +72,8 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -329,7 +328,7 @@ fun CreateProjectScreen(
                             segmentPosition = PocketIonSegmentedPosition.SINGLE,
                             leadingContent = {
                                 PocketIonLeadingIconBox(
-                                    icon = Icons.Rounded.Cloud,
+                                    icon = SolidGlyphs.Cloud,
                                     slot = PocketIonAccentSlot.ION_BLUE,
                                 )
                             },
@@ -397,7 +396,7 @@ fun CreateProjectScreen(
                                             modifier = Modifier.testTag("btn-switch-desktop-host"),
                                             leadingContent = {
                                                 PocketIonLeadingIconBox(
-                                                    icon = Icons.Rounded.Computer,
+                                                    icon = SolidGlyphs.Laptop,
                                                     slot = PocketIonAccentSlot.EMERALD,
                                                 )
                                             },
@@ -660,7 +659,7 @@ fun CreateProjectScreen(
                                             modifier = Modifier.testTag("source-drive"),
                                             leadingContent = {
                                                 PocketIonLeadingIconBox(
-                                                    icon = Icons.Rounded.Cloud,
+                                                    icon = SolidGlyphs.Cloud,
                                                     slot = if (isDrive) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.NEUTRAL,
                                                     iconTint = if (isDrive) null else colors.inkReading,
                                                 )
@@ -706,7 +705,7 @@ fun CreateProjectScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Search,
+                                                    imageVector = LineGlyphs.Search,
                                                     contentDescription = null,
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(style.iconSizes.toolbar),

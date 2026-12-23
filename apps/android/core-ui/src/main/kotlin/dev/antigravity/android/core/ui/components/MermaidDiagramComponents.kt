@@ -39,7 +39,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
@@ -54,6 +53,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +74,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -560,8 +561,8 @@ internal fun MermaidDiagramCard(
     var hasMoreAtRight by remember(source, isDarkMode) { mutableStateOf(cachedInitial?.canScrollX ?: false) }
     var didFail by remember(source, isDarkMode) { mutableStateOf(false) }
     var showsMenu by remember { mutableStateOf(false) }
-    var showsFullScreen by remember { mutableStateOf(false) }
-    var startsWithSource by remember { mutableStateOf(false) }
+    var showsFullScreen by rememberSaveable { mutableStateOf(false) }
+    var startsWithSource by rememberSaveable { mutableStateOf(false) }
 
     if (didFail) {
         Column(modifier = modifier.testTag("mermaid-diagram-card")) {
@@ -890,7 +891,7 @@ private fun MermaidFullScreenDialog(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Add,
+                                        imageVector = LineGlyphs.Plus,
                                         contentDescription = tr("Zoom In", "放大"),
                                         tint = colors.inkReading,
                                         modifier = Modifier.size(style.iconSizes.row),

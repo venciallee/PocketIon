@@ -26,7 +26,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +59,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -202,7 +202,7 @@ fun PocketIonMarkdownContentView(
         PocketIonModalDialog(
             title = kind.alertTitle(language),
             onDismiss = { desktopOnlyLinkNotice = null },
-            icon = Icons.Rounded.Computer,
+            icon = SolidGlyphs.Laptop,
             iconSlot = PocketIonAccentSlot.ION_BLUE,
             dialogTestTag = "dialog-desktop-only-link",
             actions = {

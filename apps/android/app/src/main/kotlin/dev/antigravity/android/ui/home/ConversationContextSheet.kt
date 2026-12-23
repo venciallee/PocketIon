@@ -11,13 +11,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Tag
@@ -50,6 +46,8 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -173,7 +171,7 @@ fun ConversationContextSheetScreen(
                 key = "rename",
                 label = renameLabel,
                 testTag = "action-rename",
-                icon = Icons.Rounded.Edit,
+                icon = LineGlyphs.Edit,
                 onClick = {
                     renameDraft = title
                     showRenameDialog = true
@@ -199,9 +197,9 @@ fun ConversationContextSheetScreen(
                 testTag = "action-copy",
                 icon = Icons.Rounded.ContentCopy,
                 trailingIcon = if (isCopyExpanded) {
-                    Icons.Rounded.KeyboardArrowDown
+                    LineGlyphs.ChevronDown
                 } else {
-                    Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                    LineGlyphs.ChevronRight
                 },
                 onClick = { isCopyExpanded = !isCopyExpanded },
             ),
@@ -237,7 +235,7 @@ fun ConversationContextSheetScreen(
                         key = "copy-project",
                         label = copyProjectLabel,
                         testTag = "action-copy-project",
-                        icon = Icons.Rounded.Folder,
+                        icon = SolidGlyphs.Folder,
                         onClick = {
                             clipboardManager.setText(AnnotatedString(copyableProjectName))
                             onDismiss()

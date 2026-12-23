@@ -30,16 +30,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
 import dev.antigravity.android.ui.chat.versionStatusColor
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
@@ -64,8 +63,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -1209,7 +1206,7 @@ fun SettingsAndCustomizationsScreen(
                                             segmentPosition = togglePos,
                                             trailingContent = {
                                                 Icon(
-                                                    imageVector = if (showAllHosts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    imageVector = if (showAllHosts) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
                                                     contentDescription = null,
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(style.iconSizes.toolbar),
@@ -1321,7 +1318,7 @@ fun SettingsAndCustomizationsScreen(
                                     },
                                     trailingContent = {
                                         Icon(
-                                            imageVector = if (diagnosticsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            imageVector = if (diagnosticsExpanded) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(style.iconSizes.toolbar),
@@ -1663,7 +1660,7 @@ private fun SettingsHostsSummaryRow(
             }
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            imageVector = LineGlyphs.ChevronRight,
             contentDescription = null,
             tint = colors.inkSecondary,
             modifier = Modifier.size(style.iconSizes.toolbar),
@@ -1810,14 +1807,14 @@ private fun SettingsAppearanceSubpage(
                     }
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.useDynamicColor,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance {
                                 it.copy(useDynamicColor = enabled)
                             }
                         },
-                        testTag = "switch-dynamic-color",
+                        modifier = Modifier.testTag("switch-dynamic-color"),
                     )
                 },
             )
@@ -2305,13 +2302,13 @@ private fun SettingsNotificationsSubpage(
                     if (next) onRequestNotificationPermission()
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.notificationsEnabled,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance { it.copy(notificationsEnabled = enabled) }
                             if (enabled) onRequestNotificationPermission()
                         },
-                        testTag = "switch-notif-approval",
+                        modifier = Modifier.testTag("switch-notif-approval"),
                     )
                 },
             )
@@ -2331,14 +2328,14 @@ private fun SettingsNotificationsSubpage(
                     }
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.suppressManualStopNotification,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance {
                                 it.copy(suppressManualStopNotification = enabled)
                             }
                         },
-                        testTag = "switch-notif-quiet-stop",
+                        modifier = Modifier.testTag("switch-notif-quiet-stop"),
                     )
                 },
             )
@@ -2365,13 +2362,13 @@ private fun SettingsNotificationsSubpage(
                     if (next) onRequestNotificationPermission()
                 },
                 trailingContent = {
-                    PocketIonExpressiveSwitch(
+                    PocketIonSwitch(
                         checked = appearance.liveUpdatesEnabled,
                         onCheckedChange = { enabled ->
                             coordinator.settingsStore.updateAppearance { it.copy(liveUpdatesEnabled = enabled) }
                             if (enabled) onRequestNotificationPermission()
                         },
-                        testTag = "switch-notif-live-updates",
+                        modifier = Modifier.testTag("switch-notif-live-updates"),
                     )
                 },
             )
@@ -2439,33 +2436,3 @@ private fun SettingsMidTurnSubpage(
     }
 }
 
-@Composable
-private fun PocketIonExpressiveSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    val colors = LocalPocketIonStyle.current.colors
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = Modifier.testTag(testTag),
-        thumbContent = if (checked) {
-            {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(SwitchDefaults.IconSize),
-                )
-            }
-        } else null,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = colors.canvasObsidian,
-            checkedIconColor = colors.slotEmerald,
-            checkedTrackColor = colors.slotEmerald,
-            uncheckedThumbColor = colors.inkMuted,
-            uncheckedTrackColor = colors.surfaceWell,
-            uncheckedBorderColor = colors.inkMuted,
-        ),
-    )
-}

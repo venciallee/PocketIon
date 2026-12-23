@@ -32,11 +32,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -93,6 +91,7 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -1045,7 +1044,7 @@ private fun DiffCollapsibleFileHeader(
                 modifier = Modifier.size(spacing.s32),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = if (isExpanded) {
                         tr("Collapse $fileName", "折叠 $fileName")
                     } else {
@@ -1209,7 +1208,7 @@ fun PocketIonDocumentViewerFrame(
             ) {
                 if (onEdit != null) {
                     PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Edit,
+                        icon = LineGlyphs.Edit,
                         contentDescription = tr("Edit", "编辑"),
                         onClick = onEdit,
                         modifier = if (editTestTag != null) Modifier.testTag(editTestTag) else Modifier,

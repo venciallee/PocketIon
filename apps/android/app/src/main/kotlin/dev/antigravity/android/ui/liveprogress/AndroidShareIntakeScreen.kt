@@ -26,14 +26,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -73,6 +69,8 @@ import dev.antigravity.android.core.platform.SharedIncomingPayload
 import dev.antigravity.android.core.ui.components.PocketIonAttachmentChip
 import dev.antigravity.android.core.ui.components.PocketIonOutlinedChip
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -342,7 +340,7 @@ fun AndroidShareIntakeScreen(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.Computer,
+                                    imageVector = SolidGlyphs.Laptop,
                                     contentDescription = null,
                                     tint = if (selected) colors.statusDone else colors.inkSecondary,
                                 )
@@ -383,7 +381,7 @@ fun AndroidShareIntakeScreen(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.Cloud,
+                                imageVector = SolidGlyphs.Cloud,
                                 contentDescription = null,
                                 tint = if (isCloudScope) colors.statusRunning else colors.inkSecondary,
                             )
@@ -413,7 +411,7 @@ fun AndroidShareIntakeScreen(
             }
 
             PocketIonTopBarIconButton(
-                icon = Icons.Rounded.Search,
+                icon = LineGlyphs.Search,
                 contentDescription = tr("Search", "搜索"),
                 onClick = onOpenSearch,
                 iconSize = style.iconSizes.composer,
@@ -636,7 +634,7 @@ fun AndroidShareIntakeScreen(
                         horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                     ) {
                         PocketIonTopBarIconButton(
-                            icon = Icons.Rounded.Add,
+                            icon = LineGlyphs.Plus,
                             contentDescription = tr(
                                 "Add context, model and permissions",
                                 "添加上下文、模型与权限",

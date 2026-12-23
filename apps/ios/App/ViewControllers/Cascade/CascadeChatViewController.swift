@@ -6491,6 +6491,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var lastReportedScrollable: Bool?
     private var lastReportedLiveLineVisible: Bool?
     private var lastBoundsHeight: CGFloat = 0
+    /// Height of the header over the list.
+    private var topContentInset: CGFloat = 0
+    /// What the safe area adds to the list's own inset.
+    private var safeTopInset: CGFloat = 0
     private var isPerformingRefresh: Bool = false
     private var isUpdatingFromSwiftUI: Bool = false
     private var isTopStallActive: Bool = false
@@ -6677,6 +6681,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         guard let collectionView, !isInLayoutCallback else { return }
         isInLayoutCallback = true
         defer { isInLayoutCallback = false }
+        applyTopInset()
         if isHoldingTappedRow {
             // A row opened its own detail: the row stays, so the end of the list is not followed.
             if contentSizeChanged && !isAdjustingContentOffset && !isUserDragging {
@@ -6690,6 +6695,33 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             snapContentOffsetFlushToBottomIfNeeded()
         }
         reportOcclusionIfNeeded(deferCallback: true)
+    }
+
+    /// A short conversation sits above the input box, so the answer stays where it is when the work folds: the room that
+    /// is left goes above the first message. A long one starts under the header.
+    private func applyTopInset() {
+        guard let collectionView else { return }
+        let insets = collectionView.adjustedContentInset
+        let isRefreshing = isRefreshControlSettling
+        // A refresh adds its own height to the inset; the room must not follow it.
+        if !isRefreshing { safeTopInset = insets.top - collectionView.contentInset.top }
+        let room = currentItemIds.isEmpty
+            ? 0
+            : collectionView.bounds.height - insets.bottom - collectionView.contentSize.height - safeTopInset
+        let top = max(topContentInset, room)
+        if top < collectionView.contentInset.top - 0.5 || (!isRefreshing && top > collectionView.contentInset.top + 0.5) {
+            collectionView.contentInset.top = top
+        }
+        if abs(collectionView.verticalScrollIndicatorInsets.top - topContentInset) > 0.5 {
+            collectionView.verticalScrollIndicatorInsets.top = topContentInset
+        }
+        let minY = -(top + safeTopInset)
+        guard !isRefreshing, !isAdjustingContentOffset, !collectionView.isTracking, !collectionView.isDecelerating,
+              room > topContentInset || collectionView.contentOffset.y < minY,
+              abs(collectionView.contentOffset.y - minY) > 0.5 else { return }
+        isAdjustingContentOffset = true
+        defer { isAdjustingContentOffset = false }
+        collectionView.contentOffset.y = minY
     }
 
     private func preAlignContentOffsetForBoundsChangeIfNeeded() {
@@ -7001,10 +7033,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     ) {
         isUpdatingFromSwiftUI = true
         defer { isUpdatingFromSwiftUI = false }
-        if abs(collectionView.contentInset.top - topContentInset) > 0.5 {
-            collectionView.contentInset.top = topContentInset
-            collectionView.verticalScrollIndicatorInsets.top = topContentInset
-        }
+        self.topContentInset = topContentInset
+        applyTopInset()
         let boundaryChanged = (self.hiddenPrefixCount != hiddenPrefixCount)
             || (self.oldestLoadedStepIndex != oldestLoadedStepIndex)
             || (self.hasSettledInitialScroll != hasSettledInitialScroll)

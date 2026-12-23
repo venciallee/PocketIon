@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
@@ -42,12 +41,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.RateReview
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
@@ -95,6 +91,8 @@ import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPop
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -128,11 +126,11 @@ private fun slashCommandAccentSlot(command: String, isSkill: Boolean): PocketIon
 }
 
 private fun slashOverlayFallbackIcon(command: String, isSkill: Boolean): ImageVector {
-    if (isSkill) return Icons.Rounded.AutoAwesome
+    if (isSkill) return SolidGlyphs.Sparkle
     return when (command.lowercase()) {
         "/plan" -> Icons.Rounded.Map
         "/goal" -> Icons.Rounded.Flag
-        "/schedule", "/automation" -> Icons.Rounded.Schedule
+        "/schedule", "/automation" -> SolidGlyphs.Clock
         "/btw" -> Icons.Rounded.ChatBubbleOutline
         "/review" -> Icons.Rounded.RateReview
         "/compact" -> Icons.Rounded.Compress
@@ -1033,7 +1031,7 @@ private fun MentionCandidateRow(
             } else {
                 val (icon, tint) = when (item.category) {
                     ContextCandidateCategory.RULES -> Icons.Rounded.Description to colors.inkSecondary
-                    ContextCandidateCategory.PLUGINS -> Icons.Rounded.Extension to colors.slotCyan
+                    ContextCandidateCategory.PLUGINS -> SolidGlyphs.Puzzle to colors.slotCyan
                     ContextCandidateCategory.DRIVE -> Icons.Rounded.CloudQueue to colors.slotIonBlue
                     else -> Icons.Rounded.ChatBubbleOutline to colors.inkSecondary
                 }
@@ -1442,7 +1440,7 @@ fun V3EditingQueuedMessageBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.Edit,
+            imageVector = LineGlyphs.Edit,
             contentDescription = null,
             tint = colors.inkSecondary,
             modifier = Modifier.size(15.dp),

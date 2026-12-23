@@ -28,11 +28,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -58,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -540,7 +538,7 @@ fun PocketIonOutlinedChip(
             )
             if (showDropdownChevron) {
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = null,
                     tint = colors.inkSecondary,
                     modifier = Modifier.size(style.iconSizes.badge),
@@ -703,7 +701,7 @@ fun PocketIonComposerChrome(
                         modifier = Modifier.size(metrics.minTouchTarget),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = addContentDescription,
                             tint = colors.inkReading,
                             modifier = Modifier.size(style.iconSizes.composer),
@@ -726,7 +724,7 @@ fun PocketIonComposerChrome(
                             modifier = Modifier.size(metrics.minTouchTarget),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Mic,
+                                imageVector = LineGlyphs.Mic,
                                 contentDescription = micContentDescription,
                                 tint = colors.inkSecondary,
                                 modifier = Modifier.size(style.iconSizes.composer),
@@ -840,7 +838,7 @@ private fun PocketIonComposerMorphingActionButton(
 
                     PocketIonComposerActionMode.MIC -> {
                         Icon(
-                            imageVector = Icons.Rounded.Mic,
+                            imageVector = LineGlyphs.Mic,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(style.iconSizes.composer),
