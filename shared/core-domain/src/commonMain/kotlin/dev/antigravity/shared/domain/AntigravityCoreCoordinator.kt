@@ -12387,7 +12387,8 @@ public class AntigravityCoreCoordinator(
         val currentMatched = findMatchingProject(currentId)
         val isFallback = workspaceStore.isUsingFallbackProjectSelection()
         val currentUsableInScope = currentMatched != null &&
-            (!isCloudOnlyAllHosts || currentMatched.runtime == ProjectRuntimeTarget.CLOUD || (!isFallback && !isHostScopeSwitch))
+            (!isCloudOnlyAllHosts || currentMatched.runtime == ProjectRuntimeTarget.CLOUD || (!isFallback && !isHostScopeSwitch)) &&
+            !(isFallback && connState.isStrandedDefaultProject(currentMatched, targetScope))
         if (!isHostScopeSwitch && !isFallback && currentUsableInScope && currentMatched != null) {
             if (currentMatched.id != currentId) {
                 workspaceStore.selectProject(
@@ -12437,13 +12438,8 @@ public class AntigravityCoreCoordinator(
             return
         }
 
-        val preferred = if (isCloudOnlyAllHosts) {
-            scopedNonEmpty.firstOrNull { it.runtime == ProjectRuntimeTarget.CLOUD }
-        } else {
-            scopedNonEmpty.firstOrNull()
-        }
         workspaceStore.selectProject(
-            projectId = preferred?.id.orEmpty(),
+            projectId = connState.defaultProject(scopedNonEmpty, targetScope)?.id.orEmpty(),
             hostScope = targetScope,
             persist = false,
             isFallback = true,

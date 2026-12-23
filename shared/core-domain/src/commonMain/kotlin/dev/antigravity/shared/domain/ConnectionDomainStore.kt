@@ -988,8 +988,7 @@ public class ConnectionDomainStore(
         val resolvedId = instanceId?.trim()?.takeIf { it.isNotEmpty() && it != "unpaired" }
             ?: parsed?.instanceId?.takeIf { it.isNotEmpty() }
             ?: if (channel == RemoteConnectionChannel.DIRECT_HOST) {
-                val hostPart = trimmedUrl.substringAfter("://").substringBefore('/').substringBefore(':')
-                "direct-${hostPart.ifEmpty { "mac" }}"
+                directHostInstanceId(trimmedUrl)
             } else {
                 displayHost
             }
@@ -1073,7 +1072,7 @@ public class ConnectionDomainStore(
 
         val hostPart = trimmed.substringAfter("://").substringBefore('/').substringBefore(':')
         val hostInstance = RemoteHostInstance(
-            instanceId = "direct-${hostPart.ifEmpty { "mac" }}",
+            instanceId = directHostInstanceId(trimmed),
             hostname = hostName,
             channel = RemoteConnectionChannel.DIRECT_HOST,
             endpointUrl = trimmed,
@@ -3077,7 +3076,8 @@ public class ConnectionDomainStore(
 
     /**
      * Permanently removes an offline local host from Google Cloud Relay (`ApiService/DeleteInstance`)
-     * when applicable, and prunes it from in-memory + persisted host caches.
+     * when applicable, and prunes it from in-memory + persisted host caches. Direct (LAN) hosts
+     * exist only on this device, so removing one never calls the relay.
      *
      * Never deletes an actively reachable host or silently swallows live write RPC errors.
      */
@@ -3101,14 +3101,14 @@ public class ConnectionDomainStore(
         if (isOnline) {
             throw IllegalStateException("Cannot remove an online host. Turn off Remote Control on that computer first.")
         }
+        if (!snapshot.canRemoveOfflineHost(cleanId)) {
+            throw IllegalStateException("This computer is in use. Use Sign Out & Disconnect to leave it.")
+        }
 
         _state.update { it.copy(deletingHostIds = it.deletingHostIds + cleanId, errorText = null) }
         return try {
-            val isRelayHost = matchedRelay != null ||
-                matchedKnown?.channel == RemoteConnectionChannel.CLOUD_RELAY ||
-                snapshot.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
             val client = activeClient()
-            if (!isVerificationMode && isRelayHost && client != null) {
+            if (!isVerificationMode && client != null && snapshot.isAccountRelayHost(cleanId)) {
                 client.deleteRelayInstance(cleanId)
             }
             pruneDeletedHostLocally(cleanId)
@@ -3142,6 +3142,7 @@ public class ConnectionDomainStore(
 
     /**
      * Direct Cloud Relay `ApiService/DeleteInstance` + local KMP cache pruning (used by iOS KMP bridge).
+     * Direct (LAN) hosts skip the relay call and are only pruned locally.
      */
     @Throws(Throwable::class)
     public suspend fun deleteRelayInstance(instanceUuid: String) {
@@ -3150,7 +3151,7 @@ public class ConnectionDomainStore(
             return
         }
         val client = activeClient()
-        if (client != null) {
+        if (client != null && _state.value.isAccountRelayHost(cleanId)) {
             client.deleteRelayInstance(cleanId)
         }
         pruneDeletedHostLocally(cleanId)
@@ -3194,6 +3195,14 @@ public class ConnectionDomainStore(
     }
 
     private suspend fun pruneDeletedHostLocally(cleanId: String) {
+        // Otherwise the next launch reconnects to the computer that was just removed.
+        val saved = secretStore.loadCredentials()
+        if (saved?.channel == RemoteConnectionChannel.DIRECT_HOST &&
+            directHostInstanceId(saved.endpointUrlString) == cleanId
+        ) {
+            secretStore.clearCredentials()
+        }
+
         var hostsToPersist: List<RemoteHostInstance>? = null
         var nextScopeToPersist: AgentsHostFilterScope? = null
         var replacementActiveHost: RemoteHostInstance? = null

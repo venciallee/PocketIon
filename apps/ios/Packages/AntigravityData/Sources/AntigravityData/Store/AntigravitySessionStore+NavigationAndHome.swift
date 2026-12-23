@@ -495,7 +495,7 @@ extension AntigravitySessionStore {
             if isCloudOnlyAllHosts && currentMatched.runtime != .cloud {
                 return !selectedProjectIsFallback && !isHostScopeSwitch
             }
-            return true
+            return !isStrandedDefaultProject(currentMatched)
         }()
         if !isHostScopeSwitch && !selectedProjectIsFallback, currentUsableInScope, let currentMatched {
             if selectedProjectId != currentMatched.id {
@@ -533,18 +533,15 @@ extension AntigravitySessionStore {
             return
         }
 
-        let preferred: ProjectWorkspace? = isCloudOnlyAllHosts
-            ? scopedNonEmpty.first(where: { $0.runtime == .cloud })
-            : scopedNonEmpty.first
-        if let preferred {
+        if let preferred = defaultProject(in: scopedNonEmpty) {
             selectedProjectId = preferred.id
             selectedWorkspaceUri = preferred.workspaceUri
             selectedProjectIsFallback = true
             return
         }
         if hasPairedBackend || isLiveBackendConnected {
-            selectedProjectId = ""
-            selectedWorkspaceUri = ""
+            if !selectedProjectId.isEmpty { selectedProjectId = "" }
+            if !selectedWorkspaceUri.isEmpty { selectedWorkspaceUri = "" }
             selectedProjectIsFallback = true
         }
     }
@@ -2017,7 +2014,8 @@ extension AntigravitySessionStore {
     }
 
     /// Permanently removes an offline local host from Google Cloud Relay (`ApiService/DeleteInstance`)
-    /// when applicable, and prunes it from in-memory + persisted host caches.
+    /// when applicable, and prunes it from in-memory + persisted host caches. Direct (LAN) hosts exist
+    /// only on this device, so removing one never calls the relay.
     ///
     /// Never deletes an actively online host or silently swallows live write RPC errors.
     @discardableResult
@@ -2043,19 +2041,23 @@ extension AntigravitySessionStore {
             connectionErrorText = "Cannot remove an online host. Turn off Remote Control on that computer first."
             return false
         }
+        guard canRemoveOfflineHost(instanceId: cleanId) else {
+            connectionErrorText = "This computer is in use. Use Sign Out & Disconnect to leave it."
+            return false
+        }
 
         deletingHostIds.insert(cleanId)
         connectionErrorText = nil
         defer { deletingHostIds.remove(cleanId) }
 
         let isRelayHost = matchedRelay != nil
-            || matchedKnown?.channel == .cloudRelay
-            || activeHost.channel == .cloudRelay
-        if !isVerificationMode && isRelayHost {
+            || (matchedKnown?.channel ?? activeHost.channel) == .cloudRelay
+        if !isVerificationMode {
             do {
                 if let kmpEngine {
+                    // Also drops the engine's own copy of the host; it skips the relay call for direct hosts.
                     try await kmpEngine.deleteRelayInstance(instanceUuid: cleanId)
-                } else if let client = rpcClient {
+                } else if isRelayHost, let client = rpcClient {
                     try await client.deleteRelayInstance(instanceUuid: cleanId)
                 }
             } catch is CancellationError {
@@ -2074,6 +2076,11 @@ extension AntigravitySessionStore {
                     detail: "Failed removing offline host \(cleanId.prefix(8))"
                 )
                 return false
+            }
+            // Otherwise the next launch reconnects to the computer that was just removed.
+            if await savedDirectSession(instanceId: cleanId) != nil {
+                await secretStore.clearCredentials()
+                clearPairedHostLaunchHint()
             }
         }
 
@@ -3911,9 +3918,12 @@ extension AntigravitySessionStore {
             )
         }
 
+        let savedSession = await savedDirectSession(instanceId: host.instanceId)
+        guard self.hostSwitchGeneration == generation else { return false }
         rpcClient = AntigravityRPCClient(
             host: host,
-            csrfToken: "csrf-antigravity-ios-session-token"
+            csrfToken: savedSession?.csrfToken ?? "csrf-antigravity-ios-session-token",
+            pinnedFingerprintSHA256: savedSession?.certFingerprintSHA256
         )
         let refreshed = await refreshConversationsForHostScope(
             targetScope,
