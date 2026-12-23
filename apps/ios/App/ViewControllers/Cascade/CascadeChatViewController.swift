@@ -2366,9 +2366,6 @@ public struct CascadeChatViewController: View {
                     scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
                     store.toggleTerminalOutputExpanded(for: step)
                 },
-                onWillToggleInlineDetail: {
-                    scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
-                },
                 onOpenFullScreenCommand: { cmd, isRunning in
                     store.presentedSheet = .commandOutput(
                         commandLine: cmd.commandLine,
@@ -2378,6 +2375,9 @@ public struct CascadeChatViewController: View {
                         hostLabel: hostLabel,
                         isRunning: isRunning
                     )
+                },
+                onWillToggleInlineDetail: {
+                    scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
                 }
             )
             .equatable()
