@@ -46,7 +46,8 @@ def _visible(state):
 
 
 def headline(state):
-    return {'idle': '5 things need you', 'approving': '5 things need you', 'done': '1 thing needs you', 'failed': '2 things need you'}[state]
+    n = left(state)
+    return f'{n} {"needs" if n == 1 else "need"} you · {len(running_after(state))} running'
 
 
 def left(state):
@@ -137,7 +138,7 @@ def and_row(key, g, ttl, sub, tn, st, pos):
              'busy': arc(th, 20, 2.4),
              'failed': f'<span role="button" style="height: 40px; padding: 0 12px; border-radius: 20px; display: flex; align-items: center; font-size: 14px; font-weight: 500; color: {INK}">Retry</span>'}[st]
     c = tone(th, tn)
-    return A.seg_item(A.lead_box(fi(g, 20, c), rgba(c, 0.14)), ttl, f'<span style="color: {tone(th, tn, True)}">{sub}</span>', trail, pos, 'v2-and-chat.dc.html')
+    return A.seg_item(A.lead_box(fi(g, 20, c), rgba(c, 0.14)), ttl, f'<span style="color: {tone(th, tn, True)}">{sub}</span>', trail, pos, 'v2-and-chat.dc.html', 64)
 
 
 def and_button(state):
@@ -173,8 +174,8 @@ def _and_home(state):
     return f'''
   <div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; justify-content: space-between">
     {A.icon_btn(ic('menu', 24, sw=2), 'Open navigation drawer')}{A.m3chip(dot(EM, 8) + 'MacBook Pro' + ic('chev_d', 16, SEC, 2.2), label='Host')}{A.icon_btn(ic('search', 22), 'Search')}</div>
-  <div style="position: absolute; left: 20px; right: 20px; top: 118px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 22px">{headline(state)}</span></span></div>
-  <div style="position: absolute; left: 12px; right: 12px; top: 186px; display: flex; flex-direction: column; gap: 2px">
+  <div style="position: absolute; left: 24px; right: 24px; top: 112px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 22px; font-weight: 500">{headline(state)}</span></span></div>
+  <div style="position: absolute; left: 12px; right: 12px; top: 170px; display: flex; flex-direction: column; gap: 2px">
     {list_head(th, f'Needs you · {left(state)}', act(state, 'and'), 'and')}{items}
     {list_head(th, f'Running · {len(running)}', plat='and')}
     {ritems}
@@ -219,7 +220,7 @@ rules = [
     ('What it approves', 'Every waiting command, browser and file ask on this host, including the ones folded into “N more”. Questions are skipped (they need a typed answer). The button says how many when that isn’t all of them: “Approve 4” of five. For a single ask it says “Approve”. Shown when at least one can be approved and the host is online.'),
     ('Risk', 'The Home row carries the risk before the tap: coral sub-line “Merge PR #42 into main · risky” (same classifier as before). Approve all includes risky asks — the row is the review.'),
     ('Progress', 'The button keeps its place and counts, a ring and “1 of 4”. Rows: chevron → spinner. Asks resolve in parallel (max 4) through the same path as a single Allow; each row folds into Running as soon as its own Allow lands.'),
-    ('Done', 'The list is the feedback: rows gone, headline recounts (“1 thing needs you”), success haptic.'),
+    ('Done', 'The list is the feedback: rows gone, headline recounts (“1 needs you · 4 running”), success haptic.'),
     ('Failure', 'The row stays with a coral reason (“Failed · host didn’t answer”) and Retry, which retries only that ask. Error haptic.'),
     ('Header', '“Needs you” and its count in amber, the button at the right: v2-ds-home-actions.'),
     ('Watch', 'No Approve all on the watch; it keeps hold-to-allow per ask.'),

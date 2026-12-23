@@ -160,7 +160,7 @@ def and_page(title=TITLE, size=SIZE, inner=None, edit=False):
     return (f'<div style="position: absolute; left: 20px; right: 20px; top: 120px; bottom: 80px; overflow: hidden"><div style="font-size: 16px; line-height: 1.5; color: {t["body"]}; display: flex; flex-direction: column; gap: 10px">{inner or notes(th)}</div></div>'
             f'<div style="position: absolute; left: 4px; right: 20px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Close")}'
             f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span role="heading" aria-level="1" style="font-size: 20px; font-weight: 500; line-height: 1.3; {CUT}">{title}</span><span style="font-size: 14px; color: {t["sec"]}">Text · {size}</span></span></div>'
-            f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 80px; padding: 0 8px 12px; box-sizing: border-box; background: {A.CONT}; display: flex; align-items: center; justify-content: space-evenly">{ed}{A.icon_btn(ic("copy", 22), "Copy")}{A.icon_btn(ic("share", 22), "Share")}</div>')
+            f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 80px; padding: 0 8px 12px; box-sizing: border-box; background: {A.CONT}; display: flex; align-items: center; justify-content: space-evenly">{ed}{A.icon_btn(ic("copy", 22), "Copy")}{A.icon_btn(fi("share_and", 22), "Share")}</div>')
 
 
 # ---------------------------------------------------------------- screens

@@ -81,12 +81,18 @@ def input_bar_idle(placeholder='Ask anything, @ files, / actions', text=None, pr
   </div>'''
 
 
-def and_title(dot_tone=None, pressed=False):
+def and_title(dot_tone=None, pressed=False, title='Add rate limiter'):
     pre = dot(tone(th, dot_tone), 7) if dot_tone else ''
     br = f'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">{S["branch"]}</svg>'
     bg = f'background: {rgba(t["ink"], 0.12)}; color: {t["ink"]};' if pressed else f'color: {t["sec"]};'
-    return (f'<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; color: {t["ink"]}"><span role="heading" aria-level="1" style="max-width: 100%; font-size: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Add rate limiter</span>'
+    return (f'<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; color: {t["ink"]}"><span role="heading" aria-level="1" style="max-width: 100%; font-size: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>'
             f'<a href="v2-and-chat-info.dc.html" aria-label="Where this runs: MacBook Pro, ledger-svc, branch main" aria-expanded="{str(pressed).lower()}" style="display: flex; align-items: center; gap: 5px; margin: 0 -8px; padding: 2px 8px; border-radius: 10px; font-size: 13px; text-decoration: none; {bg}">{pre}ledger-svc<span style="opacity: 0.6">·</span>{br}main{ic("chev_d", 14, t["sec"], 2.4)}</a></div>')
+
+
+def chat_bar(title='Add rate limiter'):
+    """The conversation's top bar: back, title over project · branch, more."""
+    return (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">'
+            f'{icon_btn(ic("arrow_back", 24, sw=2), "Back")}{and_title(title=title)}{icon_btn(ic("more_v", 22), "More options")}</div>')
 
 
 # ------------------------------------------------------------------ chat with approval
@@ -127,9 +133,9 @@ def home():
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 156px; display: flex; flex-direction: column; gap: 2px">
     {list_head(th, 'Needs you · 1', list_action(th, 'approve', 1, 1, plat='and'), 'and')}
-    {seg_item(lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14)), 'Add rate limiter to /transfers', f'<span style="color: {tone(th, "amber", True)}">Run a command · 3m</span>', ic('chev_r', 20, t['sec'], 2), 'only', 'v2-and-chat.dc.html')}
+    {seg_item(lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14)), 'Add rate limiter to /transfers', f'<span style="color: {tone(th, "amber", True)}">Run a command · 3m</span>', ic('chev_r', 20, t['sec'], 2), 'only', 'v2-and-chat.dc.html', 64)}
     {list_head(th, 'Running · 1', plat='and')}
-    {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Updating the settings screens…', ic('chev_r', 20, t['sec'], 2), 'only')}
+    {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Updating the settings screens…', ic('chev_r', 20, t['sec'], 2), 'only', h=64)}
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
     {m3chip(ic('folder', 18, t['sec']) + 'ledger-svc' + ic('chev_d', 16, t['sec'], 2.2), label='Project')}

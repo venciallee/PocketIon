@@ -95,9 +95,7 @@ def and_chat():
     items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #222326; padding: 12px 16px; font-size: 16px">Add a token-bucket limiter to POST /transfers.</div>',
              SR.fold_line('dark', 'Worked for 1h 30m · 6 edits, 12 commands', plat='and'),
              f'<p style="margin: 0; font-size: 16px; line-height: 1.45; color: {t["ink"]}">All checks on PR #42 passed. Merged it into main and synced the local branch.</p>']
-    hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">'
-           f'{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 22px">Add rate limiter</span>'
-           f'<span style="font-size: 14px; color: {t["sec"]}">ledger-svc · main</span></div>{A.icon_btn(ic("more_v", 22), "More options")}</div>')
+    hdr = A.chat_bar()
     return hdr + (f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 200px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
                   + A.input_bar_idle(placeholder='Reply…'))
 

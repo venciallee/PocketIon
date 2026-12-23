@@ -28,6 +28,13 @@ def lead(spec, plat):
         return box(ic(spec[1], 20, t['sec']))
     if k == 'glyph':  # bare stroke glyph in a fixed slot, e.g. run status ✓ / ✕
         return box(ic(spec[1], 17, spec[2] if len(spec) > 2 else t['sec'], 2.6))
+    if k == 'ln':  # line icon in the same slot, optionally toned: ('ln', name[, slot])
+        return box(ic(spec[1], 20, tone(th, spec[2], True) if len(spec) > 2 else t['sec']))
+    if k == 'tint':  # run result: a toned box with a line icon on Android, the bare symbol on iOS
+        c = tone(th, spec[1], True)
+        if plat == 'ios':
+            return box(ic(spec[2], 17, c, 2.6))
+        return f'<span style="width: 40px; height: 40px; border-radius: 12px; background: {rgba(tone(th, spec[1]), 0.16)}; display: flex; align-items: center; justify-content: center; flex: none">{ic(spec[2], 18, c, 2.6) if spec[2] in S else dot(c, 9)}</span>'
     if k == 'ring':
         return box(ring(22, spec[1], SILVER, TRK, dot_color=spec[2] if len(spec) > 2 else None))
     if k == 'avatar':
@@ -335,6 +342,8 @@ def and_sheet(spec):
     top = sh.get('and_top', sh.get('top', 120) - 20)
     right = sh.get('right', 'close')
     rh = f'<button aria-label="Close" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic("close", 22, sw=2)}</button>' if right == 'close' else (btn(right[4:], 'text', 'and', h=40, fs=14) if right and right.startswith('txt:') else '')
+    if sh.get('and_right'):  # raw html: icon buttons or several actions
+        rh = sh['and_right']
     bottom = f'<div style="margin-top: auto; padding: 0 4px">{blocks(spec["bottom"], "and", True, 10)}</div>' if spec.get('bottom') else ''
     return (and_backdrop(sh.get('backdrop', 'home')) + f'''
   <section aria-label="{spec.get('title_text', '')}" style="position: absolute; left: 0; right: 0; top: {top}px; bottom: 0; border-radius: 28px 28px 0 0; background: #141517; padding: 0 12px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; overflow: hidden">
@@ -342,6 +351,11 @@ def and_sheet(spec):
     <div style="display: flex; align-items: center; padding: 0 0 0 12px"><h2 style="flex: 1; margin: 0; font-size: 24px; font-weight: 400">{spec.get('title_text', '')}</h2>{rh}</div>
     {blocks(spec['blocks'], 'and', True)}{bottom}
   </section>''')
+
+
+def and_x():
+    """The close button of an Android sheet, to stand beside another action."""
+    return f'<button aria-label="Close" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic("close", 22, sw=2)}</button>'
 
 
 def build(spec):

@@ -434,6 +434,28 @@ F.update({
     'stop': '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
 })
 
+# Conversation actions (menus, sheets) and the marks of the newer lists.
+S.update({
+    'stop_o': '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
+    'cloud': '<path d="M7 19.5h10.5a4.5 4.5 0 0 0 .7-8.9 6 6 0 0 0-11.6-1.5A5.3 5.3 0 0 0 7 19.5z"/>',
+    'share_and': '<circle cx="18" cy="5.4" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="18.6" r="2.6"/><path d="m8.4 10.7 7.2-4M8.4 13.3l7.2 4"/>',
+    'pushpin': '<path d="M9 3.5h6l-1 5.4 3.5 3.3v1.3h-4.4V19L12 20.5 10.9 19v-5.5H6.5v-1.3L10 8.9z"/>',
+    'unread': '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>',
+    'tasks': '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15h4.5"/>',
+    'archive': '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+    'play_o': '<path d="M8 5.5v13L18.5 12z"/>',
+})
+F.update({
+    'pushpin': '<path d="M8.5 3h7l-1 6 3.7 3.4v1.8h-5.1V19L12 21.4 10.9 19v-4.8H5.8v-1.8L9.5 9z"/>',
+    'archive': '<path fill-rule="evenodd" d="M4 4h16a1.5 1.5 0 0 1 1.5 1.5V8A1.5 1.5 0 0 1 20 9.5H4A1.5 1.5 0 0 1 2.5 8V5.5A1.5 1.5 0 0 1 4 4zm.5 7h15v7.5A2.5 2.5 0 0 1 17 21H7a2.5 2.5 0 0 1-2.5-2.5zm5 2v2h5v-2z"/>',
+    'star': '<path d="m12 2.8 2.8 5.9 6.4.8-4.7 4.5 1.2 6.4L12 17.3l-5.7 3.1 1.2-6.4-4.7-4.5 6.4-.8z"/>',
+    # Android's share: three nodes. The box with an arrow is iOS (S['share']).
+    'share_and': '<path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>',
+    'drive': '<path fill-rule="evenodd" d="M6 4.5h12l3.3 8H2.7zM4.5 14h15a2 2 0 0 1 2 2v1.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V16a2 2 0 0 1 2-2zM17 15.8a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/>',
+    'flag': '<path d="M5 3h1.8v1H18l-2.4 4.2L18 12.4H6.8V21H5z"/>',
+    'map': '<path fill-rule="evenodd" d="M9 3.8 15 6l6-2.2v14.4L15 20.4 9 18.2l-6 2.2V6zm.9 2.3v10.4l4.2 1.5V7.6z"/>',
+})
+
 
 # ---------------------------------------------------------------- iOS 26 Liquid Glass for sheets, menus, popovers
 def lg_sheet(theme='dark'):

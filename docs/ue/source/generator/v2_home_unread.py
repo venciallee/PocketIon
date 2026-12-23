@@ -153,11 +153,11 @@ AT = T['dark']
 CONT = '#1B1C1E'
 
 
-def a_item(lead, title, sub_html, trail, pos):
+def a_item(lead, title, sub_html, trail, pos, box='#222326'):
     r = {'first': '20px 20px 4px 4px', 'mid': '4px', 'last': '4px 4px 20px 20px', 'only': '20px'}[pos]
     return (f'<div style="display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 0 16px; border-radius: {r}; background: {CONT}; box-sizing: border-box">'
-            f'<span style="width: 40px; height: 40px; border-radius: 12px; background: #222326; display: flex; align-items: center; justify-content: center; flex: none">{lead}</span>'
-            f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{sub_html}</span>{trail}</div>')
+            f'<span style="width: 40px; height: 40px; border-radius: 12px; background: {box}; display: flex; align-items: center; justify-content: center; flex: none">{lead}</span>'
+            f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{sub_html}</span>{trail}</div>')
 
 
 def a_sub(text, color=None):
@@ -193,7 +193,7 @@ def and_home():
 
 def _and_home():
     th = 'dark'
-    need = ''.join(a_item(fi(g, 20, tone(th, tn)), ttl, a_sub(s, tone(th, tn, True)), ic('chev_r', 20, AT['sec'], 2), 'first' if i == 0 else 'last')
+    need = ''.join(a_item(fi(g, 20, tone(th, tn)), ttl, a_sub(s, tone(th, tn, True)), ic('chev_r', 20, AT['sec'], 2), 'first' if i == 0 else 'last', rgba(tone(th, tn), 0.14))
                    for i, (ttl, s, tn, g) in enumerate(NEED))
     unread = ''.join(a_unread(u, 'first' if i == 0 else 'mid') for i, u in enumerate(UNREAD[:2])) + a_more(f'{len(UNREAD) - 2} more unread', dot(tone(th, 'emerald'), 9))
     run = ''.join(a_item(arc(th, 18), a, a_sub(b), a_time(c), 'first' if i == 0 else 'mid') for i, (a, b, c) in enumerate(RUN[:1])) + a_more(f'{len(RUN) - 1} more running', arc(th, 16, 1.8, AT['sec']))
@@ -202,8 +202,8 @@ def _and_home():
     <span style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic('menu', 24, sw=2)}</span>
     <span style="height: 32px; padding: 0 12px 0 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500">{dot(tone(th, 'emerald'), 8)}MacBook Pro{ic('chev_d', 16, AT['sec'], 2.2)}</span>
     <span style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic('search', 22)}</span></div>
-  <div style="position: absolute; left: 24px; right: 24px; top: 108px; display: flex; flex-direction: column"><span style="font-size: 14px; color: {AT['sec']}">Welcome back, Alex</span>
-    <span style="font-size: 22px; font-weight: 500">{len(NEED)} need you · {len(UNREAD)} unread · {len(RUN)} running</span></div>
+  <div style="position: absolute; left: 24px; right: 24px; top: 108px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}
+    <span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {AT['sec']}">Welcome back, Alex</span><span style="font-size: 22px; font-weight: 500; white-space: nowrap">{len(NEED)} need you · {len(UNREAD)} unread · {len(RUN)} running</span></span></div>
   <div style="position: absolute; left: 12px; right: 12px; top: 160px; display: flex; flex-direction: column; gap: 2px">
     {list_head(th, f'Needs you · {len(NEED)}', list_action(th, 'approve', len(NEED), len(NEED), plat='and'), 'and')}{need}
     {list_head(th, f'Unread · {len(UNREAD)}', list_action(th, 'read', plat='and'), 'and')}{unread}

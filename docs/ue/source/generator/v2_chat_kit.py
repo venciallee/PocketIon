@@ -293,8 +293,7 @@ class Chat:
     def plan(s, *xs):
         """(text, done). The plan as it opens with the work line."""
         t = s.t
-        mk = lambda d: (f'<span style="width: 15px; height: 15px; border-radius: 50%; background: {rgba(t["ink"], .1)}; display: flex; align-items: center; justify-content: center; flex: none">{ic("check", 9, t["sec"], 3.2)}</span>' if d else
-                        f'<span style="width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid {t["muted"]}; box-sizing: border-box; flex: none"></span>')
+        mk = lambda d: SR.plan_mark(s.th, s.plat, 'done' if d else 'todo')
         return '<div style="display: flex; flex-direction: column; margin: 0 0 6px 3px">' + ''.join(
             f'<span style="height: 28px; display: flex; align-items: center; gap: 8px; font-size: {s.z["ws"]}px; color: {t["muted"] if d else t["body"]}">{mk(d)}{x}</span>' for x, d in xs) + '</div>'
 

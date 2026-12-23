@@ -67,7 +67,7 @@ B({'id': 'rich-mermaid', 'name': 'Mermaid in chat', 'custom': rich_mermaid})
 
 
 # Android's own share mark: three dots, two lines
-SHARE_AND = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></svg>'
+SHARE_AND = fi('share_and', 22)
 
 
 # The diagram is shared as a picture. Its source, behind Code, is copied instead: Diagram + Copy.
@@ -120,7 +120,7 @@ def html_full(plat):
     if plat == 'ios':
         top = f'<div style="position: absolute; left: 0; right: 0; top: 0; height: 112px; background: #0B0C0E"></div><div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gpill(th, "Done", h=40, pad="0 16px", fs=15)}<span style="flex: 1; text-align: center; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 700">report.html</span><span style="font-size: 11.5px; color: {SEC}">HTML · MacBook Pro</span></span>{gbtn(th, ic("share", 18), "Share", size=40)}{gbtn(th, ic("more", 19), "More", size=40)}</div>'
         return page_ + top
-    top = f'<div style="position: absolute; left: 0; right: 0; top: 0; height: 112px; background: #0B0C0E"></div><div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 18px">report.html</span><span style="font-size: 12px; color: {SEC}">HTML · MacBook Pro</span></span>{A.icon_btn(ic("share", 22), "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
+    top = f'<div style="position: absolute; left: 0; right: 0; top: 0; height: 112px; background: #0B0C0E"></div><div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 18px">report.html</span><span style="font-size: 12px; color: {SEC}">HTML · MacBook Pro</span></span>{A.icon_btn(SHARE_AND, "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
     return page_ + top
 
 

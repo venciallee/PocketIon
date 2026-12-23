@@ -25,14 +25,14 @@ def ln(inner, size, color, sw=1.8):
 
 
 GLYPH = {
-    'stop': '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
+    'stop': S['stop_o'],
     'overview': S['diff'],
-    'pin': '<path d="M9 3.5h6l-1 5.4 3.5 3.3v1.3h-4.4V19L12 20.5 10.9 19v-5.5H6.5v-1.3L10 8.9z"/>',
-    'unread': '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>',
+    'pin': S['pushpin'],
+    'unread': S['unread'],
     'rename': S['edit'], 'fork': S['branch'], 'export': S['share'], 'sync': S['refresh'],
-    'tasks': '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15h4.5"/>',
+    'tasks': S['tasks'],
     'copy': S['copy'],
-    'archive': '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+    'archive': S['archive'],
     'delete': S['trash'],
 }
 
@@ -166,7 +166,7 @@ def and_menu_panel(groups, width=264, sub=None):
             if id_ == 'overview' and sub:
                 trail = f'<span style="{MONO}; font-size: 13px; color: {t["sec"]}">{sub}</span>'
             html += (f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px 0 16px; box-sizing: border-box; color: {c}">'
-                     f'{ln(GLYPH[id_], 22, c if id_ == "delete" else t["sec"], 1.9)}<span style="flex: 1; text-align: left; font-size: 16px">{label}</span>{trail}</button>')
+                     f'{ln(S["share_and"] if id_ == "export" else GLYPH[id_], 22, c if id_ == "delete" else t["sec"], 1.9)}<span style="flex: 1; text-align: left; font-size: 16px">{label}</span>{trail}</button>')
     return f'<section role="menu" style="width: {width}px; border-radius: 16px; padding: 8px 0; background: #2B2C2F; box-shadow: 0 6px 24px rgba(0,0,0,0.5)">{html}</section>'
 
 

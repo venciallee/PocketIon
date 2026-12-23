@@ -149,7 +149,9 @@ def and_home():
 
 def _and_home():
     need = ''.join(a_need(i, n, 'first' if i == 0 else 'mid') for i, n in enumerate(NEED[:3])) + a_more(f'{len(NEED) - 3} more waiting', dot(AM, 8), 'v2-and-home-waiting-sheet.dc.html')
-    runs = ''.join(a_run(r, 'first' if i == 0 else 'mid') for i, r in enumerate(RUN[:3])) + a_more(f'{len(RUN) - 3} more running', arc(th, 16, 1.8, SEC), 'v2-and-home-running-open.dc.html')
+    # Running gives up rows first: as many as fit above the project chips with 12 dp free, the rest is in "N more running"
+    fit = 2
+    runs = ''.join(a_run(r, 'first' if i == 0 else 'mid') for i, r in enumerate(RUN[:fit])) + a_more(f'{len(RUN) - fit} more running', arc(th, 16, 1.8, SEC), 'v2-and-home-running-open.dc.html')
     return f'''
   <div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; justify-content: space-between">
     {A.icon_btn(ic('menu', 24, sw=2), 'Open navigation drawer')}
@@ -220,7 +222,7 @@ row = ''.join([mini('✕', 'Today', '“Running · 9” but three rows and no wa
                mini('①', 'Same pattern in both', 'Three rows each. The last row of the card: “2 more waiting ›” / “6 more running ›”, with the section’s own glyph.', ios_home()),
                mini('②', '“6 more running” → sheet', 'The whole section, the same rows, scrolling inside the sheet. Tap a row: the sheet closes, the chat opens.', ios_sheet('run')),
                mini('③', '“2 more waiting” → sheet', 'Same sheet for Needs you, with its button under the list. One of the five needs an answer, so it says Approve 4.', ios_sheet('need'))])
-rules = [('One pattern', 'Needs you and Running work the same: three rows, then “N more waiting ›” / “N more running ›” as the last row of the same card, then a sheet. No “See all”, no inline growing.'),
+rules = [('One pattern', 'Needs you and Running work the same: up to three rows, then “N more waiting ›” / “N more running ›” as the last row of the same card, then a sheet. Where three don’t fit above the project chips, Running gives up rows first. No “See all”, no inline growing.'),
          ('The sheet', 'Title with the count, and for Needs you the Approve button at full width under the list. The same rows as Home. It opens at the height of its content, up to the large detent, and the list scrolls inside it. Home itself never grows; it scrolls only when it is too tall for the screen.'),
          ('Rows', 'Running: title, then what it is doing now; on the right, how long the turn has run (only when known). No host — the pill already says it, so “Cloud ·” / “MacBook Pro ·” appears only in All hosts. Never “Running” or “Step 386”. Waiting: what it asks in words (“Run a command · 12m”, “Merge PR #42 into main · risky”), never the raw command.'),
          ('Order', 'Needs you: oldest first. Running: most recent activity first. Rows keep their order while the sheet is open; a finished one fades out.'),

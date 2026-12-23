@@ -108,38 +108,73 @@ B({'id': 'signin', 'name': 'Sign in with Google', 'kind': 'sheet', 'title_text':
    'bottom': [('html', keyboard)]})
 
 # ---------------------------------------------------------------- Home surfaces
-B({'id': 'display-options', 'name': 'Display options', 'kind': 'sheet', 'title_text': 'Display options',
-   'sheet': {'top': 300, 'right': 'txt:Done', 'left': 'txt:Reset'},
-   'blocks': [('eyebrow', 'Group by'), ('seg', ['Project', 'Status', 'Date'], 0),
+small_pill = lambda txt: f'<span style="height: 24px; padding: 0 9px; border-radius: 12px; background: {t["well"]}; color: {t["ink"]}; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center">{txt}</span>'
+
+B({'id': 'display-options', 'name': 'Display options', 'kind': 'sheet', 'title_text': 'Display options', 'plats': ('ios',),
+   'sheet': {'top': 216, 'right': 'txt:Done', 'left': 'txt:Reset'},
+   'blocks': [('eyebrow', 'Group by'), ('seg', ['Project', 'Host', 'None'], 0),
+              ('eyebrow', 'Sort by', small_pill('↓ Newest')), ('seg', ['Updated', 'Created', 'Title'], 0),
+              ('eyebrow', 'Options'),
+              ('group', [(('badge', 'neutral', 'pushpin'), 'Auto pin', 'Pin when you send a message', ('switch', True, 'do-pin')),
+                         (('badge', 'neutral', 'archive'), 'Archived only', 'Show archived conversations', ('switch', False, 'do-arch')),
+                         (('ln', 'list'), 'Sort projects', None, ('textchev', 'Custom Order')),
+                         (('ln', 'filter'), 'Filter', None, ('textchev', 'All'))]),
+              ('group', [(('badge', 'emerald', 'check'), 'Mark all as read', None, ('text', '3 unread'))])]})
+
+
+def read_line(plat):
+    return f'<div style="display: flex; align-items: center; padding: 0 4px 0 16px"><span style="flex: 1; font-size: 14px; color: {t["sec"]}">3 unread</span>{btn("Mark all as read", "tonal", plat, h=40, fs=14)}</div>'
+
+
+B({'id': 'display-options', 'name': 'Display options', 'kind': 'sheet', 'title_text': 'Display options', 'plats': ('and',),
+   'sheet': {'and_top': 436, 'right': 'txt:Done'},
+   'blocks': [('eyebrow', 'Group by'), ('seg', ['Project', 'Host', 'None'], 0),
               ('eyebrow', 'Sort by'), ('seg', ['Updated', 'Created', 'Title'], 0),
-              ('group', [(('badge', 'neutral', 'cloud'), 'Cloud conversations', None, ('switch', True, 'do-cloud')),
-                         (('badge', 'neutral', 'folder'), 'Archived', None, ('switch', False, 'do-arch'))])]})
+              ('group', [(None, 'Auto pin', 'Pin a conversation when you message it', ('switch', True, 'do-pin')),
+                         (None, 'Show archived', None, ('switch', False, 'do-arch'))]),
+              ('html', read_line)]})
+
+
+# One list of actions with their glyphs: v2_menus. iOS lifts the row and opens the menu under it; the Android sheet
+# below holds the longer list with Copy (name, ID, project).
+CTX_IOS = [[('stop_o', 'Stop')], [('pushpin', 'Pin'), ('unread', 'Mark as unread')], [('edit', 'Rename')], [('copy', 'Copy ID')],
+           [('archive', 'Archive'), ('trash', 'Delete')]]
 
 
 def ctx_menu(plat):
+    red = tone(th, 'coral', True)
     if plat == 'ios':
-        rows = [('Pin', 'pin'), ('Rename', 'edit'), ('Mark as unread', 'dot'), ('Export summary', 'up'), ('Archive', 'folder')]
-        items = ''.join(f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; justify-content: space-between; height: 46px; padding: 0 16px; border-bottom: 0.5px solid rgba(255,255,255,0.12); font-size: 16px; box-sizing: border-box">{n}{ic(g if g in S else "chev_r", 18, t["sec"]) if g not in ("pin", "dot") else (fi("bell", 16, t["sec"]) if g == "pin" else dot(t["sec"], 9))}</button>' for n, g in rows)
-        items += f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; justify-content: space-between; height: 46px; padding: 0 16px; font-size: 16px; color: {tone(th, "coral", True)}; box-sizing: border-box">Delete{ic("close", 16, tone(th, "coral", True), 2.4)}</button>'
+        item = lambda g, n: (f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 18px; font-size: 16px; box-sizing: border-box; color: {red if g == "trash" else t["ink"]}">'
+                             f'{ic(g, 20, red if g == "trash" else t["ink"], 1.8)}{n}</button>')
+        items = '<div style="height: 1px; background: rgba(255,255,255,0.12); margin: 4px 18px"></div>'.join(''.join(item(*x) for x in g) for g in CTX_IOS)
         return ios_backdrop('home') + '<div aria-hidden="true" style="position: absolute; inset: 0; backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); background: rgba(0,0,0,0.30)"></div>' + f'''
   <div style="position: absolute; left: 16px; right: 16px; top: 150px; border-radius: 24px; background: {t['card']}; border: 1px solid {t['hair2']}; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 16px 40px rgba(0,0,0,0.45); transform: scale(1.02)">
     <div style="display: flex; align-items: center; gap: 10px">{lead(('ring', 4/7, AM), 'ios')}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">Add rate limiter to /transfers</span><span style="font-size: 13px; color: {t['sec']}">ledger-svc · needs approval · 3m</span></span></div>
     <p style="margin: 0; font-size: 14px; color: {t['body']}">Tests pass. Waiting for you to allow the load test (vegeta, 2000 rps).</p></div>
-  <div role="menu" aria-label="Conversation actions" style="position: absolute; left: 16px; width: 250px; top: 330px; border-radius: 22px; overflow: hidden; {glass(th, True)}">{items}</div>'''
-    return and_sheet({'title_text': 'Add rate limiter to /transfers', 'sheet': {'and_top': 360, 'right': None},
-                      'blocks': [('group', [(('badge', 'neutral', 'bell'), 'Pin', None, None), (('icon', 'edit'), 'Rename', None, None), (('dot', 'blue'), 'Mark as unread', None, None),
-                                            (('icon', 'up'), 'Export summary', None, None), (('badge', 'neutral', 'folder'), 'Archive', None, None), (('badge', 'coral', 'xmark'), '<span style="color: #F48A81">Delete</span>', None, None)])]})
+  <div role="menu" aria-label="Conversation actions" style="position: absolute; left: 16px; width: 250px; top: 312px; border-radius: 22px; padding: 6px 0; box-sizing: border-box; overflow: hidden; {glass(th, True)}">{items}</div>'''
+    return and_sheet({'title_text': 'Fix flaky TestSettlementBatch', 'sheet': {'and_top': 340, 'right': None},
+                      'blocks': [('group', [(('ln', 'pushpin'), 'Pin This Conversation', None, None), (('ln', 'copy'), 'Copy ID', None, None), (('ln', 'edit'), 'Rename', None, None),
+                                            (('dot', 'blue'), 'Mark as read', None, None), (('ln', 'copy'), 'Copy', None, ('html', ic('chev_d', 20, t['sec'], 2.2))),
+                                            (('ln', 'stop_o', 'amber'), 'Stop', None, None), (('ln', 'archive'), 'Archive', None, None),
+                                            (('ln', 'trash', 'coral'), f'<span style="color: {red}">Delete</span>', None, None)])]})
 
 B({'id': 'context-menu', 'name': 'Conversation menu', 'custom': ctx_menu})
 
-B({'id': 'create-project', 'name': 'Create project', 'kind': 'sheet', 'title_text': 'New project',
+B({'id': 'create-project', 'name': 'Create project', 'kind': 'sheet', 'title_text': 'New project', 'plats': ('ios',),
    'sheet': {'top': 150, 'left': 'txt:Cancel', 'right': ''},
    'blocks': [('eyebrow', 'Runs on'), ('seg', ['MacBook Pro', 'Cloud'], 0),
               ('eyebrow', 'Source'),
-              ('group', [(('badge', 'neutral', 'folder'), 'Folder on MacBook Pro', '~/code/ledger-svc', 'chev', True),
-                         (('badge', 'neutral', 'pr'), 'Clone from GitHub', 'acme/ledger-svc', 'chev')]),
-              ('field', 'Name', 'ledger-svc', False, True),
-              ('group', [(('badge', 'neutral', 'pr'), 'New worktree', 'Keep changes off your checkout', ('switch', True, 'cp-wt'))])],
+              ('group', [(('badge', 'neutral', 'folder'), 'ledger-svc', f'<span style="{MONO}; font-size: 12.5px">~/code/ledger-svc</span>', 'chev'),
+                         (None, f'<span style="{MONO}; font-size: 14px; font-weight: 400">~/code/ledger-svc</span>', None, ('html', fi('xmark', 17, t['muted'])))]),
+              ('field', 'Name', 'ledger-svc', False, True)],
+   'bottom': [('buttons', [('Create Project', 'mono')])]})
+B({'id': 'create-project', 'name': 'Create project', 'kind': 'sheet', 'title_text': 'New project', 'plats': ('and',),
+   'sheet': {'and_top': 356, 'right': 'close'},
+   'blocks': [('eyebrow', 'Runs on'), ('seg', ['MacBook Pro', 'Cloud'], 0),
+              ('eyebrow', 'Source'),
+              ('group', [(('badge', 'neutral', 'folder'), 'Folder on MacBook Pro', 'Browse directories', 'chev')]),
+              ('spacer', 0), ('field', 'Folder path (optional)', f'<span style="color: {t["muted"]}">/path/to/folder on MacBook Pro</span>'),
+              ('spacer', 0), ('field', 'Name', 'ledger-svc', False, True)],
    'bottom': [('buttons', [('Create Project', 'mono')])]})
 
 
@@ -163,84 +198,143 @@ B({'id': 'folder-picker', 'name': 'Remote folder picker', 'kind': 'sheet', 'titl
    'bottom': [('note', 'MacBook Pro · ~/code/ledger-svc'), ('buttons', [('Use this folder', 'mono')])]})
 
 # ---------------------------------------------------------------- Automations
-B({'id': 'automations', 'name': 'Automations', 'header': {'title': 'Automations', 'left': 'sidebar', 'actions': ['plus']},
-   'blocks': [('chips', [('All', True), ('Scheduled', False), ('Paused', False)]),
-              ('field', 'Create with Prompt', '<span style="color: #808288">Every weekday at 9, summarize…</span>'),
-              ('eyebrow', 'Scheduled · 3', 'Running on MacBook Pro'),
-              ('group', [(('badge', 'violet', 'clock'), 'Nightly dependency audit', 'Daily at 2:00 AM · next tonight', 'chev'),
-                         (('badge', 'violet', 'clock'), 'Weekly flaky-test report', 'Mondays at 9:00 AM', 'chev'),
-                         (('badge', 'violet', 'clock'), 'Standup summary', 'Weekdays at 9:30 AM · web-console', 'chev')]),
+auto_chips = lambda on: [('All', True), ('Scheduled', False), (on, False), ('Paused', False)]
+
+
+def prompt_field(plat):
+    """Describe it in one line and tap Create."""
+    ph = f'<span style="flex: 1; min-width: 0; color: {t["muted"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px">Every weekday at 9, summarize…</span>'
+    if plat == 'ios':
+        return (f'<div style="border-radius: 18px; background: {t["card"]}; border: 1px solid {t["hair"]}; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12.5px; color: {t["sec"]}">Create with Prompt</span>'
+                f'<span style="display: flex; align-items: center; gap: 8px">{ph}{btn("Create", "mono", plat, h=34, fs=13)}</span></div>')
+    return (f'<div style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; min-width: 0">{field("Create with Prompt", ph, plat)}</span>{btn("Create", "mono", plat, h=40, fs=14)}</div>')
+
+
+def run_trail(sw, sid, play=True):
+    """Android row: run now, more, on / off. iOS keeps a chevron: the same actions are in the long-press menu."""
+    b = lambda g, n, on=True: f'<button aria-label="{n}" style="width: 36px; height: 48px; display: flex; align-items: center; justify-content: center; color: {t["sec"]};{"" if on else " opacity: 0.4"}">{ic("play_o", 20) if g == "play" else ic(g, 20)}</button>'
+    return ('html', f'<span style="display: flex; align-items: center; margin: 0 -4px 0 -12px">{b("play", "Run now", sw) if play else ""}{b("more_v", "More")}<span style="margin-left: 4px">{m3_switch(th, sw, sid)}</span></span>')
+
+
+B({'id': 'automations', 'name': 'Automations', 'header': {'title': 'Automations', 'left': 'sidebar', 'actions': ['plus']}, 'plats': ('ios',),
+   'blocks': [('chips', auto_chips('Always On')), ('html', prompt_field),
+              ('eyebrow', 'Scheduled · 2', 'Running on MacBook Pro'),
+              ('group', [(('badge', 'violet', 'clock'), 'Nightly dependency audit', 'Daily at 2:00 AM · ledger-svc', 'chev'),
+                         (('badge', 'violet', 'clock'), 'Weekly flaky-test report', 'Mondays at 9:00 AM · ledger-svc', 'chev')]),
+              ('eyebrow', 'Always on · 1'),
+              ('group', [(('badge', 'emerald', 'bolt'), 'Triage new pull requests', 'On PR opened · web-console', 'chev')]),
               ('eyebrow', 'Paused · 1'),
               ('group', [(('badge', 'neutral', 'clock'), 'Bundle size watch', 'Weekdays at 8:00 AM · web-console', ('btn', 'Resume', 'tonal'))])]})
+B({'id': 'automations', 'name': 'Automations', 'header': {'title': 'Automations', 'left': 'sidebar', 'actions': ['plus']}, 'plats': ('and',),
+   'blocks': [('chips', auto_chips('Always on')), ('html', prompt_field),
+              ('eyebrow', 'Scheduled · 2', 'All hosts · 1 online'),
+              ('group', [(('badge', 'violet', 'clock'), 'Nightly dependency audit', 'Daily at 2:00 AM · ledger-svc', run_trail(True, 'au-1')),
+                         (('badge', 'violet', 'clock'), 'Weekly flaky-test report', f'<span style="color: {tone(th, "amber", True)}">Mondays at 9:00 AM · ledger-svc</span>', run_trail(True, 'au-2'))]),
+              ('eyebrow', 'Always on · 1'),
+              ('group', [(('badge', 'emerald', 'clock'), 'Triage new pull requests', 'On PR opened · web-console', run_trail(True, 'au-3', play=False))]),
+              ('eyebrow', 'Paused · 1'),
+              ('group', [(('badge', 'neutral', 'clock'), f'<span style="color: {t["sec"]}">Bundle size watch</span>', 'Weekdays at 8:00 AM · web-console', run_trail(False, 'au-4'))])]})
 
 def auto_actions(plat):
     sw = ios_switch(True, 'ad-on') if plat == 'ios' else m3_switch(th, True, 'ad-on')
     return f'<div style="display: flex; align-items: center; gap: 10px"><span style="display: flex; align-items: center; gap: 10px; flex: 1; font-size: 15px; font-weight: 600">{sw}Active</span>{btn("Run Now", "mono", plat, h=40, fs=14, icon="play")}</div>'
 
 
-B({'id': 'automation-detail', 'name': 'Automation detail', 'header': {'title': 'Nightly dependency audit', 'actions': ['edit', 'more']}, 'gap': 12,
+AUTO_TEXT = 'Check go.mod for outdated or vulnerable modules. Open a PR for patch bumps only and summarize the rest.'
+blue_txt = lambda s: f'<span style="font-size: 14px; font-weight: 500; color: {tone(th, "blue", True)}">{s}</span>'
+
+B({'id': 'automation-detail', 'name': 'Automation detail', 'header': {'title': 'Nightly dependency audit', 'actions': ['edit', 'more']}, 'gap': 12, 'plats': ('ios',),
    'blocks': [('html', auto_actions),
               ('group', [(('badge', 'neutral', 'clock'), 'Daily at 2:00 AM', 'Schedule', 'chev'),
-                         (('badge', 'neutral', 'sparkle'), 'Gemini 4 Neon · This computer', 'Agent', 'chev')]),
-              ('note', 'Next run tonight around 2:00 AM GMT+8'),
+                         (('badge', 'neutral', 'sparkle'), 'Gemini 4 Neon · ledger-svc', 'Agent', 'chev')]),
+              ('note', 'Next run tonight, 2:00 AM GMT+8'),
               ('eyebrow', 'Instructions', 'Edit'),
-              ('card', [('para', 'Check go.mod for outdated or vulnerable modules. Open a PR for patch bumps only and summarize the rest.', 15)]),
+              ('card', [('para', AUTO_TEXT, 15)]),
               ('eyebrow', 'Runs · 9', 'All runs'),
-              ('group', [(('glyph', 'check', EM), 'Yesterday · 2:00 AM', 'Bumped 2 patch versions · PR #491', 'chev'),
-                         (('glyph', 'check', EM), 'Mon · 2:00 AM', 'No outdated modules', 'chev'),
-                         (('glyph', 'close', tone(th, 'coral', True)), 'Sun · 2:00 AM', 'Google sign-in expired', 'chev')])]})
+              ('group', [(('tint', 'emerald', 'check'), 'Yesterday · 2:00 AM', 'Bumped 2 patch versions · PR #491', 'chev'),
+                         (('dot', 'amber'), 'Mon · 2:00 AM', 'PR for golang.org/x/net waiting', 'chev'),
+                         (('tint', 'coral', 'close'), 'Sun · 2:00 AM', 'Google sign-in expired', ('btn', 'Retry', 'tonal'))])]})
+B({'id': 'automation-detail', 'name': 'Automation detail', 'header': {'title': '<span style="font-size: 28px; white-space: nowrap">Nightly dependency audit</span>', 'actions': ['edit', 'more']}, 'gap': 12, 'plats': ('and',),
+   'blocks': [('html', auto_actions),
+              ('group', [(('badge', 'neutral', 'clock'), 'Every day · 2:00 AM', 'Schedule', 'chev'),
+                         (('badge', 'neutral', 'sparkle'), 'Gemini 4 Neon · MacBook Pro', 'Agent · ledger-svc', 'chev')]),
+              ('note', '<span style="padding: 0 12px">Next run · Tonight, 2:00 AM (GMT+8:00)</span>'),
+              ('eyebrow', 'Instructions', blue_txt('Edit')),
+              ('card', [('para', AUTO_TEXT, 15)]),
+              ('eyebrow', 'Runs · 3'),
+              ('group', [(('tint', 'emerald', 'check'), 'Succeeded · 22h ago', 'No vulnerable modules · 2 patch bumps', 'chev'),
+                         (('tint', 'amber', 'dot'), 'Needs review · 2d ago', 'PR for golang.org/x/net waiting', 'chev'),
+                         (('tint', 'coral', 'close'), 'Failed · 3d ago', 'Google sign-in expired', ('btn', 'Retry', 'tonal'))])]})
 
 
 def sched_card(plat):
     pill = lambda txt: f'<span style="height: 36px; padding: 0 12px; border-radius: {18 if plat == "ios" else 8}px; background: {"rgba(255,255,255,0.08)" if plat == "ios" else "#2E3033"}; display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600">{txt}{ic("chev_d", 14, t["sec"], 2.4)}</span>'
     bg = SHEET_CARD if plat == 'ios' else A_HI
+    tz = f'<span style="font-size: 13px; color: {t["sec"]}">{"GMT+8" if plat == "ios" else "GMT+8:00"}</span>'
     return f'''<div style="border-radius: {22 if plat == 'ios' else 16}px; background: {bg}; {"border: 1px solid rgba(255,255,255,0.08);" if plat == 'ios' else ''} padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
-      <span style="display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600">{ic('clock', 18, sw=2)}Scheduled</span>
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">{pill('Every day')}<span style="color: {t['sec']}">at</span>{pill('2:00 AM')}<span style="font-size: 13px; color: {t['sec']}">GMT+8</span></div></div>'''
+      <span style="display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600">{ic('clock', 18, sw=2)}<span style="flex: 1">Scheduled</span>{tz if plat == 'and' else ''}</span>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">{pill('Every day')}<span style="color: {t['sec']}">at</span>{pill('2:00 AM')}{tz if plat == 'ios' else ''}</div></div>'''
 
 
-B({'id': 'automation-edit', 'name': 'Edit automation', 'kind': 'sheet', 'title_text': 'Edit Automation',
-   'sheet': {'top': 64, 'left': 'txt:Cancel', 'right': 'txt:Save', 'and_top': 48},
+def del_auto(plat):
+    return f'<div style="display: flex; justify-content: center">{btn("Delete Automation" if plat == "ios" else "Delete automation", "danger" if plat == "ios" else "text", plat, h=44 if plat == "ios" else 40, fs=15).replace("color: " + t["ink"] + ";", "color: " + tone(th, "coral", True) + ";")}</div>'
+
+
+B({'id': 'automation-edit', 'name': 'Edit automation', 'kind': 'sheet', 'title_text': 'Edit Automation', 'plats': ('ios',),
+   'sheet': {'top': 64, 'left': 'txt:Cancel', 'right': 'txt:Save'},
    'blocks': [('field', 'Name', 'Nightly dependency audit'),
-              ('group', [(('badge', 'emerald', 'laptop'), 'This computer', None, ('textchev', 'MacBook Pro')),
-                         (('badge', 'neutral', 'sparkle'), 'Model', None, ('textchev', 'Gemini 4 Neon (High)')),
+              ('group', [(('badge', 'emerald', 'laptop'), 'This computer', None, ('text', 'MacBook Pro')),
+                         (('badge', 'neutral', 'sparkle'), 'Model', None, ('textchev', 'Gemini 4 Neon (Default)')),
                          (('badge', 'neutral', 'folder'), 'Project', None, ('textchev', 'ledger-svc'))]),
               ('note', 'Uses your local files and tools. Schedules only.'),
               ('eyebrow', 'Trigger'), ('html', sched_card),
-              ('field', 'Instructions', 'Check go.mod for outdated or vulnerable modules. Open a PR for patch bumps only.', True, True),
-              ('note', 'Each run opens a new conversation.')]})
+              ('field', 'Instructions', AUTO_TEXT, True, True),
+              ('note', 'Each run opens a new conversation.'), ('html', del_auto)]})
+B({'id': 'automation-edit', 'name': 'Edit automation', 'kind': 'sheet', 'title_text': 'Edit Automation', 'plats': ('and',),
+   'sheet': {'and_top': 48, 'and_right': f'<button style="height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500; color: {tone(th, "blue", True)}">Save</button>' + and_x()},
+   'blocks': [('spacer', 0), ('field', 'Name', 'Nightly dependency audit'),
+              ('group', [(('badge', 'emerald', 'laptop'), 'This computer', None, ('text', 'MacBook Pro')),
+                         (('badge', 'neutral', 'sparkle'), 'Model', None, ('textchev', 'Gemini 4 Neon (Default)')),
+                         (('badge', 'neutral', 'folder'), 'Project', None, ('textchev', 'ledger-svc'))]),
+              ('note', 'Uses your local files and tools on MacBook Pro. Schedules only.'),
+              ('eyebrow', 'Trigger'), ('html', sched_card), ('spacer', 0),
+              ('field', 'Instructions', AUTO_TEXT, True, True),
+              ('note', 'Each run opens a new conversation. Unattended runs deny approval gates automatically and mark the run as Needs review.'), ('html', del_auto)]})
 
 # ---------------------------------------------------------------- Settings (direction 3 · liquid-glass capsules)
-SET_EN = {'title': 'Settings', 'scan': 'Scan QR', 'g1': 'Connection', 'host': 'Hosts & Connection', 'g2': 'General', 'app': 'Appearance', 'appv': 'System', 'lang': 'Language', 'langv': 'English',
-          'g3': 'Agent & alerts', 'perm': 'Permissions', 'notif': 'Notifications & live progress', 'on': 'On', 'mid': 'Mid-turn messages', 'midv': 'Queue',
-          'g4': 'Help & about', 'lan': 'Online', 'legal': 'Independent client for Antigravity · not affiliated with Google', 'help': 'Help & support', 'fb': 'Feedback', 'priv': 'Privacy', 'about': 'About PocketIon'}
-SET_ZH = {'title': '设置', 'scan': '扫码配对', 'g1': '连接与主机', 'host': '主机与连接', 'g2': '通用', 'app': '外观', 'appv': '跟随系统', 'lang': '语言', 'langv': '简体中文',
-          'g3': '代理与提醒', 'perm': '权限策略', 'notif': '通知与实时进度', 'on': '已开启', 'mid': '运行中消息', 'midv': '排队等待',
-          'g4': '帮助与关于', 'lan': '在线', 'legal': 'Antigravity 的独立第三方客户端 · 与 Google 无关联', 'help': '帮助与支持', 'fb': '问题反馈', 'priv': '隐私政策', 'about': '关于 PocketIon'}
+import v2_dsl as _D
 
-
-def host_val(plat):
-    return f'<span style="display: flex; align-items: center; gap: 6px; font-size: 14px; color: {t["sec"]}; white-space: nowrap">{dot(EM, 8)}MacBook Pro{trail("chev", plat)}</span>'
+# Three sections like v2_settings3 (Preferences, Agent, System), then Help & about.
+SET_EN = {'title': 'Settings', 'scan': 'Scan QR', 'g1': 'Preferences', 'app': 'Appearance', 'appv': 'System', 'lang': 'Language', 'langv': 'English', 'notif': 'Notifications & live progress', 'on': 'On',
+          'g2': 'Agent', 'perm': 'Permissions', 'permv': 'Auto', 'mid': 'Mid-turn messages', 'midv': 'Queue',
+          'g3': 'System', 'host': 'Hosts & Connection', 'online': 'Online', 'ver': 'Versions', 'verv': 'Antigravity 2.36.2 · recommended 2.42.0', 'upd': 'Update PC',
+          'g4': 'Help & about', 'fb': 'Feedback', 'rate': 'Rate PocketIon', 'about': 'About PocketIon', 'legal': 'Independent client for Antigravity · not affiliated with Google'}
+SET_ZH = {'title': '设置', 'scan': '扫码配对', 'g1': '偏好设置', 'app': '外观', 'appv': '跟随系统', 'lang': '语言', 'langv': '简体中文', 'notif': '通知与实时进度', 'on': '已开启',
+          'g2': '代理', 'perm': '权限策略', 'permv': 'Auto', 'mid': '运行中消息', 'midv': '排队等待',
+          'g3': '系统', 'host': '主机与连接', 'online': '在线', 'ver': '版本兼容', 'verv': 'Antigravity 2.36.2 · 建议 2.42.0', 'upd': '升级电脑端',
+          'g4': '帮助与关于', 'fb': '问题反馈', 'rate': '去评分', 'about': '关于 PocketIon', 'legal': 'Antigravity 的独立第三方客户端 · 与 Google 无关联'}
 
 
 def settings_spec(L, sid, name):
+    # colours and glyph sizes are read when a board is drawn: the light board shares this spec
+    upd = lambda: ('html', f'<span style="display: flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 600; color: {tone(_D.th, "amber", True)}; white-space: nowrap">{L["upd"]}{ic("chev_r", 16, _D.t["muted"], 2.2)}</span>')
     return {'id': sid, 'name': name, 'header': {'title': L['title'], 'left': 'back', 'inline': True, 'large': False, 'actions': [f"pill:qr:{L['scan']}"]}, 'gap': 10,
             'blocks': [('eyebrow', L['g1']),
-                       ('group', [(('badge', 'emerald', 'laptop'), L['host'], f"<span style='display: inline-flex; align-items: center; gap: 6px'>{dot(EM, 7)}MacBook Pro · {L['lan']}</span>", 'chev')]),
+                       ('group', [(('badge', 'violet', 'contrast'), L['app'], None, ('textchev', L['appv'])), (('badge', 'cyan', 'globe'), L['lang'], None, ('textchev', L['langv'])),
+                                  (('badge', 'coral', 'bell'), L['notif'], None, ('textchev', L['on']))]),
                        ('eyebrow', L['g2']),
-                       ('group', [(('badge', 'violet', 'contrast'), L['app'], None, ('textchev', L['appv'])), (('badge', 'cyan', 'globe'), L['lang'], None, ('textchev', L['langv']))]),
+                       ('group', [(('badge', 'blue', 'shield_check'), L['perm'], None, ('textchev', L['permv'])), (('badge', 'blue', 'history_f'), L['mid'], None, ('textchev', L['midv']))]),
                        ('eyebrow', L['g3']),
-                       ('group', [(('badge', 'blue', 'shield_check'), L['perm'], None, ('textchev', 'Auto')), (('badge', 'coral', 'bell'), L['notif'], None, ('textchev', L['on'])),
-                                  (('badge', 'blue', 'history_f'), L['mid'], None, ('textchev', L['midv']))]),
+                       ('group', [(('badge', 'emerald', 'laptop'), L['host'], f"<span style='display: inline-flex; align-items: center; gap: 6px'>{dot(EM, 7)}MacBook Pro · {L['online']}</span>", 'chev'),
+                                  (('badge', 'neutral', 'info'), L['ver'], L['verv'], upd())]),
                        ('eyebrow', L['g4']),
-                       ('group', [(('badge', 'cyan', 'help'), L['help'], None, 'ext'), (('badge', 'amber', 'feedback'), L['fb'], None, 'ext'),
-                                  (('badge', 'emerald', 'hand'), L['priv'], None, 'ext'), (('badge', 'neutral', 'brand'), L['about'], None, ('textchev', 'v0.1.0'))]),
+                       ('group', [(('badge', 'cyan', 'feedback'), L['fb'], None, ('textchev', '/feedback')), (('badge', 'amber', 'star'), L['rate'], None, 'chev'),
+                                  (('badge', 'neutral', 'brand'), L['about'], None, ('textchev', 'v0.1.0'))]),
                        ('html', lambda p, L=L: f'<p style="margin: 4px 0 0; text-align: center; font-size: 12px; line-height: 1.45; color: {t["muted"]}">{L["legal"]}</p>')]}
 
 B(settings_spec(SET_ZH, 'settings-zh', 'Settings · 简体中文'))
 B(settings_spec(SET_EN, 'settings', 'Settings'))
 
-import v2_dsl as _D
 def _with_theme(name, fn):
     g = _D.__dict__
     old = (g['th'], g['t'], g['SHEET_CARD'])
@@ -250,7 +344,7 @@ def _with_theme(name, fn):
         return fn()
     finally:
         g['th'], g['t'], g['SHEET_CARD'] = old
-_spec = settings_spec(SET_ZH, 'settings-zh-light', 'Settings · 简体中文 · 瓷白')
+_spec = _with_theme('light', lambda: settings_spec(SET_ZH, 'settings-zh-light', 'Settings · 简体中文 · 瓷白'))
 _spec['plats'] = ('ios',)
 _orig_page = _D.page
 _D.page = lambda name, title, body, w, h, theme='dark', **kw: _orig_page(name, title, body, w, h, 'light', **kw)
@@ -298,16 +392,19 @@ def token_bar(plat):
       <div role="img" aria-label="Rules 3.1k, skills 1.4k, plugins 1.7k tokens" style="height: 6px; border-radius: 3px; overflow: hidden; display: flex; gap: 2px"><span style="flex: 31; background: {tone(th, 'violet')}"></span><span style="flex: 14; background: {tone(th, 'cyan')}"></span><span style="flex: 17; background: {tone(th, 'blue')}"></span><span style="flex: 38; background: {t['track']}"></span></div>
       <div style="display: flex; gap: 14px; font-size: 12px; color: {t['sec']}"><span><span style="color: {tone(th, 'violet')}">●</span> Rules</span><span><span style="color: {tone(th, 'cyan')}">●</span> Skills</span><span><span style="color: {tone(th, 'blue')}">●</span> Plugins</span></div></div>'''
 
+RULES_NOTE = {'ios': 'Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.',
+              'and': 'Turning a plugin off is instant. Turning one on grants the agent its tools. Marketplace installs, editing rules / SKILL.md and API keys stay in Antigravity Desktop.'}
+
 B({'id': 'rules-skills', 'name': 'Rules & skills', 'header': {'title': 'Rules & skills', 'sub': 'ledger-svc · view and switch only'},
-   'blocks': [('html', token_bar), ('seg', ['Skills 5', 'Rules 4', 'Plugins 2', 'Agents 1'], 0),
+   'blocks': [('html', token_bar), ('seg', ['Skills 4', 'Rules 4', 'Plugins 2', 'Agents 1'], 0),
               ('group', [(('badge', 'cyan', 'sparkle'), 'go-testing', 'Table-driven tests with -race', ('pill', 'Global')),
                          (('badge', 'cyan', 'sparkle'), 'pr-summary', 'Write PR descriptions from the diff', ('pill', 'Global')),
-                         (('badge', 'cyan', 'sparkle'), 'api-review', '.agents/skills', None),
-                         (('badge', 'cyan', 'puzzle'), 'firebase:deploy', 'From plugin Firebase', ('pill', 'Plugin'))]),
+                         (('badge', 'cyan', 'sparkle'), 'api-review', 'Check handlers against API rules · .agents/skills', None),
+                         (('badge', 'cyan', 'sparkle'), 'add-endpoint', 'Scaffold handler + test + route · .agents/skills', None)]),
               ('eyebrow', 'Plugins in this project'),
               ('group', [(('badge', 'cyan', 'puzzle'), 'Firebase', '2 skills · 1 MCP server', ('switch', True, 'rs-fb')),
-                         (('badge', 'coral', 'puzzle'), 'Metrics', 'MCP needs an API key — set up on desktop', ('switch', False, 'rs-dd'))]),
-              ('note', 'Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for Face ID / fingerprint first.')]})
+                         (('badge', 'coral', 'puzzle'), 'Metrics', 'MCP needs an API key', ('switch', False, 'rs-dd'))]),
+              ('html', lambda p: _D.block(('note', RULES_NOTE[p]), p, False))]})
 
 print('A', len(OUT_NAMES))
 open(os.path.join(os.environ.get('NAMES_DIR', '.'), 'names_a.txt'), 'w').write('\n'.join(OUT_NAMES))
