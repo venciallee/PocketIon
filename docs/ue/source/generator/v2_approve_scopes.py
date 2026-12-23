@@ -74,7 +74,7 @@ def no_scopes(plat, inline=False):
 
 
 for plat, W_, H_ in (('ios', 390, 844), ('and', 412, 915)):
-    fam = {} if plat == 'ios' else dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+    fam = {} if plat == 'ios' else dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
     lab = '' if plat == 'ios' else 'Android '
     page(f'v2-{plat}-approve-scopes', f'PocketIon v2 · {lab}Approval · remembered answers', scopes_mcp(plat), W_, H_, th, **fam)
     page(f'v2-{plat}-approve-scoped', f'PocketIon v2 · {lab}Approval · after “Allow in this chat”', scoped_after(plat), W_, H_, th, **fam)

@@ -18517,6 +18517,67 @@ public class AntigravityKmpRpcClient(
         )
     }
 
+    /**
+     * What the ways to one file said about the sign-in. It has expired only if one of them refused it and none accepted
+     * it: "there is no such file" is said to a phone that is signed in.
+     */
+    private inner class SignInEvidence {
+        private var wasRefused = false
+        private var wasAccepted = false
+
+        fun accepted() {
+            wasAccepted = true
+        }
+
+        fun failed(error: Throwable) {
+            when (error) {
+                is AntigravityRpcError.Unauthorized -> refused(error.detail)
+                is AntigravityRpcError.HttpError -> when {
+                    error.statusCode == 401 || error.statusCode == 403 -> refused(error.body)
+                    ProtocolCompatibilityEngine.isResourceNotFoundResponse(error.statusCode, error.body) ||
+                        error.body.contains("no such file", ignoreCase = true) -> accepted()
+                }
+                else -> Unit
+            }
+        }
+
+        fun answeredByCloud(result: DirectOnePlatformUnaryResult) {
+            when (result) {
+                is DirectOnePlatformUnaryResult.Ok -> accepted()
+                is DirectOnePlatformUnaryResult.NotFound ->
+                    if (!SapisidHashGenerator.isInvalidApiKeyError(400, result.detail)) accepted()
+                is DirectOnePlatformUnaryResult.Unavailable -> {
+                    val reason = result.reason
+                    // A bare 403 is about the conversation or the account, not about the sign-in.
+                    if (reason == "no-cookie" || reason.startsWith("auth-401") ||
+                        (reason.startsWith("auth-403") && isExplicitSessionAuthExpired403Reason(reason))
+                    ) {
+                        wasRefused = true
+                    }
+                }
+            }
+        }
+
+        fun throwIfExpired() {
+            if (wasRefused && !wasAccepted) {
+                throw AntigravityRpcError.Unauthorized("Sign-in refused while reading a file (401/403)")
+            }
+        }
+
+        private fun refused(detail: String) {
+            if (!SapisidHashGenerator.isInvalidApiKeyError(403, detail)) wasRefused = true
+        }
+    }
+
+    /** One way to a file: null if it failed, so the next one is tried. Being called off ends all of them. */
+    private suspend inline fun <T : Any> tryFileRead(signIn: SignInEvidence?, read: () -> T): T? = try {
+        read().also { signIn?.accepted() }
+    } catch (e: Throwable) {
+        currentCoroutineContext().ensureActive()
+        signIn?.failed(e)
+        null
+    }
+
     private suspend fun readDesktopFileViaReadFileRpc(
         fileUri: String,
         cascadeId: String,
@@ -18524,13 +18585,14 @@ public class AntigravityKmpRpcClient(
         instanceUuidOverride: String?,
         startOffset: Long = 0L,
         perCallTimeoutMs: Long = 15_000L,
+        signIn: SignInEvidence? = null,
     ): ReadFileChunkResult? {
         val chunks = mutableListOf<ByteArray>()
         var totalBytes = 0
         var offset = startOffset.coerceAtLeast(0L)
         var lastTruncated = false
         for (attempt in 0 until 16) {
-            val res = runCatching {
+            val res = tryFileRead(signIn) {
                 callUnaryJson(
                     method = "ReadFile",
                     body = buildJsonObject {
@@ -18542,7 +18604,7 @@ public class AntigravityKmpRpcClient(
                     instanceUuidOverride = instanceUuidOverride,
                     perCallTimeoutMs = perCallTimeoutMs,
                 )
-            }.getOrNull() ?: break
+            } ?: break
             val rawContent = (res["content"] as? JsonPrimitive)?.contentOrNull
             if (rawContent.isNullOrEmpty()) break
             val encoding = (res["encoding"] as? JsonPrimitive)?.contentOrNull?.lowercase()
@@ -18581,6 +18643,7 @@ public class AntigravityKmpRpcClient(
         cascadeId: String,
         maxBytes: Int,
         startOffset: Long = 0L,
+        signIn: SignInEvidence,
     ): ReadFileChunkResult? {
         if (channel != RemoteConnectionChannel.CLOUD_RELAY) return null
         if (stateMutex.withLock { directOnePlatformCloudUnsupported }) return null
@@ -18601,14 +18664,18 @@ public class AntigravityKmpRpcClient(
                     userInitiated = true,
                     offset = offset,
                 )
-                val res = runCatching {
+                val res = try {
                     callDirectOnePlatformUnary(
                         rpcMethod = "ReadFile",
                         requestBody = reqBytes,
                         perCallTimeoutMs = 15_000L,
                         allowNotFoundOn400 = true,
                     )
-                }.getOrNull() ?: break
+                } catch (_: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    break
+                }
+                signIn.answeredByCloud(res)
                 when (res) {
                     is DirectOnePlatformUnaryResult.Ok -> {
                         foundMatch = true
@@ -18653,6 +18720,13 @@ public class AntigravityKmpRpcClient(
         return null
     }
 
+    /**
+     * Reads a file of the conversation's computer or of Antigravity Cloud, trying one way after the other.
+     *
+     * @return null if none of them has it.
+     * @throws AntigravityRpcError.Unauthorized if none has it because the sign-in was refused.
+     */
+    @Throws(Throwable::class)
     public suspend fun fetchRemoteArtifactResource(
         uri: String,
         cascadeId: String,
@@ -18670,12 +18744,13 @@ public class AntigravityKmpRpcClient(
         val isKnownCloud = channel == RemoteConnectionChannel.CLOUD_RELAY &&
             cascadeId.isNotEmpty() &&
             isKnownCloudCascade(cascadeId, isCloud = false)
+        val signIn = SignInEvidence()
 
         // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/ReadFile` for known Cloud conversations
         var triedDirectCloud = false
         if (isKnownCloud) {
             triedDirectCloud = true
-            readDirectCloudFileViaOnePlatform(fileUri, cascadeId, maxBytes, startOffset = safeOffset)?.let { chunk ->
+            readDirectCloudFileViaOnePlatform(fileUri, cascadeId, maxBytes, startOffset = safeOffset, signIn = signIn)?.let { chunk ->
                 return buildResolvedEmbedResource(
                     uri = uri,
                     normalizedTarget = normalizedTarget,
@@ -18689,7 +18764,14 @@ public class AntigravityKmpRpcClient(
         }
 
         // 2. Upstream `LanguageServerService/ReadFile` (works over Direct LAN & Official Cloud Relay!)
-        readDesktopFileViaReadFileRpc(fileUri, cascadeId, maxBytes, instanceUuidOverride, startOffset = safeOffset)?.let { chunk ->
+        readDesktopFileViaReadFileRpc(
+            fileUri = fileUri,
+            cascadeId = cascadeId,
+            maxBytes = maxBytes,
+            instanceUuidOverride = instanceUuidOverride,
+            startOffset = safeOffset,
+            signIn = signIn,
+        )?.let { chunk ->
             return buildResolvedEmbedResource(
                 uri = uri,
                 normalizedTarget = normalizedTarget,
@@ -18705,7 +18787,7 @@ public class AntigravityKmpRpcClient(
         // that would duplicate the start of the file.
         if (safeOffset > 0L) {
             if (channel == RemoteConnectionChannel.CLOUD_RELAY && !triedDirectCloud && cascadeId.isNotEmpty()) {
-                readDirectCloudFileViaOnePlatform(fileUri, cascadeId, maxBytes, startOffset = safeOffset)?.let { chunk ->
+                readDirectCloudFileViaOnePlatform(fileUri, cascadeId, maxBytes, startOffset = safeOffset, signIn = signIn)?.let { chunk ->
                     return buildResolvedEmbedResource(
                         uri = uri,
                         normalizedTarget = normalizedTarget,
@@ -18717,12 +18799,13 @@ public class AntigravityKmpRpcClient(
                     )
                 }
             }
+            signIn.throwIfExpired()
             return null
         }
 
         // 3. Companion Bridge / Direct LAN `ReadArtifactFile` fallback
         if (channel == RemoteConnectionChannel.DIRECT_HOST) {
-            val res = runCatching {
+            val res = tryFileRead(signIn) {
                 callUnaryJson(
                     method = "ReadArtifactFile",
                     body = buildJsonObject {
@@ -18732,7 +18815,7 @@ public class AntigravityKmpRpcClient(
                     },
                     instanceUuidOverride = instanceUuidOverride,
                 )
-            }.getOrNull()
+            }
             if (res != null) {
                 V233RpcPayloadCodec.parseReadArtifactFileResponse(uri, normalizedTarget, res)?.let { return it }
             }
@@ -18740,7 +18823,7 @@ public class AntigravityKmpRpcClient(
 
         // 4. Upstream `GetArtifactSnapshots`
         if (cascadeId.isNotEmpty()) {
-            val snapshots = runCatching { getArtifactSnapshots(cascadeId, instanceUuidOverride) }.getOrNull().orEmpty()
+            val snapshots = tryFileRead(signIn) { getArtifactSnapshots(cascadeId, instanceUuidOverride) }.orEmpty()
             val matched = snapshots.firstOrNull { snap ->
                 val snapNorm = ResolvedEmbedResource.normalizePath(snap.artifactPath)
                 snapNorm == normalizedTarget ||
@@ -18760,7 +18843,7 @@ public class AntigravityKmpRpcClient(
 
         // 5. Fallback Direct Cloud `ReadFile` on Cloud Relay if Desktop paths failed
         if (channel == RemoteConnectionChannel.CLOUD_RELAY && !triedDirectCloud && cascadeId.isNotEmpty()) {
-            readDirectCloudFileViaOnePlatform(fileUri, cascadeId, maxBytes, startOffset = safeOffset)?.let { chunk ->
+            readDirectCloudFileViaOnePlatform(fileUri, cascadeId, maxBytes, startOffset = safeOffset, signIn = signIn)?.let { chunk ->
                 return buildResolvedEmbedResource(
                     uri = uri,
                     normalizedTarget = normalizedTarget,
@@ -18786,13 +18869,13 @@ public class AntigravityKmpRpcClient(
                 },
             )
             for (reqBody in revBodies) {
-                val res = runCatching {
+                val res = tryFileRead(signIn) {
                     callUnaryJson(
                         method = "GetRevisionArtifact",
                         body = reqBody,
                         instanceUuidOverride = instanceUuidOverride,
                     )
-                }.getOrNull() ?: continue
+                } ?: continue
                 val content = (res["content"] as? JsonPrimitive)?.contentOrNull
                     ?: ((res["artifact"] as? JsonObject)?.get("content") as? JsonPrimitive)?.contentOrNull
                     ?: (res["text"] as? JsonPrimitive)?.contentOrNull
@@ -18808,6 +18891,7 @@ public class AntigravityKmpRpcClient(
                 }
             }
         }
+        signIn.throwIfExpired()
         return null
     }
 

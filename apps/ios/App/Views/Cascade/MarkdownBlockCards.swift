@@ -1,199 +1,276 @@
 import SwiftUI
-import AntigravityData
-#if canImport(UIKit)
 import UIKit
-#endif
+import AntigravityData
 
-// MARK: - Carousel Card (` ````carousel ... <!-- slide --> ... ```` ` — Board 073)
+// MARK: - Several pictures, or several slides
+
+/// Side by side; the next one shows at the edge, and one line says which it is. No dots, no card.
+internal struct MarkdownStripView<Item: View>: View {
+    let count: Int
+    /// Width of an item, or nil for the width of the reply less the peek of the next one.
+    let itemWidth: CGFloat?
+    @ViewBuilder let item: (Int) -> Item
+
+    @Environment(\.appLanguage) private var lang
+    @State private var current = 0
+
+    private static var gap: CGFloat { 8 }
+    nonisolated private static var peek: CGFloat { 40 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal) {
+                Group {
+                    if let itemWidth {
+                        LazyHStack(alignment: .top, spacing: Self.gap) {
+                            ForEach(0..<count, id: \.self) { index in
+                                item(index).frame(width: itemWidth, alignment: .topLeading)
+                            }
+                        }
+                    } else {
+                        // All at once: the strip is as tall as its tallest slide and doesn't change while it moves.
+                        HStack(alignment: .top, spacing: Self.gap) {
+                            ForEach(0..<count, id: \.self) { index in
+                                item(index)
+                                    .containerRelativeFrame(.horizontal, alignment: .topLeading) { length, _ in
+                                        count > 1 ? length - Self.peek : length
+                                    }
+                            }
+                        }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            // By how far it is: the last ones never reach the left edge.
+            .onScrollGeometryChange(for: Int.self) { [count] geometry in
+                let farthest = geometry.contentSize.width - geometry.containerSize.width
+                guard farthest > 1 else { return 0 }
+                let share = min(max(0, geometry.contentOffset.x), farthest) / farthest
+                return Int((share * CGFloat(count - 1)).rounded())
+            } action: { _, index in
+                current = index
+            }
+            // Up to the edge of the screen, not only of the text.
+            .scrollClipDisabled()
+            if count > 1 {
+                let place = min(max(0, current), count - 1) + 1
+                MarkdownCaption(text: lang.t("\(place) of \(count)", "第 \(place) 张，共 \(count) 张"))
+                    .monospacedDigit()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// As wide as there is room, never wider than the picture really is and never higher than `maxHeight`.
+internal struct MarkdownPictureLayout: Layout {
+    let maxWidth: CGFloat?
+    let maxHeight: CGFloat?
+
+    private func room(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        let width: CGFloat?
+        switch (proposal.width, maxWidth) {
+        case let (offered?, most?): width = min(offered, most)
+        case let (offered, most): width = offered ?? most
+        }
+        return ProposedViewSize(width: width, height: maxHeight ?? proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(room(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+internal struct MarkdownPicture: Equatable {
+    let alt: String
+    let src: String
+    let title: String?
+
+    /// The pictures in these blocks, if there is nothing else in them.
+    static func only(in blocks: [MarkdownBlock]) -> [MarkdownPicture]? {
+        var pictures: [MarkdownPicture] = []
+        for block in blocks {
+            guard case .image(_, let alt, let src, let title) = block else { return nil }
+            pictures.append(MarkdownPicture(alt: alt, src: src, title: title))
+        }
+        return pictures.isEmpty ? nil : pictures
+    }
+}
+
+internal struct MarkdownPictureStripView: View {
+    let pictures: [MarkdownPicture]
+    let store: AntigravitySessionStore?
+
+    private static let size = CGSize(width: 236, height: 132)
+
+    var body: some View {
+        MarkdownStripView(count: pictures.count, itemWidth: Self.size.width) { index in
+            MarkdownImageBlockView(
+                alt: pictures[index].alt,
+                src: pictures[index].src,
+                title: pictures[index].title,
+                store: store,
+                stripSize: Self.size
+            )
+        }
+    }
+}
 
 internal struct MarkdownCarouselCardView: View {
     let slides: [[MarkdownBlock]]
     let variant: MarkdownRenderVariant
     let store: AntigravitySessionStore?
-    @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var activeIndex: Int = 0
-    @State private var scrolledIndex: Int? = 0
+
+    private var pictures: [MarkdownPicture]? {
+        var all: [MarkdownPicture] = []
+        for slide in slides {
+            guard let found = MarkdownPicture.only(in: slide), found.count == 1 else { return nil }
+            all += found
+        }
+        return all.isEmpty ? nil : all
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                Text(lang.t("Carousel · \(slides.count)", "轮播 · \(slides.count)"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Spacer()
-                Text("\(min(activeIndex + 1, max(1, slides.count))) / \(slides.count)")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-            }
-
-            if !slides.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: PocketIonSpacing.s8) {
-                        ForEach(0..<slides.count, id: \.self) { idx in
-                            AnyView(AntigravityMarkdownBlocksView(blocks: slides[idx], variant: variant, store: store))
-                                .padding(PocketIonSpacing.s10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(AntigravityTheme.surfaceWell)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .containerRelativeFrame(.horizontal)
-                                .id(idx)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $scrolledIndex)
-                .onChange(of: scrolledIndex) { _, newValue in
-                    if let newValue, newValue != activeIndex {
-                        activeIndex = min(max(0, newValue), max(0, slides.count - 1))
-                    }
-                }
-
-                if slides.count > 1 {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        Spacer()
-                        ForEach(0..<slides.count, id: \.self) { idx in
-                            Button {
-                                AntigravityHaptics.selection()
-                                withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
-                                    activeIndex = idx
-                                    scrolledIndex = idx
-                                }
-                            } label: {
-                                Circle()
-                                    .fill(idx == activeIndex ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted)
-                                    .frame(width: 6, height: 6)
-                                    .padding(3)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        Spacer()
-                    }
-                }
+        if let pictures {
+            MarkdownPictureStripView(pictures: pictures, store: store)
+        } else {
+            MarkdownStripView(count: slides.count, itemWidth: nil) { index in
+                AnyView(AntigravityMarkdownBlocksView(blocks: slides[index], variant: variant, store: store))
             }
         }
-        .padding(.top, PocketIonSpacing.s12)
-        .padding(.bottom, PocketIonSpacing.s12)
-        .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
     }
 }
 
-// MARK: - Collapsible `<details>` Disclosure Card (Boards 069, 073 & 157)
+// MARK: - Folded section (`<details>`)
 
+/// Reads like a line of the reply: its words, what is inside, a chevron. Opens in place, without a box.
 internal struct MarkdownDetailsCardView: View {
     let summary: [MarkdownInline]
     let innerBlocks: [MarkdownBlock]
+    let variant: MarkdownRenderVariant
     let store: AntigravitySessionStore?
+
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var isExpanded: Bool
 
     init(
         summary: [MarkdownInline],
         innerBlocks: [MarkdownBlock],
         isOpenByDefault: Bool,
+        variant: MarkdownRenderVariant,
         store: AntigravitySessionStore?
     ) {
         self.summary = summary
         self.innerBlocks = innerBlocks
+        self.variant = variant
         self.store = store
         self._isExpanded = State(initialValue: isOpenByDefault)
     }
 
-    private var trailingMetadataHint: String? {
-        var totalCodeLines = 0
-        for block in innerBlocks {
-            if case .codeBlock(_, _, let code) = block {
-                totalCodeLines += code.components(separatedBy: "\n").count
-            }
+    /// "142 lines", if it hides code or output worth the count.
+    private var hiddenLines: Int? {
+        var total = 0
+        for case .codeBlock(_, _, let code) in innerBlocks {
+            total += code.utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
         }
-        if totalCodeLines >= 5 {
-            return lang.t("\(totalCodeLines) lines", "\(totalCodeLines) 行")
-        }
-        return nil
+        return total >= 5 ? total : nil
+    }
+
+    private var summaryStyle: MarkdownTextStyle {
+        variant.textStyle == .body ? .fold : variant.textStyle
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 AntigravityHaptics.selection()
-                let nextExpanded = !isExpanded
-                let anim = nextExpanded
-                    ? AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
-                    : AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
-                withAnimation(anim) {
-                    isExpanded = nextExpanded
+                let opens = !isExpanded
+                withAnimation(
+                    opens
+                        ? AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                        : AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                ) {
+                    isExpanded = opens
                 }
             } label: {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
-                        .frame(width: 14)
-
-                    Text(
-                        MarkdownInlineBuilder.build(
-                            summary,
-                            baseSize: 14.0,
-                            baseWeight: .semibold,
-                            defaultColor: AntigravityTheme.inkReading
-                        )
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    RichMarkdownInlineBlockView(
+                        inlines: summary,
+                        style: summaryStyle,
+                        weight: .medium,
+                        color: AntigravityTheme.inkReading,
+                        expandsToProposedWidth: false
                     )
-                    .multilineTextAlignment(.leading)
-
-                    Spacer(minLength: PocketIonSpacing.s6)
-
-                    if let hint = trailingMetadataHint, !isExpanded {
-                        Text(hint)
-                            .font(.system(size: 12))
+                    .equatable()
+                    if let hiddenLines {
+                        Text(verbatim: " · " + lang.t("\(hiddenLines) lines", "\(hiddenLines) 行"))
+                            .markdownText(summaryStyle, weight: .regular)
                             .monospacedDigit()
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .foregroundStyle(AntigravityTheme.inkMuted)
                             .fixedSize()
                     }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .frame(width: 12)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
+                        .padding(.leading, 6)
+                        .accessibilityHidden(true)
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .frame(minHeight: 46)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // 44 to touch, one line of text in the layout.
+            .padding(.vertical, min(0, (summaryStyle.metrics(at: textSize).lineHeight - 44) / 2))
+            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已折叠"))
 
             if isExpanded && !innerBlocks.isEmpty {
-                Rectangle()
-                    .fill(AntigravityTheme.glassHairline)
-                    .frame(height: 1)
-
-                AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: .blockquote, store: store))
-                    .padding(PocketIonSpacing.s14)
+                AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: variant, store: store))
+                    .padding(.top, 8)
                     .transition(.opacity)
             }
         }
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-// MARK: - `<plugin-card>` Connection Card (Board 073)
+// MARK: - `<plugin-card>` and `<credential-card>`
+
+/// The small tonal button of a row.
+private struct MarkdownTonalPill: View {
+    let title: String
+
+    var body: some View {
+        Text(verbatim: title)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(AntigravityTheme.surfaceTonalButton, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
 
 internal struct MarkdownPluginCardView: View {
     let catalogId: String
     let explicitTitle: String?
+    /// Knows the computer the plugin is connected on.
+    let store: AntigravitySessionStore?
     @Environment(\.appLanguage) private var lang
-    @State private var didCopyId: Bool = false
+    @Environment(\.openURL) private var openURL
 
     private var displayTitle: String {
         if let explicitTitle, !explicitTitle.isEmpty { return explicitTitle }
@@ -203,72 +280,121 @@ internal struct MarkdownPluginCardView: View {
             .capitalized
     }
 
-    var body: some View {
-        HStack(spacing: PocketIonSpacing.s12) {
-            AntigravityIconBadge(
-                systemName: "puzzlepiece.extension.fill",
-                slot: .cyan
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(displayTitle)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                Text(lang.t("Plugin · Connect in Antigravity Plugins", "插件 · 在 Antigravity 插件中连接"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: PocketIonSpacing.s6)
-
-            Button {
-                AntigravityHaptics.selection()
-                MarkdownClipboardHelper.copyText(catalogId)
-                didCopyId = true
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1.6))
-                    didCopyId = false
-                }
-            } label: {
-                Text(didCopyId ? lang.t("Copied", "已复制") : lang.t("Open", "打开"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(
-                        didCopyId
-                            ? PocketIonAccentSlot.emerald.textColor
-                            : AntigravityTheme.inkReading
-                    )
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .frame(height: 28)
-                    .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
+    private var place: String {
+        guard let computer = MarkdownHostNotice.computerName(store) else {
+            return lang.t("Plugin · Connect on your computer", "插件 · 在电脑上连接")
         }
-        .padding(.top, PocketIonSpacing.s12)
-        .padding(.bottom, PocketIonSpacing.s12)
-        .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+        return lang.t("Plugin · Connect on \(computer)", "插件 · 在 \(computer) 上连接")
+    }
+
+    var body: some View {
+        MarkdownSurfaceRow(
+            title: displayTitle,
+            subtitle: place,
+            icon: {
+                Image(systemName: "puzzlepiece.extension.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(PocketIonAccentSlot.cyan.glyphColor)
+            },
+            trailing: {
+                Button {
+                    AntigravityHaptics.selection()
+                    // Plugins only open on the computer; the link handler says so.
+                    if let url = MarkdownLinkFormatting.resolvedActionURL(for: "antigravity://plugin/\(catalogId)") {
+                        openURL(url)
+                    }
+                } label: {
+                    MarkdownTonalPill(title: lang.t("Open", "打开"))
+                }
+                .buttonStyle(.plain)
+            }
         )
+        .markdownSurface()
+        .contextMenu {
+            Button {
+                MarkdownClipboardHelper.copyText(catalogId)
+            } label: {
+                Label(lang.t("Copy ID", "拷贝 ID"), systemImage: "doc.on.doc")
+            }
+        }
     }
 }
 
-// MARK: - Standalone Image Block (`![alt](url)` & `<img src="..." />` — Board 073)
+/// Which key the agent asks about. Read-only on the phone.
+internal struct MarkdownCredentialCardView: View {
+    let data: MarkdownCredentialCardData
+    @Environment(\.appLanguage) private var lang
 
+    private var displayTitle: String {
+        for name in [data.envVar, data.label, data.pluginId] {
+            if let name, !name.isEmpty { return name }
+        }
+        return data.kind
+    }
+
+    private var place: String {
+        if let envVar = data.envVar, !envVar.isEmpty { return lang.t("Environment", "环境变量") }
+        if let header = data.headerName, !header.isEmpty { return header }
+        if let pluginId = data.pluginId, !pluginId.isEmpty { return lang.t("Plugin", "插件") }
+        return data.kind.capitalized
+    }
+
+    /// What doesn't fit the row: why, for which hosts, where it lives.
+    private var notes: [String] {
+        var lines: [String] = []
+        if let reason = data.reason, !reason.isEmpty { lines.append(reason) }
+        if let hosts = data.allowedHosts, !hosts.isEmpty { lines.append(lang.t("Hosts: \(hosts)", "主机：\(hosts)")) }
+        if let location = data.location, !location.isEmpty {
+            lines.append(lang.t("Location: \(location)", "位置：\(location)"))
+        }
+        if let projectId = data.projectId, !projectId.isEmpty {
+            lines.append(lang.t("Project: \(projectId)", "项目：\(projectId)"))
+        }
+        return lines
+    }
+
+    var body: some View {
+        let notes = notes
+        VStack(alignment: .leading, spacing: 0) {
+            MarkdownSurfaceRow(
+                title: displayTitle,
+                subtitle: place + " · " + lang.t("Read-only", "只读"),
+                icon: {
+                    Image(systemName: "shield.fill")
+                        .font(.system(size: 19))
+                        .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
+                },
+                trailing: {}
+            )
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(notes.indices, id: \.self) { index in
+                        Text(verbatim: notes[index])
+                            .markdownText(.footnote)
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, 52)
+                .padding(.trailing, 16)
+                .padding(.bottom, 14)
+            }
+        }
+        .markdownSurface()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Picture (`![alt](url)`, `<img>`)
+
+/// The picture itself with round corners and its name under it. Tap to zoom.
 internal struct MarkdownImageBlockView: View {
     let alt: String
     let src: String
     let title: String?
     let store: AntigravitySessionStore?
+    /// One of several: this size, filled, without a name.
+    let stripSize: CGSize?
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityOpenImagePreview) private var parentOpenImagePreview
@@ -280,24 +406,35 @@ internal struct MarkdownImageBlockView: View {
     #endif
     @State private var isLoading: Bool
     @State private var showFullScreen: Bool = false
+    @State private var retryCount = 0
+    /// Set if the sign-in was the reason why there is no picture.
+    @State private var refusal: EmbedSignInRefusal?
+
+    private struct PictureTask: Equatable {
+        let src: String
+        let attempt: Int
+    }
 
     nonisolated private static let inlineMaxPixelSide: CGFloat = 960
+    private static let maxHeight: CGFloat = 360
+    private static let unknownHeight: CGFloat = 96
 
     init(
         alt: String,
         src: String,
         title: String?,
-        store: AntigravitySessionStore?
+        store: AntigravitySessionStore?,
+        stripSize: CGSize? = nil
     ) {
+        self.stripSize = stripSize
         self.alt = alt
         self.src = src
         self.title = title
         self.store = store
 
-        let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        let isHttp = lower.hasPrefix("https://") || lower.hasPrefix("http://")
-        let isDataUri = lower.hasPrefix("data:")
+        let trimmed = src.trimmedAddress
+        let isHttp = trimmed.isWebAddress
+        let isDataUri = trimmed.isDataAddress
         // Pure O(1) cache peek in `init` — never synchronously decode `data:` URIs or bitmaps on `@MainActor`.
         let initialResolved: ResolvedEmbedResource? = {
             guard !isHttp, !isDataUri, !trimmed.isEmpty else { return nil }
@@ -334,41 +471,64 @@ internal struct MarkdownImageBlockView: View {
     private var captionText: String {
         let primary = !alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? alt
-            : (title ?? MarkdownLinkFormatting.shortFileBadge(src))
+            : (title ?? (src.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)))
         return primary.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var shortFileName: String {
-        let badge = MarkdownLinkFormatting.shortFileBadge(src)
+        let badge = src.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)
         return badge.isEmpty ? captionText : badge
     }
 
-    private var loadingWell: some View {
-        HStack(spacing: PocketIonSpacing.s8) {
-            PocketIonRingSpinner(
-                size: 14,
-                tint: AntigravityTheme.inkSecondary,
-                respectsShowDelay: false
-            )
-            Text(
-                shortFileName.isEmpty
-                    ? lang.t("Loading image…", "正在加载图片…")
-                    : lang.t("Loading \(shortFileName)…", "正在加载 \(shortFileName)…")
-            )
-            .font(.system(size: 13))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .lineLimit(1)
-            .truncationMode(.middle)
+    /// Height this picture had when it was last on screen.
+    private var heightKey: String {
+        "pic|\(src.count)|\(src.hashValue)"
+    }
+
+    private var loadingSurface: some View {
+        MarkdownLoadingSurface(
+            name: shortFileName,
+            height: stripSize?.height ?? InlineEmbedHeightCache.height(for: heightKey) ?? Self.unknownHeight
+        )
+    }
+
+    /// Whole and at most as wide as it really is, or filling its place among several.
+    @ViewBuilder
+    private func picture(_ image: Image, pixelWidth: CGFloat?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
+        Button {
+            AntigravityHaptics.selection()
+            openPreview()
+        } label: {
+            if let stripSize {
+                image
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: stripSize.width, height: stripSize.height)
+                    .clipShape(shape)
+                    .contentShape(shape)
+            } else {
+                MarkdownPictureLayout(maxWidth: pixelWidth, maxHeight: Self.maxHeight) {
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(shape)
+                        .contentShape(shape)
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { [heightKey = heightKey] height in
+                    InlineEmbedHeightCache.setHeight(height, for: heightKey)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 70)
-        .background(AntigravityTheme.surfaceWell)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .accessibilityLabel(lang.t("Preview image \(captionText)", "预览图片 \(captionText)"))
     }
 
     private func openPreview() {
-        let lower = src.lowercased()
-        let isHttp = lower.hasPrefix("https://") || lower.hasPrefix("http://")
+        let isHttp = src.isWebAddress
         let activeResolved = (resolvedSrc == src) ? resolved : nil
         let presentation = ImagePreviewPresentation(
             items: [
@@ -390,6 +550,11 @@ internal struct MarkdownImageBlockView: View {
         }
     }
 
+    /// The row for a missing picture says the name itself.
+    private var hasPicture: Bool {
+        src.isWebAddress || resolvedDisplayImage != nil
+    }
+
     #if canImport(UIKit)
     private var resolvedDisplayImage: UIImage? {
         if decodedImageSrc == src, let decodedImage {
@@ -401,7 +566,7 @@ internal struct MarkdownImageBlockView: View {
                 maxPixelSide: Self.inlineMaxPixelSide
             )
         }
-        if src.lowercased().hasPrefix("data:") {
+        if src.isDataAddress {
             return AntigravityImageCache.cachedThumbnail(
                 cacheKey: "md-img-data:\(AntigravityImageCache.fastStringLength(src)):\(src.hashValue)",
                 maxPixelSide: Self.inlineMaxPixelSide
@@ -412,7 +577,6 @@ internal struct MarkdownImageBlockView: View {
     #endif
 
     var body: some View {
-        let lower = src.lowercased()
         let activeResolved = (resolvedSrc == src) ? resolved : nil
         let content = Group {
             if let res = activeResolved, res.isSVG, res.textContent != nil {
@@ -424,82 +588,39 @@ internal struct MarkdownImageBlockView: View {
                     store: store
                 )
             } else {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                    if lower.hasPrefix("https://") || lower.hasPrefix("http://"), let url = URL(string: src) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if src.isWebAddress, let url = URL(string: src) {
                         AsyncImage(url: url) { phase in
                             switch phase {
                             case .success(let image):
-                                image
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(maxWidth: .infinity, maxHeight: 260)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .onTapGesture {
-                                        AntigravityHaptics.selection()
-                                        openPreview()
-                                    }
-                                    .accessibilityAddTraits(.isButton)
-                                    .accessibilityLabel(lang.t("Preview image \(captionText)", "预览图片 \(captionText)"))
+                                picture(image, pixelWidth: nil)
                             case .failure:
-                                fallbackImageRow
+                                missingPicture
                             case .empty:
-                                loadingWell
+                                loadingSurface
                             @unknown default:
-                                fallbackImageRow
+                                missingPicture
                             }
                         }
+                    } else if let image = resolvedDisplayImage {
+                        picture(Image(uiImage: image), pixelWidth: image.size.width)
+                    } else if isLoading {
+                        loadingSurface
                     } else {
-                        #if canImport(UIKit)
-                        if let uiImg = resolvedDisplayImage {
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: .infinity, maxHeight: 260)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .onTapGesture {
-                                    AntigravityHaptics.selection()
-                                    openPreview()
-                                }
-                        } else if isLoading {
-                            loadingWell
-                        } else {
-                            fallbackImageRow
-                        }
-                        #else
-                        if isLoading {
-                            loadingWell
-                        } else {
-                            fallbackImageRow
-                        }
-                        #endif
+                        missingPicture
                     }
-
-                    if !captionText.isEmpty && !isLoading {
-                        Text("\(captionText) · \(lang.t("tap to zoom", "点击缩放"))")
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .padding(.horizontal, PocketIonSpacing.s4)
+                    if stripSize == nil, !isLoading, !captionText.isEmpty, hasPicture {
+                        MarkdownCaption(text: captionText)
                     }
                 }
-                .padding(PocketIonSpacing.s8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                )
             }
         }
-        .task(id: src) {
-            guard !lower.hasPrefix("https://") && !lower.hasPrefix("http://") else {
+        .task(id: PictureTask(src: src, attempt: retryCount)) {
+            guard !src.isWebAddress else {
                 isLoading = false
                 return
             }
-            if lower.hasPrefix("data:") {
+            if src.isDataAddress {
                 #if canImport(UIKit)
                 let cacheKey = "md-img-data:\(AntigravityImageCache.fastStringLength(src)):\(src.hashValue)"
                 if let cachedThumb = AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: Self.inlineMaxPixelSide) {
@@ -538,7 +659,13 @@ internal struct MarkdownImageBlockView: View {
                 targetResolved = existing
             } else if let store {
                 isLoading = true
-                targetResolved = await store.resolveEmbedResource(uri: src)
+                refusal = nil
+                do {
+                    targetResolved = try await store.loadEmbedResource(uri: src)
+                } catch {
+                    targetResolved = nil
+                    if !Task.isCancelled { refusal = error as? EmbedSignInRefusal }
+                }
                 guard !Task.isCancelled else { return }
             } else {
                 targetResolved = nil
@@ -576,7 +703,7 @@ internal struct MarkdownImageBlockView: View {
             #if os(iOS)
             content
                 .fullScreenCover(isPresented: $showFullScreen) {
-                    let isHttp = lower.hasPrefix("https://") || lower.hasPrefix("http://")
+                    let isHttp = src.isWebAddress
                     let activeRes = (resolvedSrc == src) ? resolved : nil
                     FullScreenImagePreviewSheet(
                         items: [
@@ -602,181 +729,108 @@ internal struct MarkdownImageBlockView: View {
         }
     }
 
-    private var fallbackImageRow: some View {
-        HStack(spacing: PocketIonSpacing.s10) {
-            Image(systemName: "photo")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(captionText.isEmpty ? lang.t("Host Image", "主机图片") : captionText)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                Text(MarkdownLinkFormatting.shortFileBadge(src))
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-            Button(lang.t("Copy", "复制")) {
-                MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
-            }
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(AntigravityTheme.inkReading)
-            .buttonStyle(.plain)
-        }
-        .padding(PocketIonSpacing.s10)
-        .background(AntigravityTheme.surfaceWell)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    /// The picture can't be shown: its name, why, and Retry when it is on the computer.
+    private var missingPicture: some View {
+        let isOnHost = !src.isWebAddress && !src.isDataAddress
+        return MarkdownUnavailableRow(
+            name: shortFileName.isEmpty ? lang.t("Picture", "图片") : shortFileName,
+            reason: isOnHost
+                ? MarkdownHostNotice.reason(store: store, language: lang, refusal: refusal)
+                : lang.t("Couldn't load this picture", "无法加载这张图片"),
+            onRetry: isOnHost && store != nil ? { retryCount += 1 } : nil
+        )
+        .frame(width: stripSize?.width)
     }
 }
 
-// MARK: - Footnote Section View (Board 072)
+// MARK: - Code and changes
 
-internal struct MarkdownFootnoteSectionView: View {
-    let items: [MarkdownFootnoteItem]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-            Rectangle()
-                .fill(AntigravityTheme.glassHairline)
-                .frame(height: 1)
-                .padding(.bottom, PocketIonSpacing.s4)
-
-            ForEach(items) { item in
-                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
-                    Text(item.label)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
-                        .baselineOffset(2)
-                        .fixedSize()
-                        .layoutPriority(1)
-                    RichMarkdownInlineBlockView(
-                        inlines: item.inlines,
-                        baseSize: 12.0,
-                        baseWeight: .regular,
-                        defaultColor: AntigravityTheme.inkSecondary,
-                        lineSpacing: 2.0
-                    )
-                }
-            }
-        }
-        .padding(.top, PocketIonSpacing.s6)
-    }
-}
-
-// MARK: - Fenced Code Block Card (Board 069 — MIT File Icon, Calm Wrap/Copy)
-
+/// One surface: its name and Copy, then the code. Long lines scroll; wrapping them is in the menu of the name line.
 internal struct MarkdownCodeBlockCardView: View {
     let language: String?
     let code: String
+
     @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var didCopy: Bool = false
-    @State private var wrapLines: Bool = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var wrapsLines = false
+    @State private var width: CGFloat = 0
 
     private var normalizedLanguage: String {
-        let trimmed = (language ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "code" : trimmed.lowercased()
+        let trimmed = (language ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.isEmpty ? "code" : trimmed
     }
 
-    private var isDiffBlock: Bool {
+    private var isDiff: Bool {
         normalizedLanguage == "diff" || normalizedLanguage == "patch"
     }
 
     var body: some View {
+        let metrics = MarkdownTextStyle.code.metrics(at: textSize)
+        let diff = isDiff ? MarkdownDiffCache.diff(for: code, pointSize: metrics.pointSize) : nil
         VStack(alignment: .leading, spacing: 0) {
-            // Board 069 36pt Transparent Header (MIT language icon + calm plain text Wrap / Copy)
-            HStack(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    AntigravityFileIconView(
-                        path: "file.\(normalizedLanguage)",
-                        size: 15,
-                        style: .bare
+            MarkdownSurfaceHeader(
+                name: diff?.fileName ?? normalizedLanguage,
+                copyLabel: lang.t("Copy code", "拷贝代码"),
+                onCopy: { MarkdownClipboardHelper.copyText(code) }
+            )
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button {
+                    MarkdownClipboardHelper.copyText(code)
+                } label: {
+                    Label(lang.t("Copy code", "拷贝代码"), systemImage: "doc.on.doc")
+                }
+                Button {
+                    wrapsLines.toggle()
+                } label: {
+                    Label(
+                        wrapsLines ? lang.t("Don't wrap lines", "不换行") : lang.t("Wrap lines", "自动换行"),
+                        systemImage: wrapsLines ? "arrow.left.and.right" : "arrow.turn.down.left"
                     )
-                    Text(normalizedLanguage)
-                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-
-                Spacer()
-
-                HStack(spacing: PocketIonSpacing.s12) {
-                    Button {
-                        AntigravityHaptics.selection()
-                        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                            wrapLines.toggle()
-                        }
-                    } label: {
-                        Text(wrapLines ? lang.t("Scroll", "滚动") : lang.t("Wrap", "换行"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(
-                                wrapLines ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary
-                            )
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        AntigravityHaptics.selection()
-                        MarkdownClipboardHelper.copyText(code)
-                        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                            didCopy = true
-                        }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.6))
-                            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                didCopy = false
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            if didCopy {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .foregroundStyle(
-                            didCopy
-                                ? PocketIonAccentSlot.emerald.textColor
-                                : AntigravityTheme.inkSecondary
-                        )
-                    }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(.leading, PocketIonSpacing.s12)
-            .padding(.trailing, PocketIonSpacing.s10)
-            .frame(height: 36)
 
-            Rectangle()
-                .fill(AntigravityTheme.glassHairline)
-                .frame(height: 1)
-
-            if wrapLines {
-                codeBodyView
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    codeBodyView
+            Group {
+                if wrapsLines {
+                    lines(diff, metrics: metrics)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScrollView(.horizontal) {
+                        lines(diff, metrics: metrics)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 }
             }
+            .padding(.bottom, max(0, 14 - metrics.halfLeading))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCodeBlock)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
+        .markdownSurface()
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            floor(proxy.size.width)
+        } action: { newWidth in
+            // Only a change's tint needs it.
+            if isDiff { width = newWidth }
+        }
     }
 
     @ViewBuilder
-    private var codeBodyView: some View {
-        if isDiffBlock {
-            diffColoredCodeBody
-                .padding(12)
+    private func lines(_ diff: MarkdownDiff?, metrics: MarkdownTextMetrics) -> some View {
+        if let diff {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(diff.parts.indices, id: \.self) { index in
+                    let part = diff.parts[index]
+                    Text(part.text)
+                        .lineSpacing(metrics.lineSpacing)
+                        .textSelection(.enabled)
+                        .padding(.vertical, metrics.halfLeading)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(part.kind.tint)
+                }
+            }
+            // The tint runs from edge to edge, also when a line is longer than the surface.
+            .frame(minWidth: width, alignment: .leading)
+            .fixedSize(horizontal: !wrapsLines, vertical: true)
         } else {
             let source = code.isEmpty ? " " : code
             let chunks = SafeTextChunker.splitPlainText(
@@ -784,68 +838,139 @@ internal struct MarkdownCodeBlockCardView: View {
                 maxLines: SafeTextChunker.codeBlockMaxLines,
                 maxCharacters: SafeTextChunker.codeBlockMaxCharacters
             )
-            if chunks.count <= 1 {
-                Text(MarkdownSyntaxHighlighter.highlight(code: chunks.first ?? source, language: normalizedLanguage))
-                    .lineSpacing(2.5)
+            VStack(alignment: .leading, spacing: metrics.lineSpacing) {
+                ForEach(chunks.indices, id: \.self) { index in
+                    Text(
+                        MarkdownSyntaxHighlighter.highlight(
+                            code: chunks[index],
+                            language: normalizedLanguage,
+                            pointSize: metrics.pointSize
+                        )
+                    )
+                    .lineSpacing(metrics.lineSpacing)
                     .textSelection(.enabled)
-                    .padding(12)
-            } else {
-                VStack(alignment: .leading, spacing: 2.5) {
-                    ForEach(chunks.indices, id: \.self) { idx in
-                        Text(MarkdownSyntaxHighlighter.highlight(code: chunks[idx], language: normalizedLanguage))
-                            .lineSpacing(2.5)
-                            .textSelection(.enabled)
-                    }
                 }
-                .padding(12)
             }
+            .padding(.vertical, metrics.halfLeading)
+            .padding(.horizontal, 16)
         }
-    }
-
-    private var diffColoredCodeBody: some View {
-        let lines = code.components(separatedBy: "\n")
-        return VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                Text(line.isEmpty ? " " : line)
-                    .font(.system(size: 12.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(diffLineColor(line))
-                    .padding(.horizontal, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(diffLineBackground(line))
-                    .textSelection(.enabled)
-            }
-        }
-    }
-
-    private func diffLineColor(_ line: String) -> Color {
-        if line.hasPrefix("+++") || line.hasPrefix("---") {
-            return AntigravityTheme.inkSecondary
-        } else if line.hasPrefix("+") {
-            return AntigravityTheme.statusDone
-        } else if line.hasPrefix("-") {
-            return AntigravityTheme.statusError
-        } else if line.hasPrefix("@@") {
-            return AntigravityTheme.accentPeriwinkle
-        }
-        return AntigravityTheme.inkReading
-    }
-
-    private func diffLineBackground(_ line: String) -> Color {
-        if line.hasPrefix("+++") || line.hasPrefix("---") {
-            return Color.clear
-        } else if line.hasPrefix("+") {
-            return AntigravityTheme.surfaceDiffAdd
-        } else if line.hasPrefix("-") {
-            return AntigravityTheme.surfaceDiffRemove
-        }
-        return Color.clear
     }
 }
 
-/// Zero-dependency adaptive Light/Dark single-pass syntax highlighter for common languages.
-internal enum MarkdownSyntaxHighlighter {
-    private static let monoFont = Font.system(size: 12.5, weight: .regular, design: .monospaced)
+internal struct MarkdownDiff {
+    enum Kind {
+        case added
+        case removed
+        case same
 
+        var tint: Color {
+            switch self {
+            case .added: return AntigravityTheme.surfaceDiffAdd
+            case .removed: return AntigravityTheme.surfaceDiffRemove
+            case .same: return .clear
+            }
+        }
+    }
+
+    /// Neighbouring lines of one kind: one text, one tint.
+    struct Part {
+        let kind: Kind
+        let text: AttributedString
+    }
+
+    let fileName: String?
+    let parts: [Part]
+
+    private static let headerPrefixes = [
+        "diff --git ", "index ", "--- ", "+++ ", "new file mode", "deleted file mode", "similarity index",
+        "rename from ", "rename to ", "old mode", "new mode"
+    ]
+
+    init(_ code: String, pointSize: CGFloat) {
+        let font = Font.system(size: pointSize, weight: .regular, design: .monospaced)
+        var lines = code.split(separator: "\n", omittingEmptySubsequences: false)[...]
+        while lines.last?.isEmpty == true { lines = lines.dropLast() }
+
+        // The first file's own lines at the top say its name; the head of the surface says it instead.
+        var name: String?
+        var body = lines
+        while let line = body.first, Self.headerPrefixes.contains(where: { line.hasPrefix($0) }) {
+            if line.hasPrefix("+++ ") || (name == nil && line.hasPrefix("--- ")) {
+                let path = line.dropFirst(4).split(separator: "\t").first ?? ""
+                let file = path.split(separator: "/").last.map(String.init)
+                if path != "/dev/null", let file { name = file }
+            }
+            body = body.dropFirst()
+        }
+        fileName = name
+
+        func run(_ text: String, _ color: Color) -> AttributedString {
+            var run = AttributedString(text)
+            run.swiftUI.font = font
+            run.swiftUI.foregroundColor = color
+            return run
+        }
+
+        var parts: [Part] = []
+        var kind = Kind.same
+        var text = AttributedString()
+        var isEmpty = true
+        for line in body {
+            let isHunk = line.hasPrefix("@@")
+            let lineKind: Kind = line.hasPrefix("+") ? .added : line.hasPrefix("-") ? .removed : .same
+            if !isEmpty, lineKind != kind {
+                parts.append(Part(kind: kind, text: text))
+                text = AttributedString()
+                isEmpty = true
+            }
+            if !isEmpty { text.append(run("\n", AntigravityTheme.inkMuted)) }
+            kind = lineKind
+            isEmpty = false
+            switch lineKind {
+            case .added:
+                text.append(run("+", PocketIonAccentSlot.emerald.textColor))
+                text.append(run(String(line.dropFirst()), AntigravityTheme.inkLabel))
+            case .removed:
+                text.append(run("−", PocketIonAccentSlot.coral.textColor))
+                text.append(run(String(line.dropFirst()), AntigravityTheme.inkLabel))
+            case .same:
+                text.append(run(line.isEmpty ? " " : String(line), isHunk ? AntigravityTheme.inkMuted : AntigravityTheme.inkLabel))
+            }
+        }
+        if !isEmpty { parts.append(Part(kind: kind, text: text)) }
+        self.parts = parts
+    }
+}
+
+@MainActor
+internal enum MarkdownDiffCache {
+    private struct Key: Hashable {
+        let code: String
+        let pointSize: CGFloat
+    }
+
+    private static var diffs: [Key: MarkdownDiff] = [:]
+    private static var order: [Key] = []
+    private static let capacity = 48
+
+    static func diff(for code: String, pointSize: CGFloat) -> MarkdownDiff {
+        let key = Key(code: code, pointSize: pointSize)
+        if let known = diffs[key] { return known }
+        let made = MarkdownDiff(code, pointSize: pointSize)
+        diffs[key] = made
+        order.append(key)
+        if order.count > capacity { diffs.removeValue(forKey: order.removeFirst()) }
+        return made
+    }
+
+    static func clear() {
+        diffs.removeAll()
+        order.removeAll()
+    }
+}
+
+/// One pass over the code, three colours: what the language says, strings and comments. The rest is plain text.
+internal enum MarkdownSyntaxHighlighter {
     private static let commonKeywords: Set<String> = [
         "func", "let", "var", "struct", "class", "enum", "actor", "protocol", "extension",
         "import", "public", "private", "internal", "fileprivate", "static", "final", "override",
@@ -860,9 +985,16 @@ internal enum MarkdownSyntaxHighlighter {
         "JOIN", "LEFT", "INNER", "ON", "GROUP", "ORDER", "BY", "LIMIT", "AS", "AND", "OR", "NOT"
     ]
 
+    /// Output and logs: nothing in them is a keyword, and `//` in an address isn't a comment.
+    private static let plainLanguages: Set<String> = [
+        "code", "text", "txt", "plain", "plaintext", "output", "log", "logs", "console", "csv"
+    ]
+    private static let markupLanguages: Set<String> = ["html", "xml", "svg", "vue", "xhtml"]
+
     private struct HighlightCacheKey: Hashable {
         let language: String
         let code: String
+        let pointSize: CGFloat
     }
 
     @MainActor
@@ -872,36 +1004,88 @@ internal enum MarkdownSyntaxHighlighter {
     private static let highlightCacheCapacity: Int = 128
 
     @MainActor
-    static func highlight(code: String, language: String) -> AttributedString {
-        guard code.count <= 12_000 else {
-            var plain = AttributedString(code)
-            plain.swiftUI.font = monoFont
-            plain.swiftUI.foregroundColor = AntigravityTheme.syntaxPlain
-            return plain
+    static func clearCache() {
+        highlightCache.removeAll()
+        highlightCacheOrder.removeAll()
+    }
+
+    @MainActor
+    static func highlight(code: String, language: String, pointSize: CGFloat) -> AttributedString {
+        let monoFont = Font.system(size: pointSize, weight: .regular, design: .monospaced)
+        guard code.utf8.count <= 12_000, !plainLanguages.contains(language) else {
+            var whole = AttributedString(code)
+            whole.swiftUI.font = monoFont
+            whole.swiftUI.foregroundColor = AntigravityTheme.syntaxPlain
+            return whole
         }
 
-        let cacheKey = HighlightCacheKey(language: language, code: code)
+        let cacheKey = HighlightCacheKey(language: language, code: code, pointSize: pointSize)
         if let hit = highlightCache[cacheKey] {
             return hit
         }
 
         let hashComments = ["python", "py", "bash", "sh", "zsh", "shell", "yaml", "yml", "ruby", "toml"].contains(language)
-        let slashComments = !hashComments && language != "sql"
+        let isMarkup = markupLanguages.contains(language)
+        let slashComments = !hashComments && !isMarkup && language != "sql"
         let dashComments = (language == "sql")
 
         let chars = Array(code)
         var out = AttributedString()
         var i = 0
 
-        func appendToken(_ str: String, color: Color, italic: Bool = false) {
-            var seg = AttributedString(str)
-            seg.swiftUI.font = italic ? monoFont.italic() : monoFont
-            seg.swiftUI.foregroundColor = color
-            out.append(seg)
+        // Plain text goes in one piece up to the next coloured word: a tenth of the runs, and less to lay out.
+        var plain = ""
+
+        func append(_ text: String, color: Color) {
+            var segment = AttributedString(text)
+            segment.swiftUI.font = monoFont
+            segment.swiftUI.foregroundColor = color
+            out.append(segment)
         }
 
+        func flushPlain() {
+            guard !plain.isEmpty else { return }
+            append(plain, color: AntigravityTheme.syntaxPlain)
+            plain = ""
+        }
+
+        func appendToken(_ text: String, color: Color) {
+            flushPlain()
+            append(text, color: color)
+        }
+
+        var isInTag = false
         while i < chars.count {
             let ch = chars[i]
+
+            if isMarkup {
+                if ch == "<", i + 1 < chars.count, chars[i + 1].isLetter || chars[i + 1] == "/" || chars[i + 1] == "!" {
+                    let start = i
+                    if i + 3 < chars.count, chars[i + 1] == "!", chars[i + 2] == "-", chars[i + 3] == "-" {
+                        i += 4
+                        while i < chars.count, !(chars[i] == ">" && chars[i - 1] == "-" && chars[i - 2] == "-") { i += 1 }
+                        i = min(chars.count, i + 1)
+                        appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxComment)
+                        continue
+                    }
+                    i += 2
+                    while i < chars.count, chars[i].isLetter || chars[i].isNumber || chars[i] == "-" { i += 1 }
+                    appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxKeyword)
+                    isInTag = true
+                    continue
+                }
+                if isInTag, ch == ">" {
+                    i += 1
+                    appendToken(">", color: AntigravityTheme.syntaxKeyword)
+                    isInTag = false
+                    continue
+                }
+                if !isInTag || (ch != "\"" && ch != "'") {
+                    plain.append(ch)
+                    i += 1
+                    continue
+                }
+            }
 
             // Line comments (`//`, `#`, `--`)
             if (slashComments && ch == "/" && i + 1 < chars.count && chars[i + 1] == "/")
@@ -909,7 +1093,7 @@ internal enum MarkdownSyntaxHighlighter {
                 || (dashComments && ch == "-" && i + 1 < chars.count && chars[i + 1] == "-") {
                 let start = i
                 while i < chars.count && chars[i] != "\n" { i += 1 }
-                appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxComment, italic: true)
+                appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxComment)
                 continue
             }
 
@@ -919,7 +1103,7 @@ internal enum MarkdownSyntaxHighlighter {
                 i += 2
                 while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
                 i = min(chars.count, i + 2)
-                appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxComment, italic: true)
+                appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxComment)
                 continue
             }
 
@@ -948,7 +1132,7 @@ internal enum MarkdownSyntaxHighlighter {
                 let start = i
                 i += 1
                 while i < chars.count && (chars[i].isLetter || chars[i].isNumber || chars[i] == "_") { i += 1 }
-                appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxProperty)
+                plain.append(contentsOf: chars[start..<i])
                 continue
             }
 
@@ -958,27 +1142,19 @@ internal enum MarkdownSyntaxHighlighter {
                 while i < chars.count && (chars[i].isHexDigit || chars[i] == "." || chars[i] == "_" || chars[i] == "x" || chars[i] == "X") {
                     i += 1
                 }
-                appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxNumber)
+                plain.append(contentsOf: chars[start..<i])
                 continue
             }
 
-            // Identifier / Keyword / PascalCase Type / Function / Property
+            // Word
             if ch.isLetter || ch == "_" {
                 let start = i
                 while i < chars.count && (chars[i].isLetter || chars[i].isNumber || chars[i] == "_") { i += 1 }
                 let word = String(chars[start..<i])
-                let isFollowedByParen = i < chars.count && chars[i] == "("
-                let isPrecededByDot = start > 0 && chars[start - 1] == "."
                 if commonKeywords.contains(word) || (language == "sql" && commonKeywords.contains(word.uppercased())) {
                     appendToken(word, color: AntigravityTheme.syntaxKeyword)
-                } else if let first = word.first, first.isASCII && first.isUppercase && word.count >= 2 {
-                    appendToken(word, color: AntigravityTheme.syntaxType)
-                } else if isFollowedByParen {
-                    appendToken(word, color: AntigravityTheme.syntaxFunction)
-                } else if isPrecededByDot {
-                    appendToken(word, color: AntigravityTheme.syntaxProperty)
                 } else {
-                    appendToken(word, color: AntigravityTheme.syntaxPlain)
+                    plain.append(word)
                 }
                 continue
             }
@@ -993,8 +1169,9 @@ internal enum MarkdownSyntaxHighlighter {
                 }
                 i += 1
             }
-            appendToken(String(chars[start..<i]), color: AntigravityTheme.syntaxPlain)
+            plain.append(contentsOf: chars[start..<i])
         }
+        flushPlain()
 
         highlightCache[cacheKey] = out
         highlightCacheOrder.append(cacheKey)
@@ -1006,98 +1183,58 @@ internal enum MarkdownSyntaxHighlighter {
     }
 }
 
-// MARK: - Blockquote & GitHub Alert Callout Card (Boards 069 & 072)
+// MARK: - Quotes and callouts
 
+/// A bar and the words, no box. A callout is the same shape in its colour, with a mark and a name on top.
 internal struct MarkdownBlockquoteCardView: View {
     let alert: MarkdownAlertKind?
     let innerBlocks: [MarkdownBlock]
+    let variant: MarkdownRenderVariant
     let store: AntigravitySessionStore?
 
-    private var singleParagraphInlines: [MarkdownInline]? {
-        guard innerBlocks.count == 1, case .paragraph(_, let inlines) = innerBlocks[0] else {
-            return nil
-        }
-        return inlines
+    private static let bar: CGFloat = 3
+    private static let gap: CGFloat = 13
+
+    /// A callout's words are the reply's own, also inside a quote.
+    private var calloutVariant: MarkdownRenderVariant {
+        variant == .blockquote ? .assistant : variant
     }
 
     var body: some View {
-        if let alert {
-            let slot = alertSlot(for: alert)
-            let accent = slot.textColor
-            Group {
-                if let inlines = singleParagraphInlines {
-                    // Board 072 compact single-paragraph alert: Icon + BoldTitle · inline body
-                    HStack(alignment: .top, spacing: 9) {
-                        Image(systemName: alert.semanticIcon.sfSymbolName)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .padding(.top, 1.5)
-
-                        Text(inlineAlertAttributed(title: alert.displayTitle, accent: accent, bodyInlines: inlines))
-                            .lineSpacing(3.0)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            Image(systemName: alert.semanticIcon.sfSymbolName)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(accent)
-                            Text(alert.displayTitle)
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(accent)
-                        }
-
-                        if !innerBlocks.isEmpty {
-                            AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: .blockquote, store: store))
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            if let alert {
+                let color = Self.slot(for: alert).textColor
+                HStack(spacing: 6) {
+                    Image(systemName: Self.symbol(for: alert))
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 15, height: 15)
+                        .accessibilityHidden(true)
+                    Text(verbatim: alert.displayTitle)
+                        .markdownText(.label)
                 }
+                .foregroundStyle(color)
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(slot.swatchColor.opacity(0.09))
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(slot.swatchColor)
-                    .frame(width: 3)
+            if !innerBlocks.isEmpty {
+                AnyView(
+                    AntigravityMarkdownBlocksView(
+                        blocks: innerBlocks,
+                        variant: alert == nil ? variant.quoted : calloutVariant,
+                        store: store
+                    )
+                )
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        } else {
-            AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: .blockquote, store: store))
-                .padding(.leading, 13)
-                .padding(.vertical, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(AntigravityTheme.inkMuted)
-                        .frame(width: 3)
-                        .padding(.vertical, 2)
-                }
+        }
+        .padding(.leading, Self.bar + Self.gap)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(alert.map { Self.slot(for: $0).swatchColor } ?? AntigravityTheme.hairlineStrong)
+                .frame(width: Self.bar)
+                .accessibilityHidden(true)
         }
     }
 
-    private func inlineAlertAttributed(
-        title: String,
-        accent: Color,
-        bodyInlines: [MarkdownInline]
-    ) -> AttributedString {
-        var prefix = AttributedString("\(title) · ")
-        prefix.swiftUI.font = .system(size: 13.5, weight: .bold)
-        prefix.swiftUI.foregroundColor = accent
-        let body = MarkdownInlineBuilder.build(
-            bodyInlines,
-            baseSize: 13.5,
-            baseWeight: .regular,
-            defaultColor: AntigravityTheme.inkLabel
-        )
-        prefix.append(body)
-        return prefix
-    }
-
-    private func alertSlot(for kind: MarkdownAlertKind) -> PocketIonAccentSlot {
+    private static func slot(for kind: MarkdownAlertKind) -> PocketIonAccentSlot {
         switch kind {
         case .note: return .ionBlue
         case .tip: return .emerald
@@ -1106,426 +1243,75 @@ internal struct MarkdownBlockquoteCardView: View {
         case .caution: return .coral
         }
     }
-}
 
-// MARK: - GFM Pipe & HTML Table Card (Board 069 — Clean Transparent Header, No Zebra Striping)
-
-/// Bounded `@MainActor` cache of measured natural column widths per Markdown table so
-/// scrolling past dense multi-column tables skips repeated `UIKitInlineAttributedBuilder`
-/// & Unicode NFC hashing on `UICollectionView` cell reuse and `onGeometryChange` passes.
-@MainActor
-private enum MarkdownTableWidthCache {
-    private static var storage: [Int: [CGFloat]] = [:]
-    private static var order: [Int] = []
-    private static let maxEntries = 128
-
-    static func cacheKey(
-        headers: [[MarkdownInline]],
-        rows: [[[MarkdownInline]]],
-        alignments: [MarkdownTableAlignment],
-        columnCount: Int,
-        isDark: Bool
-    ) -> Int {
-        var hasher = Hasher()
-        hasher.combine(isDark)
-        hasher.combine(columnCount)
-        hasher.combine(headers.count)
-        hasher.combine(rows.count)
-        for align in alignments {
-            switch align {
-            case .leading: hasher.combine(0)
-            case .center: hasher.combine(1)
-            case .trailing: hasher.combine(2)
-            }
-        }
-        for cell in headers {
-            hasher.combine(cell.count)
-            for inline in cell {
-                hasher.combine(inline.plainText.utf8.count)
-                if let firstByte = inline.plainText.utf8.first { hasher.combine(firstByte) }
-                if let lastByte = inline.plainText.utf8.last { hasher.combine(lastByte) }
-            }
-        }
-        for row in rows.prefix(40) {
-            hasher.combine(row.count)
-            for cell in row {
-                hasher.combine(cell.count)
-                for inline in cell {
-                    let utf8 = inline.plainText.utf8
-                    hasher.combine(utf8.count)
-                    if let b0 = utf8.first { hasher.combine(b0) }
-                    if let b1 = utf8.last { hasher.combine(b1) }
-                }
-            }
-        }
-        return hasher.finalize()
-    }
-
-    static func widths(for key: Int) -> [CGFloat]? {
-        storage[key]
-    }
-
-    static func store(_ widths: [CGFloat], for key: Int) {
-        if storage[key] == nil {
-            order.append(key)
-            if order.count > maxEntries, let evicted = order.first {
-                order.removeFirst()
-                storage.removeValue(forKey: evicted)
-            }
-        }
-        storage[key] = widths
-    }
-}
-
-internal struct MarkdownTableCardView: View {
-    let headers: [[MarkdownInline]]
-    let alignments: [MarkdownTableAlignment]
-    let rows: [[[MarkdownInline]]]
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var cardWidth: CGFloat = 0
-
-    private static let cellHorizontalPadding: CGFloat = 12
-    private static let minColumnContentWidth: CGFloat = 36
-    private static let maxColumnContentWidth: CGFloat = 260
-
-    private var columnCount: Int {
-        max(headers.count, rows.map(\.count).max() ?? 0)
-    }
-
-    var body: some View {
-        let cols = columnCount
-        if cols > 0 {
-            let contentWidths = resolvedColumnContentWidths(columnCount: cols, availableCardWidth: cardWidth)
-            let horizontalPadPerCol = Self.cellHorizontalPadding * 2
-            let totalTableWidth = contentWidths.reduce(0) { $0 + $1 + horizontalPadPerCol }
-            let isScrollable = cardWidth > 1 && totalTableWidth > cardWidth + 1
-
-            ScrollView(.horizontal, showsIndicators: isScrollable) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if !headers.isEmpty {
-                        HStack(alignment: .top, spacing: 0) {
-                            ForEach(0..<cols, id: \.self) { colIdx in
-                                let headerInlines: [MarkdownInline] = colIdx < headers.count ? headers[colIdx] : []
-                                let colContentWidth = contentWidths[colIdx]
-                                RichMarkdownInlineBlockView(
-                                    inlines: headerInlines,
-                                    baseSize: 13.0,
-                                    baseWeight: .semibold,
-                                    defaultColor: AntigravityTheme.inkSecondary,
-                                    lineSpacing: 2.5,
-                                    textAlignment: textAlignment(for: colIdx),
-                                    expandsToProposedWidth: true,
-                                    maxLayoutWidth: colContentWidth
-                                )
-                                .frame(width: colContentWidth, alignment: frameAlignment(for: colIdx))
-                                .frame(minHeight: 18, alignment: .top)
-                                .padding(.horizontal, Self.cellHorizontalPadding)
-                                .padding(.vertical, 7)
-                            }
-                        }
-                        .frame(width: totalTableWidth, alignment: .leading)
-                        // Pin the header/row accessibility frame to the laid-out row. Without a
-                        // background (removed in the v2 redesign) the container frame was the
-                        // union of its Text children, whose accessibility frames sit 16pt outside
-                        // the glyphs, so adjacent rows reported overlapping frames to VoiceOver
-                        // and XCUITest even though they never overlap on screen.
-                        .contentShape(.accessibility, Rectangle())
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("markdown-table-header")
-
-                        if !rows.isEmpty {
-                            Rectangle()
-                                .fill(AntigravityTheme.glassHairline)
-                                .frame(width: totalTableWidth, height: 1)
-                        }
-                    }
-
-                    ForEach(0..<rows.count, id: \.self) { rowIdx in
-                        HStack(alignment: .top, spacing: 0) {
-                            ForEach(0..<cols, id: \.self) { colIdx in
-                                let cellInlines: [MarkdownInline] = colIdx < rows[rowIdx].count ? rows[rowIdx][colIdx] : []
-                                let colContentWidth = contentWidths[colIdx]
-                                RichMarkdownInlineBlockView(
-                                    inlines: cellInlines,
-                                    baseSize: 13.0,
-                                    baseWeight: .regular,
-                                    defaultColor: AntigravityTheme.inkReading,
-                                    lineSpacing: 3.0,
-                                    textAlignment: textAlignment(for: colIdx),
-                                    expandsToProposedWidth: true,
-                                    maxLayoutWidth: colContentWidth
-                                )
-                                .monospacedDigit()
-                                .frame(width: colContentWidth, alignment: frameAlignment(for: colIdx))
-                                .frame(minHeight: 18, alignment: .top)
-                                .padding(.horizontal, Self.cellHorizontalPadding)
-                                .padding(.vertical, 7)
-                            }
-                        }
-                        .frame(width: totalTableWidth, alignment: .leading)
-                        .contentShape(.accessibility, Rectangle())
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("markdown-table-row-\(rowIdx)")
-
-                        if rowIdx + 1 < rows.count {
-                            Rectangle()
-                                .fill(AntigravityTheme.glassHairline)
-                                .frame(width: totalTableWidth, height: 1)
-                        }
-                    }
-                }
-                .frame(width: totalTableWidth, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                floor(proxy.size.width)
-            } action: { newWidth in
-                if newWidth > 0 && abs(cardWidth - newWidth) > 0.5 {
-                    cardWidth = newWidth
-                }
-            }
-            .background(AntigravityTheme.surfaceCard)
-            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous)
-                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("markdown-table-card")
-        }
-    }
-
-    private func resolvedColumnContentWidths(columnCount cols: Int, availableCardWidth: CGFloat) -> [CGFloat] {
-        guard cols > 0 else { return [] }
-        let cacheKey = MarkdownTableWidthCache.cacheKey(
-            headers: headers,
-            rows: rows,
-            alignments: alignments,
-            columnCount: cols,
-            isDark: colorScheme == .dark
-        )
-        var widths: [CGFloat]
-        if let cached = MarkdownTableWidthCache.widths(for: cacheKey), cached.count == cols {
-            widths = cached
-        } else {
-            let sampleRows = rows.prefix(40)
-            widths = []
-            widths.reserveCapacity(cols)
-
-            for colIdx in 0..<cols {
-                var naturalWidth = Self.minColumnContentWidth
-                if colIdx < headers.count {
-                    naturalWidth = max(
-                        naturalWidth,
-                        measureCellNaturalWidth(
-                            inlines: headers[colIdx],
-                            isHeader: true,
-                            alignment: textAlignment(for: colIdx)
-                        )
-                    )
-                }
-                for row in sampleRows where colIdx < row.count {
-                    naturalWidth = max(
-                        naturalWidth,
-                        measureCellNaturalWidth(
-                            inlines: row[colIdx],
-                            isHeader: false,
-                            alignment: textAlignment(for: colIdx)
-                        )
-                    )
-                }
-                widths.append(min(Self.maxColumnContentWidth, max(Self.minColumnContentWidth, ceil(naturalWidth))))
-            }
-            MarkdownTableWidthCache.store(widths, for: cacheKey)
-        }
-
-        // Expand narrow tables proportionally to fill the card cleanly without trailing dead space.
-        let totalHorizontalPadding = CGFloat(cols) * (Self.cellHorizontalPadding * 2)
-        let contentSum = widths.reduce(0, +)
-        let naturalTotal = contentSum + totalHorizontalPadding
-        if availableCardWidth > 40, naturalTotal < availableCardWidth, contentSum > 0 {
-            let extra = availableCardWidth - naturalTotal
-            var distributed: CGFloat = 0
-            for idx in 0..<cols {
-                let share: CGFloat
-                if idx + 1 == cols {
-                    share = max(0, extra - distributed)
-                } else {
-                    share = floor(extra * (widths[idx] / contentSum))
-                    distributed += share
-                }
-                widths[idx] += share
-            }
-        }
-        return widths
-    }
-
-    private func measureCellNaturalWidth(
-        inlines: [MarkdownInline],
-        isHeader: Bool,
-        alignment: TextAlignment
-    ) -> CGFloat {
-        guard !inlines.isEmpty else { return 0 }
-        #if canImport(UIKit)
-        let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        return UIKitInlineAttributedBuilder.measureSingleLineWidth(
-            inlines,
-            baseSize: 13.0,
-            baseWeight: isHeader ? .semibold : .regular,
-            defaultColor: isHeader ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel,
-            lineSpacing: isHeader ? 3.0 : 3.5,
-            textAlignment: alignment,
-            traitCollection: traits
-        )
-        #else
-        let text = inlines.map(\.plainText).joined()
-        let longestLine = text.split(separator: "\n").map(\.count).max() ?? text.count
-        return CGFloat(longestLine) * 8.5 + 8.0
-        #endif
-    }
-
-    private func textAlignment(for colIdx: Int) -> TextAlignment {
-        guard colIdx < alignments.count else { return .leading }
-        switch alignments[colIdx] {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-
-    private func frameAlignment(for colIdx: Int) -> Alignment {
-        guard colIdx < alignments.count else { return .topLeading }
-        switch alignments[colIdx] {
-        case .leading: return .topLeading
-        case .center: return .top
-        case .trailing: return .topTrailing
+    private static func symbol(for kind: MarkdownAlertKind) -> String {
+        switch kind {
+        case .note: return "info.circle"
+        case .tip: return "sparkles"
+        case .important: return "doc.text"
+        case .warning: return "exclamationmark.triangle"
+        case .caution: return "xmark.circle"
         }
     }
 }
 
-// MARK: - Display Math Block Card (`$$ ... $$` / `\[ ... \]` — Board 072)
+// MARK: - Formula (`$$ ... $$`)
 
+/// In the middle of the reply, on nothing. One that is too wide scrolls.
 internal struct MarkdownMathBlockCardView: View {
     let latex: String
-    @Environment(\.appLanguage) private var lang
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: PocketIonSpacing.s8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(MarkdownMathNormalizer.prettify(latex))
-                    .font(.system(size: 19, weight: .regular, design: .serif).italic())
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, PocketIonSpacing.s4)
-            }
-            .defaultScrollAnchor(.center)
-
-            Text(lang.t("LaTeX · scroll if wider", "LaTeX · 过宽可横向滚动"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
+        let metrics = MarkdownTextStyle.formula.metrics(at: textSize)
+        ViewThatFits(in: .horizontal) {
+            formula(metrics)
+            ScrollView(.horizontal) { formula(metrics) }
+                .scrollIndicators(.hidden)
         }
-        .padding(.top, PocketIonSpacing.s12)
-        .padding(.bottom, PocketIonSpacing.s12)
-        .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity)
+    }
+
+    private func formula(_ metrics: MarkdownTextMetrics) -> some View {
+        Text(verbatim: MarkdownMathNormalizer.prettify(latex))
+            .font(metrics.font.italic())
+            .lineSpacing(metrics.lineSpacing)
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .multilineTextAlignment(.center)
+            .fixedSize()
+            .padding(.vertical, metrics.halfLeading)
+            .textSelection(.enabled)
     }
 }
 
-// MARK: - `<credential-card>` Read-Only Native Card
+// MARK: - Footnotes
 
-internal struct MarkdownCredentialCardView: View {
-    let data: MarkdownCredentialCardData
-    @Environment(\.appLanguage) private var lang
-
-    private var displayTitle: String {
-        if let label = data.label, !label.isEmpty { return label }
-        if let envVar = data.envVar, !envVar.isEmpty { return envVar }
-        if let pluginId = data.pluginId, !pluginId.isEmpty { return pluginId }
-        return data.kind
-    }
-
-    private var metadataChips: [(key: String, value: String)] {
-        var rows: [(String, String)] = []
-        if let envVar = data.envVar { rows.append(("ENV", envVar)) }
-        if let pluginId = data.pluginId { rows.append(("Plugin", pluginId)) }
-        if let hosts = data.allowedHosts { rows.append(("Hosts", hosts)) }
-        if let header = data.headerName {
-            let formatted = data.headerPrefix.map { "\($0) \(header)" } ?? header
-            rows.append(("Header", formatted))
-        }
-        if let location = data.location { rows.append(("Location", location)) }
-        if let projectId = data.projectId { rows.append(("Project", projectId)) }
-        return rows
-    }
+internal struct MarkdownFootnoteSectionView: View {
+    let items: [MarkdownFootnoteItem]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s10) {
-                AntigravityIconBadge(systemName: "key.fill", tone: .amber)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(displayTitle)
-                        .pocketIonFont(.calloutSemibold)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(2)
-
-                    Text(data.kind.uppercased())
-                        .pocketIonFont(.monoSmall)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+        VStack(alignment: .leading, spacing: 4) {
+            Rectangle()
+                .fill(AntigravityTheme.hairlineStrong)
+                .frame(width: 48, height: 1)
+                .padding(.bottom, 8)
+                .accessibilityHidden(true)
+            ForEach(items) { item in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(verbatim: item.label)
+                        .markdownText(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .fixedSize()
+                    RichMarkdownInlineBlockView(
+                        inlines: item.inlines,
+                        style: .footnote,
+                        color: AntigravityTheme.inkMuted,
+                        strongColor: AntigravityTheme.inkMuted
+                    )
+                    .equatable()
                 }
-
-                Spacer(minLength: 4)
-
-                Text(lang.t("Read-only", "只读"))
-                    .pocketIonFont(.caption2Bold)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(AntigravityTheme.surfaceWell, in: Capsule())
-            }
-
-            if let reason = data.reason, !reason.isEmpty {
-                Text(reason)
-                    .pocketIonFont(.footnote)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if !metadataChips.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(metadataChips.enumerated()), id: \.offset) { _, row in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(row.key)
-                                .pocketIonFont(.caption2Bold)
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                                .frame(minWidth: 52, alignment: .leading)
-                            Text(row.value)
-                                .pocketIonFont(.monoSmall)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .lineLimit(2)
-                        }
-                    }
-                }
-                .padding(.top, 2)
             }
         }
-        .padding(PocketIonSpacing.s12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
     }
 }

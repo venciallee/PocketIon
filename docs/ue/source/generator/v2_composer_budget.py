@@ -210,7 +210,7 @@ def and_mention():
     return hdr + pop + bar + a_keyboard()
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-composer-mention-light', 'PocketIon v4 · @ list fills the room above a one-line composer (light)', after_mention('light'), W, H, 'light')
 page('v2-ios-composer-mention', 'PocketIon v4 · @ list fills the room above a one-line composer', after_mention('dark'), W, H, 'dark')
 page('v2-ios-composer-offline-light', 'PocketIon v4 · @ list when the host is offline (light)', after_mention('light', True), W, H, 'light')
@@ -268,7 +268,7 @@ take_html = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; bord
 
 rules = [('Composer', 'Starts at one line and grows with the text up to 6 lines, then scrolls (lineLimit 1...6; today 2...6 reserves an empty line). One line + toolbar = 92 pt iOS, 104 dp Android. Attachments add their chip row only when there are attachments.'),
          ('List placement', 'Anchored 8 pt above the composer, growing upward to fit its rows, up to 8 pt under the top bar. Replace the min(340, canvas − 24) cap with that space. Rows scroll inside; the composer never moves.'),
-         ('No title, no ✕', 'The first line is a muted hint: “Search files, conversations, rules, plugins” / “Commands and skills” (with a spinner while the host searches). Close = delete the trigger, tap outside, swipe the list down, or send.'),
+         ('No title, no ✕', 'The first line is a muted hint: “Search files, conversations, rules, plugins” / “Commands and skills” (with a spinner while the host searches). What is known shows at once and later results join at the end; a typed command without a match reads “Loading skills…” only while skills still load. Close = delete the trigger, tap outside, swipe the list down, or send.'),
          ('No filter pills', 'Each row says its kind on the right (File · Conversation · Rule · Plugin · Command · Skill · PocketIon). Typing filters everything; a bare @ shows recent items.'),
          ('Rows', '50 pt (Android 56 dp): 30 pt tile, title 16/500 (file names and commands in mono), one muted line, kind 13 muted. First row highlighted; Return picks it.'),
          ('Host problems', 'One line inside the list, in words: “MacBook Pro is offline · files and rules aren’t searchable” + Retry. Results that don’t need the host (recent conversations, plugins) still show. Never a raw “HTTP 503: …”.'),
@@ -285,7 +285,7 @@ body = f'''
     {bud_before}{bud_after}
     <div style="width: 420px; flex: none"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Numbers (393 × 852 phone, keyboard with candidates {KB} pt)</div>{nt}
       <div style="font-size: 13px; font-weight: 700; padding: 22px 0 6px">What we take</div>{take_html}</div>
-    {mini('A', 'Android', 'Same rules on an M3 surface.', and_mention(), S=0.5, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)}
+    {mini('A', 'Android', 'Same rules on an M3 surface.', and_mention(), S=0.5, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)}
   </div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''

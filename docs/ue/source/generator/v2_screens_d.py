@@ -3,6 +3,8 @@ from v2_dsl import *
 import v2_ios as I
 import v2_android as A
 from v2_screens_b import head, bub, P, stream
+import v2_chat_render as R
+from v2_chat_kit import Chat, gap
 
 OUT_NAMES = []
 
@@ -20,6 +22,15 @@ def idle_comp():
     return (f'<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; z-index: 3; {glass(th)}">'
             f'<span style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center">{ic("plus", 22, sw=2)}</span><span style="flex: 1; font-size: 15.5px; color: {t["muted"]}">Reply…</span>'
             f'<span style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: {SEC}">{ic("mic", 21)}</span></div>')
+
+
+def rich(plat, turn):
+    """One turn of a conversation, from the shared pieces (v2_chat_kit)."""
+    ask, reply = turn(Chat(th, plat))
+    items = [f'<div style="display: flex; flex-direction: column">{ask}{gap(20)}{reply}</div>']
+    if plat == 'ios':
+        return bars(mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', top=112, bottom=96) + idle_comp())
+    return bars(head('and', None) + stream(items, 'and', top=112, bottom=100) + A.input_bar('Reply…', running=False))
 
 
 # ------------------------------------------------------------------ Mermaid diagram (1:1 readable, scroll inside the card)
@@ -48,35 +59,18 @@ def diagram(scale=1.0):
     return inner, W, H
 
 
-def mermaid_card(plat, w=358):
-    inner, W, H = diagram()
-    pill = lambda txt, ico='': f'<span style="height: 30px; padding: 0 11px; border-radius: 15px; background: rgba(255,255,255,0.08); display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600">{ico}{txt}</span>'
-    r = 20 if plat == 'ios' else 16
-    bg = t['card'] if plat == 'ios' else A_CONT
-    return f'''<div style="border-radius: {r}px; background: {bg}; border: 1px solid {t['hair']}; overflow: hidden">
-      <div style="display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 14px; border-bottom: 1px solid {t['hair']}">
-        <span style="color: #8EB4FF; display: flex">{ic('split', 16, '#8EB4FF', 2)}</span><span style="flex: 1; font-size: 13.5px; font-weight: 600">Mermaid <span style="color: {SEC}; font-weight: 500">· 2 groups</span></span>
-        {pill('Code')}{pill('Copy', ic('copy', 13, sw=2.2))}</div>
-      <div style="position: relative; height: {H + 16}px; overflow: hidden; background: #0E0F11">
-        <div style="position: absolute; left: 6px; top: 8px">{inner}</div>
-        <span aria-hidden="true" style="position: absolute; right: 0; top: 0; bottom: 0; width: 46px; background: linear-gradient(90deg, rgba(14,15,17,0), #0E0F11)"></span>
-        <span aria-hidden="true" style="position: absolute; left: 10px; bottom: 6px; width: 120px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.28)"></span>
-        <button aria-label="Open fullscreen diagram zoom" style="position: absolute; right: 10px; bottom: 12px; height: 34px; padding: 0 12px; border-radius: 17px; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; {glass(th, True) if plat == 'ios' else 'background: #2E3033;'}">{ic('expand', 14, sw=2.2)}Expand</button>
-      </div>
-      <div style="display: flex; justify-content: space-between; padding: 8px 14px; font-size: 12px; color: {SEC}"><span>← Drag inside the card</span><span>Text stays 1:1</span></div></div>'''
-
-
 def rich_mermaid(plat):
-    items = [bub('Draw how a request flows through the new limiter.', plat), P('Here’s the path for <code style="' + MONO + '; font-size: 13px">POST /transfers</code>:', plat), mermaid_card(plat),
-             P('Tenants without an entry fall back to the default bucket.', plat)]
-    if plat == 'ios':
-        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', top=112, bottom=96) + idle_comp()
-    return head('and', None) + stream(items, 'and', top=112, bottom=100) + A.input_bar('Reply…', running=False)
+    return rich(plat, R.s_mermaid)
 
 
 B({'id': 'rich-mermaid', 'name': 'Mermaid in chat', 'custom': rich_mermaid})
 
 
+# Android's own share mark: three dots, two lines
+SHARE_AND = fi('share_and', 22)
+
+
+# The diagram is shared as a picture. Its source, behind Code, is copied instead: Diagram + Copy.
 def mermaid_full(plat):
     inner, W, H = diagram(1.25)
     canvas = f'<div style="position: absolute; left: 12px; top: 190px">{inner}</div>'
@@ -88,9 +82,9 @@ def mermaid_full(plat):
       <span style="width: 1px; height: 22px; background: rgba(255,255,255,0.14); margin: 0 4px"></span>
       <button style="height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; font-weight: 600">Fit</button></div>'''
     if plat == 'ios':
-        top = f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gpill(th, "Done", h=40, pad="0 16px", fs=15)}<span style="flex: 1; text-align: center; font-size: 16px; font-weight: 700">Diagram</span>{gpill(th, "Code", h=40, pad="0 14px", fs=14)}{gbtn(th, ic("copy", 17), "Copy", size=40)}</div>'
+        top = f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gpill(th, "Done", h=40, pad="0 16px", fs=15)}<span style="flex: 1; text-align: center; font-size: 16px; font-weight: 700">Diagram</span>{gpill(th, "Code", h=40, pad="0 14px", fs=14)}{gbtn(th, ic("share", 18), "Share", size=40)}</div>'
         return '<div style="position: absolute; inset: 0; background: #0B0C0E"></div>' + grid + canvas + top + zoom
-    top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px; background: #0B0C0E">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; font-size: 20px">Diagram</span>{btn("Code", "text", "and", h=40, fs=14)}{A.icon_btn(ic("copy", 22), "Copy")}</div>'
+    top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px; background: #0B0C0E">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; font-size: 20px">Diagram</span>{btn("Code", "text", "and", h=40, fs=14)}{A.icon_btn(SHARE_AND, "Share")}</div>'
     return '<div style="position: absolute; inset: 0; background: #0B0C0E"></div>' + grid + canvas + top + zoom
 
 
@@ -98,30 +92,8 @@ B({'id': 'mermaid-full', 'name': 'Mermaid · full screen', 'custom': mermaid_ful
 
 
 # ------------------------------------------------------------------ Markdown blocks
-def md_blocks(plat):
-    r = 16 if plat == 'ios' else 14
-    bg = t['card'] if plat == 'ios' else A_CONT
-    table_rows = [('Tenant', 'Rate', 'Burst', 'p99'), ('acme', '2000/s', '400', '3.1 ms'), ('globex', '500/s', '100', '2.4 ms'), ('initech', '200/s', '50', '2.2 ms')]
-    tr_ = ''.join(f'<tr style="border-top: {0 if i == 0 else 1}px solid {t["hair"]}">' + ''.join(f'<{"th" if i == 0 else "td"} style="text-align: {"left" if j == 0 else "right"}; padding: 7px 12px; font-size: 13px; {"color: " + SEC + "; font-weight: 600;" if i == 0 else ""} {MONO if j > 0 and i > 0 else ""}; white-space: nowrap">{c}</{"th" if i == 0 else "td"}>' for j, c in enumerate(row)) + '</tr>' for i, row in enumerate(table_rows))
-    table = f'<div style="border-radius: {r}px; background: {bg}; border: 1px solid {t["hair"]}; overflow: hidden"><table style="width: 100%; border-collapse: collapse">{tr_}</table></div>'
-    code = f'''<div style="border-radius: {r}px; background: {t['code']}; border: 1px solid {t['hair']}; overflow: hidden">
-      <div style="display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 12px; border-bottom: 1px solid {t['hair']}; font-size: 12.5px; color: {SEC}">{lang('go', 14, th)}<span style="flex: 1; {MONO}">go</span><span style="padding: 0 8px">Wrap</span><span style="display: flex; align-items: center; gap: 4px; padding: 0 8px">{ic('copy', 13, sw=2.2)}Copy</span></div>
-      <pre style="margin: 0; padding: 10px 12px; {MONO}; font-size: 12.5px; line-height: 1.55; color: {t['body']}"><span style="color: #B794F6">func</span> (l *Limiter) <span style="color: #8EB4FF">Allow</span>(t <span style="color: #5FD4E8">string</span>) <span style="color: #5FD4E8">bool</span> {{
-    r, ok := l.limits[t]
-    <span style="color: #B794F6">if</span> !ok {{ r = l.def }}
-    <span style="color: #B794F6">return</span> l.store.Take(t, r.Burst, r.Per)
-}}</pre></div>'''
-    callout = f'<div style="border-radius: {r}px; background: {rgba(AM, 0.10)}; border: 1px solid {rgba(AM, 0.22)}; padding: 10px 12px; display: flex; gap: 10px; font-size: 14px; line-height: 1.45"><span style="color: {AM}; flex: none; padding-top: 1px">{fi("warn", 16, AM)}</span><span><b style="color: {tone(th, "amber", True)}">Warning</b> · Redis must be reachable from every pod, or the limiter fails open.</span></div>'
-    details = f'<div style="border-radius: {r}px; background: {bg}; border: 1px solid {t["hair"]}; display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; font-size: 14px; font-weight: 600">{ic("chev_r", 15, SEC, 2.4)}<span style="flex: 1">Load-test raw output</span><span style="font-size: 12px; color: {SEC}; font-weight: 500">142 lines</span></div>'
-    h = lambda x: f'<h3 style="margin: 4px 0 0; font-size: 17px; font-weight: 700">{x}</h3>'
-    return [h('Load test · staging'), P('All tenants stay under the 5 ms target:', plat), table, h('The fallback'), code, callout, details]
-
-
 def rich_markdown(plat):
-    items = [bub('Summarize the load test.', plat)] + md_blocks(plat)
-    if plat == 'ios':
-        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', top=112, bottom=96) + idle_comp()
-    return head('and', None) + stream(items, 'and', top=112, bottom=100) + A.input_bar('Reply…', running=False)
+    return rich(plat, R.s_markdown)
 
 
 B({'id': 'rich-markdown', 'name': 'Markdown in chat', 'custom': rich_markdown})
@@ -136,21 +108,8 @@ def mini_report(w, h, scale=1.0):
       <div style="flex: 1; display: flex; align-items: flex-end; gap: 4px; border-bottom: 1px solid #DADDE2; padding: 0 4px">{bars}</div></div>'''
 
 
-def html_card(plat, streaming=False):
-    r = 20 if plat == 'ios' else 16
-    bg = t['card'] if plat == 'ios' else A_CONT
-    body = (f'<div style="height: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #0E0F11">{arc(th, 22)}<span style="font-size: 13px; color: {SEC}">Streaming interactive embed…</span></div>' if streaming
-            else f'<div style="position: relative; height: 190px; overflow: hidden; background: #FFFFFF">{mini_report(358, 230)}<span aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: linear-gradient(180deg, rgba(255,255,255,0), #FFFFFF)"></span></div>')
-    return f'''<div style="border-radius: {r}px; background: {bg}; border: 1px solid {t['hair']}; overflow: hidden">
-      <div style="display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 14px; border-bottom: 1px solid {t['hair']}"><span style="color: #F07167; display: flex">{ic('doc', 16, '#F07167', 2)}</span><span style="flex: 1; font-size: 13.5px; font-weight: 600">report.html <span style="color: {SEC}; font-weight: 500">· HTML</span></span>
-      <span style="height: 30px; padding: 0 11px; border-radius: 15px; background: rgba(255,255,255,0.08); display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600">{ic('expand', 13, sw=2.2)}Open Preview</span></div>{body}</div>'''
-
-
 def rich_html(plat):
-    items = [bub('Make the results into a small report I can share.', plat), P('Here’s an interactive report. Tap to open it full screen.', plat), html_card(plat), html_card(plat, True)]
-    if plat == 'ios':
-        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', top=112, bottom=96) + idle_comp()
-    return head('and', None) + stream(items, 'and', top=112, bottom=100) + A.input_bar('Reply…', running=False)
+    return rich(plat, R.s_html)
 
 
 B({'id': 'rich-html', 'name': 'HTML embed in chat', 'custom': rich_html})
@@ -159,9 +118,9 @@ B({'id': 'rich-html', 'name': 'HTML embed in chat', 'custom': rich_html})
 def html_full(plat):
     page_ = f'<div style="position: absolute; left: 0; right: 0; top: 112px; bottom: 0; overflow: hidden; background: #FFFFFF">{mini_report(412 if plat == "and" else 390, 420)}<div style="padding: 0 14px; display: flex; flex-direction: column; gap: 8px; font-family: Inter, sans-serif; color: #0C0D10">{"".join(f"<div style=\"display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #ECEEF1; font-size: 13px\"><span>{a}</span><b style=\"font-family: JetBrains Mono, monospace\">{b}</b></div>" for a, b in [("acme", "3.1 ms"), ("globex", "2.4 ms"), ("initech", "2.2 ms"), ("umbrella", "2.9 ms")])}</div></div>'
     if plat == 'ios':
-        top = f'<div style="position: absolute; left: 0; right: 0; top: 0; height: 112px; background: #0B0C0E"></div><div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gpill(th, "Done", h=40, pad="0 16px", fs=15)}<span style="flex: 1; text-align: center; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 700">report.html</span><span style="font-size: 11.5px; color: {SEC}">Sandboxed preview · no network</span></span>{gbtn(th, ic("share", 18), "Share", size=40)}{gbtn(th, ic("more", 19), "More", size=40)}</div>'
+        top = f'<div style="position: absolute; left: 0; right: 0; top: 0; height: 112px; background: #0B0C0E"></div><div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gpill(th, "Done", h=40, pad="0 16px", fs=15)}<span style="flex: 1; text-align: center; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 700">report.html</span><span style="font-size: 11.5px; color: {SEC}">HTML · MacBook Pro</span></span>{gbtn(th, ic("share", 18), "Share", size=40)}{gbtn(th, ic("more", 19), "More", size=40)}</div>'
         return page_ + top
-    top = f'<div style="position: absolute; left: 0; right: 0; top: 0; height: 112px; background: #0B0C0E"></div><div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 18px">report.html</span><span style="font-size: 12px; color: {SEC}">Sandboxed preview · no network</span></span>{A.icon_btn(ic("share", 22), "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
+    top = f'<div style="position: absolute; left: 0; right: 0; top: 0; height: 112px; background: #0B0C0E"></div><div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Done")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 18px">report.html</span><span style="font-size: 12px; color: {SEC}">HTML · MacBook Pro</span></span>{A.icon_btn(SHARE_AND, "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
     return page_ + top
 
 

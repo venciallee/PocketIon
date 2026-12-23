@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,6 +68,7 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
@@ -645,7 +645,7 @@ fun SingleFileDiffSheet(
                         color = colors.inkReading,
                     )
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = LineGlyphs.ChevronRight,
                         contentDescription = null,
                         tint = colors.inkSecondary,
                         modifier = Modifier.size(style.iconSizes.row),
@@ -760,32 +760,27 @@ internal fun UnifiedDiffCodeRow(
                     drawRect(color = stripeColor, size = Size(2.dp.toPx(), size.height))
                 }
             }
-            .padding(
-                start = spacing.s4,
-                end = spacing.s12,
-                top = spacing.s2,
-                bottom = spacing.s2,
-            ),
+            .padding(end = spacing.s12, top = spacing.s4, bottom = spacing.s4),
         verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = line.displayLineNumber?.toString().orEmpty(),
             style = style.typography.monoCompact,
-            color = colors.inkMuted,
+            color = colors.inkLineNumber,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .width(36.dp)
+                .width(DiffNumberColumn)
                 .padding(end = spacing.s10),
         )
         Text(
             text = signSymbol,
-            style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
+            style = style.typography.mono12,
             color = signColor,
-            modifier = Modifier.width(14.dp),
+            modifier = Modifier.width(DiffSignColumn),
         )
         Text(
             text = highlightedCode,
-            style = style.typography.mono,
+            style = style.typography.mono12,
             color = colors.inkBody,
             modifier = Modifier.weight(1f),
         )
@@ -804,27 +799,31 @@ private fun SingleFilePlainCodeRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = spacing.s24)
-            .padding(start = spacing.s4, end = spacing.s12, top = spacing.s2, bottom = spacing.s2),
+            .padding(end = spacing.s12, top = spacing.s4, bottom = spacing.s4),
         verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = lineNumber.toString(),
             style = style.typography.monoCompact,
-            color = colors.inkMuted,
+            color = colors.inkLineNumber,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .width(36.dp)
+                .width(DiffNumberColumn)
                 .padding(end = spacing.s10),
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(DiffSignColumn))
         Text(
             text = text.ifEmpty { " " },
-            style = style.typography.mono,
+            style = style.typography.mono12,
             color = colors.inkBody,
             modifier = Modifier.weight(1f),
         )
     }
 }
+
+/** Line number with its 10dp gap, then the sign; code starts 60dp in. */
+private val DiffNumberColumn = 46.dp
+private val DiffSignColumn = 14.dp
 
 private val DIFF_SYNTAX_KEYWORDS: Set<String> = setOf(
     "type", "struct", "const", "func", "defer", "return", "if", "else", "for", "var", "let", "val", "fun",

@@ -4,7 +4,7 @@ import XCTest
 
 /// Embedded Connect-RPC HTTP server simulating a live Antigravity Desktop `language_server`
 /// inside the `XCUITest` runner process so `PocketIon.app` exercises real network + real UI touch events.
-private final class EmbeddedDesktopMockServer: @unchecked Sendable {
+final class EmbeddedDesktopMockServer: @unchecked Sendable {
     let port: UInt16
     private let listenFD: Int32
     private let lock = NSLock()
@@ -45,6 +45,32 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     /// log, so when a live-sync assertion fails this shows which RPCs the app actually made.
     private var requestLog: [String] = []
     private let requestLogStart = Date()
+    /// Files on this computer that a reply can embed, by address.
+    private var filesByUri: [String: Data] = [:]
+    private var isRefusingFileReads = false
+    /// Every way the app has to read a file. The sign-in only counts as refused if none of them is accepted.
+    private static let fileReadMethods: Set<String> = [
+        "ReadFile", "ReadArtifactFile", "GetArtifactSnapshots", "GetRevisionArtifact"
+    ]
+
+    func addFile(_ data: Data, uri: String) {
+        lock.lock()
+        filesByUri[uri] = data
+        lock.unlock()
+    }
+
+    /// Answers 401 to every way of reading a file, as a computer does once the sign-in is no longer accepted.
+    func setRefusesFileReads(_ refuses: Bool) {
+        lock.lock()
+        isRefusingFileReads = refuses
+        lock.unlock()
+    }
+
+    func fileReadCount(uri: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestLog.filter { $0.contains(" ReadFile ") && $0.hasSuffix("uri=\(uri)") }.count
+    }
 
     func requestLogSnapshot(matching filter: String? = nil, last count: Int = 40) -> String {
         lock.lock()
@@ -69,6 +95,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if let start = body["startIndex"] { fields.append("start=\(start)") }
         if let end = body["endIndex"] { fields.append("end=\(end)") }
         if let uris = body["workspaceUris"] { fields.append("ws=\(uris)") }
+        if method == "ReadFile", let uri = body["uri"] as? String { fields.append("uri=\(uri)") }
         if method == "GetCascadeTrajectorySteps",
            let resp = try? JSONSerialization.jsonObject(with: responseBody) as? [String: Any],
            let steps = resp["steps"] as? [Any] {
@@ -667,6 +694,39 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
+    static let relayInstanceId = "a1b2c3d4-0001-4000-8000-000000000001"
+
+    /// The same computer behind Google's relay: `ProxyCommand` carries each request, and a 401 of its own means that
+    /// the Google sign-in is no longer accepted. Live updates and Antigravity Cloud aren't there (404).
+    private func routeRelayRequest(path: String, bodyData: Data) -> (Int, String, Data) {
+        let address = path.prefix { $0 != "?" }
+        let answer: [Any]
+        if address.hasSuffix(".ApiService/ListInstances") {
+            let lastSeen = [Int(Date().timeIntervalSince1970), 0]
+            answer = [[[Self.relayInstanceId, ["MacBook-Pro-Live", "2.38.0", 1], 1, lastSeen] as [Any]], 5]
+        } else if address.hasSuffix(".ApiService/ProxyCommand") {
+            guard let command = try? JSONSerialization.jsonObject(with: bodyData) as? [Any],
+                  command.count > 2,
+                  let innerPath = command[1] as? String else {
+                return (400, "application/json", Data("{}".utf8))
+            }
+            let innerBody = (command[2] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
+            let (statusCode, contentType, body) = routeRequest(path: innerPath, bodyData: innerBody)
+            lock.lock()
+            recordRequest(path: innerPath, bodyData: innerBody, statusCode: statusCode, responseBody: body)
+            lock.unlock()
+            if statusCode == 401 { return (statusCode, contentType, body) }
+            answer = [body.base64EncodedString(), [["content-type", contentType]]]
+        } else {
+            lock.lock()
+            let isRefusing = isRefusingFileReads && address.hasSuffix("/ReadFile")
+            lock.unlock()
+            return (isRefusing ? 401 : 404, "application/json", Data("{}".utf8))
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: answer)) ?? Data("[]".utf8)
+        return (200, "application/json+protobuf; charset=utf-8", Data(")]}'\n".utf8) + json)
+    }
+
     private func routeRequest(path: String, bodyData: Data) -> (Int, String, Data) {
         if path.hasSuffix("/GetWorkspaceInfos") || path.hasSuffix("/GetAllCascadeTrajectories") {
             waitWhileHandshakePaused()
@@ -677,8 +737,27 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if isOffline {
             return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
         }
+        if path.hasPrefix("/$rpc/") {
+            return routeRelayRequest(path: path, bodyData: bodyData)
+        }
 
         let jsonBody = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+
+        if let method = path.split(separator: "/").last.map(String.init), Self.fileReadMethods.contains(method) {
+            lock.lock()
+            let isRefusing = isRefusingFileReads
+            let file = method == "ReadFile" ? (jsonBody["uri"] as? String).flatMap { filesByUri[$0] } : nil
+            lock.unlock()
+            if isRefusing {
+                return (401, "application/json", Data(#"{"code":"unauthenticated","message":"unauthenticated"}"#.utf8))
+            }
+            if let file {
+                let answer: [String: Any] = [
+                    "content": file.base64EncodedString(), "encoding": "base64", "truncated": false
+                ]
+                return (200, "application/json", (try? JSONSerialization.data(withJSONObject: answer)) ?? Data())
+            }
+        }
 
         // The KMP client asks for steps as binary protobuf first. This mock only speaks JSON, so it
         // answers the way a JSON-only Desktop does: 415. The app then records proto as unsupported for
@@ -996,7 +1075,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         print("=== [UITEST-HIERARCHY-END] ===")
     }
 
-    private func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
+    func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["ANTIGRAVITY_BACKEND_URL"] = "http://127.0.0.1:\(serverPort)"
         app.launchEnvironment["ANTIGRAVITY_CSRF_TOKEN"] = "uitest-csrf-token"
@@ -1045,7 +1124,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
-    private func dismissSpringboardAlerts(
+    func dismissSpringboardAlerts(
         maxRounds: Int = 3,
         firstAlertTimeout: TimeInterval = 10.0,
         subsequentTimeout: TimeInterval = 6.0
@@ -2375,6 +2454,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         projectSelector.tap()
         let noProjectOption = app.buttons["No Project"].firstMatch
         XCTAssertTrue(noProjectOption.waitForExistence(timeout: 5), "'No Project' must appear in Home project selector menu")
+        // The menu grows while the projects of the second computer arrive.
+        XCTAssertTrue(waitUntilResting(noProjectOption, for: 1), "Home project selector menu must come to rest")
         noProjectOption.tap()
         let homeBranchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
         XCTAssertTrue(
@@ -3644,13 +3725,41 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
-    private func waitUntilCondition(timeout: TimeInterval = 4.0, predicate: () -> Bool) -> Bool {
+    func waitUntilCondition(timeout: TimeInterval = 4.0, predicate: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if predicate() { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         return predicate()
+    }
+
+    /// True once the element has kept its place for `rest` seconds.
+    func waitUntilResting(_ element: XCUIElement, for rest: TimeInterval = 1.5, timeout: TimeInterval = 20) -> Bool {
+        var place = CGRect.null
+        var since = Date()
+        return waitUntilCondition(timeout: timeout) {
+            let now = element.exists ? element.frame : .null
+            if now != place {
+                place = now
+                since = Date()
+            }
+            return !now.isEmpty && Date().timeIntervalSince(since) >= rest
+        }
+    }
+
+    /// Opens the seeded conversation. On a fresh start Home's lists come one after the other, and with the second one
+    /// the rows move up: a tap before that lands on another conversation.
+    func openSampleReviewFromHome(in app: XCUIApplication) -> Bool {
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
+        guard row.waitForExistence(timeout: 45) else { return false }
+        _ = app.buttons["home-running-cid-arch-research"].firstMatch.waitForExistence(timeout: 10)
+        guard waitUntilResting(row) else { return false }
+        row.tap()
+        let title = app.staticTexts["chat-nav-title"].firstMatch
+        guard title.waitForExistence(timeout: 15) else { return false }
+        XCTAssertEqual(title.label, "Sample Tag Code Review", "The tapped row must open its own conversation")
+        return true
     }
 
     private func waitUntilElementDisappears(_ element: XCUIElement, timeout: TimeInterval = 4) -> Bool {
@@ -3912,7 +4021,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         start.press(forDuration: 0.02, thenDragTo: end)
     }
 
-    private func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+    func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if !element.exists {
@@ -3923,12 +4032,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         return !element.exists
     }
 
-    private func waitForTextContaining(_ substring: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+    func waitForTextContaining(_ substring: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
         let predicate = NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", substring, substring)
         return app.descendants(matching: .any).matching(predicate).firstMatch.waitForExistence(timeout: timeout)
     }
 
-    private func attachScreenshot(named name: String) {
+    func attachScreenshot(named name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
@@ -4308,10 +4417,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitForTextContaining("All checks on PR #42 passed", in: app, timeout: 5),
             "Final assistant reply must sit outside the fold"
         )
+        XCTAssertFalse(
+            workedForRow.label.localizedCaseInsensitiveContains("failed"),
+            "The work line must not count failed steps (saw: \(workedForRow.label))"
+        )
+        let finalReply = app.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@", "All checks on PR #42 passed")).firstMatch
+        let replyTopBeforeTap = finalReply.frame.minY
         workedForRow.tap()
         XCTAssertTrue(
             waitForTextContaining("79 earlier steps", in: app, timeout: 6),
             "Tapping Worked for must open the rail and show earlier steps"
+        )
+        XCTAssertEqual(
+            finalReply.frame.minY,
+            replyTopBeforeTap,
+            accuracy: 1,
+            "A short conversation sits above the input box: the steps open upwards and the reply stays where it is"
         )
         XCTAssertTrue(
             waitForTextContaining("Opened PR #42 on GitHub", in: app, timeout: 5),
@@ -4467,7 +4589,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
-    /// Verifies that Agents Home displays the Unread section (`Unread · N` + `Mark all read`),
+    /// Verifies that Agents Home displays the Unread section (`Unread N` + `Mark all read`),
     /// opens the overflow sheet without duplicating `Mark all read`, collapses the section when
     /// Home's `Mark all read` is tapped with an Undo toast, and restores it when `Undo` is tapped.
     func testHomeUnreadSectionMarkAllReadAndUndo() throws {
@@ -4481,6 +4603,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             unreadHeader.waitForExistence(timeout: 12),
             "Agents Home must show Unread section header when unread completed conversations exist"
+        )
+        XCTAssertTrue(
+            unreadHeader.label.hasPrefix("Unread, "),
+            "The Unread head must read title and count as one heading (saw: \(unreadHeader.label))"
         )
         XCTAssertTrue(
             markAllReadButton.waitForExistence(timeout: 5),
@@ -4560,9 +4686,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
-        row.tap()
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
 
         let cardPredicate = NSPredicate(format: "identifier BEGINSWITH %@", "card-long-text-")
         let card = app.buttons.matching(cardPredicate).firstMatch
@@ -4662,9 +4786,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let longPaste = syntheticLines.joined(separator: "\n")
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
-        row.tap()
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
 
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10), "Expected composer text input in chat")

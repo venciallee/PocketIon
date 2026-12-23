@@ -265,6 +265,14 @@ private val EMBED_FILE_TYPES: Map<String, Pair<String, EmbedFileCategory>> = bui
     )
 }
 
+/**
+ * A file isn't there because the sign-in was refused, not because it is missing or its computer can't be reached.
+ *
+ * @property isHostRefusal the computer itself turned this phone down; otherwise the Google sign-in has expired.
+ */
+public class EmbedSignInException(public val isHostRefusal: Boolean) :
+    Exception(if (isHostRefusal) "The host rejected access (401/403)" else "Google sign-in expired (401/403)")
+
 @Serializable
 public data class ResolvedEmbedResource(
     public val uri: String,

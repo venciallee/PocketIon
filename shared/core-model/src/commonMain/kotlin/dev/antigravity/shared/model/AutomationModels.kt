@@ -109,6 +109,13 @@ public data class AutomationItem(
     public val optionId: String? = null,
     public val credentialExpirationTimeEpochMs: Long? = null,
 ) {
+    /** The line of the lists: when it runs, then where. [scheduleSummary] holds "project · schedule · model". */
+    public val listSummary: String
+        get() {
+            val parts = scheduleSummary.split(" · ")
+            return if (parts.size == 3) "${parts[1]} · ${parts[0]}" else scheduleSummary.ifBlank { projectSlug }
+        }
+
     /** The host accepted "Run Now" but has not reported a run yet. */
     public val isAwaitingRunReport: Boolean
         get() = lastRunText == AWAITING_RUN_REPORT_TEXT

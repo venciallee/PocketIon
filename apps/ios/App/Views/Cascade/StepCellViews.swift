@@ -35,7 +35,6 @@ public enum ChatRelativeTimeFormatter: Sendable {
 private struct RelativeTimeLabelView: View {
     let date: Date
     let isAnimated: Bool
-    let fontSize: CGFloat
     let lang: AppLanguage
 
     var body: some View {
@@ -44,13 +43,13 @@ private struct RelativeTimeLabelView: View {
             TimelineView(.periodic(from: .now, by: 60.0)) { context in
                 if let label = ChatRelativeTimeFormatter.format(date: date, now: context.date, language: lang) {
                     Text(label)
-                        .font(.system(size: fontSize, weight: .regular))
+                        .font(.caption)
                         .foregroundStyle(AntigravityTheme.inkMuted)
                 }
             }
         } else if let label = ChatRelativeTimeFormatter.format(date: date, language: lang) {
             Text(label)
-                .font(.system(size: fontSize, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(AntigravityTheme.inkMuted)
         }
     }
@@ -462,11 +461,10 @@ public struct UserPromptContextBubbleView: View {
                             if Self.isPlainSingleParagraphText(effectiveBubbleText) {
                                 SafeChunkedPlainTextView(
                                     text: effectiveBubbleText,
-                                    font: .system(size: MarkdownRenderVariant.userBubble.baseFontSize),
+                                    style: MarkdownRenderVariant.userBubble.textStyle,
                                     color: isDimmed
                                         ? MarkdownRenderVariant.userBubble.textColor.opacity(bubbleOpacity)
                                         : MarkdownRenderVariant.userBubble.textColor,
-                                    lineSpacing: MarkdownRenderVariant.userBubble.lineSpacing,
                                     allowsTextSelection: inlineTextSelectionEnabled
                                 )
                             } else {
@@ -502,6 +500,7 @@ public struct UserPromptContextBubbleView: View {
                             : AntigravityTheme.surfaceBubble,
                         in: bubbleShape
                     )
+                    .userBubbleWidth()
                 }
 
                 // Board 078 Queued Status Row Below Bubble
@@ -689,10 +688,28 @@ private struct AssistantMessageFooterRow: View {
             : AntigravityTheme.inkMuted.opacity(0.45)
     }
 
+    /// Each button looks 32 wide with 4 between them; its touch target takes the gaps, and the space above up to 44.
+    private static let buttonSize: CGFloat = 32
+    private static let hitWidth: CGFloat = 36
+    private static let hitHeight: CGFloat = 44
+    /// Space between the reply and the buttons.
+    private static let topSpacing: CGFloat = 8
+    /// The first glyph stands on the text's margin.
+    private static let leadingOffset: CGFloat = -7
+
+    private func actionIcon(_ systemName: String, color: Color, isLit: Bool = false) -> some View {
+        Image(systemName: systemName)
+            .font(.subheadline)
+            .foregroundStyle(color)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
+            .background(Circle().fill(isLit ? AntigravityTheme.surfaceWell : Color.clear))
+            .frame(width: Self.hitWidth, height: Self.hitHeight, alignment: .bottom)
+            .contentShape(Rectangle())
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-            // Board 078 32×32 circular toolbar buttons (`gap: 4pt`)
-            HStack(spacing: PocketIonSpacing.s4) {
+            HStack(alignment: .bottom, spacing: 0) {
                 Button {
                     MarkdownClipboardHelper.copyText(proseText)
                     didCopy = true
@@ -701,12 +718,11 @@ private struct AssistantMessageFooterRow: View {
                         didCopy = false
                     }
                 } label: {
-                    Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkSecondary)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(didCopy ? AntigravityTheme.surfaceWell : Color.clear))
-                        .contentShape(Circle())
+                    actionIcon(
+                        didCopy ? "checkmark" : "doc.on.doc",
+                        color: didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkSecondary,
+                        isLit: didCopy
+                    )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy response", "复制回复"))
@@ -715,7 +731,7 @@ private struct AssistantMessageFooterRow: View {
                 if !forkTargets.isEmpty {
                     if isForking {
                         PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                            .frame(width: 32, height: 32)
+                            .frame(width: Self.hitWidth, height: Self.buttonSize)
                             .accessibilityLabel(lang.t("Creating Fork...", "正在分叉对话…"))
                             .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
                     } else {
@@ -731,11 +747,7 @@ private struct AssistantMessageFooterRow: View {
                                 }
                             }
                         } label: {
-                            Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 15, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .frame(width: 32, height: 32)
-                                .contentShape(Circle())
+                            actionIcon("arrow.triangle.branch", color: AntigravityTheme.inkSecondary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(lang.t("Fork Conversation", "分叉对话"))
@@ -748,12 +760,11 @@ private struct AssistantMessageFooterRow: View {
                     onSelectFeedback(.positive)
                 } label: {
                     let isSelected = selectedFeedback == .positive
-                    Image(systemName: isSelected ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(thumbForeground(for: .positive))
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(isSelected ? AntigravityTheme.surfaceWell : Color.clear))
-                        .contentShape(Circle())
+                    actionIcon(
+                        isSelected ? "hand.thumbsup.fill" : "hand.thumbsup",
+                        color: thumbForeground(for: .positive),
+                        isLit: isSelected
+                    )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(lang.t("Good response", "赞"))
@@ -766,12 +777,11 @@ private struct AssistantMessageFooterRow: View {
                     onSelectFeedback(.negative)
                 } label: {
                     let isSelected = selectedFeedback == .negative
-                    Image(systemName: isSelected ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(thumbForeground(for: .negative))
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(isSelected ? AntigravityTheme.surfaceWell : Color.clear))
-                        .contentShape(Circle())
+                    actionIcon(
+                        isSelected ? "hand.thumbsdown.fill" : "hand.thumbsdown",
+                        color: thumbForeground(for: .negative),
+                        isLit: isSelected
+                    )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(lang.t("Bad response", "踩"))
@@ -783,15 +793,17 @@ private struct AssistantMessageFooterRow: View {
                     RelativeTimeLabelView(
                         date: createdAt,
                         isAnimated: isAnimatedRelativeTime,
-                        fontSize: 12,
                         lang: lang
                     )
-                    .padding(.leading, 4)
+                    .frame(height: Self.buttonSize)
+                    .padding(.leading, 6)
                 }
 
                 Spacer(minLength: 0)
             }
-            .padding(.leading, -6)
+            // The buttons keep their size, so their glyphs stop growing before they fill it.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.leading, Self.leadingOffset - (Self.hitWidth - Self.buttonSize) / 2)
 
             if showFeedbackToast {
                 Text(lang.t("Thanks for your feedback!", "感谢您的反馈！"))
@@ -810,7 +822,7 @@ private struct AssistantMessageFooterRow: View {
                     .transition(.opacity)
             }
         }
-        .padding(.top, 2)
+        .padding(.top, Self.topSpacing - (Self.hitHeight - Self.buttonSize))
         .onChange(of: selectedFeedback) { _, newValue in
             feedbackToastTask?.cancel()
             feedbackToastTask = nil
@@ -1396,7 +1408,7 @@ public struct StepPlanCardView: View {
                 HStack(alignment: .center, spacing: 10) {
                     statusIcon(for: item.status)
                     Text(item.title)
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.footnote)
                         .foregroundStyle(textColor(for: item.status))
                         .strikethrough(item.status == .skipped, color: AntigravityTheme.inkMuted)
                         .lineLimit(2)
@@ -1495,22 +1507,22 @@ public struct StepPlanCardView: View {
 
 // MARK: - Steps v4 Rail Primitives (`v2_steps_rail.py`: one rail, one line, names not paths)
 
+/// At the default text size. Rows multiply these by the reader's text size (`MarkdownTextMetrics.scale`).
 public enum StepsRailMetrics {
     /// Gutter width (`22pt` iOS per `v2_steps_rail.py` `SZ['ios']`).
     public static let gutterWidth: CGFloat = 22
-    /// Fixed single-line row height (`34pt` iOS; center `c = 17pt`).
+    /// Single-line row height (`34pt` iOS; center `c = 17pt`).
     public static let rowHeight: CGFloat = 34
     /// Gap radius around each mark (`c - 8` top, `c + 8` bottom -> ~4pt breathing gap around marks).
     public static let markGapRadius: CGFloat = 8
+    public static let lineWidth: CGFloat = 1
     /// Text column leading inset past the 22pt gutter (`4pt`).
     public static let textLeadingFromGutter: CGFloat = 4
-    /// Primary sentence font size (`15pt`).
-    public static let fontSize: CGFloat = 15
     /// Mono command fallback font size (`0.9em` = `13.5pt`).
     public static let monoFontSize: CGFloat = 13.5
     /// Inline diff counter font size (`0.82em` = `12.3pt`).
     public static let diffFontSize: CGFloat = 12.3
-    /// Inline disclosure chevron size (`11pt`, `5pt` right after text).
+    /// Inline disclosure chevron box (`11pt`, `5pt` right after text).
     public static let chevronSize: CGFloat = 11
     public static let chevronLeadingGap: CGFloat = 5
     public static let diffLeadingGap: CGFloat = 6
@@ -1521,21 +1533,20 @@ public enum StepsRailMetrics {
     public static let spinnerSize: CGFloat = 12
     public static let spinnerStrokeWidth: CGFloat = 1.8
     public static let ringStrokeWidth: CGFloat = 1.5
-    public static let processTopSpacing: CGFloat = 6
-    public static let processBottomSpacing: CGFloat = 10
-    /// Outer top gap applied above standalone / group-header process rows when preceded by another row.
-    public static let processOuterTopSpacing: CGFloat = 2
+    /// A note on the rail: its text is 5 away from the rows around it.
+    public static let noteVerticalInset: CGFloat = 5
+    /// Work line, live line, background tasks line: one line of text in a 52 pt button.
+    public static let lineTextHeight: CGFloat = 20
+    /// Ring at the start of the live line and of the background tasks line.
+    public static let lineRingSize: CGFloat = 13
+    public static let lineRingGap: CGFloat = 8
+    /// The plan of a finished turn, under its open line.
+    public static let planRowHeight: CGFloat = 28
+    public static let planMarkSize: CGFloat = 15
+    public static let planMarkGap: CGFloat = 8
+    public static let planLeadingInset: CGFloat = 3
+    public static let planBottomSpacing: CGFloat = 6
     public static let expandSpring: Animation = .spring(response: 0.32, dampingFraction: 0.90)
-}
-
-private enum EvidenceCardMetrics {
-    static let stepIndent: CGFloat = StepsRailMetrics.gutterWidth + StepsRailMetrics.textLeadingFromGutter
-    static let trailingInset: CGFloat = 0
-    static let rowMinHeight: CGFloat = StepsRailMetrics.rowHeight
-    static let summaryMinHeight: CGFloat = StepsRailMetrics.rowHeight
-    static let processTopSpacing: CGFloat = StepsRailMetrics.processTopSpacing
-    static let processBottomSpacing: CGFloat = StepsRailMetrics.processBottomSpacing
-    static let expandSpring: Animation = StepsRailMetrics.expandSpring
 }
 
 public enum StepsRailMarkKind: Equatable, Sendable {
@@ -1552,14 +1563,55 @@ public enum StepsRailChevronDirection: Equatable, Sendable {
     case down
 }
 
-/// Draws the 22pt rail gutter with a 1px vertical hairline (`c - 8` top, `c + 8` bottom extending
+/// The chevron after a line or a step: an 11 pt box with a 3 x 6 stroke in it. The SF Symbol of that size is half as big
+/// again. It turns down when its row is open.
+private struct StepsRailChevronView: View {
+    let isOpen: Bool
+    let scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        StepsRailChevronShape()
+            .stroke(
+                AntigravityTheme.inkMuted,
+                style: StrokeStyle(lineWidth: 1.1 * scale, lineCap: .round, lineJoin: .round)
+            )
+            .frame(width: StepsRailMetrics.chevronSize * scale, height: StepsRailMetrics.chevronSize * scale)
+            .rotationEffect(.degrees(isOpen ? 90 : 0))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: isOpen)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct StepsRailChevronShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let unit = min(rect.width, rect.height) / 24
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + 9 * unit, y: rect.minY + 6 * unit))
+        path.addLine(to: CGPoint(x: rect.minX + 15 * unit, y: rect.minY + 12 * unit))
+        path.addLine(to: CGPoint(x: rect.minX + 9 * unit, y: rect.minY + 18 * unit))
+        return path
+    }
+}
+
+private extension View {
+    /// 20 above, one line of text, 12 below: all of it is the button, and the line stands closer to what follows.
+    func stepsLineFrame(scale: CGFloat, top: CGFloat = ChatRowSpacingPolicy.lineTop) -> some View {
+        frame(maxWidth: .infinity, minHeight: StepsRailMetrics.lineTextHeight * scale, alignment: .leading)
+            .padding(.top, top)
+            .padding(.bottom, ChatRowSpacingPolicy.lineBottom)
+            .contentShape(Rectangle())
+    }
+}
+
+/// Draws the 22pt rail gutter with a 1pt vertical line (`c - 8` top, `c + 8` bottom extending
 /// past any expanded inline detail) and the centered status mark (`done`, `live`, `fail`, `wait`,
 /// `fold`, `skip`). Uses `Canvas` with zero `GeometryReader` inside scroll containers.
 private struct StepsRailGutterView: View {
     let mark: StepsRailMarkKind
     let position: EvidenceRowPosition
     let shouldAnimateLive: Bool
-    @Environment(\.displayScale) private var displayScale
+    let rowHeight: CGFloat
 
     private var hasTopLine: Bool {
         position == .middle || position == .last
@@ -1570,9 +1622,9 @@ private struct StepsRailGutterView: View {
     }
 
     var body: some View {
-        let centerY = StepsRailMetrics.rowHeight / 2
+        let centerY = rowHeight / 2
         let gapR = StepsRailMetrics.markGapRadius
-        let lineW = max(1.0 / max(displayScale, 1.0), 0.5)
+        let lineW = StepsRailMetrics.lineWidth
         ZStack(alignment: .top) {
             Canvas { ctx, size in
                 let centerX = size.width / 2
@@ -1650,7 +1702,7 @@ private struct StepsRailGutterView: View {
                     tint: AntigravityTheme.inkSecondary,
                     respectsShowDelay: false
                 )
-                .frame(width: StepsRailMetrics.gutterWidth, height: StepsRailMetrics.rowHeight, alignment: .center)
+                .frame(width: StepsRailMetrics.gutterWidth, height: rowHeight, alignment: .center)
             }
         }
         .frame(width: StepsRailMetrics.gutterWidth)
@@ -1668,6 +1720,7 @@ private struct StepsRailRowContainer<Row: View, Detail: View>: View {
     let shouldAnimateLive: Bool
     @ViewBuilder let row: () -> Row
     @ViewBuilder let detail: () -> Detail
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(
         mark: StepsRailMarkKind,
@@ -1684,10 +1737,11 @@ private struct StepsRailRowContainer<Row: View, Detail: View>: View {
     }
 
     var body: some View {
+        let rowHeight = StepsRailMetrics.rowHeight * max(1, MarkdownTextStyle.cell.metrics(at: textSize).scale)
         VStack(alignment: .leading, spacing: 0) {
             row()
                 .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
-                .frame(maxWidth: .infinity, minHeight: StepsRailMetrics.rowHeight, maxHeight: StepsRailMetrics.rowHeight, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight, alignment: .leading)
             detail()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1696,7 +1750,8 @@ private struct StepsRailRowContainer<Row: View, Detail: View>: View {
             StepsRailGutterView(
                 mark: mark,
                 position: position,
-                shouldAnimateLive: shouldAnimateLive
+                shouldAnimateLive: shouldAnimateLive,
+                rowHeight: rowHeight
             )
         }
     }
@@ -1718,6 +1773,10 @@ private struct StepsRailSentenceLineView: View {
     let liveClockFallbackSeconds: Int?
     let shouldAnimateLive: Bool
     let lang: AppLanguage
+    /// Replaces "· failed" when the row stands for several steps ("· 2 failed").
+    var failedSuffix: String?
+    var chevronGap: CGFloat = StepsRailMetrics.chevronLeadingGap
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var verbColor: Color {
         isLive ? AntigravityTheme.inkLabel : AntigravityTheme.inkSecondary
@@ -1728,10 +1787,11 @@ private struct StepsRailSentenceLineView: View {
     }
 
     var body: some View {
+        let type = MarkdownTextStyle.cell.metrics(at: textSize)
         HStack(alignment: .center, spacing: 0) {
             if isSkipped {
                 Text(sentence.text)
-                    .font(.system(size: StepsRailMetrics.fontSize, weight: .regular))
+                    .font(.system(size: type.pointSize, weight: .regular))
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .strikethrough(true, color: AntigravityTheme.inkMuted)
                     .lineLimit(1)
@@ -1740,7 +1800,7 @@ private struct StepsRailSentenceLineView: View {
             } else if let obj = sentence.objectText, !obj.isEmpty {
                 if !sentence.verb.isEmpty {
                     Text(sentence.verb + " ")
-                        .font(.system(size: StepsRailMetrics.fontSize, weight: isLive ? .medium : .regular))
+                        .font(.system(size: type.pointSize, weight: isLive ? .medium : .regular))
                         .foregroundStyle(verbColor)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -1748,8 +1808,8 @@ private struct StepsRailSentenceLineView: View {
                 Text(obj)
                     .font(
                         sentence.monoCommandFallback != nil
-                            ? .system(size: StepsRailMetrics.monoFontSize, weight: .medium, design: .monospaced)
-                            : .system(size: StepsRailMetrics.fontSize, weight: .medium)
+                            ? .system(size: StepsRailMetrics.monoFontSize * type.scale, weight: .medium, design: .monospaced)
+                            : .system(size: type.pointSize, weight: .medium)
                     )
                     .foregroundStyle(objectColor)
                     .lineLimit(1)
@@ -1757,14 +1817,14 @@ private struct StepsRailSentenceLineView: View {
                     .layoutPriority(-1)
                 if let meta = sentence.metaSuffix, !meta.isEmpty {
                     Text(meta)
-                        .font(.system(size: StepsRailMetrics.fontSize, weight: .regular))
+                        .font(.system(size: type.pointSize, weight: .regular))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
             } else {
                 Text(sentence.text)
-                    .font(.system(size: StepsRailMetrics.fontSize, weight: isLive ? .medium : .regular))
+                    .font(.system(size: type.pointSize, weight: isLive ? .medium : .regular))
                     .foregroundStyle(verbColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1772,8 +1832,8 @@ private struct StepsRailSentenceLineView: View {
             }
 
             if isFailed && !isSkipped {
-                Text(lang.t(" · failed", " · 失败"))
-                    .font(.system(size: StepsRailMetrics.fontSize, weight: .medium))
+                Text(failedSuffix ?? lang.t(" · failed", " · 失败"))
+                    .font(.system(size: type.pointSize))
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -1790,7 +1850,7 @@ private struct StepsRailSentenceLineView: View {
                             .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     }
                 }
-                .font(.system(size: StepsRailMetrics.diffFontSize, weight: .regular, design: .monospaced))
+                .font(.system(size: StepsRailMetrics.diffFontSize * type.scale, weight: .regular, design: .monospaced))
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1801,17 +1861,15 @@ private struct StepsRailSentenceLineView: View {
                 LiveTurnClockLabelOnlyView(
                     startedAt: liveClockStartedAt,
                     fallbackDurationSeconds: liveClockFallbackSeconds,
-                    shouldAnimateLive: shouldAnimateLive
+                    shouldAnimateLive: shouldAnimateLive,
+                    fontSize: type.pointSize
                 )
                 .fixedSize(horizontal: true, vertical: false)
             }
 
             if let chevron, !isSkipped {
-                Image(systemName: chevron == .down ? "chevron.down" : "chevron.right")
-                    .font(.system(size: StepsRailMetrics.chevronSize, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .padding(.leading, StepsRailMetrics.chevronLeadingGap)
-                    .fixedSize(horizontal: true, vertical: false)
+                StepsRailChevronView(isOpen: chevron == .down, scale: type.scale)
+                    .padding(.leading, chevronGap)
             }
 
             Spacer(minLength: 0)
@@ -1824,12 +1882,13 @@ private struct LiveTurnClockLabelOnlyView: View {
     let startedAt: Date?
     let fallbackDurationSeconds: Int?
     let shouldAnimateLive: Bool
+    let fontSize: CGFloat
 
     @ViewBuilder
     private func clockText(_ label: String?) -> some View {
         if let label, !label.isEmpty {
             Text("  \(label)")
-                .font(.system(size: StepsRailMetrics.fontSize, weight: .regular))
+                .font(.system(size: fontSize, weight: .regular))
                 .monospacedDigit()
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .lineLimit(1)
@@ -1853,23 +1912,65 @@ private struct LiveTurnClockLabelOnlyView: View {
     }
 }
 
-/// Standalone live running row rendered at the tail of the chat stream before an evidence group
-/// header takes over (e.g. `Sending…`, `Working…`, `Thinking…`). Reuses `StepsRailRowContainer`
-/// and `StepsRailSentenceLineView` so its horizontal gutter inset, 34pt row height, and vertical
-/// padding match `CascadeEvidenceGroupHeaderView.runningCurrentStepRow` pixel-for-pixel with zero
-/// layout jump when transitioning between `Working…` and `Thinking…`.
+/// `◌ Pushing the branch  2:14 ›`: what the agent is doing, at the end of a running turn. On the text's own margin and as
+/// tall as the work line it becomes, so nothing moves when the turn ends.
+private struct StepsLiveLineView: View {
+    let sentence: StepSentence
+    let chevron: StepsRailChevronDirection?
+    let clockStartedAt: Date?
+    let clockFallbackSeconds: Int?
+    let shouldAnimateLive: Bool
+    let lang: AppLanguage
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        HStack(alignment: .center, spacing: StepsRailMetrics.lineRingGap) {
+            StepsLineRingView(isAnimated: shouldAnimateLive)
+            StepsRailSentenceLineView(
+                sentence: sentence,
+                isLive: true,
+                isFailed: false,
+                isSkipped: false,
+                diffAdditions: 0,
+                diffDeletions: 0,
+                chevron: chevron,
+                liveClockStartedAt: clockStartedAt,
+                liveClockFallbackSeconds: clockFallbackSeconds,
+                shouldAnimateLive: shouldAnimateLive,
+                lang: lang,
+                chevronGap: StepsRailMetrics.lineRingGap
+            )
+        }
+        .stepsLineFrame(scale: MarkdownTextStyle.cell.metrics(at: textSize).scale)
+    }
+}
+
+private struct StepsLineRingView: View {
+    let isAnimated: Bool
+
+    var body: some View {
+        AntigravityRunningArcIndicatorView(
+            isAnimated: isAnimated,
+            size: StepsRailMetrics.lineRingSize,
+            tint: AntigravityTheme.inkSecondary
+        )
+        .frame(width: StepsRailMetrics.lineRingSize, height: StepsRailMetrics.lineRingSize)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The live line before a work group takes it over (`Sending…`, `Working…`, `Thinking…`): the same line, without steps
+/// to open yet, so nothing jumps between the two.
 public struct StepsRailStandaloneLiveRowView: View, Equatable {
     public let sentence: String
     public let startedAt: Date?
     public let shouldAnimateLive: Bool
-    public let isFirstRow: Bool
     public let lang: AppLanguage
 
     nonisolated public static func == (lhs: StepsRailStandaloneLiveRowView, rhs: StepsRailStandaloneLiveRowView) -> Bool {
         lhs.sentence == rhs.sentence
             && lhs.startedAt == rhs.startedAt
             && lhs.shouldAnimateLive == rhs.shouldAnimateLive
-            && lhs.isFirstRow == rhs.isFirstRow
             && lhs.lang == rhs.lang
     }
 
@@ -1877,41 +1978,187 @@ public struct StepsRailStandaloneLiveRowView: View, Equatable {
         sentence: String,
         startedAt: Date?,
         shouldAnimateLive: Bool,
-        isFirstRow: Bool = false,
         lang: AppLanguage
     ) {
         self.sentence = sentence
         self.startedAt = startedAt
         self.shouldAnimateLive = shouldAnimateLive
-        self.isFirstRow = isFirstRow
         self.lang = lang
     }
 
     public var body: some View {
-        StepsRailRowContainer(
-            mark: .live,
-            position: .only,
-            shouldAnimateLive: shouldAnimateLive
-        ) {
-            StepsRailSentenceLineView(
-                sentence: StepSentence(text: sentence),
-                isLive: true,
-                isFailed: false,
-                isSkipped: false,
-                diffAdditions: 0,
-                diffDeletions: 0,
-                chevron: nil,
-                liveClockStartedAt: startedAt,
-                liveClockFallbackSeconds: nil,
-                shouldAnimateLive: shouldAnimateLive,
-                lang: lang
-            )
-        } detail: {
-            EmptyView()
+        StepsLiveLineView(
+            sentence: StepSentence(text: sentence),
+            chevron: nil,
+            clockStartedAt: startedAt,
+            clockFallbackSeconds: nil,
+            shouldAnimateLive: shouldAnimateLive,
+            lang: lang
+        )
+    }
+}
+
+/// `◌ 1 task running ›`: tasks that go on after the turn. The live line's quiet twin, always last. Opens Tasks.
+public struct ChatBackgroundTasksLineView: View, Equatable {
+    public let count: Int
+    public let topSpacing: CGFloat
+    public let shouldAnimateLive: Bool
+    public let lang: AppLanguage
+    public let onOpen: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    nonisolated public static func == (lhs: ChatBackgroundTasksLineView, rhs: ChatBackgroundTasksLineView) -> Bool {
+        lhs.count == rhs.count
+            && lhs.topSpacing == rhs.topSpacing
+            && lhs.shouldAnimateLive == rhs.shouldAnimateLive
+            && lhs.lang == rhs.lang
+    }
+
+    public init(
+        count: Int,
+        topSpacing: CGFloat,
+        shouldAnimateLive: Bool,
+        lang: AppLanguage,
+        onOpen: @escaping () -> Void
+    ) {
+        self.count = count
+        self.topSpacing = topSpacing
+        self.shouldAnimateLive = shouldAnimateLive
+        self.lang = lang
+        self.onOpen = onOpen
+    }
+
+    public var body: some View {
+        let type = MarkdownTextStyle.cell.metrics(at: textSize)
+        Button {
+            AntigravityHaptics.selection()
+            onOpen()
+        } label: {
+            HStack(alignment: .center, spacing: StepsRailMetrics.lineRingGap) {
+                StepsLineRingView(isAnimated: shouldAnimateLive)
+                HStack(alignment: .center, spacing: StepsRailMetrics.chevronLeadingGap) {
+                    Text(
+                        lang.t(
+                            count == 1 ? "1 task running" : "\(count) tasks running",
+                            "\(count) 个后台任务运行中"
+                        )
+                    )
+                    .font(.system(size: type.pointSize))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .lineLimit(1)
+                    StepsRailChevronView(isOpen: false, scale: type.scale)
+                }
+            }
+            .stepsLineFrame(scale: type.scale, top: topSpacing)
+            .frame(minHeight: 44, alignment: .bottom)
+            .contentShape(Rectangle())
         }
-        .padding(.top, StepsRailMetrics.processTopSpacing)
-        .padding(.bottom, StepsRailMetrics.processBottomSpacing)
-        .padding(.top, isFirstRow ? 0 : StepsRailMetrics.processOuterTopSpacing)
+        .buttonStyle(.plain)
+        .accessibilityHint(lang.t("Opens Tasks", "打开任务"))
+        .accessibilityIdentifier("chat-background-tasks-line")
+    }
+}
+
+/// One stretch of work inside an open turn (`Edited 1 file, ran 2 commands ›`). It opens its steps under itself; the dot
+/// and `· 2 failed` are coral when steps in it failed.
+public struct StepsRailWorkRowView: View, Equatable {
+    public let key: String
+    public let summary: EvidenceWorkSummary
+    public let expanded: Bool
+    public let position: EvidenceRowPosition
+    public let lang: AppLanguage
+    public let onToggle: () -> Void
+
+    nonisolated public static func == (lhs: StepsRailWorkRowView, rhs: StepsRailWorkRowView) -> Bool {
+        lhs.key == rhs.key
+            && lhs.summary == rhs.summary
+            && lhs.expanded == rhs.expanded
+            && lhs.position == rhs.position
+            && lhs.lang == rhs.lang
+    }
+
+    public init(
+        key: String,
+        summary: EvidenceWorkSummary,
+        expanded: Bool,
+        position: EvidenceRowPosition,
+        lang: AppLanguage,
+        onToggle: @escaping () -> Void
+    ) {
+        self.key = key
+        self.summary = summary
+        self.expanded = expanded
+        self.position = position
+        self.lang = lang
+        self.onToggle = onToggle
+    }
+
+    public var body: some View {
+        let isZh = (lang == .zhHans)
+        let failedSuffix = summary.formatFailedSuffix(isChinese: isZh)
+        Button {
+            AntigravityHaptics.selection()
+            onToggle()
+        } label: {
+            StepsRailRowContainer(
+                mark: failedSuffix == nil ? .done : .fail,
+                position: position,
+                shouldAnimateLive: false
+            ) {
+                StepsRailSentenceLineView(
+                    sentence: StepSentence(text: summary.formatTitle(isChinese: isZh)),
+                    isLive: false,
+                    isFailed: failedSuffix != nil,
+                    isSkipped: false,
+                    diffAdditions: 0,
+                    diffDeletions: 0,
+                    chevron: expanded ? .down : .right,
+                    liveClockStartedAt: nil,
+                    liveClockFallbackSeconds: nil,
+                    shouldAnimateLive: false,
+                    lang: lang,
+                    failedSuffix: failedSuffix
+                )
+            } detail: {
+                EmptyView()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(expanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起"))
+        .accessibilityIdentifier("row-evidence-\(key)")
+    }
+}
+
+/// What the agent said between two stretches of work, inside an open turn: its own words, whole, in the body colour.
+/// It has no mark; the rail runs on beside it.
+public struct StepsRailNoteRowView: View, Equatable {
+    public let step: CascadeStep
+    public let store: AntigravitySessionStore
+
+    nonisolated public static func == (lhs: StepsRailNoteRowView, rhs: StepsRailNoteRowView) -> Bool {
+        lhs.step == rhs.step
+    }
+
+    public init(step: CascadeStep, store: AntigravitySessionStore) {
+        self.step = step
+        self.store = store
+    }
+
+    public var body: some View {
+        AntigravityMarkdownView(markdown: step.plannerResponse?.response ?? "", variant: .note, store: store)
+            .padding(.vertical, StepsRailMetrics.noteVerticalInset)
+            .padding(.leading, StepsRailMetrics.gutterWidth + StepsRailMetrics.textLeadingFromGutter)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .leading) {
+                Rectangle()
+                    .fill(AntigravityTheme.stepsRailLine)
+                    .frame(width: StepsRailMetrics.lineWidth)
+                    .frame(width: StepsRailMetrics.gutterWidth)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("row-evidence-note-\(step.stepIndex)")
     }
 }
 
@@ -1954,7 +2201,6 @@ public struct StepsRailToolGroupRowView: View, Equatable {
     }
 
     public var body: some View {
-        let isLast = position == .last || position == .only
         let title = summary.formatTitle(isChinese: lang == .zhHans)
         Button {
             AntigravityHaptics.selection()
@@ -1984,8 +2230,8 @@ public struct StepsRailToolGroupRowView: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(expanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起"))
         .accessibilityIdentifier(key)
-        .padding(.bottom, isLast ? StepsRailMetrics.processBottomSpacing : 0)
     }
 }
 
@@ -2029,7 +2275,6 @@ public struct StepsRailLiveStatusRowView: View, Equatable {
     }
 
     public var body: some View {
-        let isLast = position == .last || position == .only
         let displayLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = (displayLabel?.isEmpty == false) ? displayLabel! : lang.t("Working…", "执行中…")
         StepsRailRowContainer(
@@ -2054,7 +2299,6 @@ public struct StepsRailLiveStatusRowView: View, Equatable {
             EmptyView()
         }
         .accessibilityIdentifier("row-running-step-\(groupId)")
-        .padding(.bottom, isLast ? StepsRailMetrics.processBottomSpacing : 0)
     }
 }
 
@@ -2114,7 +2358,6 @@ public struct StepsRailWaitingRowView: View, Equatable {
             EmptyView()
         }
         .accessibilityIdentifier("row-waiting-rail-\(step.stepIndex)")
-        .padding(.bottom, StepsRailMetrics.processBottomSpacing)
     }
 }
 
@@ -2186,7 +2429,7 @@ private struct ExecutedCommandExpandableView: View {
             let tail = outputTail
             VStack(alignment: .leading, spacing: 6) {
                 Text("$ \(sanitizedCommandLine)")
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .font(.caption.monospaced())
                     .foregroundStyle(AntigravityTheme.inkLabel)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2202,14 +2445,14 @@ private struct ExecutedCommandExpandableView: View {
                                     "··· 上方还有 \(tail.hiddenAboveCount) 行"
                                 )
                             )
-                            .font(.system(size: 12, weight: .regular, design: .monospaced))
+                            .font(.caption.monospaced())
                             .foregroundStyle(AntigravityTheme.inkMuted)
                             .padding(.bottom, 2)
                         }
                         ForEach(tail.tailLines.indices, id: \.self) { idx in
                             let line = tail.tailLines[idx]
                             Text(line.isEmpty ? " " : line)
-                                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                                .font(.caption.monospaced())
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -2230,9 +2473,9 @@ private struct ExecutedCommandExpandableView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: didCopyCommand ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                             Text(didCopyCommand ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                         }
                         .foregroundStyle(
                             didCopyCommand
@@ -2249,9 +2492,9 @@ private struct ExecutedCommandExpandableView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                 Text(lang.t("Full screen", "全屏"))
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                             }
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
@@ -2529,7 +2772,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     public let onToggleExpanded: () -> Void
     public let onTogglePlanExpanded: () -> Void
     public let onOpenPlanReview: (() -> Void)?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
 
     nonisolated public static func == (lhs: CascadeEvidenceGroupHeaderView, rhs: CascadeEvidenceGroupHeaderView) -> Bool {
         lhs.groupId == rhs.groupId
@@ -2611,11 +2854,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         return nil
     }
 
-    private var earlierStepCount: Int {
-        guard currentStep != nil else { return 0 }
-        return max(0, stepCount - 1)
-    }
-
     private var trimmedActiveFocus: String? {
         guard let raw = metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
@@ -2632,47 +2870,9 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         onToggleExpanded()
     }
 
-    private var chevronAnimation: Animation {
-        reduceMotion
-            ? .easeOut(duration: PocketIonMotionSpec.expandReduceMotionFadeDuration)
-            : EvidenceCardMetrics.expandSpring
-    }
-
-    private func summaryLineText(plan: StepPlanPayload?) -> Text {
-        let isZh = (lang == .zhHans)
-        let primary = metadata.formatFoldTitle(
-            resolvedOutcome: resolvedOutcome,
-            durationSeconds: baseDurationSeconds,
-            isChinese: isZh
-        )
-        var combined = Text(primary)
-            .font(.system(size: StepsRailMetrics.fontSize, weight: .medium))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-
-        if let failedSuffix = metadata.formatFoldFailedSuffix(isChinese: isZh) {
-            combined = combined + Text(failedSuffix)
-                .font(.system(size: StepsRailMetrics.fontSize, weight: .medium))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-        }
-
-        if let plan {
-            combined = combined + Text(
-                lang.t(
-                    " · Plan \(plan.completedCount)/\(plan.totalCount)",
-                    " · 计划 \(plan.completedCount)/\(plan.totalCount)"
-                )
-            )
-            .font(.system(size: StepsRailMetrics.fontSize, weight: .regular))
-            .monospacedDigit()
-            .foregroundStyle(AntigravityTheme.inkMuted)
-        }
-
-        return combined
-    }
-
     public var body: some View {
         let plan = metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             if isActivelyRunning {
                 if let plan {
                     StepPlanCardView(
@@ -2681,26 +2881,22 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                         groupId: groupId,
                         onOpenPlanReview: onOpenPlanReview
                     )
+                    .padding(.top, ChatRowSpacingPolicy.lineTop)
                 }
                 if currentStep != nil || trimmedActiveFocus != nil || hasActiveStep {
                     runningCurrentStepRow(for: currentStep)
                 }
             } else {
-                // Finished / stopped / failed turn: Steps v4 fold line ("Worked for 1h 30m · 6 edits, 12 commands ›").
-                completedSummaryButton(plan: plan)
+                // Finished / stopped / failed turn ("Worked for 1h 30m · 6 edits, 12 commands ›").
+                workLine(hasPlan: plan != nil)
 
                 if let plan, isExpanded || isPlanExpanded {
-                    StepPlanCardView(
-                        plan: plan,
-                        isLive: false,
-                        groupId: groupId,
-                        onOpenPlanReview: onOpenPlanReview
-                    )
+                    FinishedStepPlanView(plan: plan, groupId: groupId, onOpenPlanReview: onOpenPlanReview)
+                        // The rail goes on under it; without one, the next message does.
+                        .padding(.bottom, isExpanded ? StepsRailMetrics.planBottomSpacing : ChatRowSpacingPolicy.message)
                 }
             }
         }
-        .padding(.top, StepsRailMetrics.processTopSpacing)
-        .padding(.bottom, isExpanded ? 0 : StepsRailMetrics.processBottomSpacing)
     }
 
     private func runningStepSentence(for step: CascadeStep?) -> StepSentence {
@@ -2723,28 +2919,14 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     private func runningCurrentStepRow(for step: CascadeStep?) -> some View {
         let sentence = runningStepSentence(for: step)
         let rowChevron: StepsRailChevronDirection? = canExpandActions ? (isExpanded ? .down : .right) : nil
-        let content = StepsRailRowContainer(
-            mark: .live,
-            position: .only,
-            shouldAnimateLive: shouldAnimateLive
-        ) {
-            StepsRailSentenceLineView(
-                sentence: sentence,
-                isLive: true,
-                isFailed: false,
-                isSkipped: false,
-                diffAdditions: 0,
-                diffDeletions: 0,
-                chevron: rowChevron,
-                liveClockStartedAt: resolvedTurnStartedAt,
-                liveClockFallbackSeconds: metadata.cachedWorkedDurationSeconds,
-                shouldAnimateLive: shouldAnimateLive,
-                lang: lang
-            )
-        } detail: {
-            EmptyView()
-        }
-        .contentShape(Rectangle())
+        let content = StepsLiveLineView(
+            sentence: sentence,
+            chevron: rowChevron,
+            clockStartedAt: resolvedTurnStartedAt,
+            clockFallbackSeconds: metadata.cachedWorkedDurationSeconds,
+            shouldAnimateLive: shouldAnimateLive,
+            lang: lang
+        )
 
         if canExpandActions {
             Button {
@@ -2754,6 +2936,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                 content
             }
             .buttonStyle(.plain)
+            .accessibilityValue(openStateLabel(isExpanded))
             .accessibilityIdentifier("row-running-step-\(groupId)")
         } else {
             content
@@ -2761,25 +2944,34 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         }
     }
 
+    private func openStateLabel(_ isOpen: Bool) -> String {
+        isOpen ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起")
+    }
+
     @ViewBuilder
-    private func completedSummaryButton(plan: StepPlanPayload?) -> some View {
-        let isExpandable = canExpandActions || plan != nil
-        let isDisclosed = isExpanded || (!canExpandActions && isPlanExpanded)
-        let labelView = HStack(alignment: .center, spacing: StepsRailMetrics.chevronLeadingGap) {
-            summaryLineText(plan: plan)
-                .lineLimit(1)
-                .truncationMode(.tail)
+    private func workLine(hasPlan: Bool) -> some View {
+        let type = MarkdownTextStyle.cell.metrics(at: textSize)
+        let isExpandable = canExpandActions || hasPlan
+        let isOpen = isExpanded || (!canExpandActions && isPlanExpanded)
+        let label = HStack(alignment: .center, spacing: StepsRailMetrics.chevronLeadingGap) {
+            Text(
+                metadata.formatFoldTitle(
+                    resolvedOutcome: resolvedOutcome,
+                    durationSeconds: baseDurationSeconds,
+                    isChinese: lang == .zhHans
+                )
+            )
+            .font(.system(size: type.pointSize))
+            // Coral only when the turn itself failed; a step that failed and was retried is coral inside.
+            .foregroundStyle(resolvedOutcome == .failed ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkMuted)
+            .lineLimit(1)
+            .truncationMode(.tail)
 
             if isExpandable {
-                Image(systemName: isDisclosed ? "chevron.down" : "chevron.right")
-                    .font(.system(size: StepsRailMetrics.chevronSize, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
+                StepsRailChevronView(isOpen: isOpen, scale: type.scale)
             }
-
-            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, minHeight: StepsRailMetrics.rowHeight, maxHeight: StepsRailMetrics.rowHeight, alignment: .leading)
-        .contentShape(Rectangle())
+        .stepsLineFrame(scale: type.scale)
 
         if isExpandable {
             Button {
@@ -2789,13 +2981,111 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                     onTogglePlanExpanded()
                 }
             } label: {
-                labelView
+                label
             }
             .buttonStyle(.plain)
+            .accessibilityValue(openStateLabel(isOpen))
             .accessibilityIdentifier("row-worked-for-\(groupId)")
         } else {
-            labelView
+            label
                 .accessibilityIdentifier("row-worked-for-\(groupId)")
+        }
+    }
+}
+
+/// The plan as it opens with the work line of a finished turn: plain rows without a box, what is done steps back.
+private struct FinishedStepPlanView: View {
+    let plan: StepPlanPayload
+    let groupId: String
+    let onOpenPlanReview: (() -> Void)?
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let type = MarkdownTextStyle.cell.metrics(at: textSize)
+        let rows = VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(plan.steps.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .center, spacing: StepsRailMetrics.planMarkGap) {
+                    mark(for: item.status, scale: type.scale)
+                    Text(item.title)
+                        .font(.system(size: type.pointSize))
+                        .foregroundStyle(textColor(for: item.status))
+                        .strikethrough(item.status == .skipped, color: AntigravityTheme.inkMuted)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(minHeight: StepsRailMetrics.planRowHeight * max(1, type.scale), alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(statusLabel(for: item.status))
+            }
+        }
+        .padding(.leading, StepsRailMetrics.planLeadingInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+
+        if let onOpenPlanReview {
+            Button {
+                AntigravityHaptics.selection()
+                onOpenPlanReview()
+            } label: {
+                rows
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(lang.t("Opens plan review", "打开计划详情"))
+            .accessibilityIdentifier("card-step-plan-\(groupId)")
+        } else {
+            rows
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("card-step-plan-\(groupId)")
+        }
+    }
+
+    @ViewBuilder
+    private func mark(for status: StepPlanStatus, scale: CGFloat) -> some View {
+        let size = StepsRailMetrics.planMarkSize * scale
+        ZStack {
+            switch status {
+            case .done:
+                Circle()
+                    .fill(AntigravityTheme.inkReading.opacity(0.1))
+                glyph("checkmark", color: AntigravityTheme.inkSecondary, scale: scale)
+            case .failed:
+                Circle()
+                    .strokeBorder(PocketIonAccentSlot.coral.textColor, lineWidth: StepsRailMetrics.ringStrokeWidth)
+                glyph("xmark", color: PocketIonAccentSlot.coral.textColor, scale: scale)
+            case .skipped:
+                Circle()
+                    .strokeBorder(AntigravityTheme.inkMuted, lineWidth: StepsRailMetrics.ringStrokeWidth)
+                glyph("minus", color: AntigravityTheme.inkMuted, scale: scale)
+            case .inProgress, .pending:
+                Circle()
+                    .strokeBorder(AntigravityTheme.inkMuted, lineWidth: StepsRailMetrics.ringStrokeWidth)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private func glyph(_ systemName: String, color: Color, scale: CGFloat) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 7 * scale, weight: .bold))
+            .foregroundStyle(color)
+    }
+
+    private func textColor(for status: StepPlanStatus) -> Color {
+        switch status {
+        case .done, .skipped: return AntigravityTheme.inkMuted
+        case .inProgress, .pending: return AntigravityTheme.inkLabel
+        case .failed: return PocketIonAccentSlot.coral.textColor
+        }
+    }
+
+    private func statusLabel(for status: StepPlanStatus) -> String {
+        switch status {
+        case .done: return lang.t("Done", "已完成")
+        case .inProgress, .pending: return lang.t("Not done", "未完成")
+        case .skipped: return lang.t("Skipped", "已跳过")
+        case .failed: return lang.t("Failed", "失败")
         }
     }
 }
@@ -2832,7 +3122,6 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
     }
 
     public var body: some View {
-        let isLast = position == .last || position == .only
         Button {
             AntigravityHaptics.selection()
             guard !revealing else { return }
@@ -2876,7 +3165,6 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
         }
         .onChange(of: remainingCount) { _, _ in revealing = false }
         .accessibilityIdentifier("row-worked-for-show-more-\(groupId)")
-        .padding(.bottom, isLast ? StepsRailMetrics.processBottomSpacing : 0)
     }
 }
 
@@ -2897,6 +3185,8 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public let onOpenViewFile: (ViewFilePayload, Int) -> Void
     public let onToggleTerminalOutput: (String) -> Void
     public let onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)?
+    /// Called before the row opens or closes its own detail, so the list can keep the row where it is.
+    public let onWillToggleInlineDetail: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
@@ -2929,7 +3219,8 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         onOpenCodeAction: @escaping (CodeActionPayload, Int) -> Void,
         onOpenViewFile: @escaping (ViewFilePayload, Int) -> Void,
         onToggleTerminalOutput: @escaping (String) -> Void,
-        onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)? = nil
+        onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)? = nil,
+        onWillToggleInlineDetail: @escaping () -> Void = {}
     ) {
         self.groupId = groupId
         self.step = step
@@ -2945,10 +3236,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         self.onOpenViewFile = onOpenViewFile
         self.onToggleTerminalOutput = onToggleTerminalOutput
         self.onOpenFullScreenCommand = onOpenFullScreenCommand
-    }
-
-    private var isLastRowInCard: Bool {
-        position == .last || position == .only
+        self.onWillToggleInlineDetail = onWillToggleInlineDetail
     }
 
     private var isStepLive: Bool {
@@ -2971,7 +3259,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public var body: some View {
         rowContent
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, isLastRowInCard ? StepsRailMetrics.processBottomSpacing : 0)
     }
 
     @ViewBuilder
@@ -3061,6 +3348,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 Button {
                     AntigravityHaptics.selection()
+                    onWillToggleInlineDetail()
                     withAnimation(inlineExpandAnimation) {
                         isInlineDetailExpanded.toggle()
                     }
@@ -3084,7 +3372,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             } detail: {
                 if isInlineDetailExpanded, !sanitizedQuery.isEmpty {
                     Text(sanitizedQuery)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.caption.monospaced())
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
@@ -3124,6 +3412,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             StepsRailRowContainer(mark: railMark, position: position, shouldAnimateLive: shouldAnimateLive) {
                 Button {
                     AntigravityHaptics.selection()
+                    onWillToggleInlineDetail()
                     withAnimation(inlineExpandAnimation) {
                         isInlineDetailExpanded.toggle()
                     }
@@ -3147,7 +3436,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             } detail: {
                 if isInlineDetailExpanded {
                     Text(thinking)
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, StepsRailMetrics.textLeadingFromGutter)
@@ -3328,8 +3617,9 @@ public struct CascadeStepCellView: View {
                     && store.isCascadeStreamingForDisplay
                     && isTrailingItem
                 let prose = step.plannerResponse?.response ?? ""
+                let gapBelowProse: CGFloat = prose.isEmpty ? 0 : 8
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
                     if !prose.isEmpty {
                         if step.showsStepError {
                             ErrorMessageStepCardView(step: step, store: store)
@@ -3401,9 +3691,11 @@ public struct CascadeStepCellView: View {
                                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(tappedPath))
                             }
                         }
+                        .padding(.top, gapBelowProse)
                     }
                     if !store.isVerificationMode, let voice = step.voiceSummary {
                         VoiceCallSummaryCardView(summary: voice)
+                            .padding(.top, gapBelowProse)
                     }
                 }
 
@@ -3463,8 +3755,9 @@ public struct CascadeStepCellView: View {
                             )
                         }
                     )
-                    .padding(.top, EvidenceCardMetrics.processTopSpacing)
-                    .padding(.bottom, EvidenceCardMetrics.processBottomSpacing)
+                    // With its 34 row it takes the 52 of a work line, its words on the same height.
+                    .padding(.top, 13)
+                    .padding(.bottom, 5)
                 }
 
             case .codeAction:

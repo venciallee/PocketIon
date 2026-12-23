@@ -24,7 +24,7 @@ def P(txt, plat):
 def bub(txt, plat):
     if plat == 'ios':
         return f'<div style="align-self: flex-end; max-width: 286px; border-radius: 20px 20px 6px 20px; background: {t["bubble"]}; padding: 10px 14px; font-size: 15px; line-height: 1.4">{txt}</div>'
-    return f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {A_HI}; padding: 12px 16px; font-size: 16px; line-height: 1.4">{txt}</div>'
+    return f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px; line-height: 1.4">{txt}</div>'
 
 
 def toolrow(lead_html, title, sub, plat, trail_html='', mono=True, clock='3:02'):
@@ -46,12 +46,12 @@ def stream(items, plat, top=None, bottom=300):
     return f'<div style="position: absolute; left: 16px; right: 16px; top: {top}px; bottom: {bottom}px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
 
 
-def head(plat, kind='running', dot_tone=None, pressed=False, menu_open=False):
+def head(plat, kind='running', dot_tone=None, pressed=False, menu_open=False, title='Add rate limiter'):
     if plat == 'ios':
-        return mist(th, 150) + I.nav_chat(th, dot_tone=dot_tone, pressed=pressed) + (I.status_strip(th, kind) if kind else '')
+        return mist(th, 150) + I.nav_chat(th, title, dot_tone=dot_tone, pressed=pressed) + (I.status_strip(th, kind) if kind else '')
     more_bg = f'background: {rgba(t["ink"], 0.12)};' if menu_open else ''
     hdr = f'''<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">
-      {A.icon_btn(ic('arrow_back', 24, sw=2), 'Back', 'v2-and-home.dc.html')}{A.and_title(dot_tone, pressed)}
+      {A.icon_btn(ic('arrow_back', 24, sw=2), 'Back', 'v2-and-home.dc.html')}{A.and_title(dot_tone, pressed, title)}
       {A.icon_btn(ic('more_v', 22), 'More options', 'v2-and-chat-menu.dc.html', more_bg)}</div>'''
     strip = ''  # v3 Simple: no top status strip (see v2_ios.status_strip)
     return hdr + strip
@@ -255,30 +255,35 @@ def command_detail(plat):
 
 # ================================================================== 4 · Android drawer + typing (iOS boards already exist)
 def and_drawer(plat):
-    def nav(tn, g, label, count, sel=False):
-        bg = 'background: #2E3545; color: #D6E3FF;' if sel else ''
-        return f'<a href="#" style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; border-radius: 28px; text-decoration: none; color: {t["ink"]}; {bg}">{fi(g, 22, tone(th, tn) if not sel else "#D6E3FF")}<span style="flex: 1; font-size: 15px; font-weight: 600">{label}</span><span style="font-size: 13px; color: {t["sec"]}">{count}</span></a>'
+    """Everything starts at 28, a conversation's text at 64; rows are 48 with 2 between."""
+    def nav(tn, g, label, count):
+        return f'<a href="#" style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; border-radius: 28px; text-decoration: none; color: {t["ink"]}">{fi(g, 22, tone(th, tn))}<span style="flex: 1; font-size: 15px; font-weight: 600">{label}</span><span style="font-size: 13px; color: {t["sec"]}">{count}</span></a>'
 
-    def conv(title, trail, active=False):
-        bg = 'background: #2E3545; color: #D6E3FF;' if active else f'color: {t["body"]};'
-        return f'<a href="v2-and-chat.dc.html" style="display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px 0 52px; border-radius: 24px; text-decoration: none; {bg}"><span style="flex: 1; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{trail}</a>'
-    proj = lambda n: f'<div style="display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; font-size: 15px; font-weight: 600">{fi("folder", 20, t["sec"])}{n}</div>'
+    def conv(title, trail, active=False, unread=False, inset=52):
+        bg = 'background: #2E3545; color: #D6E3FF;' if active else f'color: {t["ink"] if unread else t["body"]};'
+        return f'<a href="v2-and-chat.dc.html" style="display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px 0 {inset}px; border-radius: 24px; text-decoration: none; {bg}"><span style="flex: 1; min-width: 0; font-size: 15px; {"font-weight: 500; " if unread else ""}white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{trail}</a>'
+    act = lambda g, label, size=20: A.icon_btn(ic(g, size, t['sec']), label)
+    ago = lambda x: f'<span style="font-size: 12.5px; color: {t["sec"]}">{x}</span>'
+    # A project shows where it runs (a computer or the cloud), folds, and takes a new conversation.
+    proj = lambda n, g, c: f'<div style="display: flex; align-items: center; height: 48px; padding: 0 4px 0 16px; font-size: 16px; font-weight: 500; color: {t["ink"]}">{fi(g, 20, c)}<span style="flex: 1; padding-left: 12px">{n}</span>{act("chev_d", "Fold " + n, 18)}{act("plus", "New conversation in " + n)}</div>'
+    sect = lambda n, acts: f'<div style="display: flex; align-items: center; height: 48px; padding: 0 4px 0 16px; font-size: 14px; font-weight: 600; color: {t["sec"]}"><span style="flex: 1">{n}</span>{acts}</div>'
     return f'''<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.55)"></div>
-      <nav aria-label="Navigation drawer" style="position: absolute; left: 0; top: 0; bottom: 0; width: 336px; background: {A_CONT}; border-radius: 0 28px 28px 0; padding: 48px 12px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
+      <nav aria-label="Navigation drawer" style="position: absolute; left: 0; top: 0; bottom: 0; width: 336px; background: {A_CONT}; border-radius: 0 28px 28px 0; padding: 48px 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
         <div style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 8px 0 16px">{app_icon(th, 32, 9)}<span style="flex: 1; font-size: 22px">PocketIon</span>{A.icon_btn(ic('search', 22), 'Search')}</div>
         <button style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px; margin: 6px 4px 10px; border-radius: 16px; background: {A_HI}; font-size: 15px; font-weight: 600; width: fit-content">{ic('edit', 20, sw=2)}New conversation</button>
-        {nav('violet', 'clock', 'Automations', '3')}{nav('cyan', 'puzzle', 'Rules & skills', '5')}
-        <div style="height: 1px; background: {A_OUT}; margin: 10px 16px"></div>
-        <div style="padding: 6px 16px; font-size: 14px; font-weight: 600; color: {t['sec']}">Pinned</div>
-        {conv('Release checklist v2.3', f'<span style="font-size: 12.5px; color: {t["sec"]}">1h</span>').replace('padding: 0 16px 0 52px', 'padding: 0 16px')}
-        <div style="display: flex; align-items: center; padding: 10px 4px 0 16px; font-size: 14px; font-weight: 600; color: {t['sec']}"><span style="flex: 1">Projects</span>{A.icon_btn(ic('filter', 20), 'Display options')}{A.icon_btn(ic('plus', 20), 'New project')}</div>
-        {proj('ledger-svc')}
-        {conv('Add rate limiter', ring(18, 4/7, SILVER, TRK, dot_color=AM), True)}
-        {conv('Flaky retry test', f'<span style="font-size: 12.5px; color: {t["sec"]}">2h</span>')}
-        {proj('web-console')}
-        {conv('Bundle size regression', dot(BL, 8))}
-        {conv('Migrate to Vite 7', f'<span style="font-size: 12.5px; color: {t["sec"]}">1d</span>')}
-        <div style="margin-top: auto; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 8px 0 16px; border-radius: 28px">{dot(EM, 9)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">MacBook Pro</span><span style="font-size: 12.5px; color: {t['sec']}">Online</span></span>{A.icon_btn(fi('gear', 22, t['sec']), 'Settings')}</div>
+        {nav('violet', 'clock', 'Automations', '4')}{nav('cyan', 'puzzle', 'Rules & skills', '9')}
+        <div style="height: 1px; background: {A_OUT}; margin: 6px 16px 2px; flex: none"></div>
+        {sect('Pinned', act('chev_d', 'Fold Pinned', 18))}
+        {conv('Release checklist v2.3', ago('1h'), inset=16)}
+        {sect('Projects', act('filter', 'Display options') + act('plus', 'New project'))}
+        {proj('ledger-svc', 'laptop', t["sec"])}
+        {conv('Add rate limiter to /transfers', ring(18, 4/7, SILVER, TRK, dot_color=AM), active=True, unread=True)}
+        {conv('Fix flaky TestSettlementBatch', dot(EM, 8), unread=True)}
+        {conv('Upgrade to Go 1.25', ago('4h'))}
+        {conv('Idempotency keys for payouts', ago('1d'))}
+        {proj('acme/web-console', 'cloud', BL)}
+        {conv('Dark mode for settings page', ring(18, 2/5, SILVER, TRK))}
+        <div style="margin-top: auto; display: flex; align-items: center; gap: 12px; height: 56px; flex: none; padding: 0 8px 0 16px; border-radius: 28px">{dot(EM, 9)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">All Hosts</span><span style="font-size: 12.5px; color: {t['sec']}">Online · Desktop</span></span>{A.icon_btn(fi('gear', 22, t['sec']), 'Settings')}</div>
       </nav>'''
 
 
@@ -308,13 +313,16 @@ def mention(plat):
 
 
 def slash(plat):
-    cmds = [('slash', 'blue', '/plan', 'Plan first, then wait for approval', True), ('chat', 'violet', '/btw', 'Side question · doesn’t interrupt the run', False),
-            ('pr', 'emerald', '/review', 'Review the current diff', False), ('doc', 'neutral', '/compact', 'Summarize and free up context', False)]
-    rows = pop_head('Commands', plat) + ''.join(pop_row(lead(('badge', tn, g), plat), f'<span style="{MONO}; font-size: {14 if plat == "ios" else 15}px">{n}</span>', d, plat, sel) for g, tn, n, d, sel in cmds)
-    rows += pop_head('Skills · ledger-svc', plat) + pop_row(lead(('badge', 'cyan', 'sparkle'), plat), f'<span style="{MONO}; font-size: 14px">go-testing</span>', 'Table-driven tests with -race', plat)
+    """One list: commands first, then skills. Each row says its kind on the right, so there are no section titles."""
+    cmds = [('map', 'blue', '/plan', 'Explore first, then draft a reviewable plan', 'Command', True), ('flag', 'amber', '/goal', 'Keep working until the goal is verified', 'Command', False),
+            ('clock', 'amber', '/schedule', 'Wake this conversation later', 'Command', False), ('clock', 'amber', '/automation', 'Set up a recurring automation', 'Command', False),
+            ('chat', 'violet', '/btw', 'Side question in a read-only fork', 'Command', False),
+            ('sparkle', 'cyan', '/go-testing', 'Table-driven tests with -race', 'Skill', False), ('sparkle', 'cyan', '/api-review', 'Check handlers against API rules', 'Skill', False)]
+    kind = lambda k: f'<span style="flex: none; font-size: 13px; color: {t["muted"]}">{k}</span>'
+    rows = pop_head('Commands and skills', plat) + ''.join(pop_row(lead(('badge', tn, g), plat), f'<span style="{MONO}; font-size: {14 if plat == "ios" else 15}px">{n}</span>', d, plat, sel, kind(k)) for g, tn, n, d, k, sel in cmds)
     text = f'<span style="color: {BLt}">/</span><span style="display: inline-block; width: 2px; height: 19px; background: {BLt}; vertical-align: -3px"></span>'
     if plat == 'ios':
-        return mist(th, 150) + I.nav_chat(th) + I.status_strip(th, None) + stream([bub('Add a token-bucket limiter to POST /transfers.', 'ios'), P('Done — 4 files changed, 42 tests pass. Want me to open a PR?', 'ios'), toolrow(fi('check', 16, EM), 'Tests', 'go test ./internal/... · 42 passed', 'ios')], 'ios', top=120, bottom=160) + popover('ios', rows, 126, 'Slash commands') + ios_composer(text)
+        return mist(th, 150) + I.nav_chat(th) + I.status_strip(th, None) + stream([bub('Add a token-bucket limiter to POST /transfers.', 'ios'), P('Done — 4 files changed, 42 tests pass. Want me to open a PR?', 'ios'), toolrow(fi('check', 16, EM), 'Tests', 'go test ./internal/... · 42 passed', 'ios')], 'ios', top=120, bottom=516) + popover('ios', rows, 126, 'Slash commands') + ios_composer(text)
     return head('and', None) + popover('and', rows, 134, 'Slash commands') + and_composer(text)
 
 
@@ -363,7 +371,7 @@ QUEUE = ['Use 1000/s instead — staging is smaller than prod.', 'Then rerun go 
 def queued_bubble(txt, plat):
     """A message typed while the agent runs: your own bubble, at the end of the chat, dimmed until it is sent.
     Long-press (or tap) it: Edit · Unsend (see queued_menu)."""
-    return bub(txt, plat).replace('align-self: flex-end; ', 'align-self: flex-end; opacity: 0.5; ', 1)
+    return bub(txt, plat).replace('align-self: flex-end; ', 'align-self: flex-end; opacity: 0.58; ', 1)
 
 
 def queued_caption(plat, text='Sends after this turn', send_now=True):
@@ -470,8 +478,7 @@ B({'id': 'queued-unsent', 'name': 'Queued message · unsent', 'custom': queued_u
 
 
 # ================================================================== 8 · Agent asks a structured question
-ASK_OPTS = [('Redis', 'Shared across pods; we already run it for sessions.', True), ('In-memory', 'Simplest, but limits drift when pods scale.', False),
-            ('Postgres', 'Durable, but adds a write per request.', False)]
+ASK_OPTS = [('Account freeze / unfreeze', '', True), ('Limit changes', '', True), ('Manual ledger adjustments', '', True), ('Role &amp; permission changes', '', False)]
 
 
 def sheet_head(plat, tn, glyph, title, sub, right=''):
@@ -491,14 +498,19 @@ def and_sheet_shell(top, inner, label):
 
 
 def ask_question(plat):
-    """A question from the agent is the same docked surface as an approval: question, choices, Submit.
+    """A question from the agent is the same docked surface as an approval: question, choices, one button (Submit; with
+    several questions Back and Next, and a quiet "2 of 3" beside the question). Answers already given stay in the turn.
     The free answer is the composer ("Or type your own answer…"). No sheet, badge, close button or header."""
     import v2_approval as AP
-    panel = AP.question_panel(th, plat, 'Where should per-tenant limits live?', ASK_OPTS)
-    items = [bub('Add a token-bucket limiter to POST /transfers.', plat), P('The plan is approved. One decision before I write the store:', plat)]
+    title = 'Audit log for admin actions'
+    panel = AP.question_panel(th, plat, 'Which admin actions should be audited?', ASK_OPTS, count='2 of 3', multi=True)
+    done = (f'<div style="align-self: flex-start; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px 0 11px; border-radius: 17px; border: 1px solid {t["hair2"]}; background: {t["card"]}; font-size: 13px; color: {t["ink"]}; white-space: nowrap">'
+            f'{ic("check", 15, tone(th, "emerald"), 2.4)}Storage: Dedicated audit_events Postgres table</div>')
+    items = [bub(f'<span style="color: {BLt}">/plan</span> Add an audit log for admin actions', plat),
+             P('Before I draft the plan I need three decisions. Tap to answer — or type your own answer below.', plat), done]
     if plat == 'ios':
-        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', bottom=440) + panel + I.composer_running(th, AP.QUESTION_PLACEHOLDER)
-    return head('and', None) + stream(items, 'and', bottom=470) + panel + A.input_bar(AP.QUESTION_PLACEHOLDER)
+        return mist(th, 150) + I.nav_chat(th, title) + stream(items, 'ios', bottom=440) + panel + I.composer_running(th, AP.QUESTION_PLACEHOLDER)
+    return head('and', None, title=title) + stream(items, 'and', bottom=426) + panel + A.input_bar(AP.QUESTION_PLACEHOLDER)
 
 
 B({'id': 'ask-question', 'name': 'Agent question', 'custom': ask_question})
@@ -512,7 +524,7 @@ def image_preview(plat):
       <span style="font-size: 13px; font-weight: 700; color: #0C0D10">p99 latency · /transfers · 2000 rps</span><div style="flex: 1; display: flex; align-items: flex-end; gap: 6px; border-bottom: 1px solid #C9CCD2; padding: 0 6px"></div></div>'''
     img = img.replace('padding: 0 6px"></div>', f'padding: 0 6px">' + chart.replace('rgba(255,255,255,0.28)', '#C9CCD2') + '</div>')
     top = (f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; display: flex; justify-content: space-between">{gbtn(th, ic("close", 18, sw=2.4), "Close")}<span style="display: flex; gap: 8px">{gbtn(th, ic("share", 19), "Share")}{gbtn(th, ic("more", 20), "More")}</span></div>'
-           if plat == 'ios' else f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center">{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<span style="flex: 1; font-size: 18px">load-test-p99.png</span>{A.icon_btn(ic("share", 22), "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>')
+           if plat == 'ios' else f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center">{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<span style="flex: 1; font-size: 18px">load-test-p99.png</span>{A.icon_btn(fi("share_and", 22), "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>')
     cap = f'<div style="position: absolute; left: 16px; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center"><span style="font-size: 15px; font-weight: 600">load-test-p99.png</span><span style="font-size: 13px; color: {t["sec"]}">1284 × 720 · from step 5 · pinch to zoom, swipe down to close</span><span style="display: flex; gap: 6px; margin-top: 8px">{dot(t["ink"], 7)}{dot(t["muted"], 7)}{dot(t["muted"], 7)}</span></div>'
     return '<div style="position: absolute; inset: 0; background: #000"></div>' + img + top + cap
 
@@ -649,35 +661,33 @@ B({'id': 'side-question', 'name': '/btw side question', 'custom': side_question}
 
 
 # ================================================================== 12 · Artifact viewer + plan review
-def doc_body(plat, comments=False):
-    h2 = lambda x: f'<h3 style="margin: 6px 0 0; font-size: 17px; font-weight: 700">{x}</h3>'
-    li = lambda x: f'<li style="margin: 4px 0">{x}</li>'
-    cm = lambda *a: ''
-    return f'''<div style="font-size: {15 if plat == 'ios' else 16}px; line-height: 1.55; color: {t['body']}; display: flex; flex-direction: column; gap: 6px">
-      <span style="font-size: 12.5px; color: {t['sec']}">v2 · 3 min ago</span>
-      {h2('Goal')}<p style="margin: 0">Per-tenant token bucket on <code style="{MONO}; font-size: 13px">POST /transfers</code>, configurable, p99 overhead under 5 ms.</p>
-      {h2('Changes')}<ol style="margin: 0; padding-left: 20px">{li('Add <code style="' + MONO + '; font-size: 13px">middleware/ratelimit.go</code> with a Redis-backed bucket')}{li('Read limits from <code style="' + MONO + '; font-size: 13px">config/limits.yaml</code>, hot-reload on change')}{li('Return <b>429</b> with <code style="' + MONO + '; font-size: 13px">Retry-After</code>')}</ol>
-      {cm('Use Redis, not in-memory — we run 6 pods.', 'You ·')}
-      {h2('Verification')}<ol style="margin: 0; padding-left: 20px">{li('Table-driven tests with -race')}{li('Load test at 2000 rps against staging')}</ol>
-      {cm('Staging only, never prod.', 'You ·')}</div>'''
+def doc_body(plat):
+    """The plan is a document: it reads like a reply (v2-ds-chat-type), headings, lists and code on its chip included."""
+    from v2_chat_kit import Chat, flow
+    k = Chat(th, plat)
+    c = k.c
+    return (f'<div style="display: flex; flex-direction: column"><span style="font-size: {k.z["foot"]}px; line-height: {k.z["footl"]}px; color: {t["sec"]}; margin-bottom: 14px">v2 · 3 min ago</span>'
+            + flow(k.h('Goal'), k.p(f'Per-tenant token bucket on {c("POST /transfers")}, configurable, p99 overhead under 5 ms.'),
+                   k.h('Changes'), k.ol(f'Add {c("middleware/ratelimit.go")} with a Redis-backed bucket', f'Read limits from {c("config/limits.yaml")}, hot-reload on change', f'Return {k.b("429")} with {c("Retry-After")}'),
+                   k.h('Verification'), k.ol(f'Table-driven tests with {c("-race")}', 'Load test at 2000 rps against staging')) + '</div>')
 
 
 def artifact_viewer(plat, review=False):
     title = 'Implementation Plan'
     if plat == 'ios':
         top = f'''<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gbtn(th, ic('close', 18, sw=2.4), 'Close')}<span style="flex: 1; text-align: center; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 700">{title}</span><span style="font-size: 12px; color: {t['sec']}">Add rate limiter</span></span>{gbtn(th, ic('share', 19), 'Share')}</div>'''
-        content = f'<div style="position: absolute; left: 20px; right: 20px; top: 116px; bottom: 120px; overflow: hidden">{doc_body("ios", review)}</div>'
+        content = f'<div style="position: absolute; left: 20px; right: 20px; top: 116px; bottom: 120px; overflow: hidden">{doc_body("ios")}</div>'
         if review:
             bar = f'<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; display: flex; flex-direction: column; gap: 8px; z-index: 3"><span style="text-align: center; font-size: 12.5px; color: {t["sec"]}">Want changes? Reply in the conversation.</span>{btn("Approve plan", "mono", "ios", h=52, fs=16)}</div>'
         else:
             bar = f'<div style="position: absolute; right: 12px; bottom: 28px; height: 52px; border-radius: 26px; padding: 0 6px; display: flex; align-items: center; gap: 4px; box-sizing: border-box; z-index: 3; {glass(th)}">{gbtn(th, ic("copy", 18), "Copy", size=40, nested=True)}{gbtn(th, ic("doc", 19), "Versions", size=40, nested=True)}</div>'
         return mist(th, 110) + content + top + bar
-    top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Close")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 20px">{title}</span><span style="font-size: 13px; color: {t["sec"]}">Add rate limiter</span></span>{A.icon_btn(ic("share", 22), "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
-    content = f'<div style="position: absolute; left: 20px; right: 20px; top: 116px; bottom: 120px; overflow: hidden">{doc_body("and", review)}</div>'
+    top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Close")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 20px">{title}</span><span style="font-size: 13px; color: {t["sec"]}">Add rate limiter</span></span>{A.icon_btn(fi("share_and", 22), "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
+    content = f'<div style="position: absolute; left: 20px; right: 20px; top: 116px; bottom: 120px; overflow: hidden">{doc_body("and")}</div>'
     if review:
         bar = f'<div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 28px; background: {A_CONT}; display: flex; flex-direction: column; gap: 8px"><span style="text-align: center; font-size: 13px; color: {t["sec"]}">Want changes? Reply in the conversation.</span>{btn("Approve plan", "mono", "and", h=52)}</div>'
     else:
-        bar = f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 80px; padding: 0 8px 12px; background: {A_CONT}; display: flex; align-items: center; justify-content: space-around">{A.icon_btn(ic("copy", 22), "Copy")}{A.icon_btn(ic("doc", 22), "Versions")}{A.icon_btn(ic("share", 22), "Share")}</div>'
+        bar = f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 80px; padding: 0 8px 12px; background: {A_CONT}; display: flex; align-items: center; justify-content: space-around">{A.icon_btn(ic("copy", 22), "Copy")}{A.icon_btn(ic("doc", 22), "Versions")}{A.icon_btn(fi("share_and", 22), "Share")}</div>'
     return content + top + bar
 
 
@@ -712,27 +722,38 @@ B({'id': 'chat-running', 'name': 'Running · no task plan', 'custom': chat_nopla
 
 
 # ================================================================== 14 · Android versions of the iOS-only sheets
+new_tag = f'<span style="height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid {t["hair2"]}; font-size: 11.5px; font-weight: 600; color: {t["sec"]}; display: inline-flex; align-items: center">New</span>'
+done_btn = '<button style="height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500">Done</button>'
+catalog_note = (f'<div role="status" style="display: flex; align-items: center; gap: 10px; margin: 0 4px; font-size: 13px; line-height: 1.4; color: {t["sec"]}">{fi("info", 16, t["muted"])}'
+                '<span>Showing default catalog · Tap Refresh to sync account models</span></div>')
+model_head = (f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600">Gemini 4 Neon{new_tag}</span>'
+              f'<span style="font-size: 13px; color: {t["sec"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Default frontier reasoning · 512K context</span></span>{ic("check", 22, sw=2.6)}</div>')
+
 B({'id': 'model', 'name': 'Model & mode', 'plats': ('and',), 'kind': 'sheet', 'title_text': 'Model',
-   'sheet': {'and_top': 150, 'right': 'txt:Done', 'backdrop': 'chat'},
-   'blocks': [('group', [(('badge', 'blue', 'sparkle'), 'Orchestrator', 'Splits work across agents', ('switch', False, 'm-orch'))]),
-              ('card', [('html', lambda p: f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">Gemini 4 Neon</span><span style="font-size: 13px; color: {t["sec"]}">Best for long agent runs</span></span>{ic("check", 22, sw=2.6)}</div>'), ('seg', ['Low', 'Medium', 'High', 'Extra High'], 2)]),
-              ('group', [(None, 'Gemini 4 Carbon', None, None), (None, 'Gemini 4 Hydrogen', None, None), (None, 'Claude Opus 5.5', None, None), (None, 'Claude Sonnet 5.5', None, None)]),
-              ('tiles', [('neutral', 'clock', '62%', 'Weekly quota'), ('neutral', 'bolt', '3 h', 'Resets in')])]})
+   'sheet': {'and_top': 48, 'and_right': A.icon_btn(ic('refresh', 21, sw=2), 'Refresh models') + done_btn, 'backdrop': 'chat'},
+   'blocks': [('html', catalog_note),
+              ('group', [(('badge', 'blue', 'sparkle'), 'Orchestrator', 'Splits work across agents', ('switch', False, 'm-orch'))]),
+              ('card', [('html', model_head), ('seg', ['Low', 'Medium', 'High', 'Extra High'], 3)]),
+              ('group', [(None, 'Gemini 4 Carbon', 'Strongest long-horizon coding and research', None), (None, 'Gemini 4 Argon', 'High-depth architecture & multi-file debugging', None),
+                         (None, 'Gemini 4 Hydrogen', 'Fast, dependable coding & agentic execution', None), (None, 'Claude Opus 5.5', 'Frontier reasoning for complex architecture', None),
+                         (None, f'<span style="color: {t["sec"]}">More models</span>', None, ('html', ic('chev_d', 20, t['sec'], 2.2)))]),
+              ('tiles', [('neutral', 'clock', '48%', 'Weekly quota'), ('neutral', 'bolt', '2 h', 'Resets in')])]})
 
 B({'id': 'add-context', 'name': 'Add context', 'plats': ('and',), 'kind': 'sheet', 'title_text': 'Add context',
-   'sheet': {'and_top': 110, 'right': 'close', 'backdrop': 'chat'},
+   'sheet': {'and_top': 232, 'right': 'close', 'backdrop': 'chat'},
    'blocks': [('tiles', [('coral', 'photo', 'Photos', 'Library'), ('cyan', 'doc', 'Files', 'On this phone')]),
               ('group', [(('badge', 'violet', 'doc'), 'Project files', '@ mention from ledger-svc', 'chev'), (('badge', 'neutral', 'folder'), 'Folder', 'Whole directory', 'chev'),
-                         (('badge', 'blue', 'at'), 'Conversations', 'Reference another chat', 'chev'), (('badge', 'emerald', 'globe'), 'Browser', '/browser · let the agent open a page', 'chev')]),
+                         (('badge', 'blue', 'at'), 'Conversations', 'Reference another chat', 'chev'), (('badge', 'emerald', 'globe'), 'Browser', '/browser · let the agent open a page', 'chev'),
+                         (('badge', 'violet', 'drive'), 'Drive', 'Connect Google Drive', 'chev')]),
               ('eyebrow', 'This conversation'),
               ('group', [(('badge', 'blue', 'shield_check'), 'Permission', None, ('textchev', 'Auto'))])]})
 
 B({'id': 'permissions', 'name': 'Permission preset', 'plats': ('and',), 'kind': 'sheet', 'title_text': 'Permissions',
-   'sheet': {'and_top': 270, 'right': 'close', 'backdrop': 'chat'},
+   'sheet': {'and_top': 474, 'right': 'close', 'backdrop': 'chat'},
    'blocks': [('html', lambda p: '<div aria-hidden="true" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 0 4px">' + ''.join(f'<span style="height: 4px; border-radius: 2px; background: {tone(th, k)}"></span>' for k in ('emerald', 'blue', 'amber')) + '</div>'),
               ('group', [(('badge', 'emerald', 'eye'), 'Request Review', 'Every command requires approval', 'check', True),
                          (('badge', 'blue', 'shield_check'), 'Auto', 'Sandboxed · safe commands auto-evaluated', None),
-                         (('badge', 'amber', 'bolt'), 'Turbo', 'Runs everything · asks for fingerprint once', ('tone', 'High risk', 'amber'))]),
+                         (('badge', 'amber', 'shield_alert'), 'Turbo', 'Run all commands without restrictions.', ('tone', 'High risk', 'amber'))]),
               ('note', 'This conversation only. Default for new conversations: Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.')]})
 
 B({'id': 'settings-permissions', 'name': 'Permission policy', 'header': {'title': 'Permissions', 'large': False},

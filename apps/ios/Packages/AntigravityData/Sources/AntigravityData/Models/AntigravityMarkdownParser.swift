@@ -57,6 +57,8 @@ public enum MarkdownListMarker: Sendable, Equatable {
 }
 
 public enum MarkdownTableAlignment: Sendable, Equatable {
+    /// Nothing written (`---`): text starts at the left, columns of numbers go right.
+    case automatic
     case leading
     case center
     case trailing
@@ -632,14 +634,38 @@ public enum AntigravityMarkdownParser: Sendable {
         "aside", "header", "footer", "nav", "agent-embed", "plugin-card", "credential-card"
     ]
 
+    /// Tags that only group: the tag goes, its content stays.
+    private static let htmlWrapperTags: Set<String> = [
+        "div", "section", "article", "aside", "header", "footer", "nav"
+    ]
+
+    /// Tags whose block is read from the opening to the closing one, whatever is in it.
+    private static let blocksReadWhole: Set<String> = [
+        "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "details", "pre"
+    ]
+
+    /// Tags that end the paragraph above them when they start a line.
+    private static let htmlBlockOpenerTags: Set<String> = [
+        "agent-embed", "plugin-card", "credential-card", "details", "table", "pre", "figure", "blockquote",
+        "ul", "ol", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "p",
+        "div", "section", "article", "aside", "header", "footer", "nav"
+    ]
+
+    private static let htmlLineBreakingCloseTags: Set<String> = [
+        "p", "div", "section", "article", "aside", "header", "footer", "nav"
+    ]
+
+    /// Our own hyphenated tags. Any other hyphenated name is an unknown tag and stays text.
+    private static let mentionTag = "chat-mention"
+
     /// Quotes, folds, carousels and inline styles inside each other go this deep; below that their marks go and their
     /// content stays (a carousel is shown as code). Each level reads its inside once more and takes stack, and a phone
     /// has no width for more.
     /// Same number as `DEEPEST_NESTING` in `AntigravityMarkdownParser.kt`.
     private static let deepestNesting = 8
 
-    /// Inline tags whose inside is literal text.
-    private static let literalInlineHTMLTags: Set<String> = ["code", "samp", "kbd", "sup", "sub"]
+    /// Inline tags whose inside is literal text below the deepest level too.
+    private static let literalInlineHTMLTags: Set<String> = ["code", "samp", "kbd"]
 
     /// Tags of the blocks that hold other blocks.
     private static let nestingBlockTags: Set<String> = ["blockquote", "details", "summary"]
@@ -961,26 +987,33 @@ public enum AntigravityMarkdownParser: Sendable {
         var index = 0
         var listIndentStack: [Int] = []
 
-        var interrupted: (lines: [String], index: Int, listIndentStack: [Int])?
+        /// Goes on after a consumed region. What stood behind its closing tag on the same line is read as a line of its own.
+        func resume(at nextIndex: Int, remainder: String) {
+            index = nextIndex
+            guard !remainder.isEmpty, nextIndex > 0 else { return }
+            index = nextIndex - 1
+            let rest = linePerBlock(remainder)
+            lines.replaceSubrange(index...index, with: canNest ? rest : droppingNestingTags(rest))
+        }
+
+        var interrupted: [(lines: [String], index: Int, listIndentStack: [Int])] = []
 
         /// Reads what stands behind a comment or a card on its last line on its own, then goes on with the lines below.
         /// A loop, not a call: a line may hold thousands of them.
         func readAlone(_ remainder: String) {
             guard !remainder.isEmpty else { return }
-            // A remainder is one line, so nothing is left behind when it is interrupted itself.
-            if interrupted == nil {
-                interrupted = (lines, index, listIndentStack)
+            if index < lines.count {
+                interrupted.append((lines, index, listIndentStack))
             }
-            lines = [remainder]
+            lines = canNest ? [remainder] : droppingNestingTags([remainder])
             index = 0
             listIndentStack = []
         }
 
         while true {
             if index >= lines.count {
-                guard let below = interrupted else { break }
+                guard let below = interrupted.popLast() else { break }
                 (lines, index, listIndentStack) = below
-                interrupted = nil
                 continue
             }
             let line = lines[index]
@@ -1116,7 +1149,7 @@ public enum AntigravityMarkdownParser: Sendable {
             if canNest, hasCaseInsensitivePrefix(trimmed, "<details"),
                let parsedDetails = consumeDetailsBlock(lines: lines, startIndex: index) {
                 listIndentStack.removeAll()
-                index = parsedDetails.nextIndex
+                resume(at: parsedDetails.nextIndex, remainder: parsedDetails.remainder)
                 let summaryInlines = parseInlines(
                     parsedDetails.summaryText.isEmpty ? "Details" : parsedDetails.summaryText,
                     referenceLinks: context.referenceLinks
@@ -1138,7 +1171,7 @@ public enum AntigravityMarkdownParser: Sendable {
                 let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "table")
                 if let htmlTable = parseHTMLTable(consumed.rawHTML, referenceLinks: context.referenceLinks) {
                     listIndentStack.removeAll()
-                    index = consumed.nextIndex
+                    resume(at: consumed.nextIndex, remainder: consumed.remainder)
                     blocks.append(
                         .table(
                             id: allocateId(&nextId),
@@ -1149,13 +1182,18 @@ public enum AntigravityMarkdownParser: Sendable {
                     )
                     continue
                 }
+                // The first row is still on its way: nothing to show yet, and no half-read cells as text either.
+                if !consumed.isClosed, consumed.rawHTML.range(of: "<tr", options: .caseInsensitive) != nil {
+                    index = consumed.nextIndex
+                    continue
+                }
             }
 
             // 8. HTML `<pre>...</pre>` Block -> Native `.codeBlock`
             if hasCaseInsensitivePrefix(trimmed, "<pre") {
                 listIndentStack.removeAll()
                 let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "pre")
-                index = consumed.nextIndex
+                resume(at: consumed.nextIndex, remainder: consumed.remainder)
                 let (lang, codeText) = extractPreCodeBlock(consumed.rawHTML)
                 blocks.append(.codeBlock(id: allocateId(&nextId), language: lang, code: codeText))
                 continue
@@ -1166,7 +1204,7 @@ public enum AntigravityMarkdownParser: Sendable {
                 let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "figure")
                 if let img = extractImageFromHTML(consumed.rawHTML) {
                     listIndentStack.removeAll()
-                    index = consumed.nextIndex
+                    resume(at: consumed.nextIndex, remainder: consumed.remainder)
                     blocks.append(.image(id: allocateId(&nextId), alt: img.alt, src: img.src, title: img.title))
                     continue
                 }
@@ -1184,58 +1222,80 @@ public enum AntigravityMarkdownParser: Sendable {
                 continue
             }
 
-            // 10. HTML `<hr>` / `<h1..h6>` / `<blockquote>` / `<ul>` / `<ol>` Block Equivalents
-            if isHTMLHorizontalRule(trimmed) {
-                listIndentStack.removeAll()
-                blocks.append(.thematicBreak(id: allocateId(&nextId)))
-                index += 1
-                continue
-            }
-            if let htmlHeading = matchHTMLHeadingLine(trimmed) {
-                listIndentStack.removeAll()
-                blocks.append(
-                    .heading(
-                        id: allocateId(&nextId),
-                        level: htmlHeading.level,
-                        inlines: parseInlines(htmlHeading.content, referenceLinks: context.referenceLinks)
-                    )
-                )
-                index += 1
-                continue
-            }
-            if canNest, hasCaseInsensitivePrefix(trimmed, "<blockquote") {
-                let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "blockquote")
-                // While its `>` still arrives the tag is text. Without this its inside would be itself, forever.
-                if hasWholeOpeningTag(consumed.rawHTML) {
-                    listIndentStack.removeAll()
-                    index = consumed.nextIndex
-                    let inner = stripOuterHTMLTag(consumed.rawHTML, tagName: "blockquote")
-                    let quoteId = allocateId(&nextId)
-                    let innerBlocks = parseBlocks(from: inner, nextId: &nextId, context: context, depth: depth + 1)
-                    blocks.append(.blockquote(id: quoteId, alert: nil, blocks: innerBlocks))
-                    continue
-                }
-            }
-            if hasCaseInsensitivePrefix(trimmed, "<ul") || hasCaseInsensitivePrefix(trimmed, "<ol") {
-                let isOrdered = hasCaseInsensitivePrefix(trimmed, "<ol")
-                let tagName = isOrdered ? "ol" : "ul"
-                let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: tagName)
-                let items = extractHTMLListItems(consumed.rawHTML)
-                if !items.isEmpty {
-                    listIndentStack.removeAll()
-                    index = consumed.nextIndex
-                    for (itemIdx, itemText) in items.enumerated() {
-                        let marker: MarkdownListMarker = isOrdered ? .ordered(itemIdx + 1) : .bullet
-                        blocks.append(
-                            .listItem(
-                                id: allocateId(&nextId),
-                                indentLevel: 0,
-                                marker: marker,
-                                inlines: parseInlines(itemText, referenceLinks: context.referenceLinks)
-                            )
-                        )
+            // 10. HTML `<hr>` / `<h1..h6>` / `<p>` / `<blockquote>` / `<ul>` / `<ol>` Block Equivalents, and wrappers
+            if let tag = leadingHTMLTag(trimmed), knownBlockHTMLTags.contains(tag.name) {
+                switch (tag.name, tag.isClosing) {
+                case ("hr", false):
+                    if let remainder = textAfterLeadingTag(trimmed) {
+                        listIndentStack.removeAll()
+                        blocks.append(.thematicBreak(id: allocateId(&nextId)))
+                        resume(at: index + 1, remainder: remainder)
+                        continue
                     }
-                    continue
+
+                case ("h1", false), ("h2", false), ("h3", false), ("h4", false), ("h5", false), ("h6", false):
+                    if let heading = consumeHTMLTextBlock(lines: lines, startIndex: index, tagName: tag.name) {
+                        listIndentStack.removeAll()
+                        let inlines = parseInlines(heading.text, referenceLinks: context.referenceLinks)
+                        if !inlines.isEmpty {
+                            let level = tag.name.last?.wholeNumberValue ?? 1
+                            blocks.append(.heading(id: allocateId(&nextId), level: level, inlines: inlines))
+                        }
+                        resume(at: heading.nextIndex, remainder: heading.remainder)
+                        continue
+                    }
+
+                case ("p", false):
+                    if let paragraph = consumeHTMLTextBlock(lines: lines, startIndex: index, tagName: "p") {
+                        listIndentStack.removeAll()
+                        blocks.append(contentsOf: canNest
+                            ? parseBlocks(from: paragraph.text, nextId: &nextId, context: context, depth: depth + 1)
+                            : paragraphBlocks(from: paragraph.text, nextId: &nextId, context: context))
+                        resume(at: paragraph.nextIndex, remainder: paragraph.remainder)
+                        continue
+                    }
+
+                case ("blockquote", false) where canNest:
+                    let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "blockquote", skipsFences: true)
+                    // While its `>` still arrives the tag is text. Without this its inside would be itself, forever.
+                    if hasWholeOpeningTag(consumed.rawHTML) {
+                        listIndentStack.removeAll()
+                        let inner = stripOuterHTMLTag(consumed.rawHTML, tagName: "blockquote")
+                        let quoteId = allocateId(&nextId)
+                        let innerBlocks = parseBlocks(from: inner, nextId: &nextId, context: context, depth: depth + 1)
+                        blocks.append(.blockquote(id: quoteId, alert: nil, blocks: innerBlocks))
+                        resume(at: consumed.nextIndex, remainder: consumed.remainder)
+                        continue
+                    }
+
+                case ("ul", false), ("ol", false):
+                    let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: tag.name)
+                    let items = parseHTMLListItems(consumed.rawHTML)
+                    if !items.isEmpty {
+                        listIndentStack.removeAll()
+                        for item in items {
+                            blocks.append(
+                                .listItem(
+                                    id: allocateId(&nextId),
+                                    indentLevel: item.indentLevel,
+                                    marker: item.marker,
+                                    inlines: parseInlines(item.text, referenceLinks: context.referenceLinks)
+                                )
+                            )
+                        }
+                        resume(at: consumed.nextIndex, remainder: consumed.remainder)
+                        continue
+                    }
+
+                case (let name, let isClosing) where isClosing || htmlWrapperTags.contains(name):
+                    // `<div align="center">`, `</div>`, a `</p>` left over: the tag goes, what follows it on the line stays.
+                    if let remainder = textAfterLeadingTag(trimmed) {
+                        resume(at: index + 1, remainder: remainder)
+                        continue
+                    }
+
+                default:
+                    break
                 }
             }
 
@@ -1457,7 +1517,7 @@ public enum AntigravityMarkdownParser: Sendable {
 
             // 18. Paragraph (preserves GFM chat line breaks until blank line or block opener)
             listIndentStack.removeAll()
-            var paragraphLines: [String] = [unwrapSimpleHTMLParagraphWrapper(trimmed)]
+            var paragraphLines: [String] = [trimmed]
             index += 1
             while index < lines.count {
                 let pExpanded = expandLeadingTabs(lines[index])
@@ -1482,27 +1542,28 @@ public enum AntigravityMarkdownParser: Sendable {
                 if pSpaces < 4, matchSetextUnderline(pTrim) != nil {
                     break
                 }
-                paragraphLines.append(stripHardBreakSuffix(unwrapSimpleHTMLParagraphWrapper(pTrim)))
+                paragraphLines.append(stripHardBreakSuffix(pTrim))
                 index += 1
             }
             if !paragraphLines.isEmpty {
                 paragraphLines[0] = stripHardBreakSuffix(paragraphLines[0])
             }
-            let joinedParagraph = paragraphLines.joined(separator: "\n")
-            let splitParagraph = splitInlineEmbedBlocks(
-                from: joinedParagraph,
+            blocks.append(contentsOf: paragraphBlocks(
+                from: paragraphLines.joined(separator: "\n"),
                 nextId: &nextId,
                 context: context
-            ) { textChunk, id in
-                .paragraph(
-                    id: id,
-                    inlines: parseInlines(textChunk, referenceLinks: context.referenceLinks)
-                )
-            }
-            blocks.append(contentsOf: splitParagraph)
+            ))
         }
 
         return blocks
+    }
+
+    /// The paragraph a text makes, with the pages and cards in it as blocks of their own.
+    private static func paragraphBlocks(from text: String, nextId: inout Int, context: ParseContext) -> [MarkdownBlock] {
+        let split = splitInlineEmbedBlocks(from: text, nextId: &nextId, context: context) { textChunk, id in
+            .paragraph(id: id, inlines: parseInlines(textChunk, referenceLinks: context.referenceLinks))
+        }
+        return text.utf8.contains(0x3C) ? split.compactMap(trimmingHTMLBreaks) : split
     }
 
     /// Detects if an inline paragraph or list item contains embedded `<agent-embed ...>` or `<plugin-card ...>`
@@ -1593,24 +1654,14 @@ public enum AntigravityMarkdownParser: Sendable {
         if leadingSpaces < 4 && matchATXHeading(trimmedLead) != nil { return true }
         if leadingSpaces < 4 && isThematicBreak(trimmed) { return true }
         if leadingSpaces < 4 && trimmedLead.hasPrefix(">") { return true }
-        if hasCaseInsensitivePrefix(trimmed, "<agent-embed")
-            || hasCaseInsensitivePrefix(trimmed, "<plugin-card")
-            || hasCaseInsensitivePrefix(trimmed, "<credential-card")
-            || hasCaseInsensitivePrefix(trimmed, "<details")
-            || hasCaseInsensitivePrefix(trimmed, "<table")
-            || hasCaseInsensitivePrefix(trimmed, "<pre")
-            || hasCaseInsensitivePrefix(trimmed, "<figure")
-            || hasCaseInsensitivePrefix(trimmed, "<blockquote")
-            || hasCaseInsensitivePrefix(trimmed, "<ul")
-            || hasCaseInsensitivePrefix(trimmed, "<ol")
-            || trimmed.hasPrefix("<!--")
-            || isHTMLHorizontalRule(trimmed)
-            || matchHTMLHeadingLine(trimmed) != nil
-            || (hasCaseInsensitivePrefix(trimmed, "<img") && extractStandaloneHTMLImg(trimmed) != nil)
-            || matchStandaloneMarkdownImage(trimmed, referenceLinks: [:]) != nil {
-            return true
+        if trimmed.hasPrefix("<") {
+            if trimmed.hasPrefix("<!--") { return true }
+            guard let tag = leadingHTMLTag(trimmed) else { return false }
+            if tag.isClosing { return htmlLineBreakingCloseTags.contains(tag.name) }
+            return htmlBlockOpenerTags.contains(tag.name)
+                || (tag.name == "img" && extractStandaloneHTMLImg(trimmed) != nil)
         }
-        return false
+        return matchStandaloneMarkdownImage(trimmed, referenceLinks: [:]) != nil
     }
 
     // MARK: - Inline Parsing
@@ -1622,14 +1673,32 @@ public enum AntigravityMarkdownParser: Sendable {
     private static func parseInlines(_ text: String, referenceLinks: [String: String]) -> [MarkdownInline] {
         guard !text.isEmpty else { return [] }
         let chars = Array(text)
-        return coalesceTextNodes(parseInlineSlice(chars, start: 0, end: chars.count, referenceLinks: referenceLinks, depth: 0))
+        let context = InlineContext(referenceLinks: referenceLinks, lastCloses: lastCloses(in: chars))
+        return coalesceTextNodes(parseInlineSlice(chars, start: 0, end: chars.count, context: context, depth: 0))
+    }
+
+    /// What every part of one text shares.
+    private struct InlineContext {
+        let referenceLinks: [String: String]
+        /// Where each tag is closed for the last time. One that isn't closed any more needs no search to the end.
+        let lastCloses: [String: Int]
+    }
+
+    private static func lastCloses(in chars: [Character]) -> [String: Int] {
+        var closes: [String: Int] = [:]
+        for start in chars.indices where chars[start] == "<" {
+            guard let slash = chars[(start + 1)...].firstIndex(where: { !$0.isWhitespace }), chars[slash] == "/" else { continue }
+            let name = chars[(slash + 1)...].drop(while: \.isWhitespace).prefix(while: isHTMLNameCharacter)
+            closes[String(name).lowercased()] = start
+        }
+        return closes
     }
 
     private static func parseInlineSlice(
         _ chars: [Character],
         start: Int,
         end: Int,
-        referenceLinks: [String: String],
+        context: InlineContext,
         depth: Int
     ) -> [MarkdownInline] {
         let canNest = depth < deepestNesting
@@ -1648,7 +1717,7 @@ public enum AntigravityMarkdownParser: Sendable {
             }
             i = next
             return coalesceTextNodes(
-                parseInlineSlice(chars, start: inside.lowerBound, end: inside.upperBound, referenceLinks: referenceLinks, depth: depth + 1)
+                parseInlineSlice(chars, start: inside.lowerBound, end: inside.upperBound, context: context, depth: depth + 1)
             )
         }
 
@@ -1712,7 +1781,7 @@ public enum AntigravityMarkdownParser: Sendable {
 
             // 4. Inline HTML, Comments, Autolinks `<https://...>` (safely preserves generics like `Array<String>`!)
             if ch == "<" {
-                if let htmlResult = parseInlineHTMLOrAutolink(chars, at: i, end: end, referenceLinks: referenceLinks, depth: depth) {
+                if let htmlResult = parseInlineHTMLOrAutolink(chars, at: i, end: end, context: context, depth: depth) {
                     result.append(contentsOf: htmlResult.nodes)
                     i = htmlResult.nextIndex
                     continue
@@ -1758,13 +1827,13 @@ public enum AntigravityMarkdownParser: Sendable {
                     }
 
                     // 7b. Reference link `[label][ref]` or collapsed `[label][]`
-                    if !isImage, !referenceLinks.isEmpty,
+                    if !isImage, !context.referenceLinks.isEmpty,
                        closeBracket + 1 < end, chars[closeBracket + 1] == "[",
                        let refClose = findMatchingBracket(chars, openAt: closeBracket + 1, end: end) {
                         let rawRef = String(chars[(closeBracket + 2)..<refClose]).trimmingCharacters(in: .whitespaces)
                         let fallbackKey = String(chars[(openBracket + 1)..<closeBracket]).trimmingCharacters(in: .whitespaces)
                         let lookupKey = (rawRef.isEmpty ? fallbackKey : rawRef).lowercased()
-                        if let dest = referenceLinks[lookupKey] {
+                        if let dest = context.referenceLinks[lookupKey] {
                             if let labelNodes = readInside(openBracket + 1..<closeBracket, next: refClose + 1) {
                                 result.append(.link(label: labelNodes.isEmpty ? [.text(dest)] : labelNodes, destination: dest))
                             }
@@ -1773,9 +1842,9 @@ public enum AntigravityMarkdownParser: Sendable {
                     }
 
                     // 7c. Shortcut reference link `[label]`
-                    if !isImage, !referenceLinks.isEmpty {
+                    if !isImage, !context.referenceLinks.isEmpty {
                         let lookupKey = String(chars[(openBracket + 1)..<closeBracket]).trimmingCharacters(in: .whitespaces).lowercased()
-                        if let dest = referenceLinks[lookupKey] {
+                        if let dest = context.referenceLinks[lookupKey] {
                             if let labelNodes = readInside(openBracket + 1..<closeBracket, next: closeBracket + 1) {
                                 result.append(.link(label: labelNodes.isEmpty ? [.text(dest)] : labelNodes, destination: dest))
                             }
@@ -1889,7 +1958,7 @@ public enum AntigravityMarkdownParser: Sendable {
         _ chars: [Character],
         at start: Int,
         end: Int,
-        referenceLinks: [String: String],
+        context: InlineContext,
         depth: Int
     ) -> (nodes: [MarkdownInline], nextIndex: Int)? {
         // 1. Inline HTML comment `<!-- ... -->`
@@ -1922,10 +1991,10 @@ public enum AntigravityMarkdownParser: Sendable {
             }
         }
 
-        // 3. Closing tag (stray `</span>`, `</p>`, etc. — strip only if known HTML or hyphenated custom tag)
+        // 3. Closing tag (stray `</span>`, `</p>`, etc. — strip only if known; an unknown tag stays text)
         if rawInside.hasPrefix("/") {
             let tag = String(rawInside.dropFirst()).trimmingCharacters(in: .whitespaces).lowercased()
-            if knownInlineHTMLTags.contains(tag) || knownBlockHTMLTags.contains(tag) || isHyphenatedCustomTagName(tag) {
+            if knownInlineHTMLTags.contains(tag) || knownBlockHTMLTags.contains(tag) || tag == mentionTag {
                 return ([], gtIdx + 1)
             }
             return nil
@@ -1938,14 +2007,14 @@ public enum AntigravityMarkdownParser: Sendable {
         let lowerTag = tagName.lowercased()
         guard !lowerTag.isEmpty else { return nil }
 
-        // Guard against programming generics (`Array<String>`, `Result<T, Error>`):
-        // Require either a known HTML tag OR a lowercase hyphenated custom element (`<foo-bar>`).
+        // An unknown tag stays text: `Array<String>`, `Result<T, Error>`, `<my-widget>`.
         let isKnownInline = knownInlineHTMLTags.contains(lowerTag)
         let isKnownBlock = knownBlockHTMLTags.contains(lowerTag)
-        let isCustomElement = isHyphenatedCustomTagName(lowerTag) && tagName == lowerTag
-        guard isKnownInline || isKnownBlock || isCustomElement else {
+        guard isKnownInline || isKnownBlock || lowerTag == mentionTag else {
             return nil
         }
+
+        let isClosedLater = context.lastCloses[lowerTag].map { $0 > gtIdx } ?? false
 
         // Void / self-closing tags
         if lowerTag == "br" {
@@ -1960,9 +2029,9 @@ public enum AntigravityMarkdownParser: Sendable {
             guard !src.isEmpty else { return ([], gtIdx + 1) }
             return ([.inlineImage(alt: alt, src: src)], gtIdx + 1)
         }
-        if lowerTag == "chat-mention" {
+        if lowerTag == mentionTag {
             let bodyStart = gtIdx + 1
-            let closeRange = isSelfClosing ? nil : findClosingHTMLTag(chars, tagName: lowerTag, from: bodyStart, end: end)
+            let closeRange = isSelfClosing || !isClosedLater ? nil : findClosingHTMLTag(chars, tagName: lowerTag, from: bodyStart, end: end)
             let innerText = closeRange.map { decodeEntitiesInString(String(chars[bodyStart..<$0.openStart])).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
             let nextIdx = closeRange?.afterClose ?? (gtIdx + 1)
             let rawHandle = attrs["data-handle"]?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1987,66 +2056,60 @@ public enum AntigravityMarkdownParser: Sendable {
 
         // Paired inline tags: find matching `</tagName>`
         let bodyStart = gtIdx + 1
-        if let closeRange = findClosingHTMLTag(chars, tagName: lowerTag, from: bodyStart, end: end) {
+        if isClosedLater, let closeRange = findClosingHTMLTag(chars, tagName: lowerTag, from: bodyStart, end: end) {
             let innerText = String(chars[bodyStart..<closeRange.openStart])
             let nextIdx = closeRange.afterClose
 
             switch lowerTag {
             case "b", "strong":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1))
                 return ([.strong(children)], nextIdx)
             case "i", "em", "cite", "var":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1))
                 return ([.emphasis(children)], nextIdx)
             case "s", "del", "strike":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1))
                 return ([.strikethrough(children)], nextIdx)
             case "u", "ins":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1))
                 return ([.underline(children)], nextIdx)
             case "mark":
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1))
                 return ([.highlight(children)], nextIdx)
             case "code", "samp":
                 return ([.code(decodeEntitiesInString(innerText))], nextIdx)
-            case "kbd":
-                return ([.keyboardKey(decodeEntitiesInString(innerText))], nextIdx)
-            case "sup":
-                return ([.superscript(decodeEntitiesInString(innerText))], nextIdx)
-            case "sub":
-                return ([.subscriptText(decodeEntitiesInString(innerText))], nextIdx)
+            case "kbd", "sup", "sub":
+                // These nodes hold plain text; tags inside them (`<sup><a href>1</a></sup>`) give only their words.
+                let plain = depth < deepestNesting && innerText.utf8.contains(0x3C)
+                    ? parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1)
+                        .map(\.plainText).joined()
+                    : decodeEntitiesInString(innerText)
+                if lowerTag == "kbd" { return ([.keyboardKey(plain)], nextIdx) }
+                return ([lowerTag == "sup" ? .superscript(plain) : .subscriptText(plain)], nextIdx)
             case "a":
                 let dest = attrs["href"] ?? ""
-                let labelChildren = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
+                let labelChildren = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1))
                 if !dest.isEmpty {
                     return ([.link(label: labelChildren.isEmpty ? [.text(dest)] : labelChildren, destination: dest)], nextIdx)
                 }
                 return (labelChildren, nextIdx)
             default:
                 // `<span>`, `<small>`, `<abbr>`, `<q>`, or custom wrapper tags -> cleanly preserve inner content
-                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, referenceLinks: referenceLinks, depth: depth + 1))
+                let children = coalesceTextNodes(parseInlineSlice(chars, start: bodyStart, end: closeRange.openStart, context: context, depth: depth + 1))
                 return (children, nextIdx)
             }
         }
 
-        // Unclosed known wrapper tag (e.g. `<span>` mid-stream) -> strip opening tag cleanly
-        if isKnownInline || isKnownBlock {
-            return ([], gtIdx + 1)
-        }
-        return nil
+        // Unclosed known tag (e.g. `<span>` mid-stream) -> strip opening tag cleanly
+        return ([], gtIdx + 1)
     }
 
-    private static func isHyphenatedCustomTagName(_ name: String) -> Bool {
-        guard name.contains("-"), let first = name.first, first.isASCII && first.isLetter else {
-            return false
-        }
-        return name.allSatisfy { ch in
-            (ch.isASCII && (ch.isLetter || ch.isNumber)) || ch == "-"
-        }
-    }
-
-    private static func findTagClosingBracket(_ chars: [Character], openAt: Int, end: Int) -> Int? {
-        var i = openAt + 1
+    private static func findTagClosingBracket<C: Collection>(
+        _ chars: C,
+        openAt: C.Index,
+        end: C.Index
+    ) -> C.Index? where C.Element == Character {
+        var i = chars.index(after: openAt)
         var activeQuote: Character? = nil
         while i < end {
             let ch = chars[i]
@@ -2061,7 +2124,7 @@ public enum AntigravityMarkdownParser: Sendable {
                     return nil
                 }
             }
-            i += 1
+            chars.formIndex(after: &i)
         }
         return nil
     }
@@ -2397,27 +2460,10 @@ public enum AntigravityMarkdownParser: Sendable {
     private static func consumeDetailsBlock(
         lines: [String],
         startIndex: Int
-    ) -> (summaryText: String, innerMarkdown: String, isOpen: Bool, nextIndex: Int)? {
-        var collected: [String] = []
-        var idx = startIndex
-        var depth = 0
-
-        while idx < lines.count {
-            let line = lines[idx]
-            let lower = line.lowercased()
-            if lower.contains("<details") { depth += 1 }
-            collected.append(line)
-            if lower.contains("</details>") {
-                depth -= 1
-                idx += 1
-                if depth <= 0 { break }
-            } else {
-                idx += 1
-            }
-        }
-
+    ) -> (summaryText: String, innerMarkdown: String, isOpen: Bool, nextIndex: Int, remainder: String)? {
+        let region = consumeHTMLTagRegion(lines: lines, startIndex: startIndex, tagName: "details", skipsFences: true)
         // While its `>` still arrives the tag is text. Without this its inside would be itself, forever.
-        let chars = Array(collected.joined(separator: "\n"))
+        let chars = Array(region.rawHTML)
         guard let openStart = chars.firstIndex(of: "<"),
               let gtIdx = findTagClosingBracket(chars, openAt: openStart, end: chars.count) else {
             return nil
@@ -2426,29 +2472,41 @@ public enum AntigravityMarkdownParser: Sendable {
         let (_, attrs) = parseTagNameAndAttributes(tagInside)
         let isOpen = (attrs["open"] != nil)
         var inner = String(chars[(gtIdx + 1)...])
-        if let closeRange = inner.range(of: "</details>", options: [.caseInsensitive, .backwards]) {
+        if region.isClosed, let closeRange = inner.range(of: "</details>", options: [.caseInsensitive, .backwards]) {
             inner = String(inner[..<closeRange.lowerBound])
         }
 
         var summaryText = ""
-        if let sumOpen = inner.range(of: "<summary", options: .caseInsensitive) {
+        // Only the fold's own summary: one that belongs to a fold inside it comes after that fold's `<details`.
+        let firstNested = inner.range(of: "<details", options: .caseInsensitive)?.lowerBound ?? inner.endIndex
+        if let sumOpen = inner.range(of: "<summary", options: .caseInsensitive), sumOpen.lowerBound < firstNested {
             let afterSum = inner[sumOpen.lowerBound...]
             if let gt = afterSum.firstIndex(of: ">") {
                 let contentStart = afterSum.index(after: gt)
                 if let sumClose = afterSum.range(of: "</summary>", options: .caseInsensitive) {
-                    summaryText = String(afterSum[contentStart..<sumClose.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    summaryText = collapseHTMLWhitespace(afterSum[contentStart..<sumClose.lowerBound])
                     inner.removeSubrange(sumOpen.lowerBound..<sumClose.upperBound)
+                } else {
+                    // Still arriving: its first line is the name.
+                    let lineEnd = afterSum[contentStart...].firstIndex(of: "\n") ?? afterSum.endIndex
+                    summaryText = collapseHTMLWhitespace(afterSum[contentStart..<lineEnd])
+                    inner.removeSubrange(sumOpen.lowerBound..<lineEnd)
                 }
             }
         }
 
-        return (summaryText, inner.trimmingCharacters(in: .whitespacesAndNewlines), isOpen, idx)
+        return (
+            summaryText,
+            inner.trimmingCharacters(in: .whitespacesAndNewlines),
+            isOpen,
+            region.nextIndex,
+            region.remainder
+        )
     }
 
     private static func hasWholeOpeningTag(_ rawHTML: String) -> Bool {
-        let chars = Array(rawHTML)
-        guard let openStart = chars.firstIndex(of: "<") else { return false }
-        return findTagClosingBracket(chars, openAt: openStart, end: chars.count) != nil
+        guard let openStart = rawHTML.firstIndex(of: "<") else { return false }
+        return findTagClosingBracket(rawHTML, openAt: openStart, end: rawHTML.endIndex) != nil
     }
 
     /// Takes the quote and fold tags out of lines that start with one. What stood between two tags is a block of its own.
@@ -2507,31 +2565,166 @@ public enum AntigravityMarkdownParser: Sendable {
         String(line.drop { $0 == ">" || $0 == " " })
     }
 
+    /// Lines from an opening tag to its matching closing tag (nested ones counted), or to the end while it still arrives.
+    /// - Parameter skipsFences: the region holds Markdown, so a tag inside a code fence doesn't count.
     private static func consumeHTMLTagRegion(
         lines: [String],
         startIndex: Int,
-        tagName: String
-    ) -> (rawHTML: String, nextIndex: Int) {
-        let openToken = "<\(tagName.lowercased())"
-        let closeToken = "</\(tagName.lowercased())>"
+        tagName: String,
+        skipsFences: Bool = false
+    ) -> (rawHTML: String, nextIndex: Int, remainder: String, isClosed: Bool) {
         var collected: [String] = []
         var idx = startIndex
         var depth = 0
+        var fence: (char: Character, length: Int)?
 
         while idx < lines.count {
             let line = lines[idx]
-            let lower = line.lowercased()
-            if lower.contains(openToken) { depth += 1 }
+            idx += 1
+            if skipsFences {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if let open = fence {
+                    if isClosingCodeFence(trimmed, fenceChar: open.char, minLength: open.length) { fence = nil }
+                    collected.append(line)
+                    continue
+                }
+                if let opening = matchCodeFenceOpening(trimmed) {
+                    fence = (opening.char, opening.length)
+                    collected.append(line)
+                    continue
+                }
+            }
+            if let end = endOfHTMLTagRegion(in: line[...], tagName: tagName, depth: &depth) {
+                collected.append(String(line[..<end]))
+                let remainder = line[end...].trimmingCharacters(in: .whitespaces)
+                return (collected.joined(separator: "\n"), idx, remainder, true)
+            }
             collected.append(line)
-            if lower.contains(closeToken) {
-                depth -= 1
-                idx += 1
-                if depth <= 0 { break }
-            } else {
-                idx += 1
+        }
+        return (collected.joined(separator: "\n"), idx, "", false)
+    }
+
+    /// Walks the tags of one line and returns the index after the closing tag that brings `depth` back to zero.
+    private static func endOfHTMLTagRegion(in line: Substring, tagName: String, depth: inout Int) -> String.Index? {
+        guard line.utf8.contains(0x3C) else { return nil }
+        var cursor = line.startIndex
+        while let lt = line[cursor...].firstIndex(of: "<") {
+            var nameStart = line.index(after: lt)
+            cursor = nameStart
+            let isClosing = nameStart < line.endIndex && line[nameStart] == "/"
+            if isClosing { nameStart = line.index(after: nameStart) }
+            let nameEnd = line[nameStart...].firstIndex { !isHTMLNameCharacter($0) } ?? line.endIndex
+            guard line[nameStart..<nameEnd].lowercased() == tagName else { continue }
+            cursor = nameEnd
+            if !isClosing {
+                depth += 1
+                continue
+            }
+            depth -= 1
+            if depth <= 0 {
+                guard let gt = line[nameEnd...].firstIndex(of: ">") else { return line.endIndex }
+                return line.index(after: gt)
             }
         }
-        return (collected.joined(separator: "\n"), idx)
+        return nil
+    }
+
+    private static func isHTMLNameCharacter(_ ch: Character) -> Bool {
+        ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-")
+    }
+
+    /// Name of the tag a line starts with, lowercased. `nil` when the line starts with something else.
+    private static func leadingHTMLTag<S: StringProtocol>(_ trimmed: S) -> (name: String, isClosing: Bool)? {
+        guard trimmed.utf8.first == 0x3C else { return nil }
+        var rest = trimmed.dropFirst()
+        let isClosing = rest.first == "/"
+        if isClosing { rest = rest.dropFirst() }
+        let name = rest.prefix(while: isHTMLNameCharacter)
+        guard let first = name.first, first.isLetter else { return nil }
+        if let next = rest.dropFirst(name.count).first, !(next.isWhitespace || next == ">" || next == "/") { return nil }
+        return (name.lowercased(), isClosing)
+    }
+
+    /// Cuts what stands behind a closing tag into one line for each block that is whole. A page written on a single line
+    /// would otherwise be copied again for every block in it.
+    private static func linePerBlock(_ text: String) -> [String] {
+        var pieces: [String] = []
+        var rest = text[...]
+        while let tag = leadingHTMLTag(rest), knownBlockHTMLTags.contains(tag.name) {
+            let end: String.Index
+            if tag.isClosing || tag.name == "hr" || htmlWrapperTags.contains(tag.name) {
+                guard let gt = findTagClosingBracket(rest, openAt: rest.startIndex, end: rest.endIndex) else { break }
+                end = rest.index(after: gt)
+            } else {
+                guard blocksReadWhole.contains(tag.name) else { break }
+                var depth = 0
+                guard let close = endOfHTMLTagRegion(in: rest, tagName: tag.name, depth: &depth) else { break }
+                end = close
+            }
+            pieces.append(String(rest[..<end]))
+            rest = rest[end...].drop(while: { $0 == " " || $0 == "\t" })
+        }
+        if !rest.isEmpty { pieces.append(String(rest)) }
+        return pieces
+    }
+
+    /// What follows the tag a line starts with. `nil` while that tag has no `>` yet.
+    private static func textAfterLeadingTag(_ trimmed: String) -> String? {
+        guard let gt = findTagClosingBracket(trimmed, openAt: trimmed.startIndex, end: trimmed.endIndex) else { return nil }
+        return trimmed[trimmed.index(after: gt)...].trimmingCharacters(in: .whitespaces)
+    }
+
+    /// `<p>` and `<h1>`..`<h6>`: text up to the closing tag. An unclosed one ends at a blank line or the next block.
+    private static func consumeHTMLTextBlock(
+        lines: [String],
+        startIndex: Int,
+        tagName: String
+    ) -> (text: String, nextIndex: Int, remainder: String)? {
+        guard let opened = textAfterLeadingTag(lines[startIndex].trimmingCharacters(in: .whitespaces)) else { return nil }
+        let closeToken = "</\(tagName)>"
+        var collected: [String] = []
+        var line = opened
+        var idx = startIndex + 1
+        while true {
+            if let close = line.range(of: closeToken, options: .caseInsensitive) {
+                collected.append(String(line[..<close.lowerBound]))
+                let remainder = line[close.upperBound...].trimmingCharacters(in: .whitespaces)
+                return (collapseHTMLWhitespace(collected.joined(separator: " ")), idx, remainder)
+            }
+            collected.append(line)
+            guard idx < lines.count else { break }
+            line = lines[idx].trimmingCharacters(in: .whitespaces)
+            // Its own closing tag alone on a line ends it above; any other block opener ends it here.
+            if line.isEmpty { break }
+            if line.range(of: closeToken, options: [.caseInsensitive, .anchored]) == nil,
+               isBlockOpenerLine(line, leadingSpaces: 0) {
+                break
+            }
+            idx += 1
+        }
+        return (collapseHTMLWhitespace(collected.joined(separator: " ")), idx, "")
+    }
+
+    /// A line break in HTML source is a space; `<br>` is the line break.
+    private static func collapseHTMLWhitespace<S: StringProtocol>(_ text: S) -> String {
+        text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).joined(separator: " ")
+    }
+
+    /// Drops the line breaks that a removed tag leaves at the ends of a paragraph, and the paragraph if nothing else is in it.
+    private static func trimmingHTMLBreaks(_ block: MarkdownBlock) -> MarkdownBlock? {
+        guard case .paragraph(let id, let inlines) = block else { return block }
+        func isBreak(_ node: MarkdownInline) -> Bool {
+            switch node {
+            case .softBreak: return true
+            case .text(let text): return text.allSatisfy(\.isWhitespace)
+            default: return false
+            }
+        }
+        var trimmed = inlines[...]
+        while let first = trimmed.first, isBreak(first) { trimmed.removeFirst() }
+        while let last = trimmed.last, isBreak(last) { trimmed.removeLast() }
+        guard !trimmed.isEmpty else { return nil }
+        return .paragraph(id: id, inlines: Array(trimmed))
     }
 
     private static func parseCarouselSlides(
@@ -2586,20 +2779,19 @@ public enum AntigravityMarkdownParser: Sendable {
         guard !trMatches.isEmpty else { return nil }
 
         var headers: [[MarkdownInline]] = []
+        var alignments: [MarkdownTableAlignment] = []
         var rows: [[[MarkdownInline]]] = []
 
-        for (rowIdx, trBody) in trMatches.enumerated() {
-            let thCells = extractAllTagBodies(in: trBody, tagName: "th")
-            let tdCells = extractAllTagBodies(in: trBody, tagName: "td")
-            if !thCells.isEmpty && headers.isEmpty {
-                headers = thCells.map { parseInlines($0.trimmingCharacters(in: .whitespacesAndNewlines), referenceLinks: referenceLinks) }
-            } else if !tdCells.isEmpty {
-                let parsedRow = tdCells.map { parseInlines($0.trimmingCharacters(in: .whitespacesAndNewlines), referenceLinks: referenceLinks) }
-                if headers.isEmpty && rowIdx == 0 {
-                    headers = parsedRow
-                } else {
-                    rows.append(parsedRow)
-                }
+        for trBody in trMatches {
+            // Row heads (`<th>` in the body) stay in their place.
+            let cells = extractTagBodies(in: trBody, tagNames: ["th", "td"])
+            guard !cells.isEmpty else { continue }
+            let parsedRow = cells.map { parseInlines(collapseHTMLWhitespace($0.body), referenceLinks: referenceLinks) }
+            if headers.isEmpty {
+                headers = parsedRow
+                alignments = cells.map { htmlCellAlignment($0.attributes) }
+            } else {
+                rows.append(parsedRow)
             }
         }
 
@@ -2611,23 +2803,44 @@ public enum AntigravityMarkdownParser: Sendable {
             }
             return Array(row.prefix(colCount))
         }
-        return (headers, Array(repeating: .leading, count: colCount), normalizedRows)
+        return (headers, alignments, normalizedRows)
+    }
+
+    private static func htmlCellAlignment(_ attributes: [String: String]) -> MarkdownTableAlignment {
+        var value = attributes["align"]?.lowercased() ?? ""
+        if value.isEmpty, let style = attributes["style"]?.lowercased(),
+           let property = style.range(of: "text-align:") {
+            value = style[property.upperBound...].prefix { $0 != ";" }.trimmingCharacters(in: .whitespaces)
+        }
+        switch value {
+        case "right", "end": return .trailing
+        case "center": return .center
+        case "left", "start": return .leading
+        default: return .automatic
+        }
     }
 
     private static func extractAllTagBodies(in html: String, tagName: String) -> [String] {
-        var results: [String] = []
+        extractTagBodies(in: html, tagNames: [tagName.lowercased()]).map(\.body)
+    }
+
+    private static func extractTagBodies(
+        in html: String,
+        tagNames: Set<String>
+    ) -> [(attributes: [String: String], body: String)] {
+        var results: [(attributes: [String: String], body: String)] = []
         let chars = Array(html)
-        let target = tagName.lowercased()
         var i = 0
 
         while i < chars.count {
             if chars[i] == "<", let gt = findTagClosingBracket(chars, openAt: i, end: chars.count) {
                 let inside = String(chars[(i + 1)..<gt]).trimmingCharacters(in: .whitespaces)
                 if !inside.hasPrefix("/") && !inside.hasSuffix("/") {
-                    let (name, _) = parseTagNameAndAttributes(inside)
-                    if name.lowercased() == target,
+                    let (name, attributes) = parseTagNameAndAttributes(inside)
+                    let target = name.lowercased()
+                    if tagNames.contains(target),
                        let close = findClosingHTMLTag(chars, tagName: target, from: gt + 1, end: chars.count) {
-                        results.append(String(chars[(gt + 1)..<close.openStart]))
+                        results.append((attributes, String(chars[(gt + 1)..<close.openStart])))
                         i = close.afterClose
                         continue
                     }
@@ -2734,32 +2947,76 @@ public enum AntigravityMarkdownParser: Sendable {
         return nil
     }
 
-    private static func isHTMLHorizontalRule(_ trimmed: String) -> Bool {
-        let lower = trimmed.lowercased()
-        return lower == "<hr>" || lower == "<hr/>" || lower == "<hr />"
-    }
+    /// Items of a `<ul>` / `<ol>` in one pass, nested lists as deeper levels. A missing `</li>` is fine, so a list shows
+    /// while it still arrives.
+    private static func parseHTMLListItems(
+        _ rawHTML: String
+    ) -> [(indentLevel: Int, marker: MarkdownListMarker, text: String)] {
+        struct Level {
+            let isOrdered: Bool
+            var nextNumber: Int
+            var item: Int?
+        }
+        var items: [(indentLevel: Int, marker: MarkdownListMarker, text: String)] = []
+        var levels: [Level] = []
+        let chars = Array(rawHTML)
+        var i = 0
 
-    private static func matchHTMLHeadingLine(_ trimmed: String) -> (level: Int, content: String)? {
-        let lower = trimmed.lowercased()
-        for level in 1...6 {
-            let prefix = "<h\(level)"
-            let closeTag = "</h\(level)>"
-            if hasCaseInsensitivePrefix(lower, prefix), lower.hasSuffix(closeTag) {
-                let chars = Array(trimmed)
-                if let gt = findTagClosingBracket(chars, openAt: 0, end: chars.count) {
-                    let bodyEnd = chars.count - closeTag.count
-                    if bodyEnd >= gt + 1 {
-                        return (level, String(chars[(gt + 1)..<bodyEnd]).trimmingCharacters(in: .whitespaces))
-                    }
+        func append(_ text: String) {
+            guard let level = levels.last, let item = level.item else { return }
+            items[item].text += text
+        }
+
+        while i < chars.count {
+            guard chars[i] == "<", let gt = findTagClosingBracket(chars, openAt: i, end: chars.count) else {
+                append(String(chars[i]))
+                i += 1
+                continue
+            }
+            let inside = String(chars[(i + 1)..<gt]).trimmingCharacters(in: .whitespaces)
+            let isClosing = inside.hasPrefix("/")
+            let (rawName, attributes) = parseTagNameAndAttributes(isClosing ? String(inside.dropFirst()) : inside)
+            let raw = String(chars[i...gt])
+            i = gt + 1
+            switch rawName.lowercased() {
+            case "ul", "ol":
+                if isClosing {
+                    if levels.count > 1 { levels.removeLast() }
+                } else {
+                    let start = attributes["start"].flatMap { Int($0) } ?? 1
+                    levels.append(Level(isOrdered: rawName.lowercased() == "ol", nextNumber: start, item: nil))
                 }
+            case "li":
+                guard var level = levels.popLast() else { continue }
+                if isClosing {
+                    level.item = nil
+                } else {
+                    items.append((
+                        min(4, levels.count),
+                        level.isOrdered ? .ordered(level.nextNumber) : .bullet,
+                        ""
+                    ))
+                    level.nextNumber += 1
+                    level.item = items.count - 1
+                }
+                levels.append(level)
+            case "input" where attributes["type"]?.lowercased() == "checkbox":
+                if let item = levels.last?.item {
+                    items[item].marker = .task(checked: attributes["checked"] != nil)
+                }
+            case "p", "div":
+                // Paragraphs of one item are lines of one item.
+                if let item = levels.last?.item, !items[item].text.allSatisfy(\.isWhitespace) { append("<br>") }
+            default:
+                append(raw)
             }
         }
-        return nil
-    }
 
-    private static func extractHTMLListItems(_ rawHTML: String) -> [String] {
-        extractAllTagBodies(in: rawHTML, tagName: "li").map {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        return items.compactMap { item in
+            var text = collapseHTMLWhitespace(item.text)
+            while text.hasSuffix("<br>") { text = String(text.dropLast(4)).trimmingCharacters(in: .whitespaces) }
+            text = text.replacingOccurrences(of: "<br><br>", with: "<br>")
+            return text.isEmpty ? nil : (item.indentLevel, item.marker, text)
         }
     }
 
@@ -2775,17 +3032,6 @@ public enum AntigravityMarkdownParser: Sendable {
             inner = String(inner[..<closeRange.lowerBound])
         }
         return inner
-    }
-
-    private static func unwrapSimpleHTMLParagraphWrapper(_ trimmed: String) -> String {
-        let lower = trimmed.lowercased()
-        if hasCaseInsensitivePrefix(lower, "<p") && lower.hasSuffix("</p>") {
-            return stripOuterHTMLTag(trimmed, tagName: "p").trimmingCharacters(in: .whitespaces)
-        }
-        if hasCaseInsensitivePrefix(lower, "<div") && lower.hasSuffix("</div>") {
-            return stripOuterHTMLTag(trimmed, tagName: "div").trimmingCharacters(in: .whitespaces)
-        }
-        return trimmed
     }
 
     private static func matchSetextUnderline(_ rawLine: String) -> Int? {
@@ -2997,7 +3243,7 @@ public enum AntigravityMarkdownParser: Sendable {
             } else if endsColon {
                 alignments.append(.trailing)
             } else {
-                alignments.append(.leading)
+                alignments.append(startsColon ? .leading : .automatic)
             }
         }
         return alignments
