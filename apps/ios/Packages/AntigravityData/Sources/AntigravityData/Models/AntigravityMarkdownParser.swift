@@ -641,6 +641,9 @@ public enum AntigravityMarkdownParser: Sendable {
     /// Inline tags whose inside is literal text.
     private static let literalInlineHTMLTags: Set<String> = ["code", "samp", "kbd", "sup", "sub"]
 
+    /// Antigravity's own cards.
+    private static let cardTags = ["agent-embed", "plugin-card", "credential-card"]
+
     /// Tags of the blocks that hold other blocks.
     private static let nestingBlockTags: Set<String> = ["blockquote", "details", "summary"]
 
@@ -964,8 +967,10 @@ public enum AntigravityMarkdownParser: Sendable {
         var interrupted: (lines: [String], index: Int, listIndentStack: [Int])?
 
         /// Reads what stands behind a comment or a card on its last line on its own, then goes on with the lines below.
-        /// A loop, not a call: a line may hold thousands of them.
-        func readAlone(_ remainder: String) {
+        /// A line may hold thousands of them, so those that follow each other are read here, in one pass.
+        func readAlone(_ text: String) {
+            let (cards, remainder) = consumeLeadingCards(text, nextId: &nextId)
+            blocks.append(contentsOf: cards)
             guard !remainder.isEmpty else { return }
             // A remainder is one line, so nothing is left behind when it is interrupted itself.
             if interrupted == nil {
@@ -1053,62 +1058,16 @@ public enum AntigravityMarkdownParser: Sendable {
                 continue
             }
 
-            // 4. Antigravity `<agent-embed ...>` Block (single-line, multi-line, self-closing, or streaming unclosed)
-            if hasCaseInsensitivePrefix(trimmed, "<agent-embed") {
+            // 4–5. Antigravity `<agent-embed ...>`, `<plugin-card ...>` or `<credential-card ...>` Block
+            // (single-line, multi-line, self-closing, or streaming unclosed)
+            if trimmed.hasPrefix("<"), let tagName = cardTags.first(where: { hasCaseInsensitivePrefix(trimmed, "<\($0)") }) {
                 listIndentStack.removeAll()
-                let parsedEmbed = consumeCustomElementBlock(
-                    lines: lines,
-                    startIndex: index,
-                    tagName: "agent-embed"
-                )
-                index = parsedEmbed.nextIndex
-                let src = parsedEmbed.attributes["src"] ?? parsedEmbed.attributes["href"] ?? parsedEmbed.attributes["url"] ?? ""
-                let title = parsedEmbed.attributes["title"] ?? parsedEmbed.attributes["alt"] ?? parsedEmbed.attributes["label"]
+                let card = consumeCustomElementBlock(lines: lines, startIndex: index, tagName: tagName)
+                index = card.nextIndex
                 blocks.append(
-                    .agentEmbed(
-                        id: allocateId(&nextId),
-                        src: src,
-                        title: title,
-                        kind: MarkdownEmbedKind.detect(from: src),
-                        attributes: parsedEmbed.attributes,
-                        isStreamingIncomplete: parsedEmbed.isIncomplete
-                    )
+                    cardBlock(tagName, attributes: card.attributes, isIncomplete: card.isIncomplete, id: allocateId(&nextId))
                 )
-                readAlone(parsedEmbed.trailingRemainder)
-                continue
-            }
-
-            // 5. Antigravity `<plugin-card ...>` Block
-            if hasCaseInsensitivePrefix(trimmed, "<plugin-card") {
-                listIndentStack.removeAll()
-                let parsedCard = consumeCustomElementBlock(
-                    lines: lines,
-                    startIndex: index,
-                    tagName: "plugin-card"
-                )
-                index = parsedCard.nextIndex
-                let catalogId = parsedCard.attributes["catalog-id"]
-                    ?? parsedCard.attributes["catalogid"]
-                    ?? parsedCard.attributes["id"]
-                    ?? "plugin"
-                let title = parsedCard.attributes["title"] ?? parsedCard.attributes["name"]
-                blocks.append(.pluginCard(id: allocateId(&nextId), catalogId: catalogId, title: title))
-                readAlone(parsedCard.trailingRemainder)
-                continue
-            }
-
-            // 5b. Antigravity `<credential-card ...>` Block
-            if hasCaseInsensitivePrefix(trimmed, "<credential-card") {
-                listIndentStack.removeAll()
-                let parsedCard = consumeCustomElementBlock(
-                    lines: lines,
-                    startIndex: index,
-                    tagName: "credential-card"
-                )
-                index = parsedCard.nextIndex
-                let data = makeCredentialCardData(from: parsedCard.attributes)
-                blocks.append(.credentialCard(id: allocateId(&nextId), data: data))
-                readAlone(parsedCard.trailingRemainder)
+                readAlone(card.trailingRemainder)
                 continue
             }
 
@@ -1527,60 +1486,29 @@ public enum AntigravityMarkdownParser: Sendable {
             return [makeTextBlock(text, allocateId(&nextId))]
         }
 
+        let chars = Array(text)
         var result: [MarkdownBlock] = []
-        var cursor = text.startIndex
+        var cursor = 0
         var emittedPrimary = false
 
-        while cursor < text.endIndex {
-            let remaining = text[cursor...]
-            let nextEmbed = findNextCustomEmbedTag(in: remaining)
-            guard let found = nextEmbed else {
-                let tail = String(remaining).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !tail.isEmpty {
-                    let block: MarkdownBlock = emittedPrimary
-                        ? .paragraph(id: allocateId(&nextId), inlines: parseInlines(tail, referenceLinks: context.referenceLinks))
-                        : makeTextBlock(tail, allocateId(&nextId))
-                    result.append(block)
-                    emittedPrimary = true
-                }
-                break
-            }
-
-            let prefix = String(text[cursor..<found.range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !prefix.isEmpty {
-                let block: MarkdownBlock = emittedPrimary
-                    ? .paragraph(id: allocateId(&nextId), inlines: parseInlines(prefix, referenceLinks: context.referenceLinks))
-                    : makeTextBlock(prefix, allocateId(&nextId))
-                result.append(block)
-                emittedPrimary = true
-            }
-
-            if found.tagName == "agent-embed" {
-                let src = found.attributes["src"] ?? found.attributes["href"] ?? found.attributes["url"] ?? ""
-                let title = found.attributes["title"] ?? found.attributes["alt"] ?? found.attributes["label"]
-                result.append(
-                    .agentEmbed(
-                        id: allocateId(&nextId),
-                        src: src,
-                        title: title,
-                        kind: MarkdownEmbedKind.detect(from: src),
-                        attributes: found.attributes,
-                        isStreamingIncomplete: found.isIncomplete
-                    )
-                )
-            } else if found.tagName == "plugin-card" {
-                let catalogId = found.attributes["catalog-id"]
-                    ?? found.attributes["catalogid"]
-                    ?? found.attributes["id"]
-                    ?? "plugin"
-                let title = found.attributes["title"] ?? found.attributes["name"]
-                result.append(.pluginCard(id: allocateId(&nextId), catalogId: catalogId, title: title))
-            } else if found.tagName == "credential-card" {
-                result.append(.credentialCard(id: allocateId(&nextId), data: makeCredentialCardData(from: found.attributes)))
-            }
-
-            cursor = found.range.upperBound
+        func appendText(upTo end: Int) {
+            let chunk = String(chars[cursor..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !chunk.isEmpty else { return }
+            let block: MarkdownBlock = emittedPrimary
+                ? .paragraph(id: allocateId(&nextId), inlines: parseInlines(chunk, referenceLinks: context.referenceLinks))
+                : makeTextBlock(chunk, allocateId(&nextId))
+            result.append(block)
+            emittedPrimary = true
         }
+
+        for card in findCards(in: chars) {
+            appendText(upTo: card.range.lowerBound)
+            result.append(
+                cardBlock(card.tagName, attributes: card.attributes, isIncomplete: card.isIncomplete, id: allocateId(&nextId))
+            )
+            cursor = card.range.upperBound
+        }
+        appendText(upTo: chars.count)
 
         return result
     }
@@ -2320,77 +2248,127 @@ public enum AntigravityMarkdownParser: Sendable {
         }
     }
 
-    private static func findNextCustomEmbedTag(
-        in slice: Substring
-    ) -> (tagName: String, range: Range<String.Index>, attributes: [String: String], isIncomplete: Bool)? {
-        // Scan character-by-character outside inline backtick code spans so literal `` `<agent-embed>` `` stays code.
-        let subStr = String(slice)
-        let chars = Array(subStr)
+    /// Reads the comments and cards at the start of a line that follow each other, in one pass however many there are.
+    /// `rest` is what stands behind the last one.
+    private static func consumeLeadingCards(_ line: String, nextId: inout Int) -> (blocks: [MarkdownBlock], rest: String) {
+        let chars = Array(line)
+        var rest = chars[...]
+        var blocks: [MarkdownBlock] = []
+
+        while true {
+            if rest.starts(with: "<!--") {
+                let close = findSequence(chars, target: ["-", "-", ">"], from: rest.startIndex, end: rest.endIndex, stopAtNewline: false)
+                rest = trimming(rest[(close.map { $0 + 3 } ?? rest.endIndex)...], .whitespaces)
+            } else if let tagName = cardTag(in: rest) {
+                let end = endOfCard(chars, tagName: tagName, start: rest.startIndex, end: rest.endIndex) ?? rest.endIndex
+                let card = consumeCustomElementBlock(lines: [String(rest[..<end])], startIndex: 0, tagName: tagName)
+                blocks.append(
+                    cardBlock(tagName, attributes: card.attributes, isIncomplete: card.isIncomplete, id: allocateId(&nextId))
+                )
+                // The card leaves something behind only if its closing tag also stands in one of its attributes.
+                rest = trimming(rest[(end - card.trailingRemainder.count)...], .whitespacesAndNewlines)
+            } else {
+                return (blocks, String(rest))
+            }
+        }
+    }
+
+    private static func trimming(_ slice: ArraySlice<Character>, _ set: CharacterSet) -> ArraySlice<Character> {
+        func isTrimmed(_ ch: Character) -> Bool { ch.unicodeScalars.allSatisfy(set.contains) }
+        let head = slice.drop(while: isTrimmed)
+        return head.dropLast(head.reversed().prefix(while: isTrimmed).count)
+    }
+
+    /// Finds the cards inside a text in one pass. In a code span `` `<agent-embed>` `` stays code.
+    private static func findCards(
+        in chars: [Character]
+    ) -> [(tagName: String, range: Range<Int>, attributes: [String: String], isIncomplete: Bool)] {
+        var cards: [(tagName: String, range: Range<Int>, attributes: [String: String], isIncomplete: Bool)] = []
+        // Cards that aren't closed any more: they need no search to the end each time.
+        var neverClosed: Set<String> = []
         var i = 0
-        var matchedOffset: Int? = nil
-        var matchedTagName: String = ""
 
         while i < chars.count {
             if chars[i] == "`" {
                 var ticks = 0
                 while i + ticks < chars.count && chars[i + ticks] == "`" { ticks += 1 }
-                if let close = findExactBacktickRun(chars, length: ticks, from: i + ticks, end: chars.count) {
-                    i = close + ticks
-                    continue
-                }
+                i = findExactBacktickRun(chars, length: ticks, from: i + ticks, end: chars.count) ?? i
                 i += ticks
                 continue
             }
-            if chars[i] == "<" {
-                let tail = String(chars[i...])
-                if hasCaseInsensitivePrefix(tail, "<agent-embed") {
-                    matchedOffset = i
-                    matchedTagName = "agent-embed"
-                    break
-                }
-                if hasCaseInsensitivePrefix(tail, "<plugin-card") {
-                    matchedOffset = i
-                    matchedTagName = "plugin-card"
-                    break
-                }
-                if hasCaseInsensitivePrefix(tail, "<credential-card") {
-                    matchedOffset = i
-                    matchedTagName = "credential-card"
-                    break
-                }
+            guard let tagName = cardTag(in: chars[i...]) else {
+                i += 1
+                continue
             }
-            i += 1
-        }
-
-        guard let startCharOffset = matchedOffset else { return nil }
-        let origStart = slice.index(slice.startIndex, offsetBy: startCharOffset)
-
-        if let gtIdx = findTagClosingBracket(chars, openAt: startCharOffset, end: chars.count) {
-            let inside = String(chars[(startCharOffset + 1)..<gtIdx]).trimmingCharacters(in: .whitespaces)
+            guard let gtIdx = findTagClosingBracket(chars, openAt: i, end: chars.count) else {
+                // Unclosed streaming tag at end of paragraph
+                let (_, attrs) = parseTagNameAndAttributes(String(chars[(i + 1)...]))
+                cards.append((tagName, i..<chars.count, attrs, true))
+                break
+            }
+            let inside = String(chars[(i + 1)..<gtIdx]).trimmingCharacters(in: .whitespaces)
             let isSelfClosing = inside.hasSuffix("/")
             let cleaned = isSelfClosing ? String(inside.dropLast()).trimmingCharacters(in: .whitespaces) : inside
-            let (_, attrs) = parseTagNameAndAttributes(cleaned)
+            var end = gtIdx + 1
+            if !isSelfClosing, !neverClosed.contains(tagName) {
+                if let afterClose = endOfClosingTag(chars, tagName: tagName, from: end, end: chars.count) {
+                    end = afterClose
+                } else {
+                    neverClosed.insert(tagName)
+                }
+            }
+            cards.append((tagName, i..<end, parseTagNameAndAttributes(cleaned).attributes, false))
+            i = end
+        }
+        return cards
+    }
 
-            if isSelfClosing {
-                let consumed = (gtIdx + 1) - startCharOffset
-                let endIdx = slice.index(origStart, offsetBy: consumed, limitedBy: slice.endIndex) ?? slice.endIndex
-                return (matchedTagName, origStart..<endIdx, attrs, false)
-            }
-            let closeToken = "</\(matchedTagName)>"
-            let afterOpen = String(chars[(gtIdx + 1)...])
-            if let closeRange = afterOpen.range(of: closeToken, options: .caseInsensitive) {
-                let closeTailCount = afterOpen.distance(from: afterOpen.startIndex, to: closeRange.upperBound)
-                let consumed = ((gtIdx + 1) - startCharOffset) + closeTailCount
-                let endIdx = slice.index(origStart, offsetBy: consumed, limitedBy: slice.endIndex) ?? slice.endIndex
-                return (matchedTagName, origStart..<endIdx, attrs, false)
-            }
-            let consumed = (gtIdx + 1) - startCharOffset
-            let endIdx = slice.index(origStart, offsetBy: consumed, limitedBy: slice.endIndex) ?? slice.endIndex
-            return (matchedTagName, origStart..<endIdx, attrs, false)
-        } else {
-            // Unclosed streaming tag at end of paragraph
-            let (_, attrs) = parseTagNameAndAttributes(String(chars[(startCharOffset + 1)...]))
-            return (matchedTagName, origStart..<slice.endIndex, attrs, true)
+    /// The name of the card that a text starts with. Looks no further than the name.
+    private static func cardTag(in text: ArraySlice<Character>) -> String? {
+        guard text.first == "<" else { return nil }
+        return cardTags.first { hasCaseInsensitivePrefix(String(text.prefix($0.count + 2)), "<\($0)") }
+    }
+
+    /// Where the card that opens at `start` ends: behind its `/>` or its closing tag. `nil` if it has neither.
+    private static func endOfCard(_ chars: [Character], tagName: String, start: Int, end: Int) -> Int? {
+        guard let gtIdx = findTagClosingBracket(chars, openAt: start, end: end) else { return nil }
+        let inside = String(chars[(start + 1)..<gtIdx]).trimmingCharacters(in: .whitespaces)
+        return inside.hasSuffix("/") ? gtIdx + 1 : endOfClosingTag(chars, tagName: tagName, from: gtIdx + 1, end: end)
+    }
+
+    private static func endOfClosingTag(_ chars: [Character], tagName: String, from: Int, end: Int) -> Int? {
+        let close = "</\(tagName)>"
+        let length = close.count
+        var i = from
+        while i + length <= end {
+            if chars[i] == "<", String(chars[i..<(i + length)]).lowercased() == close { return i + length }
+            i += 1
+        }
+        return nil
+    }
+
+    private static func cardBlock(
+        _ tagName: String,
+        attributes: [String: String],
+        isIncomplete: Bool,
+        id: Int
+    ) -> MarkdownBlock {
+        switch tagName {
+        case "plugin-card":
+            let catalogId = attributes["catalog-id"] ?? attributes["catalogid"] ?? attributes["id"] ?? "plugin"
+            return .pluginCard(id: id, catalogId: catalogId, title: attributes["title"] ?? attributes["name"])
+        case "credential-card":
+            return .credentialCard(id: id, data: makeCredentialCardData(from: attributes))
+        default:
+            let src = attributes["src"] ?? attributes["href"] ?? attributes["url"] ?? ""
+            return .agentEmbed(
+                id: id,
+                src: src,
+                title: attributes["title"] ?? attributes["alt"] ?? attributes["label"],
+                kind: MarkdownEmbedKind.detect(from: src),
+                attributes: attributes,
+                isStreamingIncomplete: isIncomplete
+            )
         }
     }
 

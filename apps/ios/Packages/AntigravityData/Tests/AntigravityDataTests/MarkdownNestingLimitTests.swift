@@ -168,4 +168,37 @@ final class MarkdownNestingLimitTests: XCTestCase {
     func testARestOfALineIsReadOnItsOwn() {
         XCTAssertEqual(outline("<plugin-card catalog-id=\"x\"/> ```\n> a"), ["card x", "code[] ", "quote(p a)"])
     }
+
+    func testARunOfCardsAndCommentsKeepsItsOrder() {
+        let x = "<plugin-card catalog-id=\"x\"/>"
+        let y = "<Plugin-Card catalog-id=\"y\"> </PLUGIN-card>"
+        XCTAssertEqual(outline("\(x)<!-- a -->\(y) <!-- b --> \(x) - c\n- d"), ["card x", "card y", "card x", "0 - c", "0 - d"])
+        XCTAssertEqual(outline("- a \(x)\(y) b \(x)"), ["0 - a", "card x", "card y", "p b", "card x"])
+        // A comment or a card that isn't closed takes the rest of its line. Inside a text a card takes only its tag.
+        XCTAssertEqual(outline("\(x) <!-- a \(y)\nb"), ["card x", "p b"])
+        XCTAssertEqual(outline("\(x) <plugin-card catalog-id=\"z\"> a \(x)\nb"), ["card x", "card z", "p b"])
+        XCTAssertEqual(outline("a <plugin-card catalog-id=\"z\"> b \(x)"), ["p a", "card z", "p b", "card x"])
+    }
+
+    func testManyCommentsAndCardsOnOneLineStayLinear() {
+        let samples = [
+            "<!-- c -->", "<agent-embed src=\"a.html\"/>", "<plugin-card catalog-id=\"x\"></plugin-card>",
+            "<!-- c --> <credential-card kind=\"k\"/>", "a <agent-embed src=\"a.html\"/>", "a <agent-embed src=\"a.html\">"
+        ]
+        for sample in samples {
+            for start in ["", "- ", "text "] {
+                func time(_ count: Int) -> TimeInterval {
+                    let markdown = start + String(repeating: sample, count: count) + " end"
+                    let begin = Date()
+                    XCTAssertFalse(AntigravityMarkdownParser.parse(markdown).isEmpty)
+                    return Date().timeIntervalSince(begin)
+                }
+                _ = time(50)
+                let small = time(500)
+                let large = time(2_000)
+                // Four times the text: about four times the time. Sixteen would be quadratic.
+                XCTAssertLessThan(large, max(small, 0.005) * 10, start + sample)
+            }
+        }
+    }
 }

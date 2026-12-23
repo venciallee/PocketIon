@@ -643,6 +643,8 @@ public object AntigravityMarkdownParser {
         val segments = mutableListOf<MarkdownBlock>()
         var idx = 0
         val currentText = StringBuilder()
+        // Behind the last closing tag no card is closed any more, so none needs a search to the end of the text.
+        val lastCloseTag by lazy(LazyThreadSafetyMode.NONE) { text.lastIndexOf("</agent-embed>", ignoreCase = true) }
 
         fun flushText() {
             val s = currentText.toString().trim()
@@ -666,15 +668,14 @@ public object AntigravityMarkdownParser {
             }
             if (text.regionMatches(idx, "<agent-embed", 0, "<agent-embed".length, ignoreCase = true)) {
                 flushText()
-                val closeTag = text.indexOf("</agent-embed>", idx, ignoreCase = true)
                 val gtIdx = text.indexOf('>', idx)
                 val tagEnd: Int
                 val tagRaw: String
                 if (gtIdx >= 0 && text.substring(idx, gtIdx + 1).trimEnd().endsWith("/>")) {
                     tagEnd = gtIdx + 1
                     tagRaw = text.substring(idx, tagEnd)
-                } else if (closeTag >= 0) {
-                    tagEnd = closeTag + "</agent-embed>".length
+                } else if (idx < lastCloseTag) {
+                    tagEnd = text.indexOf("</agent-embed>", idx, ignoreCase = true) + "</agent-embed>".length
                     tagRaw = text.substring(idx, tagEnd)
                 } else if (gtIdx >= 0) {
                     tagEnd = gtIdx + 1
