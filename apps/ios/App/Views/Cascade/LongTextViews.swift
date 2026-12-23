@@ -371,7 +371,12 @@ public struct LongTextViewerView: View {
             onEdit: onEdit,
             containerAccessibilityIdentifier: "sheet-long-text-viewer"
         ) {
-            bodyContent
+            // Clears the floating top bar and the bottom action pill, like the artifact viewer.
+            ScrollView {
+                bodyContent
+                    .padding(.top, 56)
+                    .padding(.bottom, 88)
+            }
         }
         .onDisappear {
             copyResetTask?.cancel()

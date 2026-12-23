@@ -609,7 +609,8 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                         WatchRemoteCommand(
                             kind: .denyCommand,
                             cascadeId: approval.cascadeId,
-                            stepIndex: approval.stepIndex
+                            stepIndex: approval.stepIndex,
+                            approvalRequestId: approval.requestId
                         )
                     )
                     guard ack.accepted else {
@@ -674,6 +675,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                     kind: .approveCommand,
                     cascadeId: approval.cascadeId,
                     stepIndex: approval.stepIndex,
+                    approvalRequestId: approval.requestId,
                     approvalScope: .once,
                     wristVerified: true
                 )

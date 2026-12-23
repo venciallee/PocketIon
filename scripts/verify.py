@@ -458,6 +458,19 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 tail_log=filter_noise_lines(rvc_out)[-args.tail_lines :],
             )
 
+    xcode_cloud_path = SCRIPTS_DIR / "xcode_cloud.py"
+    if xcode_cloud_path.exists():
+        xc_rc, xc_out = run_subprocess([sys.executable, str(xcode_cloud_path), "--self-test"])
+        if xc_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 scripts/xcode_cloud.py --self-test",
+                summary="xcode_cloud.py --self-test failed",
+                tail_log=filter_noise_lines(xc_out)[-args.tail_lines :],
+            )
+
     ai_doc_review_path = SCRIPTS_DIR / "ai_doc_review.py"
     if ai_doc_review_path.exists():
         ai_rc, ai_out = run_subprocess([sys.executable, str(ai_doc_review_path), "--self-test"])

@@ -1180,6 +1180,7 @@ public final class WatchAppStore {
                 kind: .approveCommand,
                 cascadeId: approval.cascadeId,
                 stepIndex: approval.stepIndex,
+                approvalRequestId: approval.requestId,
                 approvalScope: .once,
                 confirmedByVoice: false,
                 wristVerified: true
@@ -1243,7 +1244,8 @@ public final class WatchAppStore {
         let command = WatchRemoteCommand(
             kind: .denyCommand,
             cascadeId: approval.cascadeId,
-            stepIndex: approval.stepIndex
+            stepIndex: approval.stepIndex,
+            approvalRequestId: approval.requestId
         )
 
         if isVerificationMode {

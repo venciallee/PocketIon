@@ -10,6 +10,8 @@
 [![Protocol](https://img.shields.io/badge/Protocol-Connect--RPC%20%2B%20Cloud%20Relay-2E9679?style=flat-square)](#5-how-it-interacts-with-antigravity)
 [![License: MIT](https://img.shields.io/badge/License-MIT-EBB365?style=flat-square)](LICENSE)
 
+[![Download on the App Store](https://img.shields.io/badge/Download%20on%20the-App%20Store-0D96F6?style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/us/app/pocketion/id6844347255)
+
 </div>
 
 ---
@@ -17,6 +19,9 @@
 ## 1. What Is This Project?
 
 **PocketIon** is an open-source **native iOS, Apple Watch, and Android client** for **Google Antigravity**, enabling **one-tap pairing and real-time remote control** of your Antigravity Desktop and Cloud agent sessions straight from your phone or wrist. Built with native UI (Swift 6 SwiftUI/UIKit on iOS & watchOS and Kotlin Jetpack Compose Material 3 on Android) backed by a shared Kotlin Multiplatform (KMP) protocol & domain core, it speaks directly to Antigravity's `LanguageServerService` with zero web-bundle overhead.
+
+- **Get the app**: the iOS app is on the [App Store](https://apps.apple.com/us/app/pocketion/id6844347255), though not yet in mainland China.
+- **Antigravity skills and best practices**: [Awesome-Antigravity](https://github.com/venciallee/Awesome-Antigravity), by the same author, has skills for Antigravity on macOS: Xcode and Instruments MCP setup, Gemini Mac App as a coding subagent, Codex Computer Use, and writing technical articles with figures.
 
 ---
 
@@ -172,6 +177,8 @@ bash scripts/sync-xcode.sh --install-hooks
 bash scripts/sync-xcode.sh --swift-only --open
 bash scripts/install-on-iphone.sh
 ```
+
+**Release builds on Xcode Cloud** (alternative to `ios-release.yml`): `ci_scripts/` generates the project and archives it. Create a workflow in Xcode with the `PocketIon` scheme, Xcode 27, a manual start condition, and an Archive action distributed to TestFlight. Before the first run, set the next build number in App Store Connect above the last uploaded one. Workflow variables are listed in `ci_scripts/ci_post_clone.sh`; the commit must have a green full E2E run.
 
 ### Android (Linux / macOS / Windows)
 

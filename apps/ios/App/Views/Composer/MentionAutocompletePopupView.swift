@@ -76,19 +76,7 @@ public struct MentionAutocompletePopupView: View {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return candidates
         }
-        let recentFiles = candidates.filter { $0.isRecent && ($0.category == .files || $0.category == .folder) }
-        let otherFiles = candidates.filter { !$0.isRecent && ($0.category == .files || $0.category == .folder) }
-        let conversations = candidates.filter { $0.category == .mentions }
-        let rules = candidates.filter { $0.category == .rules }
-        let plugins = candidates.filter { $0.category == .plugins }
-        let others = candidates.filter {
-            $0.category != .files
-                && $0.category != .folder
-                && $0.category != .mentions
-                && $0.category != .rules
-                && $0.category != .plugins
-        }
-        return recentFiles + otherFiles + conversations + rules + plugins + others
+        return MentionAutocompleteEngine.orderForBrowse(candidates)
     }
 
     private var resolvedHostNotice: MentionHostNotice? {
@@ -486,6 +474,7 @@ public struct ComposerMentionAutocompleteHostView: View {
     public var onDismiss: () -> Void
 
     @State private var mentionHostSearchResult: WorkspaceFileSearchResult = .empty
+    @State private var searchedWorkspaceKey: String = ""
     @State private var isSearchingMentionHostFiles: Bool = false
     @State private var mentionSearchRetryNonce: Int = 0
 
@@ -519,8 +508,12 @@ public struct ComposerMentionAutocompleteHostView: View {
         self.onDismiss = onDismiss
     }
 
+    private var workspaceKey: String {
+        "\(isCloudSession ? "cloud" : "local")|\(workspaceUri)|\(instanceUuidOverride ?? "")"
+    }
+
     private var searchTaskKey: String {
-        "\(isCloudSession ? "cloud" : "local")|\(workspaceUri)|\(instanceUuidOverride ?? "")|\(mentionContext.query)|\(mentionSearchRetryNonce)"
+        "\(workspaceKey)|\(mentionContext.query)|\(mentionSearchRetryNonce)"
     }
 
     private var resolvedHostDisplayName: String? {
@@ -575,15 +568,18 @@ public struct ComposerMentionAutocompleteHostView: View {
                 return
             }
             isSearchingMentionHostFiles = true
-            if !mentionContext.query.isEmpty {
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !Task.isCancelled else { return }
+            if searchedWorkspaceKey != workspaceKey {
+                searchedWorkspaceKey = workspaceKey
+                mentionHostSearchResult = .empty
             }
             let res = await store.searchWorkspaceFilesForMention(
                 query: mentionContext.query,
                 workspaceUri: workspaceUri,
                 isCloudSession: isCloudSession,
-                instanceUuidOverride: instanceUuidOverride
+                instanceUuidOverride: instanceUuidOverride,
+                previousFiles: mentionHostSearchResult.files,
+                typingDebounceMs: mentionContext.query.isEmpty ? 0 : 180,
+                onPartialResult: { mentionHostSearchResult = $0 }
             )
             guard !Task.isCancelled else { return }
             mentionHostSearchResult = res

@@ -1333,6 +1333,8 @@ extension AntigravitySessionStore {
         summaryPollingToken &+= 1
         let pollingToken = summaryPollingToken
         summaryPollingTask = Task { [weak self] in
+            var incompleteSyncAttempt = 0
+            var lastFullSyncAttemptAt = Date.distantPast
             defer {
                 if let self, self.summaryPollingToken == pollingToken {
                     self.summaryPollingTask = nil
@@ -1365,7 +1367,7 @@ extension AntigravitySessionStore {
                             && self.isCloudOnline
                             && !self.isCloudReauthRequired
                             && self.hasActiveCloudLiveTasks
-                        let needsFastActivePoll = needsFastLocalSync || needsFastCloudSync || hasIncompleteSync
+                        let needsFastActivePoll = needsFastLocalSync || needsFastCloudSync
                         let baseHeartbeat = isRelay
                             ? ConnectionPowerPolicy.relayTopologyHeartbeatInterval(
                                 isLowPowerMode: isLowPower,
@@ -1381,9 +1383,19 @@ extension AntigravitySessionStore {
                             channel: self.activeHost.channel,
                             isLowPowerMode: isLowPower
                         )
-                        let heartbeatInterval = needsFastActivePoll ? min(baseHeartbeat, activeSync) : baseHeartbeat
+                        let heartbeatInterval: TimeInterval = {
+                            if needsFastActivePoll { return min(baseHeartbeat, activeSync) }
+                            guard hasIncompleteSync else { return baseHeartbeat }
+                            return min(
+                                baseHeartbeat,
+                                ConnectionPowerPolicy.incompleteSyncRetryInterval(attempt: incompleteSyncAttempt)
+                            )
+                        }()
                         let referenceActivity: Date = {
-                            if needsFastLocalSync || hasIncompleteSync { return self.lastFullSyncAt }
+                            // An incomplete sync never moves `lastFullSyncAt`, so count from the last try as well.
+                            if needsFastLocalSync || hasIncompleteSync {
+                                return max(self.lastFullSyncAt, lastFullSyncAttemptAt)
+                            }
                             if needsFastCloudSync { return max(self.lastFullSyncAt, self.lastCloudActiveSyncAt) }
                             return isRelay ? self.lastRelayTopologyProbeAt : self.lastBackendActivityAt
                         }()
@@ -1471,9 +1483,16 @@ extension AntigravitySessionStore {
                     )
                     let heartbeatInterval = nowNeedsFastPoll ? min(baseHeartbeat, activeSyncInterval) : baseHeartbeat
                     let localFullSyncInterval = nowNeedsFastLocalSync ? activeSyncInterval : onlineFullSyncInterval
-                    let needsFullSync = Date().timeIntervalSince(self.lastFullSyncAt) >= localFullSyncInterval
-                        || !streamHealthy
-                        || self.hasIncompleteSummarySync
+                    let incompleteRetryInterval = ConnectionPowerPolicy.incompleteSyncRetryInterval(
+                        attempt: incompleteSyncAttempt
+                    )
+                    // Running tasks keep their own pace while another host has not answered.
+                    let isIncompleteRetryDue = Date().timeIntervalSince(lastFullSyncAttemptAt)
+                        >= (nowNeedsFastLocalSync ? min(incompleteRetryInterval, activeSyncInterval) : incompleteRetryInterval)
+                    let needsFullSync = !streamHealthy
+                        || (self.hasIncompleteSummarySync
+                            ? isIncompleteRetryDue
+                            : Date().timeIntervalSince(self.lastFullSyncAt) >= localFullSyncInterval)
                     let needsCloudOnlySync = !needsFullSync
                         && nowNeedsFastCloudSync
                         && Date().timeIntervalSince(max(self.lastFullSyncAt, self.lastCloudActiveSyncAt)) >= activeSyncInterval
@@ -1531,6 +1550,10 @@ extension AntigravitySessionStore {
                         cloudOnlyReconciliation: needsCloudOnlySync,
                         smartDecision: smartDecision
                     )
+                    if needsFullSync {
+                        lastFullSyncAttemptAt = Date()
+                        incompleteSyncAttempt = self.hasIncompleteSummarySync ? incompleteSyncAttempt + 1 : 0
+                    }
                 } else {
                     self.isInsideSummaryPollingTick = true
                     defer { self.isInsideSummaryPollingTick = false }
@@ -2673,6 +2696,7 @@ extension AntigravitySessionStore {
                 indexById[s.cascadeId] = i
             }
             var pendingNotificationTransitions: [(previous: CascadeSummary?, updated: CascadeSummary)] = []
+            var newlyUnreadCascadeIds: [String] = []
             var newlyInserted: [CascadeSummary] = []
 
             for decoded in upserts {
@@ -2836,7 +2860,8 @@ extension AntigravitySessionStore {
                     if existing.status != merged.status {
                         pendingNotificationTransitions.append((previous: existing, updated: merged))
                     }
-                    let existingLoadedExtent = CascadeStep.coveredStepExtent(in: stepsByCascadeId[cid] ?? [])
+                    let existingLoadedSteps = stepsByCascadeId[cid] ?? []
+                    let existingLoadedExtent = CascadeStep.coveredStepExtent(in: existingLoadedSteps)
                     let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
                     let needsActivityRead = (stepCountAdvanced || (timestampAdvanced && isActivelyRunningOrWaiting))
                         && !hasFreshRunningTail(cid, summary: merged)
@@ -2847,6 +2872,12 @@ extension AntigravitySessionStore {
                             reason: .runningStepDelta,
                             targetHostId: merged.originInstanceUuid
                         )
+                    } else if !merged.isArchived
+                        && (cid != activeCascadeId || activeRoute != .cascadeChat(cid))
+                        && merged.isUnread
+                        && (!existing.isUnread || hasNewActivity)
+                        && (existingLoadedSteps.isEmpty || hasUnfetchedSteps || !existing.isUnread) {
+                        newlyUnreadCascadeIds.append(cid)
                     }
                 } else {
                     var fresh = decoded
@@ -2863,6 +2894,9 @@ extension AntigravitySessionStore {
                     didMutateSummaries = true
                     if hadPriorSummaries && (fresh.status == .waiting || fresh.status == .blocked) {
                         pendingNotificationTransitions.append((previous: nil, updated: fresh))
+                    }
+                    if hadPriorSummaries && !fresh.isArchived && fresh.isUnread && cid != activeCascadeId {
+                        newlyUnreadCascadeIds.append(cid)
                     }
                     if cid == activeCascadeId {
                         activeChatNeedsStepSync = true
@@ -2913,6 +2947,9 @@ extension AntigravitySessionStore {
             }
             if !pendingNotificationTransitions.isEmpty {
                 processSummaryNotificationTransitions(pendingNotificationTransitions)
+            }
+            if !newlyUnreadCascadeIds.isEmpty {
+                scheduleConversationPreload(priorityCascadeIds: newlyUnreadCascadeIds)
             }
         }
 
@@ -6783,6 +6820,9 @@ extension AntigravitySessionStore {
     public func cancelConversationPreload() {
         conversationPreloadTask?.cancel()
         conversationPreloadTask = nil
+        deferredPreloadScheduleTask?.cancel()
+        deferredPreloadScheduleTask = nil
+        deferredPreloadPriorityCascadeIds.removeAll()
         conversationPreloadQueue.removeAll()
         hydratingCascadeIds.removeAll()
         for meta in inFlightPreloadMetaByCascadeId.values {
@@ -6831,6 +6871,7 @@ extension AntigravitySessionStore {
         guard !summaryById.isEmpty else { return }
 
         let isCloudRelay = (activeHost.channel == .cloudRelay)
+        let budget = currentNetworkBudget()
         let canWarmRelayLocalSteps = !isLowPowerModeEnabled && !isNetworkExpensiveOrConstrained
         let activeHostUuid = activeHost.instanceId
         let cloudIndex = makeSummaryCloudLookupIndex()
@@ -6854,20 +6895,53 @@ extension AntigravitySessionStore {
                     instanceId: summary.originInstanceUuid,
                     hostname: summary.originHostName
                 ) else { continue }
-                guard summary.stepCount <= Self.maxCloudRelayPreloadStepCount else { continue }
+                if !budget.allowBackgroundPreload {
+                    guard summary.stepCount <= Self.maxCloudRelayPreloadStepCount else { continue }
+                }
                 let isActiveHostLocal = summary.originInstanceUuid == nil || summary.originInstanceUuid == activeHostUuid
                 if !canWarmRelayLocalSteps && (!summary.needsTitleHydration || !isActiveHostLocal) {
                     continue
                 }
             }
-            let hasCachedSteps = !(stepsByCascadeId[cascadeId] ?? []).isEmpty
-            if (!summary.needsTitleHydration || settledEmptyTitleCascadeIds.contains(cascadeId)) && hasCachedSteps {
+            let existingSteps = stepsByCascadeId[cascadeId] ?? []
+            let hasUpToDateCachedSteps = !existingSteps.isEmpty
+                && (summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: existingSteps) >= summary.stepCount)
+            if (!summary.needsTitleHydration || settledEmptyTitleCascadeIds.contains(cascadeId)) && hasUpToDateCachedSteps {
                 continue
             }
             eligibleIds.append(cascadeId)
         }
         guard !eligibleIds.isEmpty else { return }
         scheduleConversationPreload(priorityCascadeIds: eligibleIds)
+    }
+
+    internal func scheduleDeferredConversationPreload(
+        until targetDate: Date,
+        priorityCascadeIds: [String],
+        expectedGeneration: UInt64
+    ) {
+        if !priorityCascadeIds.isEmpty {
+            var merged: [String] = []
+            var seen = Set<String>()
+            for cid in priorityCascadeIds + deferredPreloadPriorityCascadeIds {
+                guard !cid.isEmpty, seen.insert(cid).inserted else { continue }
+                merged.append(cid)
+                if merged.count >= 16 { break }
+            }
+            deferredPreloadPriorityCascadeIds = merged
+        }
+        let delaySeconds = max(0.01, targetDate.timeIntervalSinceNow + 0.05)
+        let delayNs = UInt64(min(delaySeconds, 60.0) * 1_000_000_000.0)
+        deferredPreloadScheduleTask?.cancel()
+        deferredPreloadScheduleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard let self, !Task.isCancelled else { return }
+            guard self.hostSwitchGeneration == expectedGeneration, !self.isNetworkingSuspended else { return }
+            self.deferredPreloadScheduleTask = nil
+            let pendingIds = self.deferredPreloadPriorityCascadeIds
+            self.deferredPreloadPriorityCascadeIds.removeAll()
+            self.scheduleConversationPreload(priorityCascadeIds: pendingIds)
+        }
     }
 
     /// Schedules bounded-concurrency background preloading of top recent conversations' steps and
@@ -6877,10 +6951,39 @@ extension AntigravitySessionStore {
         guard !isVerificationMode, !isNetworkingSuspended, isDeviceNetworkReachable else { return }
         guard isLiveBackendConnected || (hasPairedBackend && activeHost.isOnline) else { return }
         guard kmpEngine != nil || rpcClient != nil else { return }
-        guard isDeviceResourceIdleForPreload() else { return }
 
-        let budget = currentNetworkBudget()
+        let now = Date()
+        let budget = currentNetworkBudget(now: now.timeIntervalSince1970)
         guard budget.allowBackgroundPreload else { return }
+
+        let quietUntil = max(coldStartSettlingUntil, recoveryPreloadQuietUntil)
+        if now < quietUntil {
+            guard !isLowPowerModeEnabled, !isThermalThrottled, !isMemoryUnderPressure else { return }
+            scheduleDeferredConversationPreload(
+                until: quietUntil,
+                priorityCascadeIds: priorityCascadeIds,
+                expectedGeneration: hostSwitchGeneration
+            )
+            return
+        }
+
+        guard isDeviceResourceIdleForPreload(now: now) else { return }
+
+        var effectivePriorityCascadeIds = priorityCascadeIds
+        if !deferredPreloadPriorityCascadeIds.isEmpty {
+            var merged: [String] = []
+            var seen = Set<String>()
+            for cid in priorityCascadeIds + deferredPreloadPriorityCascadeIds where !cid.isEmpty {
+                if seen.insert(cid).inserted {
+                    merged.append(cid)
+                }
+            }
+            deferredPreloadPriorityCascadeIds.removeAll()
+            effectivePriorityCascadeIds = merged
+        }
+        deferredPreloadScheduleTask?.cancel()
+        deferredPreloadScheduleTask = nil
+        let priorityCascadeIds = effectivePriorityCascadeIds
 
         let isCloudRelay = (activeHost.channel == .cloudRelay)
         let activeHostUuid = activeHost.instanceId

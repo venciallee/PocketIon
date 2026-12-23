@@ -869,7 +869,10 @@ public struct AntigravityRootContainerView: View {
                   store.presentedSheet == nil else {
                 return
             }
-            KeyboardPipelinePrewarmer.prewarmIfNeeded()
+            // The default run-loop mode is paused while a finger is scrolling, so this never lands mid-scroll.
+            RunLoop.main.perform(inModes: [.default]) {
+                MainActor.assumeIsolated { KeyboardPipelinePrewarmer.prewarmIfNeeded() }
+            }
         }
     }
     #endif

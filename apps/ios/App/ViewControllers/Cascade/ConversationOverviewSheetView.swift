@@ -45,6 +45,8 @@ public struct ConversationOverviewSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isRefreshing: Bool = false
+    /// The cached list can be partial, so its size is shown only once the live refresh has finished.
+    @State private var hasSettledItemCount = false
     @State private var selectedTab: FilterTab = .all
     @State private var navigationPath: [DrilldownRoute] = []
 
@@ -180,10 +182,11 @@ public struct ConversationOverviewSheetView: View {
         let countText = totalItemCount == 1
             ? lang.t("1 item", "1 项")
             : lang.t("\(totalItemCount) items", "\(totalItemCount) 项")
+        let showsCount = totalItemCount > 0 && (hasSettledItemCount || store.isVerificationMode)
         if title.isEmpty {
-            return totalItemCount > 0 ? countText : ""
+            return showsCount ? countText : ""
         }
-        return totalItemCount > 0 ? "\(title) · \(countText)" : title
+        return showsCount ? "\(title) · \(countText)" : title
     }
 
     public var body: some View {
@@ -219,6 +222,7 @@ public struct ConversationOverviewSheetView: View {
         }
         .accessibilityIdentifier("sheet_conversation_overview")
         .task {
+            defer { hasSettledItemCount = true }
             guard !store.isVerificationMode,
                   store.hasPairedBackend || store.isLiveBackendConnected else { return }
             let hadCachedContent = hasAnyOverviewContent

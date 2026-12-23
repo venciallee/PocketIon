@@ -430,6 +430,12 @@ public struct AddContextSheetView: View {
         liveSearchResult = .empty
     }
 
+    private func showDirectoryListing(_ listing: WorkspaceFileSearchResult) {
+        isUsingDirectoryBrowse = true
+        directoryEntries = listing.files
+        liveSearchResult = listing
+    }
+
     private func navigateIntoDirectory(_ item: WorkspaceFileSearchItem) {
         var nextPath = RemoteFolderPathUtils.fileUriToPath(item.uri)
         while nextPath.count > 1 && nextPath.hasSuffix("/") { nextPath.removeLast() }
@@ -442,6 +448,7 @@ public struct AddContextSheetView: View {
             currentBrowsePath = nextPath
             directoryEntries = []
             liveSearchResult = .empty
+            isSearchingWorkspace = true
         }
     }
 
@@ -578,6 +585,12 @@ public struct AddContextSheetView: View {
                 instanceUuidOverride: instanceUuidOverride,
                 forceRefresh: false
             )
+            guard !Task.isCancelled else { return }
+            await store.prewarmComposerContext(
+                workspaceUri: workspaceUri,
+                isCloudSession: false,
+                instanceUuidOverride: instanceUuidOverride
+            )
         }
         .task(id: liveWorkspaceSearchTaskKey) {
             guard liveWorkspaceDrilldown != nil, !isCloudSession else {
@@ -585,6 +598,7 @@ public struct AddContextSheetView: View {
                 return
             }
             isSearchingWorkspace = true
+            defer { if !Task.isCancelled { isSearchingWorkspace = false } }
             let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             let forceRefresh = searchRetryNonce != consumedRetryNonce
             consumedRetryNonce = searchRetryNonce
@@ -596,14 +610,12 @@ public struct AddContextSheetView: View {
                     workspaceRootUri: resolvedRoot.isEmpty ? nil : resolvedRoot,
                     isCloudSession: false,
                     instanceUuidOverride: instanceUuidOverride,
-                    forceRefresh: forceRefresh
+                    forceRefresh: forceRefresh,
+                    onCachedResult: showDirectoryListing
                 )
                 guard !Task.isCancelled else { return }
                 if let browseRes {
-                    isUsingDirectoryBrowse = true
-                    directoryEntries = browseRes.files
-                    liveSearchResult = browseRes
-                    isSearchingWorkspace = false
+                    showDirectoryListing(browseRes)
                     return
                 }
                 // Host does not support ReadDir (or no local workspace root yet): fall back to flat SearchFiles
@@ -614,26 +626,26 @@ public struct AddContextSheetView: View {
                     workspaceUri: resolvedRoot.isEmpty ? workspaceUri : resolvedRoot,
                     isCloudSession: false,
                     instanceUuidOverride: instanceUuidOverride,
-                    limit: 50
+                    limit: 50,
+                    onPartialResult: { liveSearchResult = $0 }
                 )
                 guard !Task.isCancelled else { return }
                 liveSearchResult = fallbackRes
-                isSearchingWorkspace = false
                 return
             }
 
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled else { return }
             let result = await store.searchWorkspaceFilesForMention(
                 query: searchQuery,
                 workspaceUri: resolvedRoot.isEmpty ? workspaceUri : resolvedRoot,
                 isCloudSession: false,
                 instanceUuidOverride: instanceUuidOverride,
-                limit: 50
+                limit: 50,
+                previousFiles: liveSearchResult.files,
+                typingDebounceMs: 180,
+                onPartialResult: { liveSearchResult = $0 }
             )
             guard !Task.isCancelled else { return }
             liveSearchResult = result
-            isSearchingWorkspace = false
         }
     }
 
@@ -1027,8 +1039,7 @@ public struct AddContextSheetView: View {
                     Spacer(minLength: 4)
                     Button {
                         AntigravityHaptics.selection()
-                        liveSearchResult = .empty
-                        directoryEntries = []
+                        liveSearchResult = WorkspaceFileSearchResult(files: liveSearchResult.files)
                         searchRetryNonce += 1
                     } label: {
                         Text(lang.t("Retry", "重试"))

@@ -1033,10 +1033,12 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
     public var riskReason: String
     public var isWholeCommand: Bool?
     public var hostName: String?
+    /// Names the request shown here (see `ApprovalRequestReference`); sent back with the decision.
+    public var requestId: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, cascadeId, cascadeTitle, stepIndex, totalSteps, promptTitle, commandLine, relativeTimeLabel
-        case workingDirectory, detailSummary, riskLevel, riskReason, isWholeCommand, hostName
+        case workingDirectory, detailSummary, riskLevel, riskReason, isWholeCommand, hostName, requestId
     }
 
     public init(
@@ -1053,7 +1055,8 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         riskLevel: WatchApprovalRiskLevel? = nil,
         riskReason: String? = nil,
         isWholeCommand: Bool? = nil,
-        hostName: String? = nil
+        hostName: String? = nil,
+        requestId: String? = nil
     ) {
         let classified = WatchApprovalRiskClassifier.classify(commandLine: commandLine)
         self.id = id ?? "\(cascadeId)-step-\(stepIndex)"
@@ -1071,6 +1074,7 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.isWholeCommand = isWholeCommand
         let trimmedHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.hostName = (trimmedHost?.isEmpty == false ? trimmedHost : nil)
+        self.requestId = requestId
     }
 
     public init(from decoder: Decoder) throws {
@@ -1092,6 +1096,7 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.isWholeCommand = try container.decodeIfPresent(Bool.self, forKey: .isWholeCommand)
         let decodedHost = try container.decodeIfPresent(String.self, forKey: .hostName)?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.hostName = (decodedHost?.isEmpty == false ? decodedHost : nil)
+        self.requestId = try container.decodeIfPresent(String.self, forKey: .requestId)
     }
 
     /// Missing (`nil`) or `false` means NEVER offer Allow on the Watch.
@@ -1458,6 +1463,8 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
     public var deviceId: String?
     public var cascadeId: String?
     public var stepIndex: Int?
+    /// `WatchPendingApproval.requestId` of the request an approve or deny was taken on.
+    public var approvalRequestId: String?
     public var artifactPath: String?
     public var text: String?
     public var handoffTarget: WatchPhoneHandoffTarget?
@@ -1471,7 +1478,7 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
     public var createdAt: Date
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, deviceId, cascadeId, stepIndex, artifactPath, text, handoffTarget
+        case id, kind, deviceId, cascadeId, stepIndex, approvalRequestId, artifactPath, text, handoffTarget
         case approvalScope, confirmedByVoice, wristVerified, createdAt
     }
 
@@ -1481,6 +1488,7 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
         deviceId: String? = nil,
         cascadeId: String? = nil,
         stepIndex: Int? = nil,
+        approvalRequestId: String? = nil,
         artifactPath: String? = nil,
         text: String? = nil,
         handoffTarget: WatchPhoneHandoffTarget? = nil,
@@ -1494,6 +1502,7 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
         self.deviceId = deviceId
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
+        self.approvalRequestId = approvalRequestId
         self.artifactPath = artifactPath
         self.text = text
         self.handoffTarget = handoffTarget
@@ -1510,6 +1519,7 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
         self.deviceId = try container.decodeIfPresent(String.self, forKey: .deviceId)
         self.cascadeId = try container.decodeIfPresent(String.self, forKey: .cascadeId)
         self.stepIndex = try container.decodeIfPresent(Int.self, forKey: .stepIndex)
+        self.approvalRequestId = try container.decodeIfPresent(String.self, forKey: .approvalRequestId)
         self.artifactPath = try container.decodeIfPresent(String.self, forKey: .artifactPath)
         self.text = try container.decodeIfPresent(String.self, forKey: .text)
         self.handoffTarget = try container.decodeIfPresent(WatchPhoneHandoffTarget.self, forKey: .handoffTarget)
@@ -1604,6 +1614,7 @@ public enum WatchConnectivityCodec {
     public static let complicationDeepLinkScheme = "pocketion-watch"
     public static let handoffActivityType = "com.thousandtimes.pocketion.handoff"
     public static let approvalNotificationCategory = "POCKETION_APPROVAL_REQUEST"
+    public static let approvalRequestIdKey = "approvalRequestId"
     public static let allowActionIdentifier = "POCKETION_APPROVAL_ALLOW"
     public static let denyActionIdentifier = "POCKETION_APPROVAL_DENY"
     public static let replyVoiceActionIdentifier = "POCKETION_APPROVAL_REPLY_VOICE"
@@ -1941,7 +1952,8 @@ public enum WatchConnectivityCodec {
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
             detailSummary: (detail?.isEmpty == false ? detail : nil),
             isWholeCommand: isWholeCommand,
-            hostName: (hostName?.isEmpty == false ? hostName : nil)
+            hostName: (hostName?.isEmpty == false ? hostName : nil),
+            requestId: userInfo[approvalRequestIdKey] as? String
         )
     }
 }
@@ -2841,10 +2853,13 @@ public enum WatchCompanionProjector {
         let req = waitingStep?.effectiveRequestedInteraction
         let wholeCommand: String? = [
             waitingStep?.runCommand?.proposedCommandLine,
-            waitingStep?.runCommand?.commandLine
+            waitingStep?.runCommand?.commandLine,
+            req?.runCommand?.proposedCommandLine
         ]
         .compactMap { $0 }
         .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        // The summary's title can describe another request, such as a subagent's.
+        let summaryTitle = waitingStep == nil ? summary.pendingInteractionTitle : nil
 
         let isWholeCommand: Bool
         let command: String
@@ -2859,7 +2874,8 @@ public enum WatchCompanionProjector {
                 req?.mcpToolName,
                 req?.askQuestion?.question,
                 req?.rawSummary,
-                summary.pendingInteractionTitle
+                waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) },
+                summaryTitle
             ]
             command = fallbackCandidates
                 .compactMap { $0 }
@@ -2882,7 +2898,7 @@ public enum WatchCompanionProjector {
 
         let cwd = waitingStep?.runCommand?.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = req?.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? summaryTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStepIndex = waitingStep?.stepIndex ?? max(1, summary.currentStepIndex)
         return WatchPendingApproval(
@@ -2896,7 +2912,8 @@ public enum WatchCompanionProjector {
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
             detailSummary: (detail?.isEmpty == false ? detail : nil),
             isWholeCommand: isWholeCommand,
-            hostName: (trimmedHost?.isEmpty == false ? trimmedHost : nil)
+            hostName: (trimmedHost?.isEmpty == false ? trimmedHost : nil),
+            requestId: waitingStep.map { ApprovalRequestReference(step: $0).encoded }
         )
     }
 

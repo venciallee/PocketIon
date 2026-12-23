@@ -298,7 +298,37 @@ public final class AntigravitySessionStore {
     public var isLoadingAutomations: Bool = false
     @ObservationIgnored internal var activeAutomationsLoadCount: Int = 0
     public var isMutatingAutomation: Bool = false
-    public var automationsErrorText: String? = nil
+    public var automationsErrorText: String? = nil {
+        didSet {
+            if automationsErrorText == nil { automationsErrorAutomationId = nil }
+        }
+    }
+    /// The automation `automationsErrorText` is about, if it is about one.
+    public internal(set) var automationsErrorAutomationId: String? = nil
+    /// Hosts whose automations could not be read last time; their last known automations stay listed.
+    public internal(set) var unavailableAutomationHosts: [UnavailableAutomationHost] = []
+    public internal(set) var isUnavailableAutomationsNoticeDismissed = false
+    /// Stays set after the user dismisses the message, because the list is still not up to date.
+    internal var didLastAutomationsReadFail = false
+    /// Changes with the set of hosts to read, so that an answer about the previous set is dropped.
+    @ObservationIgnored internal var automationsReadGeneration = 0
+    /// Hosts that failed to answer, as opposed to `offlineAutomationHostNames`.
+    public var unavailableAutomationHostNames: [String] {
+        unavailableAutomationHosts.filter { !$0.isOffline && !$0.needsSignIn }.map(\.name)
+    }
+    /// Hosts whose automations are missing until the user signs in again.
+    public var signInRequiredAutomationHostNames: [String] {
+        unavailableAutomationHosts.filter(\.needsSignIn).map(\.name)
+    }
+    public var offlineAutomationHostNames: [String] {
+        unavailableAutomationHosts.filter(\.isOffline).map(\.name)
+    }
+    /// True when every host answered, so an empty list really means that there are no automations.
+    public var hasCompleteAutomationList: Bool {
+        hasLoadedAutomations && !didLastAutomationsReadFail && unavailableAutomationHosts.isEmpty
+    }
+    /// False until the list has been read once, so an empty list is not mistaken for "no automations".
+    public var hasLoadedAutomations: Bool { lastAutomationsSyncAt != nil }
     public var isAutomationsAuthExpired: Bool = false
     public var cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState()
     public var isAuthorizingCloudTriggers: Bool = false
@@ -352,7 +382,7 @@ public final class AntigravitySessionStore {
             }
         }
     }
-    private static func sameStepArrayBuffer(_ lhs: [CascadeStep]?, _ rhs: [CascadeStep]?) -> Bool {
+    static func sameStepArrayBuffer(_ lhs: [CascadeStep]?, _ rhs: [CascadeStep]?) -> Bool {
         switch (lhs, rhs) {
         case (nil, nil): return true
         case (nil, _), (_, nil): return false
@@ -374,6 +404,7 @@ public final class AntigravitySessionStore {
             if lastObservedRawStreamingCascadeId == activeCascadeId || streamingIdleGraceCascadeId != nil {
                 reconcileStreamingIdleHysteresis()
             }
+            noteReplacedRequest(before: oldValue[activeCascadeId], after: stepsByCascadeId[activeCascadeId])
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
             // detects ANY mid-array mutation regardless of list size (39/40/41, 63/64/65, 218, 1000+)
@@ -444,7 +475,14 @@ public final class AntigravitySessionStore {
     }
     /// Monotonic revision per cascade bumped whenever precomputed `displayItems` are updated.
     public internal(set) var displayItemsRevisionByCascadeId: [String: UInt64] = [:]
-    public var pendingSubagentWaitingStepsByCascadeId: [String: [CascadeStep]] = [:]
+    public var pendingSubagentWaitingStepsByCascadeId: [String: [CascadeStep]] = [:] {
+        didSet {
+            noteReplacedRequest(
+                before: oldValue[activeCascadeId],
+                after: pendingSubagentWaitingStepsByCascadeId[activeCascadeId]
+            )
+        }
+    }
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
     internal var pendingApprovalChecks: [String: PendingApprovalCheck] = [:]
     @ObservationIgnored internal var checkingApprovalIDs = Set<UUID>()
@@ -1332,7 +1370,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public let launchResumeTimeline: LaunchResumeTimeline = LaunchResumeTimeline()
     internal var shortBackgroundGraceSeconds: TimeInterval = ConnectionPowerPolicy.shortBackgroundGraceSeconds
     internal var softOfflineConfirmDelaySeconds: TimeInterval = ConnectionPowerPolicy.softOfflineRecheckDelaySeconds
-    internal var automationRunNowPollDelaysSeconds: [TimeInterval] = [0.35, 0.65, 1.2, 2.0]
+    internal var automationRunNowPollDelaysSeconds: [TimeInterval] = [0.35, 0.65, 1.2, 2.0, 4.0, 8.0]
     internal var networkHandoffSettleSeconds: TimeInterval = ConnectionPowerPolicy.networkHandoffSettleSeconds
     @ObservationIgnored internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
     /// Cascade IDs whose fetched/preloaded steps confirmed an unresolved `.waiting`/`.blocked` step
@@ -1716,6 +1754,8 @@ public final class AntigravitySessionStore {
     }
     @ObservationIgnored internal var conversationPreloadTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var conversationPreloadQueue: [String] = []
+    @ObservationIgnored internal var deferredPreloadScheduleTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var deferredPreloadPriorityCascadeIds: [String] = []
     @ObservationIgnored internal var preloadAttemptedAtByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var completedPreloadedVersionByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var runningPreloadLastFetchedAtByCascadeId: [String: Date] = [:]
@@ -1771,6 +1811,11 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var summaryRevisionByHostKey: [String: Int64] = [:]
     @ObservationIgnored internal var confirmedSyncedAtByHostKey: [String: Date] = [:]
     @ObservationIgnored internal var cachedSlashCommandsByHostId: [String: [SlashCommandItem]] = [:]
+    /// Host + workspace whose `/` list the user opened last; background refreshes of other scopes never replace it.
+    @ObservationIgnored internal var slashMenuScopeKey: String? = nil
+    @ObservationIgnored internal var slashRefreshFlights: [SlashRefreshFlight] = []
+    /// Scopes whose full `/` catalog was loaded since sign-in.
+    @ObservationIgnored internal var loadedSlashScopeKeys: Set<String> = []
     @ObservationIgnored internal var activeRefreshCount: Int = 0
     @ObservationIgnored internal var locallyViewedAtByCascadeId: [String: Date] = [:]
     internal var optimisticActiveUntilByCascadeId: [String: Date] = [:]
@@ -2477,6 +2522,7 @@ public final class AntigravitySessionStore {
     internal var stepCacheSoftTtlSeconds: TimeInterval = 120.0
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
+    @ObservationIgnored internal var unreadRequests: [UnreadRequest] = []
     @ObservationIgnored internal var confirmedMessageMappingsByCascadeId: [String: [String: ConfirmedMessageMapping]] = [:]
     @ObservationIgnored internal var inFlightClientMessageIds: Set<String> = []
     @ObservationIgnored internal var nextSendSequence: Int64 = 0
@@ -4261,6 +4307,7 @@ public final class AntigravitySessionStore {
                 }
                 let hadPriorSummaries = !byId.isEmpty
                 var pendingNotificationTransitions: [(previous: CascadeSummary?, updated: CascadeSummary)] = []
+                var newlyUnreadCascadeIds: [String] = []
                 var shouldSyncActiveChat = false
 
                 for incoming in updatedSummaries {
@@ -4461,6 +4508,12 @@ public final class AntigravitySessionStore {
                                 reason: .runningStepDelta,
                                 targetHostId: merged.originInstanceUuid
                             )
+                        } else if !merged.isArchived
+                            && (!isViewingThisChat || self.activeRoute != .cascadeChat(self.activeCascadeId))
+                            && merged.isUnread
+                            && (!existing.isUnread || hasNewActivity)
+                            && (existingLoadedSteps.isEmpty || hasUnfetchedSteps || !existing.isUnread) {
+                            newlyUnreadCascadeIds.append(preferredCid)
                         }
                     } else {
                         var fresh = incoming
@@ -4478,6 +4531,13 @@ public final class AntigravitySessionStore {
                         }
                         if hadPriorSummaries && (fresh.status == .waiting || fresh.status == .blocked) {
                             pendingNotificationTransitions.append((previous: nil, updated: fresh))
+                        }
+                        if hadPriorSummaries
+                            && !fresh.isArchived
+                            && fresh.isUnread
+                            && cid != self.activeCascadeId
+                            && !AntigravityCloudDetector.matchesCascadeIdentifier(cid, self.activeCascadeId) {
+                            newlyUnreadCascadeIds.append(cid)
                         }
                         if cid == self.activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(cid, self.activeCascadeId) {
                             let loadedSteps = self.stepsByCascadeId[cid] ?? self.stepsByCascadeId[self.activeCascadeId] ?? []
@@ -4589,6 +4649,9 @@ public final class AntigravitySessionStore {
                         forceRefresh: false,
                         cancelInFlight: false
                     )
+                }
+                if !newlyUnreadCascadeIds.isEmpty {
+                    self.scheduleConversationPreload(priorityCascadeIds: newlyUnreadCascadeIds)
                 }
     }
 

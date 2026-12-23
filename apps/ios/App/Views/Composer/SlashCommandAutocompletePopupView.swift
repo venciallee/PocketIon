@@ -9,6 +9,7 @@ import AntigravityData
 /// - No section headers, no dividers, no close button: one muted hint line (`"Commands and skills"`)
 ///   and each row states its kind on the right (`Command`, `Skill`, or `PocketIon`).
 /// - First row is highlighted and selected on Return; swipe down to dismiss.
+/// - With no rows (a typed query that no loaded command matches yet) it shows one loading line.
 public struct SlashCommandAutocompletePopupView: View {
     public var commands: [SlashCommandItem]
     public var workspaceName: String?
@@ -128,32 +129,20 @@ public struct SlashCommandAutocompletePopupView: View {
             }
             .accessibilityIdentifier("composer-slash-hint")
 
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    ForEach(items) { cmd in
-                        commandRow(cmd, isHighlighted: cmd.id == firstCommand?.id)
-                    }
-                }
-                .padding(.horizontal, PocketIonSpacing.s6)
-                .padding(.bottom, PocketIonSpacing.s6)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                    if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
-                        measuredContentHeight = newHeight
-                    }
-                }
+            if items.isEmpty {
+                Text(language.t("Loading skills…", "正在加载技能…"))
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+                    .padding(.bottom, 12)
+                    .contentShape(Rectangle())
+                    .gesture(swipeDownDismissGesture)
+                    .accessibilityIdentifier("composer-slash-awaiting")
+            } else {
+                commandList(items, firstCommand: firstCommand)
             }
-            .frame(height: resolvedScrollHeight(rowCount: items.count))
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y < -44
-            } action: { _, pulledPastTop in
-                if pulledPastTop && !hasTriggeredOverscrollDismiss {
-                    hasTriggeredOverscrollDismiss = true
-                    onDismiss()
-                } else if !pulledPastTop && hasTriggeredOverscrollDismiss {
-                    hasTriggeredOverscrollDismiss = false
-                }
-            }
-            .antigravitySoftVerticalScrollEdges()
         }
         .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.menu)
         .onChange(of: firstCommand?.id, initial: true) { _, _ in
@@ -161,6 +150,35 @@ public struct SlashCommandAutocompletePopupView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-slash-popup")
+    }
+
+    private func commandList(_ items: [SlashCommandItem], firstCommand: SlashCommandItem?) -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                ForEach(items) { cmd in
+                    commandRow(cmd, isHighlighted: cmd.id == firstCommand?.id)
+                }
+            }
+            .padding(.horizontal, PocketIonSpacing.s6)
+            .padding(.bottom, PocketIonSpacing.s6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
+                    measuredContentHeight = newHeight
+                }
+            }
+        }
+        .frame(height: resolvedScrollHeight(rowCount: items.count))
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y < -44
+        } action: { _, pulledPastTop in
+            if pulledPastTop && !hasTriggeredOverscrollDismiss {
+                hasTriggeredOverscrollDismiss = true
+                onDismiss()
+            } else if !pulledPastTop && hasTriggeredOverscrollDismiss {
+                hasTriggeredOverscrollDismiss = false
+            }
+        }
+        .antigravitySoftVerticalScrollEdges()
     }
 
     private func commandRow(_ cmd: SlashCommandItem, isHighlighted: Bool) -> some View {

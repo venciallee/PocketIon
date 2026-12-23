@@ -2387,6 +2387,8 @@ public struct LocalNotificationEvent: Sendable, Equatable {
     public let stepIndex: Int
     public let totalSteps: Int
     public let pendingActionPreview: String?
+    /// The request `body` describes; Allow and Deny act on this one only. `nil` when it is unknown.
+    public let approvalStep: CascadeStep?
 
     public init(
         id: String,
@@ -2397,7 +2399,8 @@ public struct LocalNotificationEvent: Sendable, Equatable {
         isApproval: Bool,
         stepIndex: Int = 1,
         totalSteps: Int = 1,
-        pendingActionPreview: String? = nil
+        pendingActionPreview: String? = nil,
+        approvalStep: CascadeStep? = nil
     ) {
         self.id = id
         self.cascadeId = cascadeId
@@ -2408,6 +2411,7 @@ public struct LocalNotificationEvent: Sendable, Equatable {
         self.stepIndex = stepIndex
         self.totalSteps = totalSteps
         self.pendingActionPreview = pendingActionPreview
+        self.approvalStep = approvalStep
     }
 }
 
@@ -2448,6 +2452,12 @@ public enum NotificationPolicy: Sendable {
             || settledFromActiveRun
     }
 
+    private static let approvalNotSentPrefix = "approval-not-sent-"
+
+    public static func approvalNotSentIdentifier(forCascadeId cascadeId: String) -> String {
+        approvalNotSentPrefix + cascadeId
+    }
+
     /// Returns ONLY the delivered notification identifiers belonging to `cascadeId`, ensuring
     /// interacting with or opening one task never dismisses notifications for other tasks.
     public static func matchingIdentifiersToClear(
@@ -2457,6 +2467,8 @@ public enum NotificationPolicy: Sendable {
         let trimmed = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         return delivered.compactMap { item in
+            // A decision that was not sent opens its conversation, which must not clear the notice about it.
+            guard !item.identifier.hasPrefix(approvalNotSentPrefix) else { return nil }
             let matchesUserInfo = item.userInfoCascadeId.map {
                 $0 == trimmed || AntigravityCloudDetector.matchesCascadeIdentifier($0, trimmed)
             } ?? false

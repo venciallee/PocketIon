@@ -106,8 +106,7 @@ public final class NotificationCoordinator: NSObject {
         let summary = activeStore?.summaries.first(where: {
             $0.cascadeId == event.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, event.cascadeId)
         })
-        let waitingStep = activeStore?.pendingWaitingSteps(for: event.cascadeId).last
-            ?? summary?.pendingWaitingSteps.last(where: \.isWaitingForUser)
+        let waitingStep = event.approvalStep
         let isApproval = event.isApproval
             || summary?.status == .waiting
             || summary?.status == .blocked
@@ -129,6 +128,10 @@ public final class NotificationCoordinator: NSObject {
             content.categoryIdentifier = WatchConnectivityCodec.approvalNotificationCategory
             info["cascadeTitle"] = summary?.title ?? event.title
             info["stepIndex"] = waitingStep?.stepIndex ?? max(1, event.stepIndex)
+            // `stepIndex` may be a progress number; only this names what Allow approves.
+            if let waitingStep {
+                info[WatchConnectivityCodec.approvalRequestIdKey] = ApprovalRequestReference(step: waitingStep).encoded
+            }
             info["totalSteps"] = max(event.totalSteps, summary?.totalSteps ?? 1, waitingStep?.stepIndex ?? 1)
             let permSpec = waitingStep?.effectiveRequestedInteraction?.permission
             let lowerPermAction = permSpec?.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
@@ -241,31 +244,81 @@ public final class NotificationCoordinator: NSObject {
         #endif
     }
 
+    /// Tells the user that a background Allow / Deny was not sent, so it never fails silently.
+    private func deliverApprovalNotSentNotice(cascadeId: String) {
+        #if canImport(UserNotifications) && os(iOS)
+        let isZh = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+        let content = UNMutableNotificationContent()
+        content.title = isZh ? "操作未发送" : "Decision not sent"
+        if attachedStore?.isCloudReauthRequired == true {
+            content.body = isZh
+                ? "Google 登录已过期。打开应用重新登录后再决定。"
+                : "Your Google sign-in expired. Open the app, sign in again, then decide."
+        } else {
+            content.body = isZh
+                ? "这条请求可能已变化，或暂时无法确认。打开对话查看后再决定。"
+                : "This request may have changed or could not be confirmed. Open the conversation to review it."
+        }
+        content.sound = .default
+        content.userInfo = ["cascadeId": cascadeId]
+        let request = UNNotificationRequest(
+            identifier: NotificationPolicy.approvalNotSentIdentifier(forCascadeId: cascadeId),
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request)
+        #endif
+    }
+
+    private func clearApprovalNotSentNotice(cascadeId: String) {
+        #if canImport(UserNotifications) && os(iOS)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(
+            withIdentifiers: [NotificationPolicy.approvalNotSentIdentifier(forCascadeId: cascadeId)]
+        )
+        #endif
+    }
+
     fileprivate func handleNotificationAction(
         actionIdentifier: String,
         cascadeId: String,
-        stepIndex: Int?,
+        requestId: String?,
         userText: String?
     ) async {
+        let isApprovalDecision = actionIdentifier == WatchConnectivityCodec.allowActionIdentifier
+            || actionIdentifier == WatchConnectivityCodec.denyActionIdentifier
+        if isApprovalDecision {
+            clearApprovalNotSentNotice(cascadeId: cascadeId)
+        }
+        guard let store = attachedStore else {
+            if isApprovalDecision {
+                deliverApprovalNotSentNotice(cascadeId: cascadeId)
+            }
+            return
+        }
         if !cascadeId.isEmpty {
             clearDeliveredNotifications(forCascadeId: cascadeId)
         }
-        guard let store = attachedStore else { return }
         switch actionIdentifier {
         case WatchConnectivityCodec.allowActionIdentifier:
-            await store.resolveNotificationApprovalAction(
+            let sent = await store.resolveNotificationApprovalAction(
                 cascadeId: cascadeId,
-                stepIndex: stepIndex,
+                requestId: requestId,
                 allow: true
             )
+            if !sent {
+                deliverApprovalNotSentNotice(cascadeId: cascadeId)
+            }
             WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             return
         case WatchConnectivityCodec.denyActionIdentifier:
-            await store.resolveNotificationApprovalAction(
+            let sent = await store.resolveNotificationApprovalAction(
                 cascadeId: cascadeId,
-                stepIndex: stepIndex,
+                requestId: requestId,
                 allow: false
             )
+            if !sent {
+                deliverApprovalNotSentNotice(cascadeId: cascadeId)
+            }
             WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             return
         case WatchConnectivityCodec.replyVoiceActionIdentifier:
@@ -303,12 +356,12 @@ extension NotificationCoordinator: UNUserNotificationCenterDelegate {
         let actionId = response.actionIdentifier
         let userInfo = response.notification.request.content.userInfo
         let cascadeId = (userInfo["cascadeId"] as? String) ?? ""
-        let stepIndex = userInfo["stepIndex"] as? Int
+        let requestId = userInfo[WatchConnectivityCodec.approvalRequestIdKey] as? String
         let userText = (response as? UNTextInputNotificationResponse)?.userText
         await NotificationCoordinator.shared.handleNotificationAction(
             actionIdentifier: actionId,
             cascadeId: cascadeId,
-            stepIndex: stepIndex,
+            requestId: requestId,
             userText: userText
         )
     }

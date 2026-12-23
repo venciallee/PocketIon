@@ -210,6 +210,10 @@ public struct KmpFederatedSyncResult: Sendable, Equatable {
     public let hasMoreCloudPages: Bool
     public let authoritativeSummaryInstanceUuids: [String]?
     public let authoritativeWorkspaceInstanceUuids: [String]?
+    /// Hosts the shared core refreshes in the background after returning. Absent here, but not missing.
+    public let backgroundSyncInstanceUuids: [String]
+    /// Same as `backgroundSyncInstanceUuids`, for Cloud.
+    public let cloudSyncsInBackground: Bool
 
     public var effectiveAuthoritativeSummaryInstanceUuids: [String] {
         authoritativeSummaryInstanceUuids ?? succeededInstanceUuids
@@ -230,7 +234,9 @@ public struct KmpFederatedSyncResult: Sendable, Equatable {
         latencyMs: Int = 0,
         hasMoreCloudPages: Bool = false,
         authoritativeSummaryInstanceUuids: [String]? = nil,
-        authoritativeWorkspaceInstanceUuids: [String]? = nil
+        authoritativeWorkspaceInstanceUuids: [String]? = nil,
+        backgroundSyncInstanceUuids: [String] = [],
+        cloudSyncsInBackground: Bool = false
     ) {
         self.workspaces = workspaces
         self.summaries = summaries
@@ -243,6 +249,8 @@ public struct KmpFederatedSyncResult: Sendable, Equatable {
         self.hasMoreCloudPages = hasMoreCloudPages
         self.authoritativeSummaryInstanceUuids = authoritativeSummaryInstanceUuids
         self.authoritativeWorkspaceInstanceUuids = authoritativeWorkspaceInstanceUuids
+        self.backgroundSyncInstanceUuids = backgroundSyncInstanceUuids
+        self.cloudSyncsInBackground = cloudSyncsInBackground
     }
 }
 
@@ -564,6 +572,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]?
 
+    /// Like `listAutomations`, but also names the hosts whose automations could not be read.
+    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult?
+
     func createAutomation(
         displayName: String,
         prompt: String,
@@ -808,6 +819,17 @@ public protocol AntigravityKmpEnginePort: Sendable {
         onPartialCommands: (@Sendable ([SlashCommandItem]) -> Void)?
     ) async throws -> AntigravityRPCClient.SlashCommandDiscoveryResult
 
+    /// `fetchSlashCommandsDetailed` that may answer from the engine's per-workspace catalog when it is
+    /// younger than 60s; `force == true` always asks the host.
+    func fetchSlashCommandsDetailed(
+        workspaceUris: [String],
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        force: Bool,
+        userInitiated: Bool,
+        onPartialCommands: (@Sendable ([SlashCommandItem]) -> Void)?
+    ) async throws -> AntigravityRPCClient.SlashCommandDiscoveryResult
+
     /// Toggles an installed plugin's enabled state on hosts supporting `TogglePlugin`.
     func togglePlugin(
         pluginId: String,
@@ -866,6 +888,29 @@ public protocol AntigravityKmpEnginePort: Sendable {
         isCloudSession: Bool,
         instanceUuidOverride: String?,
         forceRefresh: Bool
+    ) async throws -> WorkspaceFileSearchResult?
+
+    /// `searchWorkspaceFiles` that reports known rows at once and more as each host answer arrives.
+    /// Failed searches keep the known rows next to the error.
+    func searchWorkspaceFilesWithProgress(
+        query: String,
+        workspaceUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        limit: Int,
+        previousFiles: [WorkspaceFileSearchItem],
+        typingDebounceMs: Int,
+        onPartialResult: @escaping @Sendable (WorkspaceFileSearchResult) -> Void
+    ) async throws -> WorkspaceFileSearchResult
+
+    /// `browseWorkspaceDirectory` that reports the last known listing at once, then refreshes it.
+    func browseWorkspaceDirectoryWithProgress(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool,
+        onCachedResult: @escaping @Sendable (WorkspaceFileSearchResult) -> Void
     ) async throws -> WorkspaceFileSearchResult?
 
     /// Indicates whether the KMP engine natively synchronizes global and per-conversation permission settings.
@@ -1015,6 +1060,23 @@ public extension AntigravityKmpEnginePort {
             hasPartialPrimaryFailure: cmds == nil
         )
     }
+    func fetchSlashCommandsDetailed(
+        workspaceUris: [String],
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        force: Bool,
+        userInitiated: Bool,
+        onPartialCommands: (@Sendable ([SlashCommandItem]) -> Void)?
+    ) async throws -> AntigravityRPCClient.SlashCommandDiscoveryResult {
+        _ = force
+        return try await fetchSlashCommandsDetailed(
+            workspaceUris: workspaceUris,
+            cascadeId: cascadeId,
+            instanceUuidOverride: instanceUuidOverride,
+            userInitiated: userInitiated,
+            onPartialCommands: onPartialCommands
+        )
+    }
     func togglePlugin(
         pluginId: String,
         isEnabled: Bool,
@@ -1037,6 +1099,41 @@ public extension AntigravityKmpEnginePort {
         forceRefresh: Bool
     ) async throws -> WorkspaceFileSearchResult? {
         nil
+    }
+    func searchWorkspaceFilesWithProgress(
+        query: String,
+        workspaceUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        limit: Int,
+        previousFiles: [WorkspaceFileSearchItem],
+        typingDebounceMs: Int,
+        onPartialResult: @escaping @Sendable (WorkspaceFileSearchResult) -> Void
+    ) async throws -> WorkspaceFileSearchResult {
+        if typingDebounceMs > 0 { try await Task.sleep(for: .milliseconds(typingDebounceMs)) }
+        return try await searchWorkspaceFiles(
+            query: query,
+            workspaceUri: workspaceUri,
+            isCloudSession: isCloudSession,
+            instanceUuidOverride: instanceUuidOverride,
+            limit: limit
+        )
+    }
+    func browseWorkspaceDirectoryWithProgress(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool,
+        onCachedResult: @escaping @Sendable (WorkspaceFileSearchResult) -> Void
+    ) async throws -> WorkspaceFileSearchResult? {
+        try await browseWorkspaceDirectory(
+            directoryPath: directoryPath,
+            workspaceRootUri: workspaceRootUri,
+            isCloudSession: isCloudSession,
+            instanceUuidOverride: instanceUuidOverride,
+            forceRefresh: forceRefresh
+        )
     }
     func setAutoPinOnMessage(_ enabled: Bool) {}
     func pinConversation(
@@ -1492,6 +1589,13 @@ public extension AntigravityKmpEnginePort {
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]? {
         _ = targetInstanceUuid
         return try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts)
+    }
+
+    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult? {
+        try await listAutomations(
+            includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+            targetInstanceUuid: targetInstanceUuid
+        ).map { AutomationListResult(items: $0) }
     }
 
     func createAutomation(

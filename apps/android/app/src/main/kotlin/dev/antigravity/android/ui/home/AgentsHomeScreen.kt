@@ -713,6 +713,7 @@ fun AgentsHomeScreen(
     var mentionBrowseFilter by remember { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
     var mentionHostSearchResult by remember { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
     var isSearchingMentionHostFiles by remember { mutableStateOf(false) }
+    var mentionSearchScope by remember { mutableStateOf<Pair<String?, String?>?>(null) }
     var mentionSearchRetryNonce by remember { mutableStateOf(0) }
     var homeComposerHeightPx by remember { mutableIntStateOf(0) }
     val homeAutocompleteActionHolder = remember {
@@ -754,7 +755,17 @@ fun AgentsHomeScreen(
         }
     }
 
-    val isHomeSlashPopupOpen = homeSlashMatches.isNotEmpty()
+    // Also stays open, with a loading line, while a typed `/query` waits for skills that are still loading.
+    val isHomeSlashPopupOpen = homeSlashMatches.isNotEmpty() || (
+        composerDraftOverride == null &&
+            !isSlashPopupDismissed &&
+            settingsState.isRefreshingSlashCommands &&
+            coordinator.isAwaitingSlashMatches(
+                draft = draftText,
+                hasMatches = false,
+                isRemoteAgent = isSelectedProjectCloud,
+            )
+        )
     LaunchedEffect(
         isHomeSlashPopupOpen,
         isSelectedProjectCloud,
@@ -787,14 +798,14 @@ fun AgentsHomeScreen(
         }
     }
 
-    val homeMentionContext = remember(draftText, composerDraftOverride, isMentionPopupDismissed, homeSlashMatches) {
-        if (composerDraftOverride != null || isMentionPopupDismissed || homeSlashMatches.isNotEmpty()) {
+    val homeMentionContext = remember(draftText, composerDraftOverride, isMentionPopupDismissed, isHomeSlashPopupOpen) {
+        if (composerDraftOverride != null || isMentionPopupDismissed || isHomeSlashPopupOpen) {
             null
         } else {
             dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(draftText)
         }
     }
-    val isHomeAutocompleteOpen = homeSlashMatches.isNotEmpty() || homeMentionContext != null
+    val isHomeAutocompleteOpen = isHomeSlashPopupOpen || homeMentionContext != null
     LaunchedEffect(isHomeAutocompleteOpen) {
         if (!isHomeAutocompleteOpen) {
             homeAutocompleteActionHolder.selectHighlighted = null
@@ -2182,6 +2193,14 @@ fun AgentsHomeScreen(
                                         }
                                     }
                                 }
+                                val visibleUnreadIds = remember(visibleUnread) { visibleUnread.map { it.cascadeId } }
+                                LaunchedEffect(visibleUnreadIds, connectionState.isConnected, coordinator.isVerificationMode) {
+                                    if (coordinator.isVerificationMode || !connectionState.isConnected || visibleUnreadIds.isEmpty()) {
+                                        return@LaunchedEffect
+                                    }
+                                    delay(150L)
+                                    coordinator.prioritizeConversationPreloads(visibleUnreadIds)
+                                }
                                 AnimatedVisibility(
                                     visible = unreadSummaries.isNotEmpty(),
                                     enter = homeSectionEnter,
@@ -2713,6 +2732,26 @@ fun AgentsHomeScreen(
                         // Two-state Android 16 Material 3 Expressive Home Composer (`v2-ds-composer-budget`)
                         val homeInputFocusRequester = remember { FocusRequester() }
                         var isHomeInputFocused by remember { mutableStateOf(false) }
+                        val homePrewarmOriginUuid = selectedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
+                            ?: (hostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+                        // Loads what `@`, Files, Folders, and `/` show first, once the keyboard has settled.
+                        LaunchedEffect(
+                            isHomeInputFocused,
+                            isSelectedProjectCloud,
+                            connectionState.isConnected,
+                            selectedProject?.workspaceUri,
+                            homePrewarmOriginUuid,
+                        ) {
+                            if (!isHomeInputFocused || isSelectedProjectCloud || !connectionState.isConnected) {
+                                return@LaunchedEffect
+                            }
+                            kotlinx.coroutines.delay(dev.antigravity.android.ui.chat.COMPOSER_PREWARM_DELAY_MS)
+                            coordinator.prewarmComposerContext(
+                                workspaceUri = selectedProject?.workspaceUri,
+                                isCloudSession = isSelectedProjectCloud,
+                                instanceUuidOverride = homePrewarmOriginUuid,
+                            )
+                        }
                         var homeEditHandoffHighlight by remember { mutableStateOf(false) }
                         var homeVoiceMenuExpanded by remember { mutableStateOf(false) }
                         val hasHomeContent = draftText.isNotBlank() ||
@@ -3307,20 +3346,26 @@ fun AgentsHomeScreen(
                             return@LaunchedEffect
                         }
                         isSearchingMentionHostFiles = true
-                        if (ctx.query.isNotEmpty()) {
-                            kotlinx.coroutines.delay(180L)
+                        val searchScope = selectedProject?.workspaceUri to effectiveHomeMentionOriginUuid
+                        if (mentionSearchScope != searchScope) {
+                            mentionSearchScope = searchScope
+                            mentionHostSearchResult = dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
                         }
                         mentionHostSearchResult = try {
-                            coordinator.searchWorkspaceFilesForMention(
+                            coordinator.searchWorkspaceFilesForMentionWithProgress(
                                 query = ctx.query,
                                 workspaceUri = selectedProject?.workspaceUri,
                                 isCloudSession = isSelectedProjectCloud,
                                 instanceUuidOverride = effectiveHomeMentionOriginUuid,
+                                previousFiles = mentionHostSearchResult.files,
+                                typingDebounceMs = if (ctx.query.isEmpty()) 0L else 180L,
+                                onPartialResult = { mentionHostSearchResult = it },
                             )
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (err: Throwable) {
                             dev.antigravity.shared.model.WorkspaceFileSearchResult(
+                                files = mentionHostSearchResult.files,
                                 errorMessage = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine.formatUserFacingRpcError(err),
                             )
                         }
@@ -3365,7 +3410,7 @@ fun AgentsHomeScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
-                                    if (homeSlashMatches.isNotEmpty()) {
+                                    if (isHomeSlashPopupOpen) {
                                         isSlashPopupDismissed = true
                                         isSlashPopupForced = false
                                     } else {
@@ -3375,7 +3420,7 @@ fun AgentsHomeScreen(
                                 .testTag("home-autocomplete-dismiss-backdrop"),
                         )
 
-                        if (homeSlashMatches.isNotEmpty()) {
+                        if (isHomeSlashPopupOpen) {
                             val hasActiveHomeSlashQuery = !isSlashPopupForced &&
                                 !SlashCommandItem.activeSlashContext(draftText)?.query.isNullOrEmpty()
                             val canRetryHomeSlash = !isSelectedProjectCloud &&

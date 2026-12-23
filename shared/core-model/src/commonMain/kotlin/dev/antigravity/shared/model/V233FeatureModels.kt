@@ -781,6 +781,8 @@ public data class ConversationNotificationEvent(
     public val totalSteps: Int = 1,
     public val pendingActionPreview: String? = null,
     public val isApproval: Boolean = (newStatus == CortexStepStatus.WAITING || newStatus == CortexStepStatus.BLOCKED),
+    /** Names the request shown here, for a Deny action to send back. Null when it is unknown. */
+    public val approvalRequestId: String? = null,
 )
 
 /**
