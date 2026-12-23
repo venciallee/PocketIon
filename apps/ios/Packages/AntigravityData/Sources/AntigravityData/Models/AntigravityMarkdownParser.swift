@@ -641,7 +641,7 @@ public enum AntigravityMarkdownParser: Sendable {
 
     /// Tags whose block is read from the opening to the closing one, whatever is in it.
     private static let blocksReadWhole: Set<String> = [
-        "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "details", "pre"
+        "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "details", "pre", "figure"
     ]
 
     /// Tags that end the paragraph above them when they start a line.
@@ -658,17 +658,30 @@ public enum AntigravityMarkdownParser: Sendable {
     /// Our own hyphenated tags. Any other hyphenated name is an unknown tag and stays text.
     private static let mentionTag = "chat-mention"
 
-    /// Quotes, folds, carousels and inline styles inside each other go this deep; below that their marks go and their
-    /// content stays (a carousel is shown as code). Each level reads its inside once more and takes stack, and a phone
-    /// has no width for more.
+    /// Quotes, folds, figures, carousels and inline styles inside each other go this deep; below that their marks go and
+    /// their content stays (a carousel is shown as code). Each level reads its inside once more and takes stack, and a
+    /// phone has no width for more.
     /// Same number as `DEEPEST_NESTING` in `AntigravityMarkdownParser.kt`.
     private static let deepestNesting = 8
 
     /// Inline tags whose inside is literal text below the deepest level too.
     private static let literalInlineHTMLTags: Set<String> = ["code", "samp", "kbd"]
 
+    /// A tag may be written over this many lines. Same number as `LONGEST_TAG_LINES` in `MarkdownHtml.kt`.
+    private static let longestTagLines = 20
+
     /// Tags of the blocks that hold other blocks.
-    private static let nestingBlockTags: Set<String> = ["blockquote", "details", "summary"]
+    private static let nestingBlockTags: Set<String> = ["blockquote", "details", "summary", "figure", "figcaption"]
+
+    /// A picture in a figure. `<picture>` and `<source>` only say which file it is, so they are not shown.
+    private static let figurePictureTags: Set<String> = ["img", "picture", "source"]
+
+    /// Blocks that stay in one piece in a figure: a picture or a caption in them is theirs.
+    private static let figureRegionTags: Set<String> = ["figure", "blockquote", "details", "table", "pre", "ul", "ol"]
+
+    /// Everything that gets a line of its own in a figure.
+    private static let figureLineTags = figurePictureTags.union(figureRegionTags).union(htmlWrapperTags)
+        .union(["figcaption", "p", "hr", "h1", "h2", "h3", "h4", "h5", "h6"])
 
     private struct ParseContext {
         var referenceLinks: [String: String] = [:]
@@ -1200,14 +1213,15 @@ public enum AntigravityMarkdownParser: Sendable {
             }
 
             // 9. HTML `<figure>...</figure>` or Standalone `<img ... />` or Standalone Markdown Image `![alt](src)`
-            if hasCaseInsensitivePrefix(trimmed, "<figure") {
-                let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "figure")
-                if let img = extractImageFromHTML(consumed.rawHTML) {
-                    listIndentStack.removeAll()
-                    resume(at: consumed.nextIndex, remainder: consumed.remainder)
-                    blocks.append(.image(id: allocateId(&nextId), alt: img.alt, src: img.src, title: img.title))
-                    continue
-                }
+            // While its `>` still arrives the tag is text.
+            if canNest, hasCaseInsensitivePrefix(trimmed, "<figure"), hasWholeOpeningTag(
+                lines[index...].prefix(longestTagLines).prefix { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
+            ) {
+                let consumed = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: "figure", skipsFences: true)
+                listIndentStack.removeAll()
+                blocks.append(contentsOf: parseHTMLFigure(consumed.rawHTML, nextId: &nextId, context: context, depth: depth))
+                resume(at: consumed.nextIndex, remainder: consumed.remainder)
+                continue
             }
             if hasCaseInsensitivePrefix(trimmed, "<img"), let img = extractStandaloneHTMLImg(trimmed) {
                 listIndentStack.removeAll()
@@ -2874,34 +2888,302 @@ public enum AntigravityMarkdownParser: Sendable {
         return (lang, decodeEntitiesInString(inner))
     }
 
-    private static func extractImageFromHTML(_ rawHTML: String) -> (alt: String, src: String, title: String?)? {
-        let chars = Array(rawHTML)
-        var i = 0
-        var foundImg: (alt: String, src: String, title: String?)? = nil
-        while i < chars.count {
-            if chars[i] == "<", let gt = findTagClosingBracket(chars, openAt: i, end: chars.count) {
-                let inside = String(chars[(i + 1)..<gt]).trimmingCharacters(in: .whitespaces)
-                let cleaned = inside.hasSuffix("/") ? String(inside.dropLast()) : inside
-                let (name, attrs) = parseTagNameAndAttributes(cleaned)
-                if name.lowercased() == "img", let src = attrs["src"], !src.isEmpty {
-                    foundImg = (attrs["alt"] ?? "", src, attrs["title"])
-                    break
-                }
-                i = gt + 1
+    // MARK: - Figures
+
+    /// A piece of a figure: a picture with its caption, or lines that are read like any others.
+    private struct FigurePart {
+        var picture: (alt: String, src: String, title: String?)?
+        var caption: String?
+        var lines: [String] = []
+    }
+
+    /// The pictures of a `<figure>`, each with its caption. Whatever else it holds is kept as ordinary blocks in its
+    /// place, whether the figure is closed or not: no text goes when `</figure>` arrives, and none waits for it.
+    /// Same rules as `parseHtmlFigure` in `AntigravityMarkdownParser.kt`.
+    private static func parseHTMLFigure(
+        _ rawHTML: String,
+        nextId: inout Int,
+        context: ParseContext,
+        depth: Int
+    ) -> [MarkdownBlock] {
+        guard let open = rawHTML.firstIndex(of: "<"),
+              let gt = findTagClosingBracket(rawHTML, openAt: open, end: rawHTML.endIndex) else { return [] }
+        let inner = rawHTML[rawHTML.index(after: gt)...].components(separatedBy: "\n")
+        let lines = linePerFigureTag(droppingArrivingTag(inner).joined(separator: "\n"))
+
+        var parts: [FigurePart] = []
+        /// The last picture, while it has no caption.
+        var bare: Int?
+        /// The caption that came before its picture.
+        var waiting: Int?
+        var text: [String] = []
+        func flushText() {
+            if !text.isEmpty { parts.append(FigurePart(lines: text)) }
+            text = []
+        }
+
+        var index = 0
+        while index < lines.count {
+            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
+            if let fence = matchCodeFenceOpening(trimmed) {
+                let end = endOfFence(lines, from: index, fence: (fence.char, fence.length))
+                text.append(contentsOf: lines[index..<end])
+                index = end
                 continue
             }
-            i += 1
-        }
-        guard var img = foundImg else { return nil }
-        if let caption = extractAllTagBodies(in: rawHTML, tagName: "figcaption").first {
-            let cleanCaption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleanCaption.isEmpty && img.alt.isEmpty {
-                img.alt = cleanCaption
-            } else if !cleanCaption.isEmpty && img.title == nil {
-                img.title = cleanCaption
+            guard let tag = leadingHTMLTag(trimmed) else {
+                text.append(lines[index])
+                index += 1
+                continue
+            }
+            /// A line that starts with a picture may be the head of a pipe table.
+            let isAlone = textAfterLeadingTag(trimmed)?.isEmpty == true
+            if !tag.isClosing, figureRegionTags.contains(tag.name) {
+                let end = consumeHTMLTagRegion(lines: lines, startIndex: index, tagName: tag.name, skipsFences: true).nextIndex
+                text.append(contentsOf: lines[index..<end])
+                index = end
+            } else if tag.name == "img", let picture = extractStandaloneHTMLImg(trimmed) {
+                flushText()
+                parts.append(FigurePart(picture: picture))
+                if let above = waiting {
+                    parts[parts.count - 1].caption = parts[above].caption
+                    parts[above].lines = []
+                    waiting = nil
+                } else {
+                    bare = parts.count - 1
+                }
+                index += 1
+            } else if tag.name == "figcaption", !tag.isClosing, isAlone {
+                flushText()
+                let caption = captionLines(lines, from: index + 1)
+                let words = captionWords(caption.lines, context: context)
+                if words.isEmpty || bare == nil {
+                    parts.append(FigurePart(caption: words, lines: caption.lines))
+                    if !words.isEmpty, waiting == nil { waiting = parts.count - 1 }
+                } else if let picture = bare {
+                    parts[picture].caption = words
+                    bare = nil
+                }
+                index = caption.nextIndex
+            } else {
+                let isMark = ["picture", "source"].contains(tag.name) || (tag.isClosing && ["figure", "figcaption"].contains(tag.name))
+                if !isMark || !isAlone { text.append(lines[index]) }
+                index += 1
             }
         }
-        return img
+        flushText()
+
+        var blocks: [MarkdownBlock] = []
+        for part in parts {
+            if let picture = part.picture {
+                let title = part.caption ?? picture.title
+                blocks.append(.image(id: allocateId(&nextId), alt: picture.alt, src: picture.src, title: title))
+            } else {
+                let source = part.lines.joined(separator: "\n")
+                blocks.append(contentsOf: parseBlocks(from: source, nextId: &nextId, context: context, depth: depth + 1))
+            }
+        }
+        return blocks
+    }
+
+    /// The lines of the caption that starts at `start`, up to its close. One that is still open ends like a paragraph: at
+    /// a blank line, a picture or the next block.
+    private static func captionLines(_ lines: [String], from start: Int) -> (lines: [String], nextIndex: Int) {
+        for index in start..<lines.count {
+            guard let tag = leadingHTMLTag(lines[index].trimmingCharacters(in: .whitespaces)),
+                  tag.name == "figcaption" || tag.name == "figure" else { continue }
+            guard tag.name == "figcaption", tag.isClosing else { break }
+            return (Array(lines[start..<index]), index + 1)
+        }
+        var end = start
+        var hasWords = false
+        while end < lines.count {
+            let trimmed = lines[end].trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                if hasWords { break }
+            } else if let tag = leadingHTMLTag(trimmed), figurePictureTags.contains(tag.name) || knownBlockHTMLTags.contains(tag.name) {
+                guard isPlainWrapper(tag.name) else { break }
+            } else if matchCodeFenceOpening(trimmed) != nil {
+                break
+            } else {
+                hasWords = true
+            }
+            end += 1
+        }
+        return (Array(lines[start..<end]), end)
+    }
+
+    private static func captionWords(_ lines: [String], context: ParseContext) -> String {
+        let words = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { line in
+            leadingHTMLTag(line).map { !isPlainWrapper($0.name) } ?? !line.isEmpty
+        }
+        return parseInlines(words.joined(separator: " "), referenceLinks: context.referenceLinks)
+            .map(\.plainText).joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isPlainWrapper(_ name: String) -> Bool {
+        name == "p" || htmlWrapperTags.contains(name)
+    }
+
+    private static func endOfFence(_ lines: [String], from start: Int, fence: (char: Character, length: Int)) -> Int {
+        let close = lines[(start + 1)...].firstIndex {
+            isClosingCodeFence($0.trimmingCharacters(in: .whitespaces), fenceChar: fence.char, minLength: fence.length)
+        }
+        return close.map { $0 + 1 } ?? lines.count
+    }
+
+    /// Puts the pictures, captions, wrappers and blocks of a figure on lines of their own, as `isolateBlockTags` in
+    /// `MarkdownHtml.kt` does. A fence, a `<pre>`, a pipe table, a quote mark and a list item keep their lines.
+    private static func linePerFigureTag(_ text: String) -> [String] {
+        let chars = Array(text)
+        let closes = lastCloses(in: chars)
+        var lines: [String] = []
+        var fence: (char: Character, length: Int)?
+        var isInPre = false
+        var isInTable = false
+        var next = 0
+
+        while next < chars.count {
+            var piece = next
+            var i = next
+            var end = chars[next...].firstIndex(of: "\n") ?? chars.count
+            next = end + 1
+            let line = String(chars[piece..<end])
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let open = fence {
+                if isClosingCodeFence(trimmed, fenceChar: open.char, minLength: open.length) { fence = nil }
+                lines.append(line)
+                continue
+            }
+            let startsWithTag = leadingHTMLTag(trimmed).map { knownBlockHTMLTags.contains($0.name) } ?? false
+            if !isInPre {
+                if let opening = matchCodeFenceOpening(trimmed) {
+                    fence = (opening.char, opening.length)
+                    lines.append(line)
+                    continue
+                }
+                if startsWithTag || !trimmed.contains("|") {
+                    isInTable = false
+                } else if !isInTable, next < chars.count {
+                    isInTable = parseTableDelimiterRow(String(chars[next...].prefix { $0 != "\n" })) != nil
+                }
+                if isInTable || trimmed.hasPrefix(">") || matchListItem(trimmed) != nil {
+                    lines.append(line)
+                    continue
+                }
+            }
+            guard trimmed.contains("<") else {
+                lines.append(line)
+                continue
+            }
+
+            while i < end {
+                if chars[i] == "`", !isInPre {
+                    let ticks = chars[i..<end].prefix { $0 == "`" }.count
+                    let close = findExactBacktickRun(chars, length: ticks, from: i + ticks, end: end)
+                    i = (close ?? i) + ticks
+                    continue
+                }
+                guard chars[i] == "<" else {
+                    i += 1
+                    continue
+                }
+                if !isInPre, chars[i...].starts(with: "<!--") {
+                    // It may go on over the next lines.
+                    let close = findSequence(chars, target: ["-", "-", ">"], from: i + 4, end: chars.count, stopAtNewline: false)
+                    i = close.map { $0 + 3 } ?? chars.count
+                } else {
+                    let isClosing = i + 1 < chars.count && chars[i + 1] == "/"
+                    let name = String(chars[(i + (isClosing ? 2 : 1))...].prefix(while: isHTMLNameCharacter)).lowercased()
+                    guard isInPre ? isClosing && name == "pre" : figureLineTags.contains(name),
+                          let gt = findTagClosingBracket(chars, openAt: i, end: chars.count),
+                          gt < end || !hasBlankLine(chars[end..<gt]) else {
+                        i += 1
+                        continue
+                    }
+                    // In a sentence only a tag that is closed later means a block: "use <table> for that" is a sentence.
+                    let isAlone = isInPre || startsWithTag || figurePictureTags.contains(name) || name == "hr"
+                        || chars[piece..<i].allSatisfy(\.isWhitespace)
+                    guard isAlone || (!htmlWrapperTags.contains(name) && (isClosing || (closes[name] ?? 0) > i)) else {
+                        i = gt + 1
+                        continue
+                    }
+                    if !isInPre {
+                        let before = String(chars[piece..<i])
+                        if !before.allSatisfy(\.isWhitespace) { lines.append(before) }
+                        piece = i
+                    }
+                    isInPre = name == "pre" && !isClosing
+                    if !isInPre {
+                        lines.append(String(chars[piece...gt]))
+                        piece = gt + 1
+                    }
+                    i = gt + 1
+                }
+                if i > end {
+                    end = chars[i...].firstIndex(of: "\n") ?? chars.count
+                    next = end + 1
+                }
+            }
+            if piece < end { lines.append(String(chars[piece..<end])) }
+        }
+        return lines
+    }
+
+    private static func hasBlankLine(_ chars: ArraySlice<Character>) -> Bool {
+        var isBlank = false
+        for ch in chars {
+            if ch == "\n" {
+                if isBlank { return true }
+                isBlank = true
+            } else if !ch.isWhitespace {
+                isBlank = false
+            }
+        }
+        return false
+    }
+
+    /// Takes the tag away that is still being written at the end of a figure, so `<figcap` doesn't show under a picture for
+    /// a moment. Only a tag: `a <` and `Array<S` are text.
+    private static func droppingArrivingTag(_ lines: [String]) -> [String] {
+        var row = lines.count - 1
+        while row >= 0, !lines[row].contains("<") {
+            if lines[row].allSatisfy(\.isWhitespace) { return lines }
+            row -= 1
+        }
+        guard row >= 0, let lt = lines[row].lastIndex(of: "<") else { return lines }
+        let before = lines[row][..<lt]
+        let tag = ([String(lines[row][lt...])] + lines[(row + 1)...]).joined(separator: "\n").dropFirst()
+        guard !tag.contains(">") else { return lines }
+        let isClosing = tag.first == "/"
+        let content = tag.dropFirst(isClosing ? 1 : 0)
+        let name = content.prefix(while: isHTMLNameCharacter).lowercased()
+        let known = knownInlineHTMLTags.union(knownBlockHTMLTags).union(figurePictureTags).filter { !$0.contains("-") }
+        if let after = content.dropFirst(name.count).first {
+            guard !isClosing, known.contains(name), after.isWhitespace || after == "/" else { return lines }
+        } else {
+            guard known.contains(where: { $0.hasPrefix(name) }) else { return lines }
+        }
+        // Behind a word it is a tag once it closes one or has a value.
+        let lead = before.trimmingCharacters(in: .whitespaces)
+        guard isClosing || lead.isEmpty || lead.hasSuffix(">") || content.contains("=") else { return lines }
+
+        // In code it is code.
+        func last(_ tag: String) -> Int {
+            lines[..<row].lastIndex { $0.range(of: tag, options: .caseInsensitive) != nil } ?? -1
+        }
+        if last("<pre") > last("</pre") { return lines }
+        var index = 0
+        while index < row {
+            if let fence = matchCodeFenceOpening(lines[index].trimmingCharacters(in: .whitespaces)) {
+                index = endOfFence(lines, from: index, fence: (fence.char, fence.length))
+                if index > row { return lines }
+            } else {
+                index += 1
+            }
+        }
+        return Array(lines[..<row]) + [String(before)]
     }
 
     private static func extractStandaloneHTMLImg(_ trimmed: String) -> (alt: String, src: String, title: String?)? {

@@ -34,6 +34,11 @@ internal object MarkdownHtml {
 
     private val KNOWN = INLINE_PAIRED + INLINE_LITERAL + INLINE_WRAPPERS + BLOCK_TAGS + TABLE_PARTS + setOf("br", "img")
 
+    /** A picture in a figure. `<picture>` and `<source>` only say which file it is; anywhere else they are unknown. */
+    private val PICTURE_TAGS = setOf("img", "picture", "source")
+
+    private val KNOWN_IN_FIGURE = KNOWN + PICTURE_TAGS
+
     /** Attributes that come without a value. Any other bare word means it was no tag: `if a<b and c>d`. */
     private val BARE_ATTRIBUTES = setOf(
         "open", "hidden", "download", "reversed", "nowrap", "noshade", "border", "controls", "itemscope", "ismap",
@@ -44,6 +49,8 @@ internal object MarkdownHtml {
     fun isBlock(name: String): Boolean = name in BLOCK_TAGS
 
     fun isKnown(name: String): Boolean = name in KNOWN
+
+    fun isPicture(name: String): Boolean = name in PICTURE_TAGS
 
     /** A block tag that, met inside a sentence or a table cell, starts a new line there. */
     fun breaksTheLine(name: String): Boolean = name in BLOCKS || name == "tr"
@@ -68,7 +75,7 @@ internal object MarkdownHtml {
      * Reads the tag that opens at `source[start] == '<'`. Null when it is not a tag of ours, so the text stays as it is:
      * `Array<String>`, `a < b`, `<my-widget>`.
      */
-    fun tagAt(source: String, start: Int): Tag? {
+    fun tagAt(source: String, start: Int, isInFigure: Boolean = false): Tag? {
         var i = start + 1
         val n = source.length
         val isClose = i < n && source[i] == '/'
@@ -78,7 +85,7 @@ internal object MarkdownHtml {
         if (i == nameStart || i - nameStart > LONGEST_NAME || source[nameStart] in '0'..'9' || source[nameStart] == '-') return null
         if (i < n && source[i] != '>' && source[i] != '/' && !source[i].isWhitespace()) return null
         val name = source.substring(nameStart, i).lowercase()
-        if (name !in KNOWN) return null
+        if (name !in (if (isInFigure) KNOWN_IN_FIGURE else KNOWN)) return null
 
         var hasValue = false
         while (true) {
@@ -173,12 +180,15 @@ internal object MarkdownHtml {
      * Puts every block tag on a line of its own, so the block parser reads HTML the way it reads Markdown: line by line,
      * once. `<table>` and `<pre>` stay in one piece, fences and code spans stay as they are, comments go.
      * Text without a `<` comes back as the same list.
+     *
+     * @param isInFigure pictures get a line of their own too.
      */
     fun isolateBlockTags(
         lines: List<String>,
         fenceOpen: (String) -> Triple<Char, Int, String>?,
         isFenceClose: (String, Char, Int) -> Boolean,
         keepsItsLine: (String) -> Boolean,
+        isInFigure: Boolean = false,
     ): List<String> {
         if (lines.none { it.contains('<') }) return lines
         val out = ArrayList<String>(lines.size + 8)
@@ -201,7 +211,8 @@ internal object MarkdownHtml {
                 continue
             }
 
-            inTable = line.contains('|') &&
+            // A line that starts with a block tag is that block, not a row.
+            inTable = line.contains('|') && !startsWithBlockTag(trimmed) &&
                 (inTable || (index + 1 < lines.size && looksLikeTableRule(lines[index + 1])))
             if (inTable || !line.contains('<') || keepsItsLine(line)) {
                 out.add(line)
@@ -209,13 +220,19 @@ internal object MarkdownHtml {
                 continue
             }
 
-            index = splitLine(lines, index, closes, out)
+            index = splitLine(lines, index, closes, out, isInFigure)
         }
         return out
     }
 
     /** Splits the line at [index] and returns the index of the next line to read. */
-    private fun splitLine(lines: List<String>, index: Int, closes: LastCloses, out: MutableList<String>): Int {
+    private fun splitLine(
+        lines: List<String>,
+        index: Int,
+        closes: LastCloses,
+        out: MutableList<String>,
+        isInFigure: Boolean,
+    ): Int {
         var text = lines[index]
         var row = index
         var from = 0
@@ -272,8 +289,8 @@ internal object MarkdownHtml {
                 continue
             }
 
-            var tag = tagAt(text, i)
-            if (tag != null && tag.end < 0 && (isBlock(tag.name) || tag.name == "img" || tag.name == "a")) {
+            var tag = tagAt(text, i, isInFigure)
+            if (tag != null && tag.end < 0 && (isBlock(tag.name) || isPicture(tag.name) || tag.name == "a")) {
                 // A tag written over several lines.
                 var joined = text
                 var last = row
@@ -282,7 +299,7 @@ internal object MarkdownHtml {
                     joined += " " + lines[last].trim()
                     if (lines[last].contains('>')) break
                 }
-                val whole = tagAt(joined, i)
+                val whole = tagAt(joined, i, isInFigure)
                 if (whole != null && whole.end > 0) {
                     text = joined
                     row = last
@@ -293,7 +310,8 @@ internal object MarkdownHtml {
                 i += 1
                 continue
             }
-            val splits = isBlock(tag.name) && when {
+            val isPictureInFigure = isInFigure && isPicture(tag.name)
+            val splits = isPictureInFigure || isBlock(tag.name) && when {
                 startsWithTag || isBlankBefore(i) -> true
                 tag.isClose -> tag.name !in BLOCK_WRAPPERS
                 // In a sentence only a tag that is closed later means a block: "use <table> for that" is a sentence.
@@ -337,6 +355,32 @@ internal object MarkdownHtml {
         }
         addText(text.length)
         return row + 1
+    }
+
+    /**
+     * Takes the tag away that is still being written at the end of an open figure, so `<figcap` doesn't show under a
+     * picture for a moment. Only a tag: `a <` and `Array<S` are text.
+     */
+    fun withoutArrivingTag(lines: List<String>, isCode: (Int) -> Boolean): List<String> {
+        val row = lines.indexOfLast { it.contains('<') || it.isBlank() }
+        if (row < 0) return lines
+        val lt = lines[row].lastIndexOf('<')
+        if (lt < 0) return lines
+        val tag = (listOf(lines[row].substring(lt + 1)) + lines.subList(row + 1, lines.size)).joinToString("\n")
+        if (tag.contains('>')) return lines
+        val isClose = tag.startsWith('/')
+        val content = tag.removePrefix("/")
+        val name = content.takeWhile(::isNameChar).lowercase()
+        val after = content.getOrNull(name.length)
+        val isTag = when {
+            after == null -> KNOWN_IN_FIGURE.any { it.startsWith(name) }
+            else -> !isClose && name in KNOWN_IN_FIGURE && (after.isWhitespace() || after == '/')
+        }
+        // Behind a word it is a tag once it closes one or has a value.
+        val lead = lines[row].substring(0, lt).trimEnd()
+        val isArriving = isTag && (isClose || lead.isBlank() || lead.endsWith('>') || '=' in content)
+        if (!isArriving || isCode(row)) return lines
+        return lines.subList(0, row) + lines[row].substring(0, lt)
     }
 
     /** The next open or close tag called [name] in [line], from [from] on. */
