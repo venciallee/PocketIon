@@ -38,6 +38,20 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         streamsGrowingReply = true
         lock.unlock()
     }
+    private var streamsSummaryUpdates = false
+    private var summaryPushes = 0
+    /// Keeps `JetboxSubscribeToSummaries` open and pushes every 400 ms: one conversation alternates
+    /// between running and idle, so Home refreshes. Without it the stream ends after one snapshot.
+    func startStreamingSummaryUpdates() {
+        lock.lock()
+        streamsSummaryUpdates = true
+        lock.unlock()
+    }
+    func summaryPushCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return summaryPushes
+    }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
     private var recordedSentMessageBodies: [String] = []
@@ -579,9 +593,14 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
 
         lock.lock()
         let pushesGrowingReply = streamsGrowingReply
+        let pushesSummaryUpdates = streamsSummaryUpdates
         lock.unlock()
         if pushesGrowingReply, path.hasSuffix("/StreamAgentStateUpdates") {
             pushGrowingReply(to: fd, bodyData: bodyData)
+            return
+        }
+        if pushesSummaryUpdates, path.hasSuffix("/JetboxSubscribeToSummaries") {
+            pushSummaryUpdates(to: fd)
             return
         }
 
@@ -637,7 +656,11 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 ]
             ]
         ]
-        let jsonBytes = (try? JSONSerialization.data(withJSONObject: update)) ?? Data("{}".utf8)
+        return connectFrame(update)
+    }
+
+    private func connectFrame(_ message: [String: Any]) -> Data {
+        let jsonBytes = (try? JSONSerialization.data(withJSONObject: message)) ?? Data("{}".utf8)
         var frame = Data([0x00])
         var lenBE = UInt32(jsonBytes.count).bigEndian
         withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
@@ -645,11 +668,42 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return frame
     }
 
-    private func pushGrowingReply(to fd: Int32, bodyData: Data) {
-        let cid = streamConversationId(in: bodyData)
+    /// Both helpers return false once the client has closed the connection.
+    private func openPushStream(to fd: Int32) -> Bool {
         let head = "HTTP/1.1 200 OK\r\nContent-Type: application/connect+json\r\n"
             + "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-        guard sendAll(Data(head.utf8), to: fd) else { return }
+        return sendAll(Data(head.utf8), to: fd)
+    }
+
+    private func push(_ frame: Data, to fd: Int32) -> Bool {
+        var chunk = Data((String(frame.count, radix: 16) + "\r\n").utf8)
+        chunk.append(frame)
+        chunk.append(Data("\r\n".utf8))
+        return sendAll(chunk, to: fd)
+    }
+
+    private func pushSummaryUpdates(to fd: Int32) {
+        guard openPushStream(to: fd) else { return }
+        let cid = "cid-sample-tracking"
+        while true {
+            lock.lock()
+            let stopped = isStopped
+            summaryPushes += 1
+            if var summary = summariesMap[cid] {
+                summary["status"] = summaryPushes % 2 == 1 ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+                summary["lastModifiedTime"] = nextLiveModifiedTime()
+                summariesMap[cid] = summary
+            }
+            let frame = connectFrame(["updates": summariesMap, "deletes": []])
+            lock.unlock()
+            guard !stopped, push(frame, to: fd) else { return }
+            usleep(400_000)
+        }
+    }
+
+    private func pushGrowingReply(to fd: Int32, bodyData: Data) {
+        let cid = streamConversationId(in: bodyData)
+        guard openPushStream(to: fd) else { return }
         lock.lock()
         let settledSteps = stepsBeforeGrowingReply[cid] ?? trajectoriesByCascadeId[cid] ?? []
         stepsBeforeGrowingReply[cid] = settledSteps
@@ -685,11 +739,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             }
             lock.unlock()
             if stopped { return }
-            let frame = agentStateFrame(cid: cid, status: status, steps: steps)
-            var chunk = Data((String(frame.count, radix: 16) + "\r\n").utf8)
-            chunk.append(frame)
-            chunk.append(Data("\r\n".utf8))
-            guard sendAll(chunk, to: fd) else { return }
+            guard push(agentStateFrame(cid: cid, status: status, steps: steps), to: fd) else { return }
             usleep(400_000)
         }
     }
@@ -2029,6 +2079,49 @@ final class AntigravityInteractiveUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         renameRow.tap()
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4), "Rename must open its alert")
+    }
+
+    /// Domain: Home project and host menus — one tap selects a row while the host keeps pushing updates.
+    /// Same bug as in the chat menu above, so again no retries.
+    func testHomeMenuTapsSurviveLiveUpdates() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.startStreamingSummaryUpdates()
+        let app = launchLiveApp(serverPort: server.port)
+        let projectSelector = app.buttons["home-project-selector"].firstMatch
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(projectSelector.waitForExistence(timeout: 15))
+
+        func openAndTapOnce(_ menu: XCUIElement, _ name: String, round: Int) -> XCUIElement {
+            menu.tap()
+            let row = app.buttons[name].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Round \(round): the menu with '\(name)' must open")
+            let pushesBefore = server.summaryPushCount()
+            XCTAssertTrue(
+                waitUntilCondition(timeout: 4) { server.summaryPushCount() >= pushesBefore + 2 },
+                "The host must push while the menu is open, or this test proves nothing"
+            )
+            XCTAssertTrue(row.isHittable, "Round \(round): '\(name)' cannot be tapped while updates arrive")
+            row.tap()
+            return row
+        }
+
+        for round in 1...6 {
+            let name = round % 2 == 1 ? "No Project" : "sample_app_ai"
+            _ = openAndTapOnce(projectSelector, name, round: round)
+            XCTAssertTrue(
+                waitUntilCondition(timeout: 4) { projectSelector.label.contains(name) },
+                "Round \(round): the tap on '\(name)' was dropped (selector shows '\(projectSelector.label)')"
+            )
+        }
+
+        // From here on, background checks turn the host to Syncing and back, which must not reach the open menu.
+        XCTAssertTrue(waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Online" })
+        for round in 1...6 {
+            let row = openAndTapOnce(hostPill, "All Hosts (Cloud & Local)", round: round)
+            // The pill can show the same name for both choices. A tap that arrives closes the menu.
+            XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All Hosts was dropped")
+        }
     }
 
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
