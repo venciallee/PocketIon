@@ -1647,10 +1647,10 @@ public struct AgentsHomeViewController: View {
     }
 }
 
-/// Isolated project + branch `Menu` bar above `ChatComposerView` so unrelated Home updates
-/// (draft typing, approval banners, canvas height) never re-evaluate or diff `UIMenu`, and
-/// selecting a project or branch never destroys the `Menu` anchor mid-collapse or rebuilds
-/// the entire `AgentsHomeViewController` + `ChatComposerView` tree on the collapse frame.
+/// Isolated project + branch bar above `ChatComposerView`, so selecting a project or branch never
+/// destroys the `Menu` anchor mid-collapse or rebuilds the entire `AgentsHomeViewController` +
+/// `ChatComposerView` tree on the collapse frame. Home updates still re-evaluate this view (its
+/// closures are new each time); `HomeProjectMenuContent` is what keeps them out of the open menu.
 private struct HomeComposerProjectSelectorBarView: View {
     @Bindable var store: AntigravitySessionStore
     var onOpenNewProject: () -> Void
@@ -1821,92 +1821,64 @@ private struct HomeComposerProjectSelectorBarView: View {
         }
     }
 
-    var body: some View {
+    private var projectMenuSnapshot: HomeProjectMenuSnapshot {
         let projects = selectableProjects
+        let selectedId = resolvedSelectedProject?.id
+        let localProjects = projects.filter { $0.runtime != .cloud }
+        let duplicateLocalNames = DeviceGroupingHelper.duplicateLocalProjectNames(in: localProjects)
+        let emptyMessage: String? = {
+            guard projects.isEmpty, usesLiveStoreData else { return nil }
+            return (store.isSwitchingHost || store.isRefreshingSelectedHost)
+                ? lang.t("Syncing repositories...", "正在同步仓库...")
+                : lang.t("No repositories on \(selectedHostDisplayName)", "\(selectedHostDisplayName) 上暂无仓库")
+        }()
+        return HomeProjectMenuSnapshot(
+            localProjects: localProjects.map { project in
+                let isDuplicate = duplicateLocalNames.contains(
+                    project.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                )
+                let hostSuffix = isDuplicate ? DeviceGroupingHelper.cleanDeviceLabel(project.hostName, fallback: "") : ""
+                return .init(
+                    id: project.id,
+                    workspaceUri: project.workspaceUri,
+                    title: hostSuffix.isEmpty ? project.name : "\(project.name) · \(hostSuffix)",
+                    isSelected: project.id == selectedId
+                )
+            },
+            cloudProjects: projects.filter { $0.runtime == .cloud }.map { project in
+                .init(
+                    id: project.id,
+                    workspaceUri: project.workspaceUri,
+                    title: project.name,
+                    isSelected: project.id == selectedId
+                )
+            },
+            isNoProjectSelected: isExplicitNoProjectSelected
+                || (selectedId == nil && usesLiveStoreData && !isShowingProjectLoadingPlaceholder),
+            emptyMessage: emptyMessage,
+            language: lang
+        )
+    }
+
+    var body: some View {
         let selectedProject = resolvedSelectedProject
         let isCloud = isSelectedProjectCloud
-        let isNoProjectActive = isExplicitNoProjectSelected
-            || (selectedProject == nil && usesLiveStoreData && !isShowingProjectLoadingPlaceholder)
 
         HomeSelectorPillRowLayout(spacing: PocketIonSpacing.s8) {
             Menu {
-                Button {
-                    selectHomeProjectAfterMenuCollapse(
-                        AntigravityCloudDetector.noProjectDisplayName,
-                        workspaceUri: ""
-                    )
-                } label: {
-                    if isNoProjectActive {
-                        Label(lang.t("No Project", "无项目"), systemImage: "checkmark")
-                    } else {
-                        Label(lang.t("No Project", "无项目"), systemImage: "folder.badge.minus")
-                    }
-                }
-                .accessibilityIdentifier("home-project-option-no-project")
-
-                Divider()
-
-                if projects.isEmpty && usesLiveStoreData {
-                    Button {} label: {
-                        Text(
-                            (store.isSwitchingHost || store.isRefreshingSelectedHost)
-                                ? lang.t("Syncing repositories...", "正在同步仓库...")
-                                : lang.t("No repositories on \(selectedHostDisplayName)", "\(selectedHostDisplayName) 上暂无仓库")
-                        )
-                    }
-                    .disabled(true)
-
-                    Button {
+                HomeProjectMenuContent(
+                    snapshot: projectMenuSnapshot,
+                    onSelect: { projectId, workspaceUri in
+                        selectHomeProjectAfterMenuCollapse(projectId, workspaceUri: workspaceUri)
+                    },
+                    onSync: {
                         Task {
                             _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true)
                         }
-                    } label: {
-                        Label(lang.t("Sync Repositories", "同步仓库"), systemImage: "arrow.clockwise")
-                    }
-                } else {
-                    let localProjects = projects.filter { $0.runtime != .cloud }
-                    let cloudProjects = projects.filter { $0.runtime == .cloud }
-                    let duplicateLocalNames = DeviceGroupingHelper.duplicateLocalProjectNames(in: localProjects)
-                    if !localProjects.isEmpty {
-                        Section(lang.t("Local", "本地")) {
-                            ForEach(localProjects) { proj in
-                                let isDuplicate = duplicateLocalNames.contains(proj.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-                                let hostSuffix = isDuplicate ? DeviceGroupingHelper.cleanDeviceLabel(proj.hostName, fallback: "") : ""
-                                let displayLabel = hostSuffix.isEmpty ? proj.name : "\(proj.name) · \(hostSuffix)"
-                                Button {
-                                    selectHomeProjectAfterMenuCollapse(proj.id, workspaceUri: proj.workspaceUri)
-                                } label: {
-                                    if proj.id == selectedProject?.id {
-                                        Label(displayLabel, systemImage: "checkmark")
-                                    } else {
-                                        Label(displayLabel, systemImage: "folder")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !cloudProjects.isEmpty {
-                        Section(lang.t("Cloud", "云端")) {
-                            ForEach(cloudProjects) { proj in
-                                Button {
-                                    selectHomeProjectAfterMenuCollapse(proj.id, workspaceUri: proj.workspaceUri)
-                                } label: {
-                                    if proj.id == selectedProject?.id {
-                                        Label(proj.name, systemImage: "checkmark")
-                                    } else {
-                                        Label(proj.name, systemImage: "cloud")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Divider()
-                Button {
-                    onOpenNewProject()
-                } label: {
-                    Label(lang.t("New Project...", "新建项目..."), systemImage: "folder.badge.plus")
-                }
+                    },
+                    onNewProject: onOpenNewProject
+                )
+                .equatable()
             } label: {
                 HStack(spacing: PocketIonSpacing.s6) {
                     Image(
@@ -2079,9 +2051,8 @@ private struct HomeSelectorPillRowLayout: Layout {
     }
 }
 
-/// Isolated top Host Switcher `Menu` pill so unrelated `AgentsHomeViewController` updates
-/// (conversation summaries, composer drafts, autocomplete geometry) never re-evaluate or diff
-/// UIKit's `UIMenu` during Liquid Glass expand/collapse morph animations.
+/// Top Host Switcher `Menu` pill. Home updates still re-evaluate this view (its closures are new each
+/// time); `HomeHostMenuContent` is what keeps them out of the open menu.
 private struct HomeHostSwitcherMenuView: View {
     @Bindable var store: AntigravitySessionStore
     var onOpenGoogleSignIn: () -> Void
@@ -2180,47 +2151,6 @@ private struct HomeHostSwitcherMenuView: View {
         }
     }
 
-    @ViewBuilder
-    private func hostScopeMenuIcon(
-        selectedSymbol: String,
-        unselectedSymbol: String,
-        isSelected: Bool
-    ) -> some View {
-        #if canImport(UIKit)
-        if isSelected,
-           let uiImage = DeviceStatusMenuIconRenderer.selectedSymbolImage(
-               systemName: selectedSymbol,
-               isDark: colorScheme == .dark,
-               scale: displayScale
-           ) {
-            Image(uiImage: uiImage)
-                .renderingMode(.original)
-        } else {
-            Image(systemName: isSelected ? selectedSymbol : unselectedSymbol)
-        }
-        #else
-        Image(systemName: isSelected ? selectedSymbol : unselectedSymbol)
-        #endif
-    }
-
-    @ViewBuilder
-    private func deviceStatusMenuIcon(isOnline: Bool, isSelected: Bool, delayed: Bool = false) -> some View {
-        #if canImport(UIKit)
-        Image(
-            uiImage: DeviceStatusMenuIconRenderer.image(
-                isOnline: isOnline,
-                isSelected: isSelected,
-                delayed: delayed,
-                isDark: colorScheme == .dark,
-                scale: displayScale
-            )
-        )
-        .renderingMode(.original)
-        #else
-        Image(systemName: isOnline ? "laptopcomputer" : "laptopcomputer.slash")
-        #endif
-    }
-
     /// Yields past UIKit's synchronous `UIMenu` tap callback without an artificial 140ms stall,
     /// delegating to a store-owned task so navigating away never drops the host switch.
     private func selectHostScopeAfterMenuCollapse(_ target: AgentsHostFilterScope) {
@@ -2228,128 +2158,76 @@ private struct HomeHostSwitcherMenuView: View {
         store.scheduleHostScopeSwitchFromMenu(target, entryPoint: .homeMenu)
     }
 
+    private var menuSnapshot: HomeHostMenuSnapshot {
+        HomeHostMenuSnapshot(
+            isPaired: store.hasPairedBackend,
+            offline: isSelectedHostOnline ? nil : .init(
+                hint: offlineMenuSummaryText,
+                hostName: selectedHostDisplayName,
+                needsGoogleSignIn: store.isCloudReauthRequired
+            ),
+            isAllHostsSelected: isHostSelected(.allHosts),
+            isCloudSelected: isHostSelected(.antigravityCloud),
+            hosts: store.hasPairedBackend ? pairedLocalHosts.map { menuHost($0) } : [unpairedMenuHost],
+            language: lang,
+            isDark: colorScheme == .dark,
+            displayScale: displayScale
+        )
+    }
+
+    private func menuHost(_ host: RemoteHostInstance) -> HomeHostMenuSnapshot.Host {
+        let target = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
+        let state = store.displaySyncState(for: target)
+        let statusLabel = state.hostStatusText(lang)
+        let versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, language: lang)
+        let versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, language: lang)
+        return .init(
+            id: host.instanceId,
+            target: target,
+            title: host.hostname,
+            subtitle: versionBadge.map { "\(statusLabel) · \($0)" } ?? statusLabel,
+            accessibilityLabel: [host.hostname, statusLabel, versionA11y].compactMap { $0 }.joined(separator: ", "),
+            isOnline: state != .unavailable,
+            isSyncDelayed: state.isSyncDelayed,
+            isSelected: isHostSelected(target)
+        )
+    }
+
+    private var unpairedMenuHost: HomeHostMenuSnapshot.Host {
+        let name = store.isVerificationMode ? store.activeHost.hostname : lang.t("Desktop", "桌面设备")
+        let target = AgentsHostFilterScope.localHost(id: store.activeHost.instanceId, name: name)
+        return .init(
+            id: store.activeHost.instanceId,
+            target: target,
+            title: name,
+            subtitle: nil,
+            accessibilityLabel: "\(name), \(lang.t("Online", "在线"))",
+            isOnline: true,
+            isSyncDelayed: false,
+            isSelected: isHostSelected(target)
+        )
+    }
+
     var body: some View {
         Menu {
-            if !store.hasPairedBackend {
-                Section {
-                    Button {
-                        if let onOpenSettings {
-                            onOpenSettings()
-                        } else {
-                            store.activeRoute = .pairingSettings
-                        }
-                    } label: {
-                        Label(lang.t("Pair Mac / Cloud Host...", "配对 Mac / 云端主机..."), systemImage: "qrcode.viewfinder")
+            HomeHostMenuContent(
+                snapshot: menuSnapshot,
+                onSelect: selectHostScopeAfterMenuCollapse,
+                onPair: {
+                    if let onOpenSettings {
+                        onOpenSettings()
+                    } else {
+                        store.activeRoute = .pairingSettings
+                    }
+                },
+                onGoogleSignIn: onOpenGoogleSignIn,
+                onReconnect: {
+                    Task {
+                        await store.reconnectNow(userInitiated: true)
                     }
                 }
-            } else if !isSelectedHostOnline {
-                Section {
-                    if store.isCloudReauthRequired {
-                        Button {
-                            onOpenGoogleSignIn()
-                        } label: {
-                            Label(
-                                lang.t("Sign in with Google", "重新登录 Google"),
-                                systemImage: "person.crop.circle.badge.exclamationmark"
-                            )
-                        }
-                    }
-                    Button {
-                        Task {
-                            await store.reconnectNow(userInitiated: true)
-                        }
-                    } label: {
-                        Label(
-                            lang.t("Reconnect \(selectedHostDisplayName)", "重新连接 \(selectedHostDisplayName)"),
-                            systemImage: "bolt.horizontal.circle"
-                        )
-                    }
-                } header: {
-                    if let offlineHint = offlineMenuSummaryText {
-                        Text(offlineHint)
-                    }
-                }
-            }
-
-            Section {
-                let isAllHostsSelected = isHostSelected(.allHosts)
-                Button {
-                    selectHostScopeAfterMenuCollapse(.allHosts)
-                } label: {
-                    Label {
-                        Text(lang.t("All Hosts (Cloud & Local)", "全部主机（云端与本地）"))
-                    } icon: {
-                        hostScopeMenuIcon(
-                            selectedSymbol: "square.stack.3d.up.fill",
-                            unselectedSymbol: "square.stack.3d.up",
-                            isSelected: isAllHostsSelected
-                        )
-                    }
-                }
-                .accessibilityAddTraits(isAllHostsSelected ? .isSelected : [])
-
-                let isCloudSelected = isHostSelected(.antigravityCloud)
-                Button {
-                    selectHostScopeAfterMenuCollapse(.antigravityCloud)
-                } label: {
-                    Label {
-                        Text(lang.t("Antigravity (Cloud)", "Antigravity（云端）"))
-                    } icon: {
-                        hostScopeMenuIcon(
-                            selectedSymbol: "cloud.fill",
-                            unselectedSymbol: "cloud",
-                            isSelected: isCloudSelected
-                        )
-                    }
-                }
-                .accessibilityAddTraits(isCloudSelected ? .isSelected : [])
-
-                if store.hasPairedBackend {
-                    ForEach(pairedLocalHosts, id: \.instanceId) { host in
-                        let target = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
-                        let state = store.displaySyncState(for: target)
-                        let online = state != .unavailable
-                        let selected = isHostSelected(target)
-                        let statusLabel = state.hostStatusText(lang)
-                        let versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, language: lang)
-                        let versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, language: lang)
-                        let subtitleText = versionBadge.map { "\(statusLabel) · \($0)" } ?? statusLabel
-                        Button {
-                            selectHostScopeAfterMenuCollapse(target)
-                        } label: {
-                            Label {
-                                Text(host.hostname)
-                                Text(subtitleText)
-                            } icon: {
-                                deviceStatusMenuIcon(isOnline: online, isSelected: selected, delayed: state.isSyncDelayed)
-                            }
-                        }
-                        .accessibilityLabel(
-                            [host.hostname, statusLabel, versionA11y]
-                                .compactMap { $0 }
-                                .joined(separator: ", ")
-                        )
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                } else {
-                    let fallbackHostName = store.isVerificationMode
-                        ? store.activeHost.hostname
-                        : lang.t("Desktop", "桌面设备")
-                    let fallbackTarget = AgentsHostFilterScope.localHost(id: store.activeHost.instanceId, name: fallbackHostName)
-                    let selected = isHostSelected(fallbackTarget)
-                    Button {
-                        selectHostScopeAfterMenuCollapse(fallbackTarget)
-                    } label: {
-                        Label {
-                            Text(fallbackHostName)
-                        } icon: {
-                            deviceStatusMenuIcon(isOnline: true, isSelected: selected)
-                        }
-                    }
-                    .accessibilityLabel("\(fallbackHostName), \(lang.t("Online", "在线"))")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
+            )
+            .equatable()
         } label: {
             // Keep the `Menu` anchor's horizontal origin and width fixed to the top bar's
             // center slot so live pill text changes ("All Hosts" ↔ "All Hosts · Syncing/Offline")
