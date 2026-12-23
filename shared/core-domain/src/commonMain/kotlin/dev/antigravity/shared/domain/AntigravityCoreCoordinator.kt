@@ -6384,6 +6384,7 @@ public class AntigravityCoreCoordinator(
                             forceRefresh = false,
                             bypassIdleCache = true,
                             preferTailOnly = true,
+                            selectAsActive = false,
                         )
                         consecutiveFallbackPollFailures = 0
                         if (synced.isNotEmpty()) {
@@ -6531,6 +6532,7 @@ public class AntigravityCoreCoordinator(
             forceRefresh = !preserveTail,
             bypassIdleCache = true,
             preferTailOnly = preserveTail,
+            selectAsActive = false,
         )
     }
 
@@ -6729,6 +6731,10 @@ public class AntigravityCoreCoordinator(
         return true
     }
 
+    /**
+     * [selectAsActive] marks [cascadeId] as the chat on screen. Reads the app asked for do that; reads
+     * that KMP starts by itself must not, because the user may have opened another chat meanwhile.
+     */
     private suspend fun syncStepsInternal(
         cascadeId: String,
         knownStepCount: Int,
@@ -6789,7 +6795,7 @@ public class AntigravityCoreCoordinator(
                         }
                     }
                     chatStore.clearLoadingState(cascadeId)
-                    chatStore.setStepLoadError(offlineMsg)
+                    chatStore.setStepLoadErrorFor(cascadeId, offlineMsg)
                     throw AntigravityRpcError.HttpError(503, offlineMsg)
                 }
             }
@@ -6810,7 +6816,7 @@ public class AntigravityCoreCoordinator(
                         persist = false,
                     )
                     chatStore.clearLoadingState(cascadeId)
-                    chatStore.clearStepLoadError()
+                    chatStore.setStepLoadErrorFor(cascadeId, null)
                     return cached
                 }
                 // Before short-circuiting a locally cached "offline" peer Mac on Cloud Relay,
@@ -6839,7 +6845,7 @@ public class AntigravityCoreCoordinator(
                             persist = false,
                         )
                         chatStore.clearLoadingState(cascadeId)
-                        chatStore.clearStepLoadError()
+                        chatStore.setStepLoadErrorFor(cascadeId, null)
                         return cached
                     }
                     val isBrandNewEmpty = cascadeId !in workerRoutes.value && (cascadeId.startsWith("cascade-new-") ||
@@ -6854,7 +6860,7 @@ public class AntigravityCoreCoordinator(
                             "$hostLabel is currently offline and this conversation has not been cached on this device yet."
                         }
                         chatStore.clearLoadingState(cascadeId)
-                        chatStore.setStepLoadError(offlineMsg)
+                        chatStore.setStepLoadErrorFor(cascadeId, offlineMsg)
                         throw AntigravityRpcError.HttpError(503, offlineMsg)
                     }
                     chatStore.clearLoadingState(cascadeId)
@@ -15336,6 +15342,7 @@ public class AntigravityCoreCoordinator(
                     bypassIdleCache = true,
                     preferTailOnly = true,
                     showLatestSyncIndicator = false,
+                    selectAsActive = false,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -15842,11 +15849,13 @@ public class AntigravityCoreCoordinator(
                             if (stalledCid.isNotBlank() && !fresh) {
                                 scope.launch {
                                     try {
-                                        syncSteps(
+                                        syncStepsInternal(
                                             cascadeId = stalledCid,
                                             knownStepCount = stalledSummary?.stepCount ?: 0,
                                             isCloud = stalledSummary?.isCloud == true,
                                             instanceUuidOverride = stalledSummary?.originInstanceUuid,
+                                            forceRefresh = false,
+                                            selectAsActive = false,
                                         )
                                     } catch (e: CancellationException) {
                                         throw e
