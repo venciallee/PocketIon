@@ -173,6 +173,8 @@ bash scripts/sync-xcode.sh --swift-only --open
 bash scripts/install-on-iphone.sh
 ```
 
+**Release builds on Xcode Cloud** (alternative to `ios-release.yml`): `ci_scripts/` generates the project and archives it. Create a workflow in Xcode with the `PocketIon` scheme, Xcode 27, a manual start condition, and an Archive action distributed to TestFlight. Before the first run, set the next build number in App Store Connect above the last uploaded one. Workflow variables are listed in `ci_scripts/ci_post_clone.sh`; the commit must have a green full E2E run.
+
 ### Android (Linux / macOS / Windows)
 
 `settings.gradle.kts` automatically includes `:apps:android:*` whenever an Android SDK is detected (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, or `local.properties`):
