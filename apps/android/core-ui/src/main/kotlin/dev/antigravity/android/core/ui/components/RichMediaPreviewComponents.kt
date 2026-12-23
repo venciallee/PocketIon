@@ -457,6 +457,7 @@ object AndroidInlineWebViewPool {
     )
 
     private val idlePool = ArrayDeque<PooledEntry>()
+    private var hasCreatedEntry = false
 
     @SuppressLint("SetJavaScriptEnabled")
     internal fun acquire(
@@ -510,10 +511,20 @@ object AndroidInlineWebViewPool {
         }
     }
 
+    /**
+     * Creates the first inline `WebView` while a chat is idle. The first one in a process loads
+     * Chromium; doing that when a card scrolls into view drops frames.
+     */
+    fun prewarm(context: Context) {
+        if (hasCreatedEntry) return
+        idlePool.addLast(createEntry(context.applicationContext))
+    }
+
     internal fun idleCountForTesting(): Int = idlePool.size
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createEntry(appContext: Context): PooledEntry {
+        hasCreatedEntry = true
         val client = DelegatingSandboxWebViewClient()
         val heightBridge = DelegatingHeightBridge()
         val wv = WebView(appContext).apply {

@@ -175,6 +175,8 @@ fun ArtifactsSheet(
     )
 
     var isRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
+    // The cached list can be partial, so its size is shown only once the live refresh has finished.
+    var hasSettledItemCount by remember(activeCascadeId) { mutableStateOf(isVerify) }
     var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsSheetFilterTab.ALL) }
     var drilldownTarget by remember(activeCascadeId) { mutableStateOf<ArtifactsSheetDrilldown?>(null) }
 
@@ -230,6 +232,7 @@ fun ArtifactsSheet(
                 isRefreshing = false
             }
         }
+        hasSettledItemCount = true
     }
 
     val availableTabs = remember(docArtifacts.size, changedFilePaths.size, mediaArtifacts.size, linkedPrs.size) {
@@ -247,7 +250,7 @@ fun ArtifactsSheet(
         selectedTab
     }
 
-    val headerSubtitle = remember(conversationTitle, totalItemsCount, lang) {
+    val headerSubtitle = remember(conversationTitle, totalItemsCount, hasSettledItemCount, lang) {
         val countText = if (totalItemsCount == 1) {
             lang.t("1 item", "1 项")
         } else {
@@ -255,7 +258,7 @@ fun ArtifactsSheet(
         }
         buildList {
             if (conversationTitle.isNotBlank()) add(conversationTitle)
-            if (totalItemsCount > 0) add(countText)
+            if (totalItemsCount > 0 && hasSettledItemCount) add(countText)
         }.joinToString(" · ")
     }
 

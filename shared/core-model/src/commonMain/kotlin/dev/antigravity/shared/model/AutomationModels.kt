@@ -115,7 +115,40 @@ public data class AutomationItem(
             val parts = scheduleSummary.split(" · ")
             return if (parts.size == 3) "${parts[1]} · ${parts[0]}" else scheduleSummary.ifBlank { projectSlug }
         }
+
+    /** The host accepted "Run Now" but has not reported a run yet. */
+    public val isAwaitingRunReport: Boolean
+        get() = lastRunText == AWAITING_RUN_REPORT_TEXT
+
+    public companion object {
+        public const val AWAITING_RUN_REPORT_TEXT: String = "Triggered · just now"
+    }
 }
+
+/** Automations that could be read, plus the hosts whose automations could not. */
+public data class AutomationListResult(
+    public val items: List<AutomationItem>,
+    public val unavailableHosts: List<UnavailableAutomationHost> = emptyList(),
+) {
+    /** Adds back what [previous] had for the hosts that could not be read this time. */
+    public fun itemsKeepingUnavailable(previous: List<AutomationItem>): List<AutomationItem> {
+        if (unavailableHosts.isEmpty()) return items
+        val unavailableUuids = unavailableHosts.map { it.instanceUuid }.toSet()
+        val readKeys = items.map { it.originInstanceUuid to it.id }.toSet()
+        return items + previous.filter {
+            it.originInstanceUuid in unavailableUuids && (it.originInstanceUuid to it.id) !in readKeys
+        }
+    }
+}
+
+public data class UnavailableAutomationHost(
+    public val instanceUuid: String,
+    public val name: String,
+    /** The host is known to be offline, so nothing went wrong; its automations are just not readable now. */
+    public val isOffline: Boolean = false,
+    /** The host refused the read because the Google sign-in expired. */
+    public val needsSignIn: Boolean = false,
+)
 
 @Serializable(with = TriggerCredentialExpiryStatusSerializer::class)
 public enum class TriggerCredentialExpiryStatus {

@@ -613,7 +613,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 decision: kmpDecision,
                 workspaceUri: workspaceUri,
                 instanceUuidOverride: instanceUuidOverride,
-                stepOverride: kmpStep
+                stepOverride: kmpStep,
+                // The store settles the request itself and tells surfaces outside the app.
+                failIfAlreadySettled: true
             )
             return KmpModelConverters.toSwiftInteractionPayload(payload)
         } catch {
@@ -741,6 +743,33 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 return nil
             }
             return kmpItems.map(KmpModelConverters.toSwiftAutomation)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func loadAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?
+    ) async throws -> AntigravityData.AutomationListResult? {
+        do {
+            guard let kmpResult = try await coordinator.loadAutomations(
+                includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+                targetInstanceUuid: targetInstanceUuid
+            ) else {
+                return nil
+            }
+            return AntigravityData.AutomationListResult(
+                items: kmpResult.items.map(KmpModelConverters.toSwiftAutomation),
+                unavailableHosts: kmpResult.unavailableHosts.map {
+                    AntigravityData.UnavailableAutomationHost(
+                        instanceUuid: $0.instanceUuid,
+                        name: $0.name,
+                        isOffline: $0.isOffline,
+                        needsSignIn: $0.needsSignIn
+                    )
+                }
+            )
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }

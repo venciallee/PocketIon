@@ -663,6 +663,11 @@ public struct AutomationsViewController: View {
     private var liveAutomationsBody: some View {
         if let err = store.automationsErrorText, !err.isEmpty {
             automationErrorBanner(err)
+        } else if showsUnavailableHostsNotice {
+            automationErrorBanner(
+                unavailableHostsMessage,
+                needsSignIn: !store.signInRequiredAutomationHostNames.isEmpty
+            )
         }
 
         if let notice = store.cloudTriggerAuthNotice, !notice.isEmpty {
@@ -702,25 +707,14 @@ public struct AutomationsViewController: View {
                 }
                 createWithPromptCard
 
-                PocketIonStateCard(
-                    systemImage: "clock.fill",
-                    slot: .violet,
-                    title: lang.t("No automations yet", "暂无自动化任务"),
-                    message: lang.t(
-                        "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
-                        "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
-                    ),
-                    actionTitle: lang.t("New Automation", "新建自动化"),
-                    actionSystemImage: "plus",
-                    actionRole: .prominent
-                ) {
-                    editingAutomation = nil
-                    isShowingEditorSheet = true
-                }
-                .accessibilityIdentifier("btn-empty-new-automation")
-
                 if store.isLoadingAutomations && !isPullRefreshing {
                     syncingIndicatorRow
+                } else if store.hasCompleteAutomationList {
+                    emptyAutomationsCard
+                } else if !store.hasLoadedAutomations {
+                    if (store.automationsErrorText ?? "").isEmpty { notLoadedRow }
+                } else if !store.offlineAutomationHostNames.isEmpty {
+                    offlineHostsRow
                 }
             }
         } else {
@@ -802,6 +796,74 @@ public struct AutomationsViewController: View {
                 }
             }
         }
+    }
+
+    private var showsUnavailableHostsNotice: Bool {
+        let hasUnreadHosts = !store.unavailableAutomationHostNames.isEmpty
+            || !store.signInRequiredAutomationHostNames.isEmpty
+        return hasUnreadHosts && !store.isUnavailableAutomationsNoticeDismissed
+    }
+
+    private var unavailableHostsMessage: String {
+        let signInNames = store.signInRequiredAutomationHostNames
+        if !signInNames.isEmpty {
+            return lang.t(
+                "Sign in to Google again to load automations on \(signInNames.joined(separator: ", ")).",
+                "请重新登录 Google，以加载 \(signInNames.joined(separator: "、")) 上的自动化任务。"
+            )
+        }
+        let names = store.unavailableAutomationHostNames
+        return lang.t(
+            "Couldn't refresh automations on \(names.joined(separator: ", ")). Showing the last known list.",
+            "未能刷新 \(names.joined(separator: "、")) 上的自动化任务，当前显示上次的结果。"
+        )
+    }
+
+    private var notLoadedRow: some View {
+        PocketIonGroupedCard {
+            PocketIonListRow(
+                title: lang.t("Automations haven't loaded yet", "自动化任务尚未加载"),
+                subtitle: lang.t("Waiting for a connection to the host.", "正在等待与主机建立连接。")
+            ) {
+                PocketIonCapsuleButton(lang.t("Retry", "重试"), role: .secondary, size: .compact) {
+                    Task { await store.refreshAutomations() }
+                }
+            }
+        }
+        .accessibilityIdentifier("automations-not-loaded")
+    }
+
+    private var offlineHostsRow: some View {
+        let names = store.offlineAutomationHostNames
+        return PocketIonGroupedCard {
+            PocketIonListRow(
+                title: lang.t("No automations to show", "暂无可显示的自动化任务"),
+                subtitle: lang.t(
+                    "Can't read automations on \(names.joined(separator: ", ")) while offline.",
+                    "\(names.joined(separator: "、")) 离线，无法读取其自动化任务。"
+                )
+            )
+        }
+        .accessibilityIdentifier("automations-hosts-offline")
+    }
+
+    private var emptyAutomationsCard: some View {
+        PocketIonStateCard(
+            systemImage: "clock.fill",
+            slot: .violet,
+            title: lang.t("No automations yet", "暂无自动化任务"),
+            message: lang.t(
+                "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
+                "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
+            ),
+            actionTitle: lang.t("New Automation", "新建自动化"),
+            actionSystemImage: "plus",
+            actionRole: .prominent
+        ) {
+            editingAutomation = nil
+            isShowingEditorSheet = true
+        }
+        .accessibilityIdentifier("btn-empty-new-automation")
     }
 
     private var syncingIndicatorRow: some View {
@@ -983,8 +1045,8 @@ public struct AutomationsViewController: View {
 
     // MARK: - 5. Live Cloud Trigger & Error Banners (Preserved in v2 DS Styling)
 
-    private func automationErrorBanner(_ message: String) -> some View {
-        let authExpired = isAuthExpired && store.activeHost.channel == .cloudRelay
+    private func automationErrorBanner(_ message: String, needsSignIn: Bool = false) -> some View {
+        let authExpired = (isAuthExpired || needsSignIn) && store.activeHost.channel == .cloudRelay
         let slot: PocketIonAccentSlot = .coral
         return HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
             Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
@@ -1020,7 +1082,7 @@ public struct AutomationsViewController: View {
             Spacer(minLength: PocketIonSpacing.s4)
 
             Button {
-                store.automationsErrorText = nil
+                store.dismissAutomationsError()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))

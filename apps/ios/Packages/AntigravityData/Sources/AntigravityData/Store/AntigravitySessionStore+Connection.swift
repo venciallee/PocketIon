@@ -1925,7 +1925,7 @@ extension AntigravitySessionStore {
         lastStreamReopenAttemptAt = .distantPast
         pendingOutboxCount = 0
         connectionLifecyclePhase = .disconnected
-        lastAutomationsSyncAt = nil
+        resetAutomationReadStatus()
         activeAutomationsLoadCount = 0
         isLoadingAutomations = false
         isMutatingAutomation = false
@@ -4980,7 +4980,7 @@ extension AntigravitySessionStore {
         automationsErrorText = nil
         isAutomationsAuthExpired = false
         resetCloudTriggerAuthState()
-        lastAutomationsSyncAt = nil
+        resetAutomationReadStatus()
         if !wasAlreadyPaired {
             automations = []
         }

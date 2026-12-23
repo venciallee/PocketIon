@@ -195,6 +195,10 @@ public struct ScopedWorkspaceSyncResult: Sendable, Equatable {
     public let authoritativeSummaryLocalHostNames: Set<String>?
     public let authoritativeWorkspaceLocalHostUuids: Set<String>?
     public let authoritativeWorkspaceLocalHostNames: Set<String>?
+    /// Hosts the shared core refreshes in the background after returning. Absent here, but not missing.
+    public let backgroundSyncHostUuids: Set<String>
+    /// Same as `backgroundSyncHostUuids`, for Cloud.
+    public let cloudSyncsInBackground: Bool
 
     public var effectiveAuthoritativeSummaryLocalHostUuids: Set<String> {
         authoritativeSummaryLocalHostUuids ?? refreshedLocalHostUuids
@@ -227,7 +231,9 @@ public struct ScopedWorkspaceSyncResult: Sendable, Equatable {
         authoritativeSummaryLocalHostUuids: Set<String>? = nil,
         authoritativeSummaryLocalHostNames: Set<String>? = nil,
         authoritativeWorkspaceLocalHostUuids: Set<String>? = nil,
-        authoritativeWorkspaceLocalHostNames: Set<String>? = nil
+        authoritativeWorkspaceLocalHostNames: Set<String>? = nil,
+        backgroundSyncHostUuids: Set<String> = [],
+        cloudSyncsInBackground: Bool = false
     ) {
         self.workspaces = workspaces
         self.summaries = summaries
@@ -244,6 +250,8 @@ public struct ScopedWorkspaceSyncResult: Sendable, Equatable {
         self.authoritativeSummaryLocalHostNames = authoritativeSummaryLocalHostNames
         self.authoritativeWorkspaceLocalHostUuids = authoritativeWorkspaceLocalHostUuids
         self.authoritativeWorkspaceLocalHostNames = authoritativeWorkspaceLocalHostNames
+        self.backgroundSyncHostUuids = backgroundSyncHostUuids
+        self.cloudSyncsInBackground = cloudSyncsInBackground
     }
 }
 

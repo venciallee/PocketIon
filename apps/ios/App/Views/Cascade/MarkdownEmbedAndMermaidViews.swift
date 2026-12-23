@@ -52,11 +52,11 @@ internal enum InlineEmbedHeightCache {
 internal enum WrappedEmbedHTMLCache {
     private struct Entry {
         let rawContent: String
+        let variant: Int
         let wrappedHTML: String
     }
 
-    private static var storage: [String: Entry] = [:]
-    private static var order: [String] = []
+    private static var entries: [Entry] = []
     private static let maxEntries = 48
 
     static func wrappedDocument(
@@ -65,21 +65,20 @@ internal enum WrappedEmbedHTMLCache {
         isDarkMode: Bool,
         scaleToFitWidth: Bool
     ) -> String {
-        let key = "\(isSVG ? "S" : "H")|\(isDarkMode ? "D" : "L")|\(scaleToFitWidth ? "F" : "N")|\(rawContent.count)|\(rawContent.hashValue)"
-        if let entry = storage[key], entry.rawContent == rawContent {
+        // Runs on every card render, so match by size first: hashing or counting the characters of a
+        // large document here costs a visible part of a frame.
+        let variant = (isSVG ? 1 : 0) | (isDarkMode ? 2 : 0) | (scaleToFitWidth ? 4 : 0)
+        let byteCount = rawContent.utf8.count
+        if let entry = entries.last(where: {
+            $0.variant == variant && $0.rawContent.utf8.count == byteCount && $0.rawContent == rawContent
+        }) {
             return entry.wrappedHTML
         }
         let rendered = isSVG
             ? AntigravityEmbedHTMLWrapper.wrapSVG(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
             : AntigravityEmbedHTMLWrapper.wrapHTML(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
-        if storage[key] == nil {
-            order.append(key)
-            if order.count > maxEntries, let evicted = order.first {
-                order.removeFirst()
-                storage.removeValue(forKey: evicted)
-            }
-        }
-        storage[key] = Entry(rawContent: rawContent, wrappedHTML: rendered)
+        let newEntry = Entry(rawContent: rawContent, variant: variant, wrappedHTML: rendered)
+        entries = Array((entries + [newEntry]).suffix(maxEntries))
         return rendered
     }
 }
@@ -1023,6 +1022,14 @@ private final class InlineWKWebViewPool {
         }
     }
 
+    /// Adds one idle inline web view and starts its web content process.
+    func addIdleInlineWebView() {
+        guard idleScaledPool.count < maxScaledIdle else { return }
+        let entry = makeEntry(scaleToFitWidth: true)
+        entry.webView.loadHTMLString("", baseURL: nil)
+        idleScaledPool.append(entry)
+    }
+
     func acquire(
         scaleToFitWidth: Bool,
         preferredSignature: SandboxedHTMLWidgetWebView.ContentSignature?,
@@ -1133,6 +1140,34 @@ private final class InlineWKWebViewPool {
         config.userContentController.addUserScript(bridgeScript)
         let webView = WKWebView(frame: .zero, configuration: config)
         return PooledEntry(webView: webView, messageProxy: proxy, scaleToFitWidth: scaleToFitWidth, lastSignature: nil)
+    }
+}
+
+/// Creates the first inline web views while a chat is idle. The first `WKWebView` in a process loads
+/// WebKit and launches its helper processes; doing that when a card scrolls into view freezes the scroll.
+@MainActor
+internal enum InlineWebPreviewPrewarmer {
+    private static let webViewCount = 2
+    private static var hasPrewarmed = false
+
+    static func prewarmIfNeeded(for steps: [CascadeStep], isBusy: @MainActor () -> Bool) async {
+        guard !hasPrewarmed, !steps.isEmpty else { return }
+        let hasWebPreview = await Task.detached(priority: .utility) {
+            steps.contains { $0.plannerResponse?.response.contains("<agent-embed") == true }
+        }.value
+        guard hasWebPreview, !hasPrewarmed else { return }
+
+        for _ in 0..<webViewCount {
+            repeat {
+                do {
+                    try await Task.sleep(for: .milliseconds(400))
+                } catch {
+                    return
+                }
+            } while isBusy()
+            hasPrewarmed = true
+            InlineWKWebViewPool.shared.addIdleInlineWebView()
+        }
     }
 }
 

@@ -1530,6 +1530,18 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         )
     }
 
+    /// Waits for a go-ahead on something written and names no action, so approving it runs nothing else.
+    public var asksOnlyForReview: Bool {
+        let isMessageStep = type == .plannerResponse || type == .notifyUser || type == .taskBoundary
+        guard isWaitingForUser, isMessageStep, runCommand == nil, mcpToolCall == nil,
+              let request = effectiveRequestedInteraction else { return false }
+        let memberKey = request.rawMemberKey ?? ""
+        return request.kind == .approvalInteraction
+            && !request.isUnrecognizedWireMember
+            && (memberKey.isEmpty || memberKey == request.kind.rawValue)
+            && request.permission == nil
+    }
+
     /// `true` when this step represents a standard upstream `CORTEX_STEP_TYPE_ERROR_MESSAGE` step
     /// (including legacy offline-cached steps decoded before explicit `errorMessage` support).
     public var isErrorMessageStep: Bool {

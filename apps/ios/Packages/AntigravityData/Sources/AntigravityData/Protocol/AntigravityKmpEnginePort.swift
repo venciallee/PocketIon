@@ -210,6 +210,10 @@ public struct KmpFederatedSyncResult: Sendable, Equatable {
     public let hasMoreCloudPages: Bool
     public let authoritativeSummaryInstanceUuids: [String]?
     public let authoritativeWorkspaceInstanceUuids: [String]?
+    /// Hosts the shared core refreshes in the background after returning. Absent here, but not missing.
+    public let backgroundSyncInstanceUuids: [String]
+    /// Same as `backgroundSyncInstanceUuids`, for Cloud.
+    public let cloudSyncsInBackground: Bool
 
     public var effectiveAuthoritativeSummaryInstanceUuids: [String] {
         authoritativeSummaryInstanceUuids ?? succeededInstanceUuids
@@ -230,7 +234,9 @@ public struct KmpFederatedSyncResult: Sendable, Equatable {
         latencyMs: Int = 0,
         hasMoreCloudPages: Bool = false,
         authoritativeSummaryInstanceUuids: [String]? = nil,
-        authoritativeWorkspaceInstanceUuids: [String]? = nil
+        authoritativeWorkspaceInstanceUuids: [String]? = nil,
+        backgroundSyncInstanceUuids: [String] = [],
+        cloudSyncsInBackground: Bool = false
     ) {
         self.workspaces = workspaces
         self.summaries = summaries
@@ -243,6 +249,8 @@ public struct KmpFederatedSyncResult: Sendable, Equatable {
         self.hasMoreCloudPages = hasMoreCloudPages
         self.authoritativeSummaryInstanceUuids = authoritativeSummaryInstanceUuids
         self.authoritativeWorkspaceInstanceUuids = authoritativeWorkspaceInstanceUuids
+        self.backgroundSyncInstanceUuids = backgroundSyncInstanceUuids
+        self.cloudSyncsInBackground = cloudSyncsInBackground
     }
 }
 
@@ -563,6 +571,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
     func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AutomationItem]?
 
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]?
+
+    /// Like `listAutomations`, but also names the hosts whose automations could not be read.
+    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult?
 
     func createAutomation(
         displayName: String,
@@ -1579,6 +1590,13 @@ public extension AntigravityKmpEnginePort {
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]? {
         _ = targetInstanceUuid
         return try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts)
+    }
+
+    func loadAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> AutomationListResult? {
+        try await listAutomations(
+            includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+            targetInstanceUuid: targetInstanceUuid
+        ).map { AutomationListResult(items: $0) }
     }
 
     func createAutomation(

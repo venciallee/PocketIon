@@ -1685,6 +1685,24 @@ private struct OptionalAccessibilityIdentifier: ViewModifier {
 
 #if canImport(UIKit)
 extension TurnDiffReviewViewController {
+    /// The first diff page spent most of its opening freeze creating these generic types on the main
+    /// thread. The runtime keeps them once created, so touching them off the main thread is enough.
+    private static let listTypeWarmup = Task.detached(priority: .utility) {
+        let types: [Any.Type] = [
+            UICollectionView.CellRegistration<DiffCodeLineCollectionCell, String>.self,
+            UICollectionView.CellRegistration<UICollectionViewCell, String>.self,
+            UICollectionViewDiffableDataSource<Int, String>.self,
+            NSDiffableDataSourceSnapshot<Int, String>.self,
+            UIHostingConfiguration<AnyView, EmptyView>.self,
+        ]
+        _ = types.map(ObjectIdentifier.init)
+    }
+
+    /// Runs once per process; later calls do nothing.
+    static func warmUpListTypes() {
+        _ = listTypeWarmup
+    }
+
     private struct TurnDiffCollectionView: UIViewControllerRepresentable {
         let rows: [TurnDiffRow]
         let isDark: Bool

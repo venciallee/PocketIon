@@ -168,6 +168,7 @@ import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetr
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
 import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
 import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
@@ -4623,6 +4624,18 @@ fun CascadeChatScreen(
                             coordinator.recordChatOpenStage(activeCascadeId, stage)
                         }
                     }
+                }
+                LaunchedEffect(activeCascadeId, listState, chatState.activeSteps.isNotEmpty()) {
+                    if (coordinator.isVerificationMode) return@LaunchedEffect
+                    val steps = chatState.activeSteps
+                    val hasWebPreview = withContext(Dispatchers.Default) {
+                        steps.any { it.plannerResponse?.response?.contains("<agent-embed") == true }
+                    }
+                    if (!hasWebPreview) return@LaunchedEffect
+                    do {
+                        delay(400L)
+                    } while (listState.isScrollInProgress)
+                    AndroidInlineWebViewPool.prewarm(chatContext)
                 }
                 LaunchedEffect(activeCascadeId, listState, openVisibilityTracker) {
                     if (openVisibilityTracker.isFullyObserved) return@LaunchedEffect

@@ -1118,11 +1118,37 @@ public data class CascadeStep(
                     rawSummary = ca.targetFileUri,
                 )
             }
+            search?.let { search ->
+                return RequestedInteraction(
+                    kind = RequestedInteraction.MemberKind.PERMISSION,
+                    permission = PermissionInteractionSpec(
+                        action = "search",
+                        target = search.scopeDirectory,
+                        reason = search.query,
+                    ),
+                    rawMemberKey = "permission",
+                    rawSummary = "${search.query} in ${search.scopeDirectory}",
+                )
+            }
             return RequestedInteraction(
                 kind = RequestedInteraction.MemberKind.APPROVAL_INTERACTION,
                 rawMemberKey = "approvalInteraction",
                 rawSummary = fallbackSummary ?: plannerResponse?.response,
             )
+        }
+
+    /** Waits for a go-ahead on something written and names no action, so approving it runs nothing else. */
+    public val asksOnlyForReview: Boolean
+        get() {
+            val request = effectiveRequestedInteraction ?: return false
+            val isMessageStep = type == CortexStepType.PLANNER_RESPONSE ||
+                type == CortexStepType.NOTIFY_USER ||
+                type == CortexStepType.TASK_BOUNDARY
+            return isWaitingForUser && isMessageStep && runCommand == null && mcpToolCall == null &&
+                request.kind == RequestedInteraction.MemberKind.APPROVAL_INTERACTION &&
+                !request.isUnrecognizedWireMember &&
+                (request.rawMemberKey.isNullOrEmpty() || request.rawMemberKey == request.kind.wireKey) &&
+                request.permission == null
         }
 
     public val isErrorMessageStep: Boolean
