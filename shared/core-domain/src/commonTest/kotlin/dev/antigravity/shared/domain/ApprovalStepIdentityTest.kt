@@ -918,6 +918,8 @@ class ApprovalStepIdentityTest {
                 sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
                 relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
                 strictTargetMatch = false,
+                // The background stream drops on this fake host, and a dropped stream rightly makes every read unverified.
+                startSummaryStream = false,
             )
             block(coordinator, writes)
         } finally {
