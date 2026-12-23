@@ -358,5 +358,5 @@ def build(spec):
         if plat == 'ios':
             page(f'v2-ios-{spec["id"]}', f'PocketIon v2 · {spec["name"]}', body, 390, 844, th)
         else:
-            page(f'v2-and-{spec["id"]}', f'PocketIon v2 · Android {spec["name"]}', body, 412, 915, th, family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+            page(f'v2-and-{spec["id"]}', f'PocketIon v2 · Android {spec["name"]}', body, 412, 915, th, family="Roboto, Inter, system-ui, sans-serif", font_size=16)
     return [f'v2-{p}-{spec["id"]}' for p in plats]

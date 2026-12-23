@@ -380,7 +380,7 @@ def and_done():
     return and_chat() + and_sheet_wrap(inner, 'Issue posted')
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 for th in ('dark', 'light'):
     sx = '' if th == 'dark' else '-light'
     page(f'v2-ios-feedback-sheet{sx}', 'PocketIon v2 · /feedback · Report on GitHub', ios_sheet(th), W, H, th)
@@ -423,7 +423,7 @@ row2 = (mini('2', 'Not connected yet', 'Same sheet; the button says Continue wit
         + GAP + mini('2', 'Posting', 'Fields dim, one spinner on the button, no second tap.', ios_sheet('dark', 'posting'))
         + GAP + mini('✕', 'Couldn’t post', 'Says nothing was posted, keeps the report. Try again · Open in browser instead.', ios_sheet('dark', 'failed'))
         + GAP + mini('2', 'Light', '', ios_sheet('light'), 'light')
-        + GAP + mini('A', 'Android', 'M3 bottom sheet: outlined fields, segmented button, switches.', and_sheet(), S=0.53, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16))
+        + GAP + mini('A', 'Android', 'M3 bottom sheet: outlined fields, segmented button, switches.', and_sheet(), S=0.53, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16))
 
 th_ = lambda s, w='': f'<th style="text-align: left; padding: 8px 12px; font-size: 12px; font-weight: 600; color: {D["sec"]}; border-bottom: 1px solid {D["hair2"]}; {w}">{s}</th>'
 td_ = lambda s, b=False, m=False: (f'<td style="padding: 8px 12px; font-size: 13px; line-height: 1.4; vertical-align: top; border-bottom: 1px solid {D["hair"]}; '

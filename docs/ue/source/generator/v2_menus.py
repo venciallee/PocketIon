@@ -188,7 +188,7 @@ def and_home_menu():
     return bars(hdr + lst) + f'<div style="position: absolute; left: 56px; top: 286px; z-index: 5">{and_menu_panel(rows_for("l", running=True), width=250)}</div>'
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-menu-chat-light', 'PocketIon v4 · ••• menu grows from the button (light)', ios_chat_menu('light'), W, H, 'light')
 page('v2-ios-menu-chat', 'PocketIon v4 · ••• menu grows from the button', ios_chat_menu('dark'), W, H, 'dark')
 page('v2-ios-menu-home-light', 'PocketIon v4 · Long-press a row → the same menu (light)', ios_home_menu('light'), W, H, 'light')
@@ -214,7 +214,7 @@ def mini(n, title, see, body, th='dark', S=0.5, w0=W, h0=H, fam='Inter, system-u
 ARROW = (f'<div aria-hidden="true" style="flex: none; width: 22px; align-self: center; margin-top: 90px; color: {D["muted"]}">'
          f'<svg width="22" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h18M14 2l6 6-6 6"/></svg></div>')
 GAP = '<div style="width: 22px; flex: none"></div>'
-AM = dict(S=0.475, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)
+AM = dict(S=0.475, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)
 
 row1 = (mini('Before', 'Today', 'The ••• turns into a grey disc, a popover with an arrow hangs off it, “Background Tasks & Swar…” is cut.', ios_before('light'), 'light', bad=True)
         + GAP + mini('1', 'Tap •••', 'The menu grows out of the button. Same glass circle as the left button; no disc, no arrow.', ios_chat_menu('light'), 'light')

@@ -185,7 +185,7 @@ def and_sheet(kind):
 page('v2-ios-home-running', 'PocketIon v2 · Home · 3 + “N more” per section', ios_home(), 390, 844, th)
 page('v2-ios-home-running-open', 'PocketIon v2 · Home · Running sheet', ios_sheet('run'), 390, 844, th)
 page('v2-ios-home-waiting-sheet', 'PocketIon v2 · Home · Needs you sheet', ios_sheet('need'), 390, 844, th)
-FAM = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+FAM = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-and-home-running', 'PocketIon v2 · Android Home · 3 + “N more” per section', and_home(), 412, 915, th, **FAM)
 page('v2-and-home-running-open', 'PocketIon v2 · Android Home · Running sheet', and_sheet('run'), 412, 915, th, **FAM)
 page('v2-and-home-waiting-sheet', 'PocketIon v2 · Android Home · Needs you sheet', and_sheet('need'), 412, 915, th, **FAM)

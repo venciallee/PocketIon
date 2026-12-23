@@ -7,7 +7,7 @@ t = T[th]
 CONT = '#1B1C1E'      # surfaceContainer
 CONT_HI = '#222326'   # surfaceContainerHigh
 OUTL = 'rgba(255,255,255,0.12)'
-ROBOTO = "Inter, Roboto, system-ui, sans-serif"
+ROBOTO = "Roboto, Inter, system-ui, sans-serif"
 
 
 def icon_btn(inner, label, href=None, extra=''):

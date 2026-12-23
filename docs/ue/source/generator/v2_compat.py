@@ -288,7 +288,7 @@ def and_d():
                                    'PocketIon reached MacBook Pro but couldn’t read which Antigravity it runs. Check that both are up to date, then retry.', inner, acts)
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 for th in ('dark', 'light'):
     sx = '' if th == 'dark' else '-light'
     page(f'v2-ios-compat-banner{sx}', 'PocketIon v2 · PC behind · banner', state_a(th), W, H, th)

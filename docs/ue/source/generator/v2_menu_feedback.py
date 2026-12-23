@@ -110,7 +110,7 @@ def snackbar(text, action=None):
             f'<span style="font-size: 14px">{text}</span>{act}</div>')
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-menu-pinned-light', 'PocketIon v4 · ••• Pin → “Pinned to the top” (light)', ios_pinned('light'), W, H, 'light')
 page('v2-ios-menu-pinned', 'PocketIon v4 · ••• Pin → “Pinned to the top”', ios_pinned('dark'), W, H, 'dark')
 page('v2-ios-menu-archived-light', 'PocketIon v4 · ••• Archive → “Archived · Undo” (light)', ios_archived('light'), W, H, 'light')

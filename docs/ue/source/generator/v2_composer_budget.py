@@ -210,7 +210,7 @@ def and_mention():
     return hdr + pop + bar + a_keyboard()
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-composer-mention-light', 'PocketIon v4 · @ list fills the room above a one-line composer (light)', after_mention('light'), W, H, 'light')
 page('v2-ios-composer-mention', 'PocketIon v4 · @ list fills the room above a one-line composer', after_mention('dark'), W, H, 'dark')
 page('v2-ios-composer-offline-light', 'PocketIon v4 · @ list when the host is offline (light)', after_mention('light', True), W, H, 'light')
@@ -285,7 +285,7 @@ body = f'''
     {bud_before}{bud_after}
     <div style="width: 420px; flex: none"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Numbers (393 × 852 phone, keyboard with candidates {KB} pt)</div>{nt}
       <div style="font-size: 13px; font-weight: 700; padding: 22px 0 6px">What we take</div>{take_html}</div>
-    {mini('A', 'Android', 'Same rules on an M3 surface.', and_mention(), S=0.5, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)}
+    {mini('A', 'Android', 'Same rules on an M3 surface.', and_mention(), S=0.5, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)}
   </div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''

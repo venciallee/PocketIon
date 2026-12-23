@@ -119,7 +119,7 @@ def phone(title, see, body, th='light', w=W, h=H, sc=.94, bad=False, fam='Inter,
 def spec():
     g = '<div style="width: 34px; flex: none"></div>'
     r1 = (phone('Today', 'Two pale capsules that look the same.', old('light'), bad=True) + g + phone('New, the same words', 'One solid button: the list that waits for you.', HU.ios_home('light'))
-          + g + phone('Dark', '', HU.ios_home('dark'), 'dark') + g + phone('Android', 'A filled and a tonal button, 40 high.', HU.and_home(), 'dark', AW, AH, .867, fam='Inter, Roboto, system-ui, sans-serif', fs=16))
+          + g + phone('Dark', '', HU.ios_home('dark'), 'dark') + g + phone('Android', 'A filled and a tonal button, 40 high.', HU.and_home(), 'dark', AW, AH, .867, fam='Roboto, Inter, system-ui, sans-serif', fs=16))
     A = list_action
     sw = lambda th, x: f'<span style="display: inline-flex; align-items: center; justify-content: center; width: 164px; height: 52px; box-sizing: border-box; border-radius: 14px; background: {T[th]["canvas"]}; border: 1px solid {D["hair2"]}">{x}</span>'
     st = [('All of them can go', 'Approve all', lambda th, z: A(th, 'approve', 2, 2, zh=z)),

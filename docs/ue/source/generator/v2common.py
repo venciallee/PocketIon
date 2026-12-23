@@ -88,6 +88,8 @@ class Component extends DCLogic {{
 '''
     from v2spec import normalize
     html = normalize(html, name)
+    if 'Roboto' in html:   # Android's own type; only its boards load it
+        html = html.replace('&amp;family=JetBrains', '&amp;family=Roboto:wght@400;500;600;700&amp;family=JetBrains', 1)
     with open(os.path.join(OUT, name + '.dc.html'), 'w') as f:
         f.write(html)
 

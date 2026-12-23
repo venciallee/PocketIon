@@ -108,7 +108,7 @@ def today(plat='ios'):
 
 
 for plat, W_, H_ in (('ios', 390, 844), ('and', 412, 915)):
-    fam = {} if plat == 'ios' else dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+    fam = {} if plat == 'ios' else dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
     lab = '' if plat == 'ios' else 'Android '
     page(f'v2-{plat}-steps-nested', f'PocketIon v2 · {lab}Steps · levels (segment → task → step)', task_open(plat), W_, H_, th, **fam)
     page(f'v2-{plat}-steps-bg', f'PocketIon v2 · {lab}Steps · background tasks line', folded(plat), W_, H_, th, **fam)

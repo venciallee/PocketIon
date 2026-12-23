@@ -81,7 +81,7 @@ def table(cols, rows, widths):
 def spec():
     chat = CT.ios_done('light', w0=W, h0=H) if 'w0' in CT.ios_done.__code__.co_varnames else CT.ios_done('light')
     gap_ = '<div style="width: 34px; flex: none"></div>'
-    AF = 'Inter, Roboto, system-ui, sans-serif'
+    AF = 'Roboto, Inter, system-ui, sans-serif'
     chat_old = chat.replace('left: 16px; right: 16px; top: 56px', 'left: 14px; right: 14px; top: 56px').replace('left: 16px; right: 16px; bottom', 'left: 12px; right: 12px; bottom')
     r1 = (phone('Today', 'Five left edges. The dot sits in an empty slot.', today('light'), (12, 14, 16, 20, 45), True)
           + gap_ + phone('New, the same words', 'One edge. In the card, 16 more on both sides.', new('light'), (16, 32))

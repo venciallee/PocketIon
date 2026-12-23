@@ -208,7 +208,7 @@ def and_running():
                      rail('dark', running_items('dark', 'and'), 'and')])
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-steps-rail-running-light', 'PocketIon v4 · Steps on a rail · running (light)', ios_running('light'), W, H, 'light')
 page('v2-ios-steps-rail-running', 'PocketIon v4 · Steps on a rail · running', ios_running('dark'), W, H, 'dark')
 page('v2-ios-steps-rail-done-light', 'PocketIon v4 · Steps · finished, folded (light)', ios_done('light'), W, H, 'light')
@@ -296,7 +296,7 @@ body = f'''
   </div>
   <div style="display: flex; gap: 40px; align-items: flex-start">
     <div style="width: 640px; flex: none"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Anatomy</div>{anatomy()}</div>
-    {mini('A', 'Android', 'Same rail, 40dp rows, 14sp.', and_running(), S=0.5, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)}
+    {mini('A', 'Android', 'Same rail, 40dp rows, 14sp.', and_running(), S=0.5, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)}
   </div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''

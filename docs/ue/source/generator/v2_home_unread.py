@@ -224,7 +224,7 @@ def and_sheet():
             f'<div style="display: flex; flex-direction: column; gap: 2px">{rows.replace(f"background: {CONT}", "background: #222326").replace("background: #222326; display: flex; align-items: center; justify-content: center; flex: none", "background: #2B2C2F; display: flex; align-items: center; justify-content: center; flex: none")}</div></section>')
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-home-unread', 'PocketIon v4 · Home · Needs you, Unread, Running', ios_home('dark'), W, H, 'dark')
 page('v2-ios-home-unread-light', 'PocketIon v4 · Home · Needs you, Unread, Running (light)', ios_home('light'), W, H, 'light')
 page('v2-ios-home-unread-sheet', 'PocketIon v4 · Home · Unread sheet', ios_sheet('dark'), W, H, 'dark')
@@ -248,7 +248,7 @@ def mini(n, title, see, body, th='dark', S=0.5, w0=W, h0=H, fam='Inter, system-u
 
 
 GAP = '<div style="width: 22px; flex: none"></div>'
-AM_ = dict(S=0.475, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)
+AM_ = dict(S=0.475, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)
 row1 = (mini('1', 'Three lists, one pattern', 'Needs you → Unread → Running. Each: header, up to 3 rows, “N more … ›”.', ios_home('dark'))
         + GAP + mini('1', 'Light', '', ios_home('light'), 'light')
         + GAP + mini('2', 'N more unread ›', 'The whole list in a sheet. It only lists them: Mark all read stays on Home.', ios_sheet('dark'))
