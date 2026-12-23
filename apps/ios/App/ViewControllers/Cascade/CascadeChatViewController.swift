@@ -4572,11 +4572,15 @@ public struct CascadeChatViewController: View {
         .accessibilityIdentifier("chat-host-info-popover")
     }
 
-    private var chatTopNavigationBar: some View {
-        let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
-        let navTitle = activePendingDraft?.title
+    private var conversationTitle: String {
+        activePendingDraft?.title
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
             ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
+    }
+
+    private var chatTopNavigationBar: some View {
+        let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
+        let navTitle = conversationTitle
         let rawProjectLabel = activeProjectWorkspace?.name
             ?? activePendingDraft?.projectSlug
             ?? store.activeSummary?.projectSlug
@@ -4744,8 +4748,10 @@ public struct CascadeChatViewController: View {
         .padding(.bottom, PocketIonSpacing.s4)
     }
 
+    /// Finished replies stay forkable while a turn runs, as on Android and on each message. Hiding
+    /// Fork then would change the rows, and replace an open menu, at every turn boundary.
     private var latestForkableStepForMenu: CascadeStep? {
-        guard !isActiveSessionCloud, !store.isCascadeStreaming else { return nil }
+        guard !isActiveSessionCloud else { return nil }
         return store.activeSteps.reversed().first { step in
             store.canForkStep(
                 step,
@@ -4768,81 +4774,72 @@ public struct CascadeChatViewController: View {
         return (max(0, store.totalDiffAdditions), max(0, store.totalDiffDeletions))
     }
 
-    @ViewBuilder
-    private var chatOverflowMenuActions: some View {
+    private var chatOverflowMenuSnapshot: ChatOverflowMenuSnapshot {
         let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
         let diffCounts = resolvedMenuDiffCounts(isLiveOrPaired: isLiveOrPaired)
-        let navTitle = activePendingDraft?.title
-            ?? store.activeSummary.map { store.displayTitle(for: $0) }
-            ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
-        let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
-        let hasPersistedConversation = !targetCascadeId.isEmpty
-        let hasWorkspace: Bool = {
-            if let ws = activeProjectWorkspace?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            if let ws = store.activeSummary?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            return false
-        }()
-        let forkStep = latestForkableStepForMenu
-        let forkTargets = ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace)
-        let menuGroups = ConversationMenuModel.build(
-            surface: .chat,
-            conversation: store.activeSummary,
-            host: store.activeHost,
-            isRunningOverride: store.isCascadeStreamingForDisplay,
-            additionsOverride: diffCounts.additions,
-            deletionsOverride: diffCounts.deletions,
-            hasForkableStep: forkStep != nil,
-            forkTargets: forkTargets,
-            isPersistedOverride: hasPersistedConversation,
-            showOverview: activePendingDraft == nil
+        let cascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
+        let hasWorkspace = [activeProjectWorkspace?.workspaceUri, store.activeSummary?.workspaceUri]
+            .contains { !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return ChatOverflowMenuSnapshot(
+            cascadeId: cascadeId,
+            isArchived: store.activeSummary?.isArchived ?? false,
+            groups: ConversationMenuModel.build(
+                surface: .chat,
+                conversation: store.activeSummary,
+                additionsOverride: diffCounts.additions,
+                deletionsOverride: diffCounts.deletions,
+                hasForkableStep: latestForkableStepForMenu != nil,
+                forkTargets: ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace),
+                isPersistedOverride: !cascadeId.isEmpty,
+                showOverview: activePendingDraft == nil
+            ),
+            isChinese: lang == .zhHans
         )
+    }
 
-        ConversationMenuView(
-            groups: menuGroups,
-            isChinese: lang == .zhHans,
-            onOverview: {
-                AntigravityHaptics.selection()
-                store.presentedSheet = .conversationOverview
-            },
-            onPinToggle: {
-                AntigravityHaptics.selection()
-                guard !targetCascadeId.isEmpty else { return }
-                store.togglePinCascade(targetCascadeId)
-            },
-            onRename: {
-                renameDraftTitle = navTitle
-                isRenameAlertPresented = true
-            },
-            onFork: { target in
-                guard let forkStep, !store.isForkingConversation else { return }
-                store.forkConversation(fromStep: forkStep, target: target)
-            },
-            onBackgroundTasks: {
-                AntigravityHaptics.selection()
-                store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
-            },
-            onCopyID: {
-                guard !targetCascadeId.isEmpty else { return }
-                #if canImport(UIKit)
-                UIPasteboard.general.string = targetCascadeId
-                #endif
-                AntigravityHaptics.selection()
-                store.notifyConversationIdCopied(targetCascadeId)
-            },
-            onArchiveToggle: {
-                AntigravityHaptics.selection()
-                guard !targetCascadeId.isEmpty else { return }
-                let isArchived = store.activeSummary?.isArchived ?? false
-                store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
-            },
-            onDelete: {
-                isDeleteAlertPresented = true
-            }
-        )
+    private var chatOverflowMenuActions: some View {
+        ChatOverflowMenuContent(snapshot: chatOverflowMenuSnapshot, onSelect: performChatOverflowMenuAction)
+            .equatable()
+    }
+
+    private func performChatOverflowMenuAction(
+        _ item: ConversationMenuItemID,
+        forkTarget: ForkConversationTarget?,
+        on menu: ChatOverflowMenuSnapshot
+    ) {
+        switch item {
+        case .overview:
+            AntigravityHaptics.selection()
+            store.presentedSheet = .conversationOverview
+        case .pinToggle:
+            AntigravityHaptics.selection()
+            guard !menu.cascadeId.isEmpty else { return }
+            store.togglePinCascade(menu.cascadeId)
+        case .rename:
+            renameDraftTitle = conversationTitle
+            isRenameAlertPresented = true
+        case .fork:
+            guard let forkTarget, let forkStep = latestForkableStepForMenu, !store.isForkingConversation else { return }
+            store.forkConversation(fromStep: forkStep, target: forkTarget)
+        case .backgroundTasks:
+            AntigravityHaptics.selection()
+            store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+        case .copyID:
+            guard !menu.cascadeId.isEmpty else { return }
+            #if canImport(UIKit)
+            UIPasteboard.general.string = menu.cascadeId
+            #endif
+            AntigravityHaptics.selection()
+            store.notifyConversationIdCopied(menu.cascadeId)
+        case .archiveToggle:
+            AntigravityHaptics.selection()
+            guard !menu.cascadeId.isEmpty else { return }
+            store.setCascadeArchived(menu.cascadeId, isArchived: !menu.isArchived)
+        case .delete:
+            isDeleteAlertPresented = true
+        case .stop, .unreadToggle:
+            break // Home list only; never built for `.chat`.
+        }
     }
 
     // MARK: - Above-Composer Status Strip

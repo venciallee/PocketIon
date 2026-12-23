@@ -28,6 +28,7 @@ from typing import Any
 ALL_XCUITESTS: list[str] = [
     "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
     "testSidebarProjectCollapseAndConversationNavigationBack",
+    "testChatMoreMenuTapsSurviveLiveUpdates",
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testOfflineHostRecoveryAndSettingsAttribution",
@@ -629,6 +630,8 @@ def classify_file(path: str) -> dict[str, Any]:
         res["gate3_ios_build"] = True
         res["xcuitests"] = [
             "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
+            "testSidebarProjectCollapseAndConversationNavigationBack",
+            "testChatMoreMenuTapsSurviveLiveUpdates",
             "testComposeFABStartCascadeAndStreamedReply",
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
