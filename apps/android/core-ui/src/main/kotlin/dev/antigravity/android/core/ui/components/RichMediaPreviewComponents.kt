@@ -17,8 +17,10 @@ import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -127,10 +129,12 @@ import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.markdown.MarkdownDesktopOnlyLinkKind
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
+import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.SemanticIcon
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -467,19 +471,42 @@ object AndroidInlineWebViewPool {
         }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-            val url = request?.url?.toString() ?: return false
-            val lower = url.lowercase()
-            if (lower.startsWith("https://antigravity.local") || lower == "about:blank") {
-                return false
+            val url = request?.url?.toString()
+            return when (
+                CloudRelayWebNavigationPolicy.decideSandboxedEmbedNavigation(
+                    rawUrl = url,
+                    isMainFrame = request?.isForMainFrame ?: true,
+                    isUserLinkTap = request?.hasGesture() == true,
+                    allowedRemoteUrl = allowedRemoteUrl,
+                )
+            ) {
+                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.ALLOW_IN_WEBVIEW -> false
+                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.OPEN_EXTERNALLY -> {
+                    if (!url.isNullOrBlank()) {
+                        onExternalUrl?.invoke(url)
+                    }
+                    true
+                }
+                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.BLOCK -> true
             }
-            if (allowedRemoteUrl != null && url == allowedRemoteUrl) {
-                return false
+        }
+
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?,
+        ): WebResourceResponse? {
+            val url = request?.url?.toString()
+            if (CloudRelayWebNavigationPolicy.shouldBlockSandboxedSubresource(url, allowedRemoteUrl)) {
+                return WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    403,
+                    "Forbidden",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0)),
+                )
             }
-            if (lower.startsWith("https://") || lower.startsWith("http://")) {
-                onExternalUrl?.invoke(url)
-                return true
-            }
-            return true
+            return null
         }
     }
 
@@ -578,6 +605,7 @@ object AndroidInlineWebViewPool {
                 useWideViewPort = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
+            runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
             addJavascriptInterface(heightBridge, HEIGHT_BRIDGE_NAME)
             webViewClient = client
         }
@@ -694,21 +722,45 @@ fun SandboxedHtmlWidgetWebView(
                         useWideViewPort = true
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     }
+                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                            val url = request?.url?.toString() ?: return false
-                            val lower = url.lowercase()
-                            if (lower.startsWith("https://antigravity.local") || lower == "about:blank") {
-                                return false
+                            val url = request?.url?.toString()
+                            return when (
+                                CloudRelayWebNavigationPolicy.decideSandboxedEmbedNavigation(
+                                    rawUrl = url,
+                                    isMainFrame = request?.isForMainFrame ?: true,
+                                    isUserLinkTap = request?.hasGesture() == true,
+                                    allowedRemoteUrl = remoteUrl,
+                                )
+                            ) {
+                                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.ALLOW_IN_WEBVIEW -> false
+                                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.OPEN_EXTERNALLY -> {
+                                    if (!url.isNullOrBlank()) {
+                                        openExternalUrl(url)
+                                    }
+                                    true
+                                }
+                                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.BLOCK -> true
                             }
-                            if (remoteUrl != null && url == remoteUrl) {
-                                return false
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            val url = request?.url?.toString()
+                            if (CloudRelayWebNavigationPolicy.shouldBlockSandboxedSubresource(url, remoteUrl)) {
+                                return WebResourceResponse(
+                                    "text/plain",
+                                    "UTF-8",
+                                    403,
+                                    "Forbidden",
+                                    emptyMap(),
+                                    ByteArrayInputStream(ByteArray(0)),
+                                )
                             }
-                            if (lower.startsWith("https://") || lower.startsWith("http://")) {
-                                openExternalUrl(url)
-                                return true
-                            }
-                            return true
+                            return null
                         }
                     }
                     standaloneWebViewRef = this

@@ -2396,6 +2396,32 @@ private final class InlineWKWebViewPool {
         idleScaledPool.append(entry)
     }
 
+    private final class IdlePooledWebViewGuardDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction
+        ) async -> WKNavigationActionPolicy {
+            // While an offscreen HTML widget sits warm in the pool, block all delayed JS redirects
+            // and external app jumps so scrolled-away widgets can never escape the sandbox.
+            let url = navigationAction.request.url
+            if url?.absoluteString.lowercased() == "about:blank" {
+                return .allow
+            }
+            return .cancel
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            nil
+        }
+    }
+
+    private let idleGuardDelegate = IdlePooledWebViewGuardDelegate()
+
     func acquire(
         scaleToFitWidth: Bool,
         preferredSignature: SandboxedHTMLWidgetWebView.ContentSignature?,
@@ -2428,6 +2454,7 @@ private final class InlineWKWebViewPool {
         entry.messageProxy.target = coordinator
         activeProxies[ObjectIdentifier(entry.webView)] = entry.messageProxy
         entry.webView.navigationDelegate = coordinator
+        entry.webView.uiDelegate = coordinator
         return (entry.webView, matchedWarmSignature)
     }
 
@@ -2439,7 +2466,8 @@ private final class InlineWKWebViewPool {
         let id = ObjectIdentifier(webView)
         let proxy = activeProxies.removeValue(forKey: id)
         proxy?.target = nil
-        webView.navigationDelegate = nil
+        webView.navigationDelegate = idleGuardDelegate
+        webView.uiDelegate = idleGuardDelegate
 
         if let proxy {
             let maxCount = scaleToFitWidth ? maxScaledIdle : maxUnscaledIdle
@@ -2505,6 +2533,8 @@ private final class InlineWKWebViewPool {
         )
         config.userContentController.addUserScript(bridgeScript)
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = idleGuardDelegate
+        webView.uiDelegate = idleGuardDelegate
         return PooledEntry(webView: webView, messageProxy: proxy, scaleToFitWidth: scaleToFitWidth, lastSignature: nil)
     }
 }
@@ -2566,6 +2596,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator {
         Coordinator(
             scaleToFitWidth: scaleToFitWidth,
+            allowedRemoteURL: remoteURL,
             onHeightChange: { newHeight in
                 if abs(measuredHeight - newHeight) > 2.0 {
                     measuredHeight = newHeight
@@ -2606,6 +2637,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.allowedRemoteURL = remoteURL
         context.coordinator.onHeightChange = { newHeight in
             if abs(measuredHeight - newHeight) > 2.0 {
                 measuredHeight = newHeight
@@ -2669,8 +2701,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let scaleToFitWidth: Bool
+        var allowedRemoteURL: URL?
         var onHeightChange: @MainActor (CGFloat) -> Void
         var onExternalLink: @MainActor (URL) -> Void
         fileprivate var lastLoadedSignature: ContentSignature? = nil
@@ -2678,16 +2711,18 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
 
         init(
             scaleToFitWidth: Bool,
+            allowedRemoteURL: URL?,
             onHeightChange: @escaping @MainActor (CGFloat) -> Void,
             onExternalLink: @escaping @MainActor (URL) -> Void
         ) {
             self.scaleToFitWidth = scaleToFitWidth
+            self.allowedRemoteURL = allowedRemoteURL
             self.onHeightChange = onHeightChange
             self.onExternalLink = onExternalLink
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "embedHeight" else { return }
+            guard message.name == "embedHeight", message.frameInfo.isMainFrame else { return }
             if let num = message.body as? NSNumber {
                 let h = CGFloat(num.doubleValue)
                 if h.isFinite && h >= 40 {
@@ -2703,14 +2738,43 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
-            if navigationAction.navigationType == .linkActivated,
-               let url = navigationAction.request.url,
-               let scheme = url.scheme?.lowercased(),
-               (scheme == "https" || scheme == "http" || scheme == "mailto") {
-                onExternalLink(url)
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            let decision = CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
+                url: navigationAction.request.url,
+                isMainFrame: isMainFrame,
+                isUserLinkTap: navigationAction.navigationType == .linkActivated,
+                allowedRemoteURL: allowedRemoteURL
+            )
+            switch decision {
+            case .allowInWebView:
+                return .allow
+            case .openExternally:
+                if let url = navigationAction.request.url {
+                    onExternalLink(url)
+                }
+                return .cancel
+            case .block:
                 return .cancel
             }
-            return .allow
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url,
+               CloudRelaySignInUXPolicy.decideSandboxedEmbedNavigation(
+                   url: url,
+                   isMainFrame: true,
+                   isUserLinkTap: true,
+                   allowedRemoteURL: allowedRemoteURL
+               ) == .openExternally {
+                onExternalLink(url)
+            }
+            return nil
         }
     }
 }
