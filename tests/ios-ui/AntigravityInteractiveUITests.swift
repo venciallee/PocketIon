@@ -2366,6 +2366,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         projectSelector.tap()
         let noProjectOption = app.buttons["No Project"].firstMatch
         XCTAssertTrue(noProjectOption.waitForExistence(timeout: 5), "'No Project' must appear in Home project selector menu")
+        // The menu grows while the projects of the second computer arrive.
+        XCTAssertTrue(waitUntilResting(noProjectOption, for: 1), "Home project selector menu must come to rest")
         noProjectOption.tap()
         let homeBranchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
         XCTAssertTrue(
@@ -3644,6 +3646,34 @@ final class AntigravityInteractiveUITests: XCTestCase {
         return predicate()
     }
 
+    /// True once the element has kept its place for `rest` seconds.
+    func waitUntilResting(_ element: XCUIElement, for rest: TimeInterval = 1.5, timeout: TimeInterval = 20) -> Bool {
+        var place = CGRect.null
+        var since = Date()
+        return waitUntilCondition(timeout: timeout) {
+            let now = element.exists ? element.frame : .null
+            if now != place {
+                place = now
+                since = Date()
+            }
+            return !now.isEmpty && Date().timeIntervalSince(since) >= rest
+        }
+    }
+
+    /// Opens the seeded conversation. On a fresh start Home's lists come one after the other, and with the second one
+    /// the rows move up: a tap before that lands on another conversation.
+    func openSampleReviewFromHome(in app: XCUIApplication) -> Bool {
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
+        guard row.waitForExistence(timeout: 45) else { return false }
+        _ = app.buttons["home-running-cid-arch-research"].firstMatch.waitForExistence(timeout: 10)
+        guard waitUntilResting(row) else { return false }
+        row.tap()
+        let title = app.staticTexts["chat-nav-title"].firstMatch
+        guard title.waitForExistence(timeout: 15) else { return false }
+        XCTAssertEqual(title.label, "Sample Tag Code Review", "The tapped row must open its own conversation")
+        return true
+    }
+
     private func waitUntilElementDisappears(_ element: XCUIElement, timeout: TimeInterval = 4) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -4423,13 +4453,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         server.setSimulatedOffline(false)
         XCTAssertTrue(
             // Reconnect waits on the offline probe backoff; this test asserts menu anchoring, not recovery latency.
-            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
-            "Host switcher pill must recover to Online while menu is open"
-        )
-        XCTAssertEqual(
-            hostPill.label,
-            "Mac",
-            "Host switcher pill accessibility label must recover to Online while menu is open"
+            // It may say "Syncing" once more in between, so value and label have to agree at the same time.
+            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" && hostPill.label == "Mac" },
+            "Host switcher pill and its label must recover to Online while menu is open "
+                + "(value \(String(describing: hostPill.value)), label \(hostPill.label))"
         )
         let recoveredFrame = allHostsOption.frame
         XCTAssertLessThanOrEqual(
@@ -4576,9 +4603,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
-        row.tap()
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
 
         let cardPredicate = NSPredicate(format: "identifier BEGINSWITH %@", "card-long-text-")
         let card = app.buttons.matching(cardPredicate).firstMatch
@@ -4678,9 +4703,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let longPaste = syntheticLines.joined(separator: "\n")
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
-        row.tap()
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
 
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10), "Expected composer text input in chat")

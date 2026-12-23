@@ -159,7 +159,7 @@ public struct PocketIonSheetNestedPillButton: View {
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
             }
-            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .frame(height: height)
             .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
             .contentShape(Capsule())

@@ -182,12 +182,17 @@ extension AntigravityInteractiveUITests {
         let pageReason = anything.matching(
             NSPredicate(format: "label CONTAINS 'report.html' AND label CONTAINS %@", reason)
         ).firstMatch
-        let codeReason = anything.matching(
-            NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS 'report.html')", reason)
-        ).firstMatch
+        let codeName = app.staticTexts["main.go"].firstMatch
+        // The page's own reason is a text of its own as well: only its place tells whose it is.
+        func codeReason() -> XCUIElement? {
+            guard codeName.exists else { return nil }
+            let below = codeName.frame.maxY
+            return app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", reason))
+                .allElementsBoundByIndex.first { abs($0.frame.minY - below) <= 12 }
+        }
         let asked = Date()
         try require(pageReason.waitForExistence(timeout: 90), "The page must say '\(reason)'")
-        XCTAssertTrue(codeReason.waitForExistence(timeout: 60), "The file must say '\(reason)'")
+        XCTAssertTrue(waitUntilCondition(timeout: 60) { codeReason() != nil }, "The file must say '\(reason)'")
         let waited = Date().timeIntervalSince(asked)
         attachScreenshot(named: "Refused_Sign_In")
 
@@ -202,11 +207,11 @@ extension AntigravityInteractiveUITests {
 
         // 3. Accepted again: Retry shows what it was about. The page comes last, as it grows.
         server.setRefusesFileReads(false)
-        try require(codeReason.exists, "The file must wait for Retry")
-        retryButton(beside: codeReason, in: app).tap()
+        let waiting = try XCTUnwrap(codeReason(), "The file must wait for Retry")
+        retryButton(beside: waiting, in: app).tap()
         let codeRow = anything.matching(NSPredicate(format: "label CONTAINS '3 lines'")).firstMatch
         XCTAssertTrue(codeRow.waitForExistence(timeout: 45), "Retry must show the file once the sign-in is accepted")
-        XCTAssertFalse(codeReason.exists, "The reason must be gone once the file is there")
+        XCTAssertNil(codeReason(), "The reason must be gone once the file is there")
         try require(pageReason.exists, "The page must wait for its own Retry")
         retryButton(beside: pageReason, in: app).tap()
         XCTAssertTrue(waitForNonExistence(pageReason, timeout: 10), "Retry must take the reason away")
@@ -358,9 +363,7 @@ extension AntigravityInteractiveUITests {
     }
 
     private func openChat(in app: XCUIApplication) throws {
-        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
-        try require(row.waitForExistence(timeout: 45), "The seeded conversation must be on Home")
-        row.tap()
+        try require(openSampleReviewFromHome(in: app), "The seeded conversation must open from Home")
         try require(waitForTextContaining("Show it here", in: app, timeout: 30), "The conversation must open at its end")
     }
 

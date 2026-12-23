@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 1. Floating Glass Confirm / Alert Dialog (Board 110 & Board 153)
 
 /// Reusable floating Liquid Glass bottom-aligned confirm/alert dialog matching Board 110
-/// (`110_iOS_Diff_撤销文件`: `r=34pt`, `17pt` bold headline, `14pt` secondary body with optional
+/// (`110_iOS_Diff_撤销文件`: `r=34pt`, `17pt` bold headline, `15pt` secondary body with optional
 /// inline monospaced highlight, stacked `50pt` full-width `.destructive` / `.prominent` + `Cancel` CTAs).
 public struct PocketIonConfirmDialog: View {
     public var title: String
