@@ -1263,7 +1263,7 @@ fun SettingsAndCustomizationsScreen(
                                                     } catch (e: CancellationException) {
                                                         throw e
                                                     } catch (_: Throwable) {
-                                                        // Error banner surfaced via connectionState.errorText
+                                                        // The coordinator already told the user why.
                                                     }
                                                 }
                                             },

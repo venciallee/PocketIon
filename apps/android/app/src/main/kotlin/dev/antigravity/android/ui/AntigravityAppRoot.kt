@@ -2133,7 +2133,7 @@ fun AntigravityAppRoot(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = colors.inkReading,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )

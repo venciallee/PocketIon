@@ -1617,11 +1617,13 @@ extension AntigravitySessionStore {
     }
 
     internal func syncRelayInstancesToHosts(
-        _ relayInstances: [RelayInstanceInfo],
+        _ listedInstances: [RelayInstanceInfo],
         latencyMs: Int? = nil,
         preferredActiveInstance: RelayInstanceInfo? = nil,
         persistKeychainIfChanged: Bool = true
     ) {
+        let relayInstances = withoutRemovedHosts(listedInstances)
+        let preferredActiveInstance = preferredActiveInstance.flatMap { withoutRemovedHosts([$0]).first }
         guard !relayInstances.isEmpty else { return }
         lastRelayTopologyProbeAt = Date()
         let previousActiveId = activeHost.instanceId
