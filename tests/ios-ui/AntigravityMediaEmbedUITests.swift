@@ -59,7 +59,8 @@ extension AntigravityInteractiveUITests {
         server.addFile(tallClip.data, uri: Self.fileAddress(tallName))
         seedChat(server, lastReply: "Two clips:\n\n\(Self.embed(tallName))\n\n\(Self.embed(wideName))")
         let app = launchLiveApp(serverPort: server.port)
-        try openChat(in: app)
+        // The two videos fill the screen: the question above them is out of sight.
+        try openChat(in: app, showing: "Two clips:")
 
         // 1. In the reply: as tall as its own proportions say, from 140 pt to a third of the window.
         let wide = app.buttons["Play video \(wideName)"].firstMatch
@@ -362,9 +363,9 @@ extension AntigravityInteractiveUITests {
         print("[UITEST-DIAG] \(name) requests: \(server.requestLogSnapshot(last: 150))")
     }
 
-    private func openChat(in app: XCUIApplication) throws {
+    private func openChat(in app: XCUIApplication, showing text: String = "Show it here") throws {
         try require(openSampleReviewFromHome(in: app), "The seeded conversation must open from Home")
-        try require(waitForTextContaining("Show it here", in: app, timeout: 30), "The conversation must open at its end")
+        try require(waitForTextContaining(text, in: app, timeout: 30), "The conversation must open at its end")
     }
 
     private func diagramButton(in app: XCUIApplication) -> XCUIElement {

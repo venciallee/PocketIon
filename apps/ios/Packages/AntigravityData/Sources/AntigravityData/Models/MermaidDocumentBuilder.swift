@@ -658,7 +658,8 @@ public enum MermaidDocumentBuilder {
                     tapMoved = true;
                   }
                 }
-              }, { passive: false });
+              // Only full screen pinches. In the conversation a drag must not wait for this script's answer to scroll.
+              }, { passive: !IS_FULLSCREEN });
 
               function finishPinchIfNeeded(ev) {
                 if (!pinchActive) return false;
