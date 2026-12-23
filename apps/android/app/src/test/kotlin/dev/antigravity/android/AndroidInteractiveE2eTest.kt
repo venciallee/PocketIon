@@ -8825,6 +8825,71 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeProjectMenuKeepsItsRowsWhileOpenWhenAProjectSyncsIn() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        fun project(name: String) = dev.antigravity.shared.model.ProjectWorkspace(
+            id = name,
+            name = name,
+            pathDisplay = "~/code/$name",
+            workspaceUri = "file:///Users/dev/code/$name",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "MacBook-Dev",
+            originInstanceUuid = "uuid-dev-mac",
+            activeBranch = "main",
+        )
+        fun seedProjects(vararg names: String) = coordinator.workspaceStore.seedFixture(
+            projects = names.map(::project),
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = "demo-service",
+        )
+        val host = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "uuid-dev-mac",
+            hostname = "MacBook-Dev",
+            endpointUrl = "https://antigravity.google.com/r/uuid-dev-mac",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            isOnline = true,
+        )
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = host,
+            knownHosts = listOf(host),
+            userDisplayName = "Dev",
+        )
+        seedProjects("demo-service", "web-app")
+        coordinator.isVerificationMode = false
+
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = null)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-project-picker").performClick()
+            composeRule.waitForIdle()
+            val rowBefore = composeRule.onNodeWithTag("home-project-option-web-app").getUnclippedBoundsInRoot()
+
+            composeRule.runOnIdle { seedProjects("new-service", "demo-service", "web-app") }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("home-project-option-new-service").assertDoesNotExist()
+            val row = composeRule.onNodeWithTag("home-project-option-web-app")
+            assertEquals(rowBefore, row.getUnclippedBoundsInRoot())
+            row.performClick()
+            composeRule.waitForIdle()
+            assertEquals("web-app", coordinator.workspaceStore.state.value.selectedProjectId)
+
+            composeRule.onNodeWithTag("home-project-picker").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-project-option-new-service").assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun atc80_failedSendDrawerRedDotInlineRetryAndDismissInteraction() {
         val storage = dev.antigravity.shared.domain.InMemoryProjectionStorage()
         val coordinator = AntigravityCoreCoordinator(

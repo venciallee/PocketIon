@@ -2122,6 +2122,9 @@ fun AgentsHomeScreen(
                             spacing = 8.dp,
                         ) {
                             Box {
+                                // Rows are fixed while the menu is open: a project that syncs in moves the row
+                                // under a pressed finger. An empty menu still fills in.
+                                val menuProjects = remember(projectMenuExpanded, allProjects.isEmpty()) { allProjects }
                                 val isNoProjectActive = isExplicitNoProjectSelected ||
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
                                 Surface(
@@ -2213,7 +2216,7 @@ fun AgentsHomeScreen(
                                         color = colors.subtleDivider,
                                         modifier = Modifier.padding(vertical = 4.dp),
                                     )
-                                    if (allProjects.isEmpty() && !coordinator.isVerificationMode) {
+                                    if (menuProjects.isEmpty() && !coordinator.isVerificationMode) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
@@ -2253,8 +2256,8 @@ fun AgentsHomeScreen(
                                             },
                                         )
                                     } else {
-                                        val localProjects = allProjects.filter { it.runtime != ProjectRuntimeTarget.CLOUD }
-                                        val cloudProjects = allProjects.filter { it.runtime == ProjectRuntimeTarget.CLOUD }
+                                        val localProjects = menuProjects.filter { it.runtime != ProjectRuntimeTarget.CLOUD }
+                                        val cloudProjects = menuProjects.filter { it.runtime == ProjectRuntimeTarget.CLOUD }
                                         val duplicateLocalProjectNames = DeviceGroupingHelper.duplicateLocalProjectNames(localProjects)
                                         if (localProjects.isNotEmpty()) {
                                             Row(
