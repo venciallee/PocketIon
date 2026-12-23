@@ -100,7 +100,9 @@ internal enum MarkdownFileDetail: Equatable, Sendable {
             }
             return .lines(lines, hasMore: resource.hasMoreRemoteBytes)
         }
-        return resource.binaryData.map { .bytes($0.count) }
+        guard let data = resource.binaryData else { return nil }
+        if resource.isDocument, let count = OfficePageCount.read(data) { return .pages(count) }
+        return .bytes(data.count)
     }
 
     /// "Go", "PDF", "Word".
