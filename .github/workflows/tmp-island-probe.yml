@@ -11,16 +11,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ["main", "claude/friendly-einstein-tnuoyj"]
+        include:
+          - { device: "iPhone 18 Pro", simple: "0" }
+          - { device: "iPhone 17 Pro", simple: "0" }
+          - { device: "iPhone 18 Pro", simple: "1" }
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 80
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ matrix.ref }}
       - run: bash scripts/select-xcode.sh 27
       - id: kmp
         uses: actions/cache/restore@v4
@@ -33,6 +35,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Build
+        env:
+          DEVICE: ${{ matrix.device }}
+          SIMPLE: ${{ matrix.simple }}
         run: |
           set -euo pipefail
           command -v xcodegen >/dev/null || brew install xcodegen
@@ -41,7 +46,23 @@ jobs:
             ./gradlew :shared:umbrella:assembleAntigravitySharedDebugXCFramework --no-daemon -q
           fi
           xcodegen generate
-          UDID=$(python3 -c 'import importlib.util as u;s=u.spec_from_file_location("r","verification/ios-simulator-runner.py");m=u.module_from_spec(s);s.loader.exec_module(m);x=m.select_iphone_simulator();print(x[0])')
+          xcrun simctl list runtimes; xcrun simctl list devices available | grep -i iphone || true
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,os,sys;d=json.load(sys.stdin)["devices"];print([x["udid"] for k in sorted(d,reverse=True) if "iOS" in k for x in d[k] if x["name"]==os.environ["DEVICE"]][0])')
+          if [ "$SIMPLE" = 1 ]; then python3 - <<'PY'
+          import re
+          p="apps/ios/Extensions/LiveActivity/AntigravityLiveActivityWidget.swift"; s=open(p).read()
+          a=s.index("            } compactLeading: {"); b=s.index("            .widgetURL(fallbackURL)\n            .keylineTint")
+          s=s[:a]+"""            } compactLeading: {
+                          Image(systemName: "star.fill").foregroundStyle(.yellow)
+                      } compactTrailing: {
+                          Text("4/7").foregroundStyle(.white)
+                      } minimal: {
+                          Image(systemName: "star.fill").foregroundStyle(.yellow)
+                      }
+          """+s[b:]
+          open(p,"w").write(s)
+          PY
+          fi
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID" || true
           xcodebuild build-for-testing -project PocketIon.xcodeproj -scheme PocketIon -destination "id=$UDID" \
@@ -49,7 +70,7 @@ jobs:
             > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -40; tail -30 build.log; exit 1; }
       - name: Probe
         env:
-          PROBE_REF: ${{ matrix.ref }}
+          DEVICE: ${{ matrix.device }}
         run: |
           set +e
           python3 -m pip install --break-system-packages --quiet pillow || true
@@ -74,13 +95,9 @@ jobs:
           grep -vE "^\s*$" out/test.log | tail -60
           echo "===== SIM LOG"
           xcrun simctl spawn "$UDID" log show --style compact --info --debug --start "$START" \
-            --predicate '(process == "liveactivitiesd") OR (process == "PocketIon" AND (subsystem CONTAINS "activity" OR subsystem CONTAINS "ActivityKit" OR eventMessage CONTAINS[c] "activit")) OR (process == "chronod" AND eventMessage CONTAINS "pocketion") OR (process == "SpringBoard" AND (eventMessage CONTAINS[c] "liveactivit" OR eventMessage CONTAINS[c] "SystemAperture") AND eventMessage CONTAINS "pocketion")' \
-            > out/sim.log 2>&1
+            --predicate '(process == "SpringBoard" AND category BEGINSWITH "SystemAperture") OR (process == "chronod" AND messageType >= 16 AND eventMessage CONTAINS "pocketion") OR (process == "PocketIonLiveActivity" AND messageType >= 16) OR (process == "ReportCrash")' > out/sim.log 2>&1
           wc -l out/sim.log
-          grep -v "compose failure" out/sim.log | grep -v "chrono:\|application-installed\|NanoPref\|app_library" > out/f.log
-          wc -l out/f.log
-          cut -c1-450 out/f.log | grep -iE "error|denied|fail|reject|visib|foreground|unsupported|not allowed|entitle| E  | F  " | sed -n 1,80p
-          echo "===== FLOW"; cut -c1-450 out/f.log | sed -n 1,250p
+          echo "===== FLOW"; cut -c1-330 out/sim.log | tail -n +2 | sed -n 1,900p
           xcrun xcresulttool export attachments --path out/di.xcresult --output-path out/att >/dev/null 2>&1 || true
           cat out/att/manifest.json 2>/dev/null | head -60
           python3 - <<'PY'
