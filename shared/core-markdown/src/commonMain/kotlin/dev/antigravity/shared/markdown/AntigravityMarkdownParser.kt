@@ -65,6 +65,13 @@ public object AntigravityMarkdownParser {
         "b", "strong", "i", "em", "code", "kbd", "s", "del", "strike", "u", "ins", "mark", "sup", "sub", "a",
     )
 
+    /** Quotes, folds, carousels and inline styles inside each other go this deep; below that their marks go and their
+     * content stays (a carousel is shown as code). Each level reads its inside once more and takes stack, and a phone has
+     * no width for more.
+     * Same number as `deepestNesting` in `AntigravityMarkdownParser.swift`. */
+    private const val DEEPEST_NESTING = 8
+    private val foldTagRegex = Regex("</?(?:details|summary)(?:\\s[^<>]*)?>", RegexOption.IGNORE_CASE)
+
     private class IdCounter(var value: Int = 0) {
         fun next(): Int = value++
     }
@@ -234,11 +241,29 @@ public object AntigravityMarkdownParser {
         return out
     }
 
+    /** Takes the fold tags out of lines that start with one. What stood between two tags is a block of its own. */
+    private fun droppingFoldTags(lines: List<String>): List<String> {
+        var openFence: Triple<Char, Int, String>? = null
+        return lines.flatMap { line ->
+            val trimmed = line.trim()
+            val fence = openFence
+            if (fence != null) {
+                if (isFenceClose(trimmed, fence.first, fence.second)) openFence = null
+                return@flatMap listOf(line)
+            }
+            openFence = matchFenceOpen(trimmed)
+            if (foldTagRegex.matchesAt(trimmed, 0)) trimmed.split(foldTagRegex).flatMap { listOf(it, "") } else listOf(line)
+        }
+    }
+
     private fun parseBlocks(
-        lines: List<String>,
+        source: List<String>,
         idCounter: IdCounter,
         ctx: ParseContext,
+        depth: Int = 0,
     ): List<MarkdownBlock> {
+        val canNest = depth < DEEPEST_NESTING
+        val lines = if (canNest) source else droppingFoldTags(source)
         val blocks = mutableListOf<MarkdownBlock>()
         var i = 0
         val n = lines.size
@@ -274,11 +299,12 @@ public object AntigravityMarkdownParser {
                 }
                 if (i < n) i += 1 // consume closing fence if present
                 val body = bodyLines.joinToString("\n")
-                when (lang?.lowercase()) {
-                    "mermaid" -> blocks.add(MarkdownBlock.Mermaid(idCounter.next(), body))
-                    "carousel" -> {
+                val kind = lang?.lowercase()
+                when {
+                    kind == "mermaid" -> blocks.add(MarkdownBlock.Mermaid(idCounter.next(), body))
+                    kind == "carousel" && canNest -> {
                         val slides = splitCarouselSlides(body).map { slideText ->
-                            parseBlocks(slideText.split('\n'), idCounter, ctx)
+                            parseBlocks(slideText.split('\n'), idCounter, ctx, depth + 1)
                         }.filter { it.isNotEmpty() }
                         blocks.add(MarkdownBlock.Carousel(idCounter.next(), slides))
                     }
@@ -318,34 +344,34 @@ public object AntigravityMarkdownParser {
             // copies of every plain Markdown line on Android/KMP.
             if (trimmed.startsWith('<')) {
                 // HTML <details>...</details>
-                if (trimmed.startsWith("<details", ignoreCase = true)) {
+                if (canNest && trimmed.startsWith("<details", ignoreCase = true)) {
                     val openByDefault = detailsOpenAttrRegex.containsMatchIn(trimmed)
                     val collected = mutableListOf(line)
-                    i += 1
+                    var next = i + 1
                     if (!trimmed.contains("</details>", ignoreCase = true)) {
-                        while (i < n) {
-                            collected.add(lines[i])
-                            if (lines[i].contains("</details>", ignoreCase = true)) {
-                                i += 1
-                                break
-                            }
-                            i += 1
+                        while (next < n) {
+                            collected.add(lines[next])
+                            next += 1
+                            if (lines[next - 1].contains("</details>", ignoreCase = true)) break
                         }
                     }
                     val full = collected.joinToString("\n")
-                    val inner = full
-                        .replaceFirst(detailsOpenTagRegex, "")
-                        .replaceFirst(detailsCloseTagRegex, "")
-                    val summaryMatch = summaryTagRegex.find(inner)
-                    val summaryInlines = if (summaryMatch != null) {
-                        parseInlines(summaryMatch.groupValues[1].trim(), ctx)
-                    } else {
-                        listOf(MarkdownInline.Text("Details"))
+                    // While its `>` still arrives the tag is text. Without this its inside would be itself, forever.
+                    val openTag = detailsOpenTagRegex.find(full)
+                    if (openTag != null) {
+                        i = next
+                        val inner = full.removeRange(openTag.range).replaceFirst(detailsCloseTagRegex, "")
+                        val summaryMatch = summaryTagRegex.find(inner)
+                        val summaryInlines = if (summaryMatch != null) {
+                            parseInlines(summaryMatch.groupValues[1].trim(), ctx)
+                        } else {
+                            listOf(MarkdownInline.Text("Details"))
+                        }
+                        val restBody = if (summaryMatch != null) inner.removeRange(summaryMatch.range) else inner
+                        val innerBlocks = parseBlocks(restBody.split('\n'), idCounter, ctx, depth + 1)
+                        blocks.add(MarkdownBlock.Details(idCounter.next(), summaryInlines, innerBlocks, openByDefault))
+                        continue
                     }
-                    val restBody = if (summaryMatch != null) inner.removeRange(summaryMatch.range) else inner
-                    val innerBlocks = parseBlocks(restBody.split('\n'), idCounter, ctx)
-                    blocks.add(MarkdownBlock.Details(idCounter.next(), summaryInlines, innerBlocks, openByDefault))
-                    continue
                 }
 
                 // HTML <table>...</table>
@@ -533,6 +559,13 @@ public object AntigravityMarkdownParser {
                     quoteLines.add(stripped)
                     i += 1
                 }
+                if (!canNest) {
+                    val text = droppingFoldTags(quoteLines.map { it.trimStart('>', ' ') })
+                        .joinToString("\n") { it.trimStart('>', ' ') }
+                        .trim()
+                    if (text.isNotEmpty()) blocks.add(MarkdownBlock.Paragraph(idCounter.next(), parseInlines(text, ctx)))
+                    continue
+                }
                 var alertKind: MarkdownAlertKind? = null
                 val contentLines = if (quoteLines.isNotEmpty()) {
                     val alertMatch = githubAlertRegex
@@ -548,7 +581,7 @@ public object AntigravityMarkdownParser {
                 } else {
                     quoteLines
                 }
-                val innerBlocks = parseBlocks(contentLines, idCounter, ctx)
+                val innerBlocks = parseBlocks(contentLines, idCounter, ctx, depth + 1)
                 blocks.add(MarkdownBlock.Blockquote(idCounter.next(), alertKind, innerBlocks))
                 continue
             }
@@ -697,7 +730,7 @@ public object AntigravityMarkdownParser {
 
     // MARK: - Inline Parser
 
-    private fun parseInlines(raw: String, ctx: ParseContext): List<MarkdownInline> {
+    private fun parseInlines(raw: String, ctx: ParseContext, depth: Int = 0): List<MarkdownInline> {
         val result = mutableListOf<MarkdownInline>()
         val textBuf = StringBuilder()
         var i = 0
@@ -710,7 +743,28 @@ public object AntigravityMarkdownParser {
             }
         }
 
+        // Below the deepest level: where the closing mark of a dropped pair starts, and where the text goes on.
+        val droppedCloses = mutableMapOf<Int, Int>()
+
+        /** Goes on behind a pair of marks and returns what stands between them. Null below the deepest level: the marks
+         * go, and what stands between them is read here. */
+        fun readInside(from: Int, to: Int, next: Int): List<MarkdownInline>? {
+            if (depth >= DEEPEST_NESTING) {
+                droppedCloses[to] = next
+                i = from
+                return null
+            }
+            flushText()
+            i = next
+            return parseInlines(raw.substring(from, to), ctx, depth + 1)
+        }
+
         while (i < n) {
+            val afterClose = if (droppedCloses.isEmpty()) null else droppedCloses[i]
+            if (afterClose != null) {
+                i = afterClose
+                continue
+            }
             val ch = raw[i]
 
             // Newline -> SoftBreak
@@ -768,7 +822,7 @@ public object AntigravityMarkdownParser {
                     i = autolink.second
                     continue
                 }
-                val htmlInline = matchInlineHtml(raw, i, ctx)
+                val htmlInline = matchInlineHtml(raw, i, ctx, depth)
                 if (htmlInline != null) {
                     flushText()
                     result.add(htmlInline.first)
@@ -815,11 +869,9 @@ public object AntigravityMarkdownParser {
                     if (closeBracket + 1 < n && raw[closeBracket + 1] == '(') {
                         val closeParen = findMatchingParen(raw, closeBracket + 1)
                         if (closeParen != null) {
-                            flushText()
                             val dest = raw.substring(closeBracket + 2, closeParen).trim()
                                 .substringBefore(' ').trim('<', '>')
-                            result.add(MarkdownInline.Link(parseInlines(labelRaw, ctx), dest))
-                            i = closeParen + 1
+                            readInside(i + 1, closeBracket, closeParen + 1)?.let { result.add(MarkdownInline.Link(it, dest)) }
                             continue
                         }
                     }
@@ -830,9 +882,7 @@ public object AntigravityMarkdownParser {
                             val refKey = raw.substring(closeBracket + 2, closeRef).ifEmpty { labelRaw }.trim().lowercase()
                             val dest = ctx.referenceLinks[refKey]
                             if (dest != null) {
-                                flushText()
-                                result.add(MarkdownInline.Link(parseInlines(labelRaw, ctx), dest))
-                                i = closeRef + 1
+                                readInside(i + 1, closeBracket, closeRef + 1)?.let { result.add(MarkdownInline.Link(it, dest)) }
                                 continue
                             }
                         }
@@ -844,9 +894,7 @@ public object AntigravityMarkdownParser {
             if (ch == '~' && i + 1 < n && raw[i + 1] == '~') {
                 val close = raw.indexOf("~~", i + 2)
                 if (close > i + 2) {
-                    flushText()
-                    result.add(MarkdownInline.Strikethrough(parseInlines(raw.substring(i + 2, close), ctx)))
-                    i = close + 2
+                    readInside(i + 2, close, close + 2)?.let { result.add(MarkdownInline.Strikethrough(it)) }
                     continue
                 }
             }
@@ -858,9 +906,7 @@ public object AntigravityMarkdownParser {
                     val delim = "$ch$ch"
                     val close = findClosingDelim(raw, i + 2, delim, intrawordSafe = (ch == '_'))
                     if (close != null && close > i + 2) {
-                        flushText()
-                        result.add(MarkdownInline.Strong(parseInlines(raw.substring(i + 2, close), ctx)))
-                        i = close + 2
+                        readInside(i + 2, close, close + 2)?.let { result.add(MarkdownInline.Strong(it)) }
                         continue
                     }
                 }
@@ -873,9 +919,7 @@ public object AntigravityMarkdownParser {
                 if (canOpen) {
                     val close = findClosingDelim(raw, i + 1, ch.toString(), intrawordSafe = (ch == '_'))
                     if (close != null && close > i + 1 && !raw[close - 1].isWhitespace()) {
-                        flushText()
-                        result.add(MarkdownInline.Emphasis(parseInlines(raw.substring(i + 1, close), ctx)))
-                        i = close + 1
+                        readInside(i + 1, close, close + 1)?.let { result.add(MarkdownInline.Emphasis(it)) }
                         continue
                     }
                 }
@@ -911,7 +955,7 @@ public object AntigravityMarkdownParser {
         return null
     }
 
-    private fun matchInlineHtml(raw: String, start: Int, ctx: ParseContext): Pair<MarkdownInline, Int>? {
+    private fun matchInlineHtml(raw: String, start: Int, ctx: ParseContext, depth: Int): Pair<MarkdownInline, Int>? {
         val gt = raw.indexOf('>', start + 1)
         if (gt <= start + 1) return null
         val tagBody = raw.substring(start + 1, gt).trim()
@@ -948,18 +992,18 @@ public object AntigravityMarkdownParser {
         val endPos = closeIdx + closeTag.length
 
         val node: MarkdownInline = when (tagName) {
-            "b", "strong" -> MarkdownInline.Strong(parseInlines(inner, ctx))
-            "i", "em" -> MarkdownInline.Emphasis(parseInlines(inner, ctx))
+            "b", "strong" -> MarkdownInline.Strong(parseInlines(inner, ctx, depth + 1))
+            "i", "em" -> MarkdownInline.Emphasis(parseInlines(inner, ctx, depth + 1))
             "code" -> MarkdownInline.Code(decodeHtmlEntities(inner))
             "kbd" -> MarkdownInline.KeyboardKey(decodeHtmlEntities(inner))
-            "s", "del", "strike" -> MarkdownInline.Strikethrough(parseInlines(inner, ctx))
-            "u", "ins" -> MarkdownInline.Underline(parseInlines(inner, ctx))
-            "mark" -> MarkdownInline.Highlight(parseInlines(inner, ctx))
+            "s", "del", "strike" -> MarkdownInline.Strikethrough(parseInlines(inner, ctx, depth + 1))
+            "u", "ins" -> MarkdownInline.Underline(parseInlines(inner, ctx, depth + 1))
+            "mark" -> MarkdownInline.Highlight(parseInlines(inner, ctx, depth + 1))
             "sup" -> MarkdownInline.Superscript(decodeHtmlEntities(inner))
             "sub" -> MarkdownInline.SubscriptText(decodeHtmlEntities(inner))
             "a" -> {
                 val attrs = parseHtmlAttributes(tagBody)
-                MarkdownInline.Link(parseInlines(inner, ctx), attrs["href"].orEmpty())
+                MarkdownInline.Link(parseInlines(inner, ctx, depth + 1), attrs["href"].orEmpty())
             }
             else -> return null
         }
