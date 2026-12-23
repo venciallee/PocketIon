@@ -51,7 +51,7 @@ jobs:
         env:
           PROBE_REF: ${{ matrix.ref }}
         run: |
-          set -uo pipefail
+          set +e
           python3 -m pip install --break-system-packages --quiet pillow || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl ui "$UDID" appearance dark
@@ -65,14 +65,22 @@ jobs:
             -resultBundlePath out/di.xcresult CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES > out/test.log 2>&1
           echo "TEST_RC=$?"
           kill $HOST || true
+          APP=com.thousandtimes.pocketion
+          xcrun simctl terminate "$UDID" $APP
+          xcrun simctl launch "$UDID" $APP --ui-showcase UE13B_LIVE_ACTIVITY_LIVE --ui-appearance dark
+          sleep 8; xcrun simctl io "$UDID" screenshot out/host-901.png
+          xcrun simctl launch "$UDID" com.apple.Preferences
+          for n in 902 903 904; do sleep 3; xcrun simctl io "$UDID" screenshot out/host-$n.png; done
           grep -vE "^\s*$" out/test.log | tail -60
           echo "===== SIM LOG"
           xcrun simctl spawn "$UDID" log show --style compact --info --debug --start "$START" \
             --predicate '(process == "liveactivitiesd") OR (process == "PocketIon" AND (subsystem CONTAINS "activity" OR subsystem CONTAINS "ActivityKit" OR eventMessage CONTAINS[c] "activit")) OR (process == "chronod" AND eventMessage CONTAINS "pocketion") OR (process == "SpringBoard" AND (eventMessage CONTAINS[c] "liveactivit" OR eventMessage CONTAINS[c] "SystemAperture") AND eventMessage CONTAINS "pocketion")' \
             > out/sim.log 2>&1
           wc -l out/sim.log
-          grep -iE "error|denied|fail|reject|visib|foreground|unsupported|not allowed|entitle" out/sim.log | cut -c1-600 | head -60
-          echo "===== HEAD"; cut -c1-500 out/sim.log | head -120
+          grep -v "compose failure" out/sim.log | grep -v "chrono:\|application-installed\|NanoPref\|app_library" > out/f.log
+          wc -l out/f.log
+          cut -c1-450 out/f.log | grep -iE "error|denied|fail|reject|visib|foreground|unsupported|not allowed|entitle| E  | F  " | sed -n 1,80p
+          echo "===== FLOW"; cut -c1-450 out/f.log | sed -n 1,250p
           xcrun xcresulttool export attachments --path out/di.xcresult --output-path out/att >/dev/null 2>&1 || true
           cat out/att/manifest.json 2>/dev/null | head -60
           python3 - <<'PY'
