@@ -2,6 +2,7 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.AutomationSetupIssue
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -174,6 +175,77 @@ class AutomationFailureReportingTest {
     }
 
     @Test
+    fun aNoticeAboutANewAutomationStaysUntilItIsSettled() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = WorkspaceAndAutomationStore()
+            val client = relayClient(failsHostB = MutableStateFlow(false))
+            store.reportAutomationSetupIssue(setupIssue("not-listed-yet"))
+
+            store.refreshAutomations(client = client, includeAllOnlineLocalHosts = true)
+            assertEquals("not-listed-yet", store.state.value.automationSetupIssue?.automationId, "A list read before the create ended says nothing about it")
+
+            // The list has "auto-a" turned on and without a project.
+            store.reportAutomationSetupIssue(setupIssue("auto-a", missingProject = "ledger-svc"))
+            store.refreshAutomations(client = client, includeAllOnlineLocalHosts = true)
+            assertEquals("ledger-svc", store.state.value.automationSetupIssue?.missingProject)
+            assertEquals(false, store.state.value.automationSetupIssue?.isNotEnabled, "It is on by now")
+
+            store.reportAutomationSetupIssue(setupIssue("auto-a"))
+            store.refreshAutomations(client = client, includeAllOnlineLocalHosts = true)
+            assertEquals(null, store.state.value.automationSetupIssue)
+        }
+    }
+
+    @Test
+    fun theUserSettlesTheNoticeAboutANewAutomation() = runTest {
+        val store = WorkspaceAndAutomationStore()
+        fun showPaused() {
+            store.seedAutomation("auto-a", isEnabled = false)
+            store.reportAutomationSetupIssue(setupIssue("auto-a"))
+            assertEquals("auto-a", store.state.value.automationSetupIssue?.automationId)
+        }
+
+        showPaused()
+        store.deleteAutomation(client = null, automationId = "auto-a")
+        assertEquals(null, store.state.value.automationSetupIssue, "Deleted")
+
+        showPaused()
+        store.dismissAutomationSetupIssue()
+        assertEquals(null, store.state.value.automationSetupIssue, "Dismissed")
+
+        showPaused()
+        store.resetAutomationReadStatus()
+        assertEquals(null, store.state.value.automationSetupIssue, "Another computer is shown")
+    }
+
+    @Test
+    fun onlyAComputerThatAgreesToResumeSettlesTheNotice() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = WorkspaceAndAutomationStore()
+            store.seedAutomation("auto-a", isEnabled = false)
+            store.reportAutomationSetupIssue(setupIssue("auto-a"))
+
+            store.resumeAutomation(client = rejectingClient(), automationId = "auto-a")
+            assertEquals("auto-a", store.state.value.automationSetupIssue?.automationId, "Refused again")
+            assertEquals(AutomationSectionKind.PAUSED, store.state.value.automations.single().section)
+
+            store.resumeAutomation(client = relayClient(failsHostB = MutableStateFlow(false)), automationId = "auto-a")
+            assertEquals(null, store.state.value.automationSetupIssue)
+        }
+    }
+
+    @Test
+    fun aLateNoticeAboutThePreviousComputerIsDropped() = runTest {
+        val store = WorkspaceAndAutomationStore()
+        val readGeneration = store.state.value.automationsReadGeneration
+        store.resetAutomationReadStatus()
+
+        store.reportAutomationSetupIssue(setupIssue("auto-a"), readGeneration)
+
+        assertEquals(null, store.state.value.automationSetupIssue)
+    }
+
+    @Test
     fun anExpiredCloudSignInIsNamedWhileTheHostsStillAnswer() = runTest {
         withContext(Dispatchers.Default) {
             val store = WorkspaceAndAutomationStore()
@@ -253,7 +325,10 @@ class AutomationFailureReportingTest {
     private fun WorkspaceAndAutomationStore.automationIds(): Set<String> =
         state.value.automations.map { it.id }.toSet()
 
-    private fun WorkspaceAndAutomationStore.seedAutomation(id: String) = seedFixture(
+    private fun setupIssue(id: String, missingProject: String? = null) =
+        AutomationSetupIssue(automationId = id, title = "Nightly check", missingProject = missingProject, isNotEnabled = true)
+
+    private fun WorkspaceAndAutomationStore.seedAutomation(id: String, isEnabled: Boolean = true) = seedFixture(
         projects = emptyList(),
         automations = listOf(
             AutomationItem(
@@ -261,7 +336,7 @@ class AutomationFailureReportingTest {
                 title = "Nightly check",
                 projectSlug = "This Computer",
                 scheduleSummary = "Daily 09:00",
-                section = AutomationSectionKind.SCHEDULED,
+                section = if (isEnabled) AutomationSectionKind.SCHEDULED else AutomationSectionKind.PAUSED,
                 nextRunText = "Scheduled",
                 lastRunText = "Never run",
                 originInstanceUuid = HOST_A,

@@ -184,15 +184,24 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
-    /// Keeps what a real host keeps: `CREATE` adds, `UPDATE` replaces the config. Caller holds `lock`.
+    private var isRefusingToEnableSidecars = false
+    /// The computer still creates automations, but they stay off.
+    func setRefusingToEnableSidecars(_ isRefusing: Bool) {
+        lock.lock()
+        isRefusingToEnableSidecars = isRefusing
+        lock.unlock()
+    }
+
+    /// Keeps what a real host keeps: `CREATE` adds, `UPDATE` replaces the config, `ENABLE` turns on. Caller holds `lock`.
     private func applyManageSidecar(_ request: [String: Any], sidecarId: String) {
         manageSidecarRequests.append(request)
-        guard let config = request["config"] as? [String: Any] else { return }
+        let known = savedSidecars.first { $0["sidecarId"] as? String == sidecarId }
+        guard let config = request["config"] as? [String: Any] ?? known?["config"] as? [String: Any] else { return }
         let saved: [String: Any] = [
             "sidecarId": sidecarId,
-            "status": "SIDECAR_STATUS_RUNNING",
+            "status": isRefusingToEnableSidecars ? "SIDECAR_STATUS_STOPPED" : "SIDECAR_STATUS_RUNNING",
             "config": config,
-            "userConfig": ["enabled": true]
+            "userConfig": ["enabled": !isRefusingToEnableSidecars]
         ]
         savedSidecars = savedSidecars.filter { $0["sidecarId"] as? String != sidecarId } + [saved]
     }
@@ -1055,6 +1064,9 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         } else if path.hasSuffix("/ManageSidecar") {
             let sid = (jsonBody["sidecarId"] as? String) ?? "auto-mock"
             applyManageSidecar(jsonBody, sidecarId: sid)
+            if isRefusingToEnableSidecars, jsonBody["action"] as? String == "SIDECAR_ACTION_ENABLE" {
+                return (500, "application/json", Data(#"{"code":"internal","message":"sidecar is busy"}"#.utf8))
+            }
             responseDict = ["sidecarId": sid, "ok": true]
         } else if path.hasSuffix("/StartCascade") {
             createdCounter += 1
@@ -2703,6 +2715,52 @@ final class AntigravityInteractiveUITests: XCTestCase {
             requests.contains { $0.action.hasPrefix("SIDECAR_ACTION_SET_") },
             "No project was picked, so none may be moved: \(requests.map(\.action))"
         )
+    }
+
+    /// Domain: New Automation -> the computer creates it but refuses `ENABLE`. The list says so until Resume works.
+    func testNewAutomationThatCannotBeTurnedOnSaysSo() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setRefusingToEnableSidecars(true)
+        let app = launchLiveApp(serverPort: server.port)
+
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 12))
+        sidebarButton.tap()
+        let automationsNav = app.buttons["drawer-nav-automations"]
+        XCTAssertTrue(automationsNav.waitForExistence(timeout: 5))
+        automationsNav.tap()
+        let newButton = app.buttons["btn-automations-new"]
+        XCTAssertTrue(newButton.waitForExistence(timeout: 6))
+        XCTAssertTrue(waitUntilCondition(timeout: 6) { newButton.isHittable })
+        newButton.tap()
+        let instructions = app.descendants(matching: .any)["field-automation-editor-prompt"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 6))
+        instructions.tap()
+        instructions.typeText("Summarize open reviews")
+        let createButton = app.buttons["btn-automation-editor-submit"]
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { createButton.isEnabled })
+        let readsBefore = server.automationsRefreshRequestCount()
+        createButton.tap()
+
+        // It exists, so the page closes. The list read that follows must not take the notice away.
+        XCTAssertTrue(waitForNonExistence(createButton, timeout: 10), "The automation exists, so the page must close")
+        let notice = app.descendants(matching: .any)["banner-automation-setup-issue"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 8), "The list must say that it is not turned on")
+        XCTAssertTrue(waitUntilCondition(timeout: 8) { server.automationsRefreshRequestCount() > readsBefore })
+        let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'turn it on'")).firstMatch
+        XCTAssertTrue(text.exists, "The notice must say what is missing")
+        XCTAssertTrue(text.label.contains("sidecar is busy"), text.label)
+        attachScreenshot(named: "03g_New_Automation_Not_Turned_On")
+
+        // Resume turns it on, which settles the notice.
+        server.setRefusingToEnableSidecars(false)
+        let resume = app.buttons["Resume"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 5), "It is listed as paused, with the way out of it")
+        resume.tap()
+        XCTAssertTrue(waitForNonExistence(notice, timeout: 8), "The notice must go once the automation is on")
+        XCTAssertTrue(waitForNonExistence(resume, timeout: 8))
+        XCTAssertEqual(server.manageSidecarRequestsSnapshot().filter { $0.action == "SIDECAR_ACTION_CREATE" }.count, 1)
     }
 
     /// Domain: New Conversation Home (`UE01`) + Unified ChatComposerView (`UE07`) -> Live `StartCascade` + `SendUserCascadeMessage` round-trip.

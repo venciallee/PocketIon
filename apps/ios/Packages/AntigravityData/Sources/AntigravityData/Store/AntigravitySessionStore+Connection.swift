@@ -1942,6 +1942,7 @@ extension AntigravitySessionStore {
         isLoadingAutomations = false
         isMutatingAutomation = false
         automationsErrorText = nil
+        automationSetupIssue = nil
         isAutomationsAuthExpired = false
         resetCloudTriggerAuthState()
         hostCapabilitiesByKey.removeAll()

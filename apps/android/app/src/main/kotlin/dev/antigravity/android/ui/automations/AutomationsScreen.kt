@@ -52,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -445,6 +447,10 @@ fun AutomationsScreen(
                             }
                         }
 
+                        workspaceState.automationSetupIssue?.let { issue ->
+                            AutomationSetupNotice(issue, onDismiss = coordinator.workspaceStore::dismissAutomationSetupIssue)
+                        }
+
                         val authNotice = workspaceState.cloudTriggerAuthNotice
                         if (!authNotice.isNullOrEmpty()) {
                             CloudTriggerAuthNoticeBanner(
@@ -832,9 +838,7 @@ private fun CloudTriggerAuthNoticeBanner(
     isError: Boolean,
     onDismiss: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
+    val colors = LocalPocketIonStyle.current.colors
     val isSuccess = notice == "Refreshed credentials for all automations."
     val accent = when {
         isError -> colors.slotCoral
@@ -851,10 +855,33 @@ private fun CloudTriggerAuthNoticeBanner(
         isSuccess -> Icons.Rounded.CheckCircle
         else -> Icons.Rounded.Info
     }
+    DismissibleNotice(
+        text = localizedCloudTriggerNotice(notice),
+        icon = icon,
+        accent = accent,
+        accentText = accentText,
+        testTag = "banner-cloud-trigger-auth-notice",
+        onDismiss = onDismiss,
+    )
+}
+
+/** A line in the list that the user can close. */
+@Composable
+internal fun DismissibleNotice(
+    text: String,
+    icon: ImageVector,
+    accent: Color,
+    accentText: Color,
+    testTag: String,
+    onDismiss: () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("banner-cloud-trigger-auth-notice"),
+            .testTag(testTag),
         shape = RoundedCornerShape(style.radii.lg16),
         color = accent.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
         border = BorderStroke(style.metrics.dividerThickness, accent.copy(alpha = 0.30f)),
@@ -873,7 +900,7 @@ private fun CloudTriggerAuthNoticeBanner(
                 modifier = Modifier.size(style.iconSizes.row),
             )
             Text(
-                text = localizedCloudTriggerNotice(notice),
+                text = text,
                 style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
                 color = colors.inkReading,
                 modifier = Modifier.weight(1f),

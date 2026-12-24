@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.AutomationProjectChange
 import dev.antigravity.shared.model.AutomationRunRecord
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.AutomationSetupIssue
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.CascadeStep
@@ -118,6 +119,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
@@ -23224,6 +23226,21 @@ public class AntigravityKmpRpcClient(
         return statusRaw.contains("RUNNING") || statusRaw.contains("STARTING") || statusRaw == "1" || statusRaw == "5"
     }
 
+    private fun normalizedProjectSlug(projectSlug: String): String =
+        AntigravityCloudDetector.stripProjectScopePrefix(projectSlug).trim().lowercase()
+
+    /** Whether [projectSlug] is one project, not "This Computer", "All projects" or a way to say none. */
+    private fun namesLocalProject(projectSlug: String): Boolean {
+        val normalized = normalizedProjectSlug(projectSlug)
+        return normalized.isNotEmpty() &&
+            normalized != "this computer" &&
+            normalized != "all projects" &&
+            !AntigravityCloudDetector.isNoProjectSlug(projectSlug)
+    }
+
+    private fun projectNotFound(projectSlug: String) =
+        IllegalArgumentException("Project \"$projectSlug\" was not found on this computer. Refresh and try again.")
+
     private suspend fun resolveLocalProjectIdIfNeeded(
         projectSlug: String,
         explicitProjectId: String? = null,
@@ -23238,14 +23255,8 @@ public class AntigravityKmpRpcClient(
             }
         }
         if (allProjects) return null
-        val normalized = AntigravityCloudDetector.stripProjectScopePrefix(projectSlug).trim().lowercase()
-        if (normalized.isEmpty() ||
-            normalized == "this computer" ||
-            normalized == "all projects" ||
-            AntigravityCloudDetector.isNoProjectSlug(projectSlug)
-        ) {
-            return null
-        }
+        if (!namesLocalProject(projectSlug)) return null
+        val normalized = normalizedProjectSlug(projectSlug)
         val hostKey = hostCapabilityKey(instanceUuidOverride)
         val cached = stateMutex.withLock {
             cachedLocalProjectIdByHostAndName["$hostKey|$normalized"]
@@ -23457,100 +23468,68 @@ public class AntigravityKmpRpcClient(
         val slugLabel = projectSlug.trim().ifEmpty { if (effectiveAllProjects) "All projects" else "This Computer" }
         val modelBadge = scheduleModelBadge(normalizedModelArg)
 
-        suspend fun runPostCreateFollowUps(createdId: String, createResp: JsonObject) {
-            val needsEnable = enableImmediately && !isCreateSidecarResponseAlreadyEnabled(createResp)
-            val needsProjectBind = resolvedLocalProjectId != null || effectiveAllProjects
-            if (!needsEnable && !needsProjectBind) return
-            coroutineScope {
-                val bindDeferred = if (resolvedLocalProjectId != null) {
-                    async {
-                        runCatching {
-                            callUnaryJson(
-                                method = "ManageSidecar",
-                                body = buildJsonObject {
-                                    put("sidecarId", createdId)
-                                    put("action", SidecarManageAction.SET_PROJECT.wireValue)
-                                    put("projectId", resolvedLocalProjectId)
-                                },
-                                instanceUuidOverride = relayUuid,
-                                perCallTimeoutMs = 10_000L,
-                            )
-                        }
-                    }
-                } else if (effectiveAllProjects) {
-                    async {
-                        runCatching {
-                            callUnaryJson(
-                                method = "ManageSidecar",
-                                body = buildJsonObject {
-                                    put("sidecarId", createdId)
-                                    put("action", SidecarManageAction.SET_ALL_PROJECTS.wireValue)
-                                    put("allProjects", true)
-                                },
-                                instanceUuidOverride = relayUuid,
-                                perCallTimeoutMs = 10_000L,
-                            )
-                        }
-                    }
-                } else {
-                    null
-                }
-                val enableDeferred = if (needsEnable) {
-                    async {
-                        runCatching {
-                            callUnaryJson(
-                                method = "ManageSidecar",
-                                body = buildJsonObject {
-                                    put("sidecarId", createdId)
-                                    put("action", SidecarManageAction.ENABLE.wireValue)
-                                },
-                                instanceUuidOverride = relayUuid,
-                                perCallTimeoutMs = 10_000L,
-                            )
-                        }
-                    }
-                } else {
-                    null
-                }
-                bindDeferred?.await()
-                enableDeferred?.await()
-            }
-        }
-
-        if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            val createResp = callUnaryJson(
-                method = "ManageSidecar",
-                body = sidecarBody,
-                instanceUuidOverride = relayUuid,
-                perCallTimeoutMs = 15_000L,
-            )
+        /** Reads the created automation, then sets its project and turns it on. The item says what really became of it. */
+        suspend fun finishCreating(createResp: JsonObject): AutomationItem {
             val createdId = (createResp["sidecarId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: (createResp["sidecar_id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: sidecarId
-            runPostCreateFollowUps(createdId, createResp)
+            val needsEnable = enableImmediately && !isCreateSidecarResponseAlreadyEnabled(createResp)
+            val (projectFailure, enableFailure) = coroutineScope {
+                val project = async {
+                    when {
+                        resolvedLocalProjectId != null -> sidecarActionFailure(createdId, SidecarManageAction.SET_PROJECT, relayUuid) {
+                            put("projectId", resolvedLocalProjectId)
+                        }
+                        effectiveAllProjects -> sidecarActionFailure(createdId, SidecarManageAction.SET_ALL_PROJECTS, relayUuid) {
+                            put("allProjects", true)
+                        }
+                        namesLocalProject(projectSlug) -> projectNotFound(projectSlug)
+                        else -> null
+                    }
+                }
+                val enable = async {
+                    if (needsEnable) sidecarActionFailure(createdId, SidecarManageAction.ENABLE, relayUuid) else null
+                }
+                project.await() to enable.await()
+            }
+            val isEnabled = enableImmediately && enableFailure == null
+            val hasProject = projectFailure == null
+            val shownProject = if (hasProject) slugLabel else "This Computer"
             return AutomationItem(
                 id = createdId,
                 title = trimmedTitle,
-                projectSlug = slugLabel,
-                scheduleSummary = "$slugLabel · $humanSchedule · $modelBadge",
-                section = if (enableImmediately) AutomationSectionKind.SCHEDULED else AutomationSectionKind.PAUSED,
-                nextRunText = if (enableImmediately) "Scheduled" else "Paused",
-                lastRunText = if (enableImmediately) "Created just now" else "Paused · New",
+                projectSlug = shownProject,
+                scheduleSummary = "$shownProject · $humanSchedule · $modelBadge",
+                section = if (isEnabled) AutomationSectionKind.SCHEDULED else AutomationSectionKind.PAUSED,
+                nextRunText = if (isEnabled) "Scheduled" else "Paused",
+                lastRunText = if (isEnabled) "Created just now" else "Paused · New",
                 needsReview = false,
                 isRunningNow = false,
                 descriptionText = cleanDesc,
                 prompt = trimmedPrompt,
                 cronExpression = resolvedCron,
-                projectId = resolvedLocalProjectId,
-                allProjects = effectiveAllProjects,
+                projectId = resolvedLocalProjectId.takeIf { hasProject },
+                allProjects = effectiveAllProjects && hasProject,
                 modelLabel = modelBadge,
                 modelArg = normalizedModelArg,
-                isEnabled = enableImmediately,
+                isEnabled = isEnabled,
                 isScheduleBuiltin = true,
                 originInstanceUuid = relayUuid ?: currentResolvedInstanceUuid(),
                 repeatsLabel = humanSchedule,
                 timeLabel = DirectOnePlatformCodec.extractCronTimeLabel(resolvedCron),
                 timezoneLabel = DirectOnePlatformCodec.extractCronTimezone(resolvedCron),
+                setupIssue = automationSetupIssue(createdId, trimmedTitle, slugLabel, projectFailure, enableFailure),
+            )
+        }
+
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            return finishCreating(
+                callUnaryJson(
+                    method = "ManageSidecar",
+                    body = sidecarBody,
+                    instanceUuidOverride = relayUuid,
+                    perCallTimeoutMs = 15_000L,
+                ),
             )
         }
 
@@ -23573,40 +23552,51 @@ public class AntigravityKmpRpcClient(
                 originInstanceUuid = relayUuid ?: currentResolvedInstanceUuid(),
             )
         } catch (e: Throwable) {
-            if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                val createResp = callUnaryJson("ManageSidecar", sidecarBody, instanceUuidOverride = relayUuid)
-                val createdId = (createResp["sidecarId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                    ?: (createResp["sidecar_id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                    ?: sidecarId
-                runPostCreateFollowUps(createdId, createResp)
-                AutomationItem(
-                    id = createdId,
-                    title = trimmedTitle,
-                    projectSlug = slugLabel,
-                    scheduleSummary = "$slugLabel · $humanSchedule · $modelBadge",
-                    section = if (enableImmediately) AutomationSectionKind.SCHEDULED else AutomationSectionKind.PAUSED,
-                    nextRunText = if (enableImmediately) "Scheduled" else "Paused",
-                    lastRunText = if (enableImmediately) "Created just now" else "Paused · New",
-                    needsReview = false,
-                    isRunningNow = false,
-                    descriptionText = cleanDesc,
-                    prompt = trimmedPrompt,
-                    cronExpression = resolvedCron,
-                    projectId = resolvedLocalProjectId,
-                    allProjects = effectiveAllProjects,
-                    modelLabel = modelBadge,
-                    modelArg = normalizedModelArg,
-                    isEnabled = enableImmediately,
-                    isScheduleBuiltin = true,
-                    originInstanceUuid = relayUuid ?: currentResolvedInstanceUuid(),
-                    repeatsLabel = humanSchedule,
-                    timeLabel = DirectOnePlatformCodec.extractCronTimeLabel(resolvedCron),
-                    timezoneLabel = DirectOnePlatformCodec.extractCronTimezone(resolvedCron),
-                )
-            } else {
-                throw e
-            }
+            if (!ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) throw e
+            finishCreating(callUnaryJson("ManageSidecar", sidecarBody, instanceUuidOverride = relayUuid))
         }
+    }
+
+    /** Asks for one more change to a sidecar and returns why that failed, `null` when it was done. */
+    private suspend fun sidecarActionFailure(
+        sidecarId: String,
+        action: SidecarManageAction,
+        relayUuid: String?,
+        fields: JsonObjectBuilder.() -> Unit = {},
+    ): Throwable? = try {
+        callUnaryJson(
+            method = "ManageSidecar",
+            body = buildJsonObject {
+                put("sidecarId", sidecarId)
+                put("action", action.wireValue)
+                fields()
+            },
+            instanceUuidOverride = relayUuid,
+            perCallTimeoutMs = 10_000L,
+        )
+        null
+    } catch (e: Throwable) {
+        // A request that ran out of time is a failure as well, but stopping the caller is not.
+        currentCoroutineContext().ensureActive()
+        e
+    }
+
+    private fun automationSetupIssue(
+        automationId: String,
+        title: String,
+        projectSlug: String,
+        projectFailure: Throwable?,
+        enableFailure: Throwable?,
+    ): AutomationSetupIssue? {
+        val failures = listOfNotNull(projectFailure, enableFailure)
+        if (failures.isEmpty()) return null
+        return AutomationSetupIssue(
+            automationId = automationId,
+            title = title,
+            missingProject = projectSlug.takeIf { projectFailure != null },
+            isNotEnabled = enableFailure != null,
+            detail = failures.map(ProtocolCompatibilityEngine::formatUserFacingRpcError).distinct().joinToString("\n"),
+        )
     }
 
     @Throws(Throwable::class)
@@ -23747,9 +23737,7 @@ public class AntigravityKmpRpcClient(
             allProjects = change.allProjects,
             instanceUuidOverride = relayUuid,
         )
-        require(projectId != null || change.allProjects) {
-            "Project \"$projectSlug\" was not found on this computer. Refresh and try again."
-        }
+        if (projectId == null && !change.allProjects) throw projectNotFound(projectSlug)
         return buildJsonObject {
             put("sidecarId", automationId)
             if (projectId != null) {

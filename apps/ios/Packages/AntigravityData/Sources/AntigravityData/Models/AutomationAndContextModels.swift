@@ -167,6 +167,8 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
     public var credentialExpirationTimeEpochMs: Int64?
     /// The model as the host stores it (`--model=…`), `nil` for the host's default. `modelLabel` is only its short name.
     public var modelArg: String?
+    /// Only on the answer to a create: what the computer refused right after it. Never saved, and a list never has it.
+    public var setupIssue: AutomationSetupIssue?
 
     public init(
         id: String,
@@ -195,7 +197,8 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         recentRuns: [AutomationRunRecord] = [],
         optionId: String? = nil,
         credentialExpirationTimeEpochMs: Int64? = nil,
-        modelArg: String? = nil
+        modelArg: String? = nil,
+        setupIssue: AutomationSetupIssue? = nil
     ) {
         self.id = id
         self.title = title
@@ -224,6 +227,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.optionId = optionId
         self.credentialExpirationTimeEpochMs = credentialExpirationTimeEpochMs
         self.modelArg = modelArg
+        self.setupIssue = setupIssue
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -281,6 +285,76 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
     public var lastRunLabel: String {
         get { lastRunText }
         set { lastRunText = newValue }
+    }
+}
+
+/// An automation that exists, but without its project or not turned on, because the computer refused that after creating
+/// it. Creating it again would make a second one, so it is kept and the user is told what is missing.
+/// Parity with `AutomationSetupIssue` in `AutomationModels.kt`.
+public struct AutomationSetupIssue: Sendable, Equatable {
+    public var automationId: String
+    public var title: String
+    /// The project the computer did not set, `nil` when the project is fine.
+    public var missingProject: String?
+    public var isNotEnabled: Bool
+    /// What the computer answered. An expired sign-in is reported by the list, which is read right after a create.
+    public var detail: String
+
+    public init(
+        automationId: String,
+        title: String,
+        missingProject: String? = nil,
+        isNotEnabled: Bool = false,
+        detail: String = ""
+    ) {
+        self.automationId = automationId
+        self.title = title
+        self.missingProject = missingProject
+        self.isNotEnabled = isNotEnabled
+        self.detail = detail
+    }
+
+    /// What is still missing according to `items`, `nil` when nothing is. A list without the automation says nothing.
+    public func stillOpen(in items: [AutomationItem]) -> AutomationSetupIssue? {
+        guard let item = items.first(where: { $0.id == automationId }) else { return self }
+        var open = self
+        if item.projectId != nil || item.allProjects { open.missingProject = nil }
+        if item.isEnabled { open.isNotEnabled = false }
+        return open.nilIfSettled
+    }
+
+    /// What is left once the user turns the automation on. If that fails, it is reported as the error of that action.
+    public var withoutEnabling: AutomationSetupIssue? {
+        var open = self
+        open.isNotEnabled = false
+        return open.nilIfSettled
+    }
+
+    private var nilIfSettled: AutomationSetupIssue? { missingProject != nil || isNotEnabled ? self : nil }
+
+    /// What is missing and how to get it, then the computer's own words. Parity with `automationSetupMessage` on Android.
+    public func message(in language: AppLanguage) -> String {
+        let project = missingProject.map {
+            $0.caseInsensitiveCompare("All projects") == .orderedSame ? language.t("all projects", "所有项目") : $0
+        }
+        let summary: String
+        if let project, isNotEnabled {
+            summary = language.t(
+                "“\(title)” was created, but your computer couldn't link it to \(project) or turn it on. Edit it to pick the project again, then tap Resume.",
+                "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”，也没能启用它。请编辑它、重新选择项目，再点“恢复”。"
+            )
+        } else if let project {
+            summary = language.t(
+                "“\(title)” was created, but your computer couldn't link it to \(project). Edit it to pick the project again.",
+                "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”。请编辑它，重新选择项目。"
+            )
+        } else {
+            summary = language.t(
+                "“\(title)” was created, but your computer couldn't turn it on, so it won't run yet. Tap Resume to try again.",
+                "“\(title)”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”再试一次。"
+            )
+        }
+        return detail.isEmpty ? summary : "\(summary)\n\(detail)"
     }
 }
 
