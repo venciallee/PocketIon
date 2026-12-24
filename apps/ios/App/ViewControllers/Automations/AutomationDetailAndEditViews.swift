@@ -482,7 +482,7 @@ public struct AutomationDetailView: View {
                 .buttonStyle(.plain)
             }
 
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card + 2) {
+            PocketIonGroupedCard {
                 Text(item.prompt)
                     .pocketIonFont(.subhead, maxPointSize: 19)
                     .foregroundStyle(AntigravityTheme.inkLabel)
@@ -750,7 +750,7 @@ public struct AutomationEditSheetView: View {
             title: lang.t("Edit Automation", "编辑自动化"),
             isPresentedAsNativeSheet: true,
             contentHorizontalPadding: PocketIonSpacing.s16,
-            contentSpacing: PocketIonSpacing.s20,
+            contentSpacing: PocketIonSpacing.sectionGap,
             isPage: true,
             leading: {
                 PocketIonSheetNestedPillButton(

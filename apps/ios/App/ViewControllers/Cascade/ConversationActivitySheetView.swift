@@ -572,7 +572,7 @@ public struct ConversationActivitySheetView: View {
             )
         }()
 
-        return PocketIonSheetNestedCard(cornerRadius: 20) {
+        return PocketIonSheetNestedCard {
             HStack(spacing: PocketIonSpacing.s12) {
                 AntigravityIconBadge(systemName: "sparkles", slot: .ionBlue)
 
@@ -613,7 +613,7 @@ public struct ConversationActivitySheetView: View {
             AntigravityHaptics.selection()
             navPath.append(.workerDetail(member.name))
         } label: {
-            PocketIonSheetNestedCard(cornerRadius: 20) {
+            PocketIonSheetNestedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     AntigravityBrandMonochromeMark(
                         tint: AntigravityTheme.inkReading,

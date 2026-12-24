@@ -258,7 +258,7 @@ public struct RemotePairingViewController: View {
             : lang.t("Queue", "排队等待")
 
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 // Conditional 1-line safe recovery strip only when disconnected / auth expired
                 if conn.isGoogleAuthExpired || conn.isOfflinePaired || conn.isNoInternet || conn.isUnpaired {
                     settingsConnectionRecoveryStrip(conn: conn)

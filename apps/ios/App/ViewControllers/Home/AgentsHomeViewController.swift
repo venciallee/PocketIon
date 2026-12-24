@@ -5447,7 +5447,7 @@ private struct GlobalConversationSearchSheet: View {
                 .onAppear { listHeight = 0 }
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         if !projectResults.isEmpty {
                             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                 PocketIonSectionEyebrow(lang.t("Projects", "项目"))

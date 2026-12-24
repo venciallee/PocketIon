@@ -409,7 +409,7 @@ public struct ConversationOverviewSheetView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             PocketIonSectionEyebrow(lang.t("Documents", "文档"))
 
-            PocketIonGroupedCard(cornerRadius: 20) {
+            PocketIonGroupedCard {
                 ForEach(Array(documentArtifacts.enumerated()), id: \.element.id) { index, artifact in
                     Button {
                         AntigravityHaptics.selection()
@@ -592,9 +592,9 @@ public struct ConversationOverviewSheetView: View {
                 .accessibilityIdentifier("btn-overview-open-diff-review")
             }
             .background(AntigravityTheme.surfaceCard)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                     .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
             )
         }
@@ -603,7 +603,7 @@ public struct ConversationOverviewSheetView: View {
     // MARK: - 5. Media Section (Boards 103 & 104)
 
     private var mediaSection: some View {
-        PocketIonGroupedCard(cornerRadius: 20) {
+        PocketIonGroupedCard {
             ForEach(Array(mediaArtifacts.enumerated()), id: \.element.id) { index, media in
                 Button {
                     AntigravityHaptics.selection()
@@ -674,7 +674,7 @@ public struct ConversationOverviewSheetView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             PocketIonSectionEyebrow(lang.t("Pull requests", "拉取请求"))
 
-            PocketIonGroupedCard(cornerRadius: 20) {
+            PocketIonGroupedCard {
                 ForEach(Array(linkedPullRequests.enumerated()), id: \.element.id) { index, pr in
                     let slot = pullRequestSlot(for: pr.state)
                     let detailLine = pr.checksSummary.isEmpty ? pr.title : "\(pr.title) · \(pr.checksSummary)"

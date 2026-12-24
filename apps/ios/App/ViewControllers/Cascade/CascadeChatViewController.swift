@@ -4956,12 +4956,12 @@ public struct CascadeChatViewController: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                     .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
         .accessibilityIdentifier("card-docked-question-\(waitingStep.stepIndex)")
@@ -7199,7 +7199,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 collectionView.alpha = 0
                 collectionView.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: 6)
                 UIView.animate(
-                    withDuration: reduceMotion ? 0.12 : 0.16,
+                    withDuration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : 0.16,
                     delay: 0,
                     options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
                 ) {

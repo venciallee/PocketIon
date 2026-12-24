@@ -698,7 +698,7 @@ public struct OpenSourceLicensesView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 Text(lang.t(
                     "PocketIon is built with the open-source projects below. Tap any item to view its copyright notice and full license text.",
                     "PocketIon 基于以下开源项目构建。点击任意条目可查看版权声明与完整许可证文本。"

@@ -476,9 +476,9 @@ public struct TurnDiffReviewViewController: View {
                     }
                 }
                 .background(AntigravityTheme.surfaceCard)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                         .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
                 )
                 .padding(.horizontal, PocketIonSpacing.s14)
