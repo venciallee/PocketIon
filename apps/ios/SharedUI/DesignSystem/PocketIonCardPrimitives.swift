@@ -144,6 +144,8 @@ public enum PocketIonRowLeading {
 public struct PocketIonListRow<Trailing: View>: View {
     public var leading: PocketIonRowLeading?
     public var title: String
+    /// More than one where large text must not be cut off.
+    public var titleLineLimit: Int
     public var titleColor: Color
     public var subtitle: String?
     public var subtitleColor: Color
@@ -159,6 +161,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     public init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleLineLimit: Int = 1,
         titleColor: Color = AntigravityTheme.inkReading,
         subtitle: String? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
@@ -173,6 +176,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     ) {
         self.leading = leading
         self.title = title
+        self.titleLineLimit = titleLineLimit
         self.titleColor = titleColor
         self.subtitle = subtitle
         self.subtitleColor = subtitleColor
@@ -209,7 +213,8 @@ public struct PocketIonListRow<Trailing: View>: View {
                 Text(title)
                     .pocketIonFont(.calloutSemibold, maxPointSize: 20)
                     .foregroundStyle(titleColor)
-                    .lineLimit(1)
+                    .lineLimit(titleLineLimit)
+                    .multilineTextAlignment(.leading)
                     .truncationMode(.tail)
 
                 if let subtitle, !subtitle.isEmpty {
@@ -289,6 +294,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
     init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleLineLimit: Int = 1,
         titleColor: Color = AntigravityTheme.inkReading,
         subtitle: String? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
@@ -303,6 +309,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
         self.init(
             leading: leading,
             title: title,
+            titleLineLimit: titleLineLimit,
             titleColor: titleColor,
             subtitle: subtitle,
             subtitleColor: subtitleColor,

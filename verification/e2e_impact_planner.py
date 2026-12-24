@@ -45,6 +45,12 @@ ALL_XCUITESTS: list[str] = [
     "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
     "testDisplayOptionsPopoverDismissAndStoreSync",
     "testComposerSlashAndMentionEndToEndOnHomeAndChat",
+    "testPairingScannerSaysWhereTheCodeIs",
+    "testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink",
+    "testPairingWithoutANetworkKeepsTheCodeAndOffersRetry",
+    "testPairingRetryConnectsOnceTheNetworkIsBack",
+    "testExpiredLinkIsSaidOnWelcome",
+    "testWelcomeSaysWhereTheCodeIsInChinese",
     "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
     "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
     "testLiveAddContextWebParityEndToEnd",
@@ -857,6 +863,12 @@ def classify_file(path: str) -> dict[str, Any]:
             "testNewerHostSaysUpdateAppOnlineAndOffline",
             "testOfflineHostRecoveryAndSettingsAttribution",
             "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
+            "testPairingScannerSaysWhereTheCodeIs",
+            "testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink",
+            "testPairingWithoutANetworkKeepsTheCodeAndOffersRetry",
+            "testPairingRetryConnectsOnceTheNetworkIsBack",
+            "testExpiredLinkIsSaidOnWelcome",
+            "testWelcomeSaysWhereTheCodeIsInChinese",
             "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
         ]
         res["run_live_app_rpc"] = True
@@ -1920,6 +1932,12 @@ def run_self_tests() -> None:
         "testNewerHostSaysUpdateAppOnlineAndOffline",
         "testOfflineHostRecoveryAndSettingsAttribution",
         "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
+        "testPairingScannerSaysWhereTheCodeIs",
+        "testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink",
+        "testPairingWithoutANetworkKeepsTheCodeAndOffersRetry",
+        "testPairingRetryConnectsOnceTheNetworkIsBack",
+        "testExpiredLinkIsSaidOnWelcome",
+        "testWelcomeSaysWhereTheCodeIsInChinese",
         "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
     ]
 
