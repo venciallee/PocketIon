@@ -103,6 +103,8 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                 height.setDirty(isDirty, page: page)
             }
             .onDisappear { height.setDirty(false, page: page) }
+            // Back from a page that opened on top of this one.
+            .onAppear { height.setDirty(isDirty, page: page) }
             .onChange(of: header.query) { _, query in
                 if !query.isEmpty { height.openFully() }
             }

@@ -305,6 +305,23 @@ public struct PocketIonSheetPinnedButton: View {
     }
 }
 
+/// The one button in a quiet row that says what isn't here.
+public struct PocketIonSheetRowButton: View {
+    private let title: String
+    private let accessibilityIdentifier: String?
+    private let action: () -> Void
+
+    public init(_ title: String, accessibilityIdentifier: String? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.action = action
+    }
+
+    public var body: some View {
+        PocketIonSheetInkButton(title: title, size: .row, identifier: accessibilityIdentifier, action: action)
+    }
+}
+
 /// A quiet capsule in a wash of the text colour: what is pinned, and Retry.
 struct PocketIonSheetInkButton: View {
     enum Size {

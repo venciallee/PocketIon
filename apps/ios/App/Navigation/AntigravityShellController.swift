@@ -741,12 +741,7 @@ public struct AntigravityRootContainerView: View {
                         )
                         .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
                     case .createProject:
-                        CreateProjectSheetView(
-                            store: store,
-                            isPresentedAsNativeSheet: true,
-                            onDismiss: { store.presentedSheet = nil }
-                        )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
+                        CreateProjectSheetView(store: store, onDismiss: { store.presentedSheet = nil })
                     case .contextMenuPreview(let cid):
                         ConversationContextPreviewMenu(
                             store: store,
@@ -815,12 +810,7 @@ public struct AntigravityRootContainerView: View {
                 )
                 .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
             case .createProject:
-                CreateProjectSheetView(
-                    store: store,
-                    isPresentedAsNativeSheet: true,
-                    onDismiss: { activeModalSheet = nil }
-                )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
+                CreateProjectSheetView(store: store, onDismiss: { activeModalSheet = nil })
             case .contextMenuPreview:
                 ConversationContextPreviewMenu(
                     store: store,
@@ -1217,7 +1207,6 @@ public struct AntigravityRootContainerView: View {
                     openSidebarDrawer()
                 },
                 onOpenDisplayOptions: { activeModalSheet = .displayOptions },
-                onOpenNewProject: { activeModalSheet = .createProject },
                 onOpenContextMenuPreview: { activeModalSheet = .contextMenuPreview },
                 onOpenConversation: { convId in
                     openOrCreateConversation(convId, defaultProjectSlug: store.selectedProjectId)
