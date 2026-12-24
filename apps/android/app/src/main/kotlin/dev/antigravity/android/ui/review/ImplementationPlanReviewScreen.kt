@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
@@ -52,11 +53,14 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.spokenAs
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.UeTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -192,19 +196,7 @@ fun ImplementationPlanReviewScreen(
     } else {
         livePlanArtifact?.version ?: 1
     }
-    val relativeUpdated = remember(isVerify, livePlanArtifact?.updatedAtEpochMs, lang) {
-        if (isVerify) {
-            lang.t("3 min ago", "3 分钟前")
-        } else {
-            formatRelativeArtifactTime(livePlanArtifact?.updatedAtEpochMs ?: 0L, lang.isChinese)
-        }
-    }
-    val metaCaption = remember(planVersion, relativeUpdated) {
-        buildList {
-            add("v$planVersion")
-            if (relativeUpdated.isNotBlank()) add(relativeUpdated)
-        }.joinToString(" · ")
-    }
+    val planUpdatedAtMs = (if (isVerify) reviewState.selectedArtifact else livePlanArtifact)?.updatedAtEpochMs
 
     val sharePlan: () -> Unit = {
         if (effectiveMarkdown.isNotBlank()) {
@@ -449,10 +441,10 @@ fun ImplementationPlanReviewScreen(
                 )
             }
 
-            Text(
-                text = metaCaption,
-                style = style.typography.bodySmall,
-                color = colors.inkSecondary,
+            ArtifactVersionCaption(
+                version = planVersion,
+                updatedAtMs = planUpdatedAtMs,
+                textStyle = style.typography.bodySmall,
                 modifier = Modifier.padding(bottom = spacing.s4),
             )
 
@@ -501,22 +493,21 @@ internal fun shareArtifactPlainText(
     runCatching { context.startActivity(chooser) }
 }
 
-internal fun formatRelativeArtifactTime(epochMs: Long, isChinese: Boolean): String {
-    if (epochMs <= 0L) return ""
-    val deltaSec = ((System.currentTimeMillis() - epochMs) / 1000L).coerceAtLeast(0L)
-    return when {
-        deltaSec < 60L -> if (isChinese) "刚刚" else "just now"
-        deltaSec < 3600L -> {
-            val mins = deltaSec / 60L
-            if (isChinese) "$mins 分钟前" else "$mins min ago"
-        }
-        deltaSec < 86_400L -> {
-            val hrs = deltaSec / 3600L
-            if (isChinese) "$hrs 小时前" else "$hrs hr ago"
-        }
-        else -> {
-            val days = deltaSec / 86_400L
-            if (isChinese) "$days 天前" else "${days}d ago"
-        }
-    }
+/** `v2 · 5m ago`, or only `v2` when nobody knows when it changed. */
+@Composable
+internal fun ArtifactVersionCaption(
+    version: Int,
+    updatedAtMs: Long?,
+    textStyle: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val now = LocalPageNow.current
+    val language = LocalAppLanguage.current
+    val shown = now.after("v$version", updatedAtMs, language)
+    Text(
+        text = shown,
+        style = textStyle,
+        color = LocalPocketIonStyle.current.colors.inkSecondary,
+        modifier = modifier.spokenAs(shown, now.after("v$version", updatedAtMs, language, UeTime.Style.VOICE)),
+    )
 }

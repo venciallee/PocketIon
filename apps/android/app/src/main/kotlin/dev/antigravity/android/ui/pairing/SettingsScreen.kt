@@ -1478,14 +1478,6 @@ fun SettingsAndCustomizationsScreen(
                 activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
                 else -> "LAN"
             }
-            val relTime = lastErrTs?.let { ts ->
-                val sec = ((currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
-                when {
-                    sec < 60L -> "${sec}s ago"
-                    sec < 3600L -> "${sec / 60L}m ago"
-                    else -> "${sec / 3600L}h ago"
-                }
-            }
             dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
                 environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
                     deviceModel = android.os.Build.MODEL ?: "Android",
@@ -1495,8 +1487,8 @@ fun SettingsAndCustomizationsScreen(
                     desktopVersion = activeHost?.version,
                     connectionLabel = connLabel,
                     lastErrorCode = lastErrCode,
-                    lastErrorRelativeTime = relTime,
                 ),
+                lastErrorAtMs = lastErrTs,
                 initialTitle = null,
                 onCompleted = { outcome ->
                     when (outcome) {

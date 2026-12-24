@@ -63,9 +63,11 @@ import dev.antigravity.android.core.ui.components.fieldOutline
 import dev.antigravity.android.core.ui.components.tonalFillOnCard
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AutomationItem
@@ -73,6 +75,7 @@ import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.UeTime
 
 /*
  * The parts of the Automations page (UE `v2-and-automations`). A row says what runs and when, and opens it; what you can
@@ -350,7 +353,8 @@ internal fun AutomationRow(
         PocketIonListRow(
             title = item.title,
             titleWeight = FontWeight.Normal,
-            subtitle = automationRowSubtitle(item, hostSuffix),
+            subtitle = automationRowSubtitle(item, hostSuffix, UeTime.Style.LINE),
+            subtitleSpoken = automationRowSubtitle(item, hostSuffix, UeTime.Style.VOICE),
             subtitleMaxLines = 1,
             segmentPosition = segmentPosition,
             leadingContent = { AutomationRowIcon(item, animated) },
@@ -379,13 +383,13 @@ internal fun AutomationRow(
 }
 
 @Composable
-private fun automationRowSubtitle(item: AutomationItem, hostSuffix: String?): String {
+private fun automationRowSubtitle(item: AutomationItem, hostSuffix: String?, timeStyle: UeTime.Style): String {
     if (item.isRunningNow) {
         val isStarting = item.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
         return if (isStarting) tr("Starting…", "正在启动…") else tr("Running now…", "正在运行…")
     }
     if (item.needsReview && item.section != AutomationSectionKind.SCHEDULED && item.lastRunText.isNotBlank()) {
-        return item.lastRunText
+        return automationLastRun(item, LocalPageNow.current, LocalAppLanguage.current, timeStyle)
     }
     val schedule = AutomationListPresentation.rowSubtitle(item.scheduleSummary, item.projectSlug)
     val isNamed = hostSuffix.isNullOrBlank() || schedule.contains(hostSuffix, ignoreCase = true)

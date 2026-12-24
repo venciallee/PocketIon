@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -253,6 +254,9 @@ enum class PocketIonRowRhythm {
     COMPACT_CAPSULE,
 }
 
+private fun Modifier.spokenAs(spoken: String?): Modifier =
+    if (spoken == null) this else semantics { contentDescription = spoken }
+
 /**
  * Unified PocketIon v2 list row enforcing Board 005 vertical text-edge alignment and exact M3 heights:
  * - Guarantees a single lead slot width down an entire stack (`40dp` Android M3 or `34dp` compact capsule)
@@ -284,6 +288,9 @@ fun PocketIonListRow(
     subtitleContent: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** What TalkBack says for a title or a subtitle that shows a short time: `5 minutes ago` for `5m ago`. */
+    titleSpoken: String? = null,
+    subtitleSpoken: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -399,6 +406,7 @@ fun PocketIonListRow(
                 color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.spokenAs(titleSpoken?.takeIf { it != title }),
             )
             if (subtitleContent != null) {
                 subtitleContent()
@@ -409,6 +417,7 @@ fun PocketIonListRow(
                     color = colors.inkSecondary,
                     maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.spokenAs(subtitleSpoken?.takeIf { it != subtitle }),
                 )
             }
         }
