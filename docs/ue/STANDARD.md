@@ -398,6 +398,9 @@ That is iPhone. Android has the ripple.
 | The launch colour inside the ring starts to fade, from go | 160 ms | `Motion.Launch.colourFrom` |
 | and is gone | 320 ms | `Motion.Launch.colourTo` |
 | The prompt gets small and fades, from go | 120 ms | `Motion.Launch.promptOut` |
+| to | 40 % | `Motion.Launch.promptScale` |
+| Android: the disc behind the mark gets small and fades, from go | 170 ms | `Motion.Launch.discOut` |
+| to | 55 % | `Motion.Launch.discScale` |
 | The words fade, from go | 140 ms | `Motion.Launch.wordsOut` |
 | Home starts to grow, from go | 100 ms | `Motion.Launch.homeAfter` |
 | from | 90 % | `Motion.Launch.homeScale` |

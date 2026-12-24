@@ -299,6 +299,12 @@ public enum PocketIonSpec {
             public static let colourTo: Double = 0.32
             /// The prompt gets small and fades, from go
             public static let promptOut: Double = 0.12
+            /// to
+            public static let promptScale: CGFloat = 0.4
+            /// Android: the disc behind the mark gets small and fades, from go
+            public static let discOut: Double = 0.17
+            /// to
+            public static let discScale: CGFloat = 0.55
             /// The words fade, from go
             public static let wordsOut: Double = 0.14
             /// Home starts to grow, from go

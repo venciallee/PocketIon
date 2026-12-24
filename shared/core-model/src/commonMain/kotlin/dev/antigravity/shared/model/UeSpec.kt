@@ -289,6 +289,12 @@ public object UeSpec {
             public const val COLOUR_TO: Int = 320
             /** The prompt gets small and fades, from go */
             public const val PROMPT_OUT: Int = 120
+            /** to */
+            public const val PROMPT_SCALE: Float = 0.4f
+            /** Android: the disc behind the mark gets small and fades, from go */
+            public const val DISC_OUT: Int = 170
+            /** to */
+            public const val DISC_SCALE: Float = 0.55f
             /** The words fade, from go */
             public const val WORDS_OUT: Int = 140
             /** Home starts to grow, from go */
