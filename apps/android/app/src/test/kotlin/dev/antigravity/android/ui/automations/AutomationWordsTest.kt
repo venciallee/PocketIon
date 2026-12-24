@@ -1,0 +1,64 @@
+package dev.antigravity.android.ui.automations
+
+import dev.antigravity.android.ui.time.PageNow
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationRunRecord
+import dev.antigravity.shared.model.AutomationRunStatus
+import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.UeTime
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AutomationWordsTest {
+
+    private val now = PageNow(nowMs = 1_790_000_000_000L, utcOffsetSeconds = 0)
+
+    private fun run(status: AutomationRunStatus, atEpochMs: Long) =
+        AutomationRunRecord(id = "run-1", status = status, summary = "2 patch bumps", atEpochMs = atEpochMs)
+
+    @Test
+    fun aRunSaysHowItWentAndWhen() {
+        val done = run(AutomationRunStatus.SUCCEEDED, now.nowMs - 3 * 3_600_000)
+        assertEquals("Succeeded · 3h ago", automationRunTitle(done, now, AppLanguage.ENGLISH))
+        assertEquals("成功 · 3 小时前", automationRunTitle(done, now, AppLanguage.ZH_HANS))
+        assertEquals("Succeeded · 3 hours ago", automationRunTitle(done, now, AppLanguage.ENGLISH, UeTime.Style.VOICE))
+
+        val starting = run(AutomationRunStatus.STARTING, now.nowMs)
+        assertEquals("Starting · just now", automationRunTitle(starting, now, AppLanguage.ENGLISH))
+        assertEquals("正在启动 · 刚刚", automationRunTitle(starting, now, AppLanguage.ZH_HANS))
+    }
+
+    @Test
+    fun aRunWithoutATimeSaysOnlyHowItWent() {
+        val failed = run(AutomationRunStatus.FAILED, 0L)
+        assertEquals("Failed", automationRunTitle(failed, now, AppLanguage.ENGLISH))
+        assertEquals("失败", automationRunTitle(failed, now, AppLanguage.ZH_HANS))
+    }
+
+    @Test
+    fun theLastRunIsShownInTheLanguageOfTheAppAndUnknownWordsAsTheyCame() {
+        fun item(text: String, atEpochMs: Long) = AutomationItem(
+            id = "auto-1", title = "Nightly audit", projectSlug = "ledger-svc", scheduleSummary = "",
+            section = AutomationSectionKind.ALWAYS_ON, nextRunText = "", lastRunText = text, lastRunAtEpochMs = atEpochMs,
+        )
+        val twoDays = now.nowMs - 2 * 86_400_000L
+        assertEquals("Needs review · 2d ago", automationLastRun(item("Needs review", twoDays), now, AppLanguage.ENGLISH))
+        assertEquals("待审核 · 2 天前", automationLastRun(item("Needs review", twoDays), now, AppLanguage.ZH_HANS))
+        assertEquals("Error · no such file", automationLastRun(item("Error · no such file", 0L), now, AppLanguage.ZH_HANS))
+        assertEquals("", automationLastRun(item("", 0L), now, AppLanguage.ZH_HANS))
+    }
+
+    @Test
+    fun everyWordOfARunHasItsChinese() {
+        val chinese = mapOf(
+            "Succeeded" to "成功", "Needs review" to "待审核", "Failed" to "失败", "Starting" to "正在启动", "Running" to "运行中",
+            "Ran" to "已运行", "Paused" to "已暂停", "Created" to "已创建", "Resumed" to "已恢复", "Triggered" to "已触发",
+        )
+        for ((english, word) in chinese) {
+            assertEquals(english, automationWord(english, AppLanguage.ENGLISH))
+            assertEquals(word, automationWord(english, AppLanguage.ZH_HANS))
+        }
+        assertEquals(AutomationRunStatus.entries.map { it.displayTitle }.toSet() - chinese.keys, emptySet<String>())
+    }
+}

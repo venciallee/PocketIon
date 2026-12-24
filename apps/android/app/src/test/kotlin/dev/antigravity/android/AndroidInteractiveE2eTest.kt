@@ -2173,7 +2173,7 @@ class AndroidInteractiveE2eTest {
                         workspaceUri = "file:///Users/dev/code/sample_app_ai",
                         status = CortexStepStatus.DONE,
                         stepCount = 4,
-                        relativeTimeLabel = "1w",
+                        updatedAtEpochMs = System.currentTimeMillis() - 7 * 86_400_000L,
                     ),
                 ),
             ),
@@ -4183,8 +4183,7 @@ class AndroidInteractiveE2eTest {
                 stepCount = 2,
                 currentStepIndex = 2,
                 totalSteps = 2,
-                updatedAtEpochMs = 1_735_000_000_000L,
-                relativeTimeLabel = "now",
+                updatedAtEpochMs = System.currentTimeMillis(),
                 statusSubtitle = "Running",
                 modelLabel = "Gemini 4 Neon",
                 lastMessagePreview = "Running",
@@ -12447,7 +12446,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
             composeRule.onNodeWithText("earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-            // 3. Settling into DONE folds into "Worked for 11m 29s · <top 2 counts>" without legacy "19 steps · 3 files"
+            // 3. Settling into DONE folds into "Worked for 11m · <top 2 counts>" without legacy "19 steps · 3 files"
             val doneSteps = runningSteps.map { it.copy(status = CortexStepStatus.DONE) }
             composeRule.runOnIdle {
                 coordinator.conversationSyncStore.reconcileLiveRunStatus(
@@ -12459,7 +12458,7 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
-            composeRule.onNodeWithText("Worked for 11m 29s", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Worked for 11m", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("19 steps · 3 files", useUnmergedTree = true).assertDoesNotExist()
 
             // 5. Stopped turn renders "Stopped after …"
@@ -12496,7 +12495,7 @@ class AndroidInteractiveE2eTest {
                 )
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Stopped after 2m 10s", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Stopped after 2m", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
             // 6. Failed turn renders "Failed after …" AND preserves the error card + Retry
             val failedSteps = listOf(
@@ -12543,7 +12542,7 @@ class AndroidInteractiveE2eTest {
                 )
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Failed after 2m 10s", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Failed after 2m", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Gateway returned 504", substring = true, useUnmergedTree = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }

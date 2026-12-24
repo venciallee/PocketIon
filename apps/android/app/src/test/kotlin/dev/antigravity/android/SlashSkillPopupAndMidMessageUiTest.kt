@@ -3,6 +3,7 @@ package dev.antigravity.android
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -124,8 +125,9 @@ class SlashSkillPopupAndMidMessageUiTest {
                 id = "conv:cas-1",
                 category = ContextCandidateCategory.MENTIONS,
                 title = "Add rate limiter",
-                subtitle = "ledger-svc · 2h ago",
+                subtitle = "ledger-svc",
                 chipLabel = "@Add rate limiter",
+                updatedAtEpochMs = System.currentTimeMillis() - 2 * 3_600_000L,
                 targetUri = "cas-1",
             ),
             ContextCandidateItem(
@@ -166,6 +168,9 @@ class SlashSkillPopupAndMidMessageUiTest {
         composeRule.onNodeWithTag("mention-host-retry-button").assertIsDisplayed().performClick()
         assertTrue(retried)
         composeRule.onNodeWithText("Conversation").assertIsDisplayed()
+        composeRule.onNodeWithText("ledger-svc · 2h ago", useUnmergedTree = true)
+            .assertIsDisplayed().assertContentDescriptionEquals("ledger-svc · 2 hours ago")
+        composeRule.onNodeWithText("Issues, pull requests").assertIsDisplayed()
         composeRule.onNodeWithText("Plugin").assertIsDisplayed()
         assertEquals("conv:cas-1", topObserved?.id)
     }
