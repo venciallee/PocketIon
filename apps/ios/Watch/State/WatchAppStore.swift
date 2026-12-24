@@ -87,6 +87,9 @@ public final class WatchAppStore {
     /// Every toast shown in this launch, oldest first. Only kept in verification mode: the banner
     /// clears after a few seconds, so UI tests read this log instead of racing the banner.
     public private(set) var verificationToastLog: [String] = []
+    /// Every host name that Home showed next to its icon in this launch, oldest first. Only kept in
+    /// verification mode: the name folds away after 3 s, so UI tests read this log instead of racing it.
+    public private(set) var verificationHostNameLog: [String] = []
 
     // MARK: - Navigation & Sheet State
     public var navigationPath: [WatchNavigationDestination] = [] {
@@ -525,6 +528,12 @@ public final class WatchAppStore {
         case .ignore:
             break
         }
+    }
+
+    /// Home calls this when the name itself comes on screen, not when it is asked to.
+    public func recordHostNameShown(_ name: String) {
+        guard isVerificationMode else { return }
+        verificationHostNameLog.append(name)
     }
 
     public func setHomeControlPointerDown(_ down: Bool) {
