@@ -412,10 +412,13 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          # A slow emulator's "isn't responding" dialog covers the app and takes its taps. Without it, an app that hangs is killed.
+          # A slow emulator's "isn't responding" dialog covers the app and takes its taps. The setting stops new ones: an app
+          # that hangs is killed instead. It leaves a dialog from the boot in place, so the launcher is restarted as well.
           script: |
             adb shell settings put global hide_error_dialogs 1
-            ./gradlew :apps:android:app:connectedDebugAndroidTest --no-daemon
+            adb shell "dumpsys window | grep 'Not Responding' || echo 'No error dialog from the boot'"
+            adb shell am force-stop com.google.android.apps.nexuslauncher
+            ./gradlew :apps:android:app:connectedDebugAndroidTest --no-daemon || { adb logcat -b crash -d -t 200; exit 1; }
             python3 verification/android-emulator-screenshots.py --self-test
             python3 verification/android-emulator-screenshots.py --apk apps/android/app/build/outputs/apk/debug/app-debug.apk --out-dir verification/output/android-emulator
 
