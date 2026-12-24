@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -149,6 +151,40 @@ class AndroidEmulatorE2eTest {
                 composeRule.onAllNodesWithContentDescription("Remove @rule:AGENTS.md").fetchSemanticsNodes().isEmpty()
             }
         }
+    }
+
+    /** With the real keyboard: a tap on the input box brings it up, and the input box rests above it. */
+    @Test
+    fun emulatorTapOnTheInputBoxRestsItAboveTheKeyboard() {
+        listOf(
+            Triple("UE01_AGENTS_HOME", "home-composer-input", "host-switcher-pill"),
+            Triple("UE07_CHAT_AND_COMPOSER", "composer-text-input", "btn-chat-more"),
+        ).forEach { (scene, input, topBarButton) ->
+            launchVerifyScene(scene).use { scenario ->
+                composeRule.onNodeWithTag(input).performClick()
+                composeRule.waitUntil("the keyboard is up on $scene", timeoutMillis = 20_000L) {
+                    scenario.keyboardTopPx() != null
+                }
+                composeRule.waitUntil("the input box is above the keyboard on $scene", timeoutMillis = 5_000L) {
+                    val keyboardTop = scenario.keyboardTopPx() ?: return@waitUntil false
+                    val inputBottom = composeRule.onNodeWithTag(input).fetchSemanticsNode().boundsInWindow.bottom
+                    inputBottom in 1f..keyboardTop.toFloat()
+                }
+                composeRule.onNodeWithTag(input).assertIsDisplayed()
+                composeRule.onNodeWithTag(topBarButton).assertIsDisplayed()
+            }
+        }
+    }
+
+    /** Where the keyboard starts in the window, or null while it is down. */
+    private fun ActivityScenario<MainActivity>.keyboardTopPx(): Int? {
+        var top: Int? = null
+        onActivity { activity ->
+            val window = activity.window.decorView
+            val keyboard = ViewCompat.getRootWindowInsets(window)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+            if (keyboard > 0) top = window.height - keyboard
+        }
+        return top
     }
 
     @Test
