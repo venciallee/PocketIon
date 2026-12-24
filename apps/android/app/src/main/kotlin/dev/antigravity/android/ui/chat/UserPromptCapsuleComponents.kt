@@ -21,15 +21,12 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.History
@@ -67,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -131,15 +129,15 @@ internal fun resolvePromptCapsuleColors(
 
 internal fun promptCapsuleIcon(kind: PromptCapsuleKind): ImageVector? = when (kind) {
     PromptCapsuleKind.SLASH_COMMAND -> null
-    PromptCapsuleKind.SKILL -> Icons.Rounded.AutoAwesome
+    PromptCapsuleKind.SKILL -> SolidGlyphs.Sparkle
     PromptCapsuleKind.CONVERSATION -> Icons.Rounded.ChatBubbleOutline
     PromptCapsuleKind.FILE -> Icons.Rounded.Description
-    PromptCapsuleKind.FOLDER -> Icons.Rounded.Folder
+    PromptCapsuleKind.FOLDER -> SolidGlyphs.Folder
     PromptCapsuleKind.REPOSITORY -> Icons.Rounded.AccountTree
     PromptCapsuleKind.CODE -> Icons.Rounded.Code
     PromptCapsuleKind.QUOTE -> Icons.Rounded.FormatQuote
     PromptCapsuleKind.RULE -> Icons.Rounded.Gavel
-    PromptCapsuleKind.PLUGIN -> Icons.Rounded.Extension
+    PromptCapsuleKind.PLUGIN -> SolidGlyphs.Puzzle
     PromptCapsuleKind.MCP -> Icons.Rounded.Build
     PromptCapsuleKind.TERMINAL -> Icons.Rounded.Terminal
     PromptCapsuleKind.CONSOLE -> Icons.Rounded.Terminal
@@ -262,8 +260,9 @@ internal fun UserPromptInlineText(
     val textMeasurer = rememberTextMeasurer()
 
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
-        fontSize = 15.5.sp,
-        lineHeight = 26.sp,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        lineHeightStyle = ChatWholeLines,
     )
     val slashTextStyle = MaterialTheme.typography.labelMedium.copy(
         fontSize = 12.5.sp,
@@ -271,7 +270,7 @@ internal fun UserPromptInlineText(
         lineHeight = 16.sp,
     )
     val mentionTextStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = 14.5.sp,
+        fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
         lineHeight = 20.sp,
     )
@@ -452,20 +451,14 @@ internal fun UserPromptBubbleTextContent(
             } else {
                 Text(
                     text = trimmedText,
-                    style = style.typography.body.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    ),
+                    style = style.typography.bodyLarge.copy(lineHeightStyle = ChatWholeLines),
                     color = resolvedTextColor,
                 )
             }
         } else if (attachments.isEmpty() && !fallbackLabel.isNullOrBlank()) {
             Text(
                 text = fallbackLabel,
-                style = style.typography.body.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                ),
+                style = style.typography.bodyLarge.copy(lineHeightStyle = ChatWholeLines),
                 color = resolvedTextColor,
             )
         }

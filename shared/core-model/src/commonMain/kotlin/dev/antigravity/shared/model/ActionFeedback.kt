@@ -26,6 +26,42 @@ public data class ActionFeedbackAction(
     public fun localizedLabel(isChinese: Boolean): String = if (isChinese) labelZh else labelEn
 }
 
+/** Why a computer could not be removed from the account's Remote Control list. */
+public sealed interface HostRemovalFailure {
+    public val reasonEn: String
+    public val reasonZh: String
+
+    /** Whether the same request can succeed without the user changing anything first. */
+    public val canRetry: Boolean get() = false
+
+    public data object HostOnline : HostRemovalFailure {
+        override val reasonEn: String = "Turn off Remote Control on it first"
+        override val reasonZh: String = "请先在该电脑上关闭远程控制"
+    }
+
+    public data object HostInUse : HostRemovalFailure {
+        override val reasonEn: String = "It's in use. Sign out & disconnect instead"
+        override val reasonZh: String = "正在使用中，请改用“退出登录并断开连接”"
+    }
+
+    public data object SignInExpired : HostRemovalFailure {
+        override val reasonEn: String = "Google sign-in expired"
+        override val reasonZh: String = "Google 登录已过期"
+    }
+
+    public data class ServerError(public val statusCode: Int) : HostRemovalFailure {
+        override val reasonEn: String get() = "Google returned an error ($statusCode)"
+        override val reasonZh: String get() = "Google 服务返回错误（$statusCode）"
+        override val canRetry: Boolean get() = true
+    }
+
+    public data object Unreachable : HostRemovalFailure {
+        override val reasonEn: String = "Couldn't reach Google"
+        override val reasonZh: String = "无法连接 Google"
+        override val canRetry: Boolean get() = true
+    }
+}
+
 /**
  * App-level transient result toast payload.
  * One toast is displayed at a time; auto-dismiss is 2000ms without an action or 3000ms with an action,
@@ -186,6 +222,28 @@ public data class ActionFeedback(
                 labelEn = "Try again",
                 labelZh = "重试",
             ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
+        public fun failedHostRemoval(
+            id: String,
+            hostName: String,
+            failure: HostRemovalFailure,
+            retryActionId: String = "retry_remove_host",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.GENERAL,
+            textEn = "Couldn't remove ${hostName.ifBlank { "this computer" }} \u00B7 ${failure.reasonEn}",
+            textZh = "${if (hostName.isBlank()) "移除这台电脑失败" else "移除 $hostName 失败"} \u00B7 ${failure.reasonZh}",
+            action = if (failure.canRetry) {
+                ActionFeedbackAction(
+                    id = retryActionId,
+                    labelEn = "Try again",
+                    labelZh = "重试",
+                )
+            } else {
+                null
+            },
             tone = ActionFeedbackTone.ERROR,
         )
 

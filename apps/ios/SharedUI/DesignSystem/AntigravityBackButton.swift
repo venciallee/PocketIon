@@ -50,8 +50,8 @@ public struct AntigravityBackButton: View {
 
     public init(
         title: String? = nil,
-        diameter: CGFloat = 40,
-        iconSize: CGFloat = 16.5,
+        diameter: CGFloat = PocketIonMetrics.GlassControl.iconButtonSize,
+        iconSize: CGFloat = 14,
         iconWeight: Font.Weight = .semibold,
         iconTint: Color = AntigravityTheme.inkReading,
         accessibilityLabel: String = "Back",

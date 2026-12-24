@@ -405,7 +405,7 @@ fun CloudRelaySignInScreen(
                 DropdownMenu(
                     expanded = overflowMenuExpanded,
                     onDismissRequest = { overflowMenuExpanded = false },
-                    containerColor = colors.surfacePopover,
+                    containerColor = colors.surfaceMenu,
                 ) {
                     DropdownMenuItem(
                         text = { Text(tr("Reload Page", "刷新页面"), color = colors.inkReading) },

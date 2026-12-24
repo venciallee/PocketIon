@@ -90,13 +90,17 @@ public struct CascadeTimelineCompleteness: Sendable, Equatable {
         }
     }
 
-    /// True if `displayItem` renders readable body text (not solely a collapsed `Worked for` / `Working` evidence group).
+    /// True if `displayItem` holds readable body text (not solely a `Worked for` / `Working` group of tool steps). A line
+    /// that `TurnFoldPolicy` folded a note into holds the note's text: rebuilding the projection would not add any.
     public static func displayItemHasReadableBody(_ item: CascadeDisplayItem) -> Bool {
         switch item {
         case .single(let step):
             return hasReadableBodyStep(step)
-        case .evidenceGroup:
-            return false
+        case .evidenceGroup(_, _, let metadata):
+            return metadata.segments.contains {
+                if case .note(let note) = $0 { return hasReadableBodyStep(note) }
+                return false
+            }
         }
     }
 

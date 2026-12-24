@@ -675,21 +675,10 @@ internal data class ContiguousLocalPrefixMetrics(
         get() = oldestContiguousCachedStepIndex
 }
 
-private fun CascadeDisplayItem.minStepIndexOrNull(): Int? = when (this) {
-    is CascadeDisplayItem.Single -> step.stepIndex.takeIf { it >= 0 }
-    is CascadeDisplayItem.EvidenceGroup -> steps.asSequence()
-        .map { it.stepIndex }
-        .filter { it >= 0 }
-        .minOrNull()
-}
+/** A folded turn's notes take part in the range, not only its steps. */
+private fun CascadeDisplayItem.minStepIndexOrNull(): Int? = firstStepIndex?.takeIf { it >= 0 }
 
-private fun CascadeDisplayItem.maxStepIndexOrNull(): Int? = when (this) {
-    is CascadeDisplayItem.Single -> step.stepIndex.takeIf { it >= 0 }
-    is CascadeDisplayItem.EvidenceGroup -> steps.asSequence()
-        .map { it.stepIndex }
-        .filter { it >= 0 }
-        .maxOrNull()
-}
+private fun CascadeDisplayItem.maxStepIndexOrNull(): Int? = lastStepIndex?.takeIf { it >= 0 }
 
 internal data class ContiguousLocalPrefixStructure(
     val oldestLoadedStepIndex: Int,
@@ -769,10 +758,10 @@ internal fun computeContiguousHiddenLocalStructure(
         estimatedRows += when (item) {
             is CascadeDisplayItem.Single -> 1
             is CascadeDisplayItem.EvidenceGroup -> {
-                if (item.id in expandedEvidenceGroupIds && item.steps.isNotEmpty()) {
-                    1 + minOf(item.steps.size, initialExpandedStepLimit.coerceAtLeast(1))
-                } else {
-                    1
+                when {
+                    item.id !in expandedEvidenceGroupIds || !item.hasExpandableRows -> 1
+                    item.segments.isNotEmpty() -> 1 + item.segments.size
+                    else -> 1 + minOf(item.steps.size, initialExpandedStepLimit.coerceAtLeast(1))
                 }
             }
         }

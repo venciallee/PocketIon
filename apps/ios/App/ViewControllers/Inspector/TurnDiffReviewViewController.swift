@@ -234,14 +234,14 @@ public struct TurnDiffReviewViewController: View {
                     ScrollView {
                         DiffLoadingCard(lang: lang, rowCount: 3)
                             .padding(.horizontal, PocketIonSpacing.s12)
-                            .padding(.top, 64)
+                            .padding(.top, 66)
                     }
                 } else if let failure = liveLoadFailure {
                     DiffLoadFailureView(failure: failure, lang: lang, onRetry: retryLiveLoad)
-                        .padding(.top, 52)
+                        .padding(.top, 50)
                 } else {
                     DiffEmptyStateCard(lang: lang)
-                        .padding(.top, 52)
+                        .padding(.top, 50)
                 }
             }
 
@@ -415,7 +415,7 @@ public struct TurnDiffReviewViewController: View {
                         )
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s10)
             .padding(.bottom, PocketIonSpacing.s4)
         }
@@ -446,13 +446,13 @@ public struct TurnDiffReviewViewController: View {
 
                                 VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                                     Text(file.fileName)
-                                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(AntigravityTheme.inkReading)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                     if !file.directory.isEmpty {
                                         Text(file.directory)
-                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .font(.system(size: 12, design: .monospaced))
                                             .foregroundStyle(AntigravityTheme.inkSecondary)
                                             .lineLimit(1)
                                             .truncationMode(.head)
@@ -460,7 +460,7 @@ public struct TurnDiffReviewViewController: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                                additionsDeletions(file, fontSize: 12.5)
+                                additionsDeletions(file, fontSize: 13)
                             }
                             .padding(.leading, PocketIonSpacing.rowLeadingInset)
                             .padding(.trailing, PocketIonSpacing.rowTrailingInset)
@@ -896,7 +896,7 @@ public struct TurnDiffReviewViewController: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.top, 64)
+                .padding(.top, 66)
                 .padding(.bottom, PocketIonSpacing.s28)
             }
             .onChange(of: scrollTargetFileId) { _, target in
@@ -924,13 +924,15 @@ public struct TurnDiffReviewViewController: View {
         let scopeText = lang.t("since your first message", "自首条消息以来")
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-            HStack(spacing: PocketIonSpacing.s6) {
+            HStack(spacing: PocketIonSpacing.s4) {
                 Text(countText)
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 if additions > 0 || deletions > 0 {
                     Text("·")
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                     HStack(spacing: PocketIonSpacing.s4) {
                         Text("+\(additions)")
                             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
@@ -1014,14 +1016,14 @@ public struct TurnDiffReviewViewController: View {
 
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                         Text(file.fileName)
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
                             .truncationMode(.middle)
 
                         if !file.directory.isEmpty {
                             Text(file.directory)
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.head)
@@ -1029,7 +1031,7 @@ public struct TurnDiffReviewViewController: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    additionsDeletions(file, fontSize: 12.5)
+                    additionsDeletions(file, fontSize: 13)
                 }
                 .contentShape(Rectangle())
             }
@@ -1108,7 +1110,7 @@ public struct TurnDiffReviewViewController: View {
     @ViewBuilder
     private func additionsDeletions(_ file: DiffFileItem, fontSize: CGFloat) -> some View {
         if file.additions > 0 || file.deletions > 0 {
-            HStack(spacing: PocketIonSpacing.s4) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 Text("+\(file.additions)")
                     .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                 Text("−\(file.deletions)")
@@ -1374,7 +1376,7 @@ private final class TurnDiffSyntaxHighlightCache {
         let codeFont: UIFont
         let inkLabel: UIColor
         let inkReading: UIColor
-        let inkMuted: UIColor
+        let inkLineNumber: UIColor
         let surfaceCode: UIColor
         let glassHairline: UIColor
         let addRowBg: UIColor
@@ -1398,10 +1400,10 @@ private final class TurnDiffSyntaxHighlightCache {
             let emeraldSwatch = resolve(PocketIonAccentSlot.emerald.swatchColor)
             let coralSwatch = resolve(PocketIonAccentSlot.coral.swatchColor)
             return UIKitPalette(
-                codeFont: .monospacedSystemFont(ofSize: 12.5, weight: .regular),
+                codeFont: .monospacedSystemFont(ofSize: 13, weight: .regular),
                 inkLabel: resolve(AntigravityTheme.inkLabel),
                 inkReading: resolve(AntigravityTheme.inkReading),
-                inkMuted: resolve(AntigravityTheme.inkMuted),
+                inkLineNumber: resolve(AntigravityTheme.inkMuted).withAlphaComponent(0.7),
                 surfaceCode: resolve(AntigravityTheme.surfaceCode),
                 glassHairline: resolve(AntigravityTheme.glassHairline),
                 addRowBg: emeraldSwatch.withAlphaComponent(isDark ? 0.09 : 0.10),
@@ -1767,7 +1769,7 @@ extension TurnDiffReviewViewController {
             collectionView.allowsSelection = false
             collectionView.keyboardDismissMode = .interactive
             collectionView.delaysContentTouches = false
-            collectionView.contentInset = UIEdgeInsets(top: 64, left: 0, bottom: 28, right: 0)
+            collectionView.contentInset = UIEdgeInsets(top: 66, left: 0, bottom: 28, right: 0)
             collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 56, left: 0, bottom: 0, right: 0)
             collectionView.selfSizingInvalidation = .enabledIncludingConstraints
             collectionView.delegate = self
@@ -1908,7 +1910,7 @@ extension TurnDiffReviewViewController {
 
     /// Pure UIKit recycled unified diff code line cell matching `DiffUnifiedCodeLineRow` + `diffCodeWellRow`
     /// pixel-for-pixel (`24pt` min height, `2pt` leading stripe, `36pt` right-aligned line number,
-    /// `14pt` sign column, `12.5pt` monospaced syntax-highlighted `UILabel`, `1pt` side hairlines).
+    /// `14pt` sign column, `13pt` monospaced syntax-highlighted `UILabel`, `1pt` side hairlines).
     @MainActor
     private final class DiffCodeLineCollectionCell: UICollectionViewCell {
         private let wellView = UIView()
@@ -1952,7 +1954,7 @@ extension TurnDiffReviewViewController {
             wellView.addSubview(lineNumberLabel)
 
             signLabel.translatesAutoresizingMaskIntoConstraints = false
-            signLabel.font = .monospacedSystemFont(ofSize: 12.5, weight: .semibold)
+            signLabel.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
             signLabel.textAlignment = .left
             signLabel.numberOfLines = 1
             wellView.addSubview(signLabel)
@@ -2034,7 +2036,7 @@ extension TurnDiffReviewViewController {
             }
 
             lineNumberLabel.text = payload.lineNumLabel
-            lineNumberLabel.textColor = pal.inkMuted
+            lineNumberLabel.textColor = pal.inkLineNumber
 
             let signText: String
             switch payload.kind {

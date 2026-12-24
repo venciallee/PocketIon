@@ -2,19 +2,20 @@ package dev.antigravity.android.ui.home
 
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.neverEqualPolicy
@@ -69,35 +70,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -117,6 +105,7 @@ import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -158,6 +147,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -172,7 +162,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -183,22 +172,24 @@ import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndica
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -211,7 +202,6 @@ import dev.antigravity.android.ui.chat.resolvePromptCapsuleColors
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Public
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
@@ -228,6 +218,7 @@ import androidx.compose.material3.OutlinedTextField
 import dev.antigravity.android.ui.chat.ConversationMenuDropdown
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
+import dev.antigravity.shared.model.HomeListActionLabel
 import dev.antigravity.shared.model.HomeSectionRowBudget
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
@@ -371,10 +362,14 @@ fun AgentsHomeScreen(
     }
     val pendingChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val hostScope = connectionState.selectedHostScope
-    var isBatchApproving by remember(hostScope) { mutableStateOf(false) }
-    var approvingCascadeIds by remember(hostScope) { mutableStateOf<Set<String>>(emptySet()) }
+    val approvals = remember(hostScope) { HomeApprovals() }
+    val readWave = remember(hostScope) { HomeReadWave() }
     val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
-    val collapsingApprovedRows = remember(hostScope) { mutableStateMapOf<String, CascadeSummary>() }
+    val homeMotion = when {
+        coordinator.isVerificationMode -> HomeMotion.NONE
+        style.reducedMotion -> HomeMotion.FADE
+        else -> HomeMotion.FULL
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -670,6 +665,20 @@ fun AgentsHomeScreen(
             }
             .sortedByDescending { it.updatedAtEpochMs }
     }
+
+    // What the lists show while one of their buttons is at work; otherwise what the store has.
+    val waitingRows = remember(waitingApprovalSummaries, approvals.held, approvals.kept) {
+        homeWaitingRows(held = approvals.held, kept = approvals.kept, live = waitingApprovalSummaries)
+    }
+    LaunchedEffect(readWave, unreadSummaries) { readWave.onStoreRows(unreadSummaries) }
+    val unreadRows = if (readWave.isRunning) readWave.rows else unreadSummaries
+    val approvableCount = waitingApprovalSummaries.count {
+        !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
+    }
+    val isApproveButtonBusy by remember(approvals) {
+        derivedStateOf { approvals.button != HomeApproveState.Idle }
+    }
+    val showApproveButton = (approvableCount >= 1 && isCurrentHostOnline) || isApproveButtonBusy
 
     val hasFailedSend = remember(scopedSummaries, failedSendCascadeIds, workspaceState.displayOptions.archivedOnly) {
         if (failedSendCascadeIds.isEmpty()) {
@@ -1014,38 +1023,32 @@ fun AgentsHomeScreen(
         isSingleRetry: Boolean,
     ) {
         if (!isCurrentHostOnline) return
-        if (!isSingleRetry && isBatchApproving) return
+        if (!isSingleRetry && approvals.isBatchRunning) return
         val items = coordinator.buildBatchApprovalItems(targetSummaries)
             .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
         val targets = items.map { it.toTarget() }
         if (targets.isEmpty()) return
 
-        if (!isSingleRetry) {
-            isBatchApproving = true
-        }
+        val isBatch = !isSingleRetry
         val targetIds = targets.map { it.cascadeId }.toSet()
-        val snapshotById = targetSummaries.associateBy { it.cascadeId }
-        approvingCascadeIds = approvingCascadeIds + targetIds
+        approvals.begin(ids = targetIds, live = waitingApprovalSummaries, isBatch = isBatch)
         targetIds.forEach { failedApprovalReasons.remove(it) }
         val isZh = lang == AppLanguage.ZH_HANS
 
         scope.launch {
-            var approvedCount = 0
+            val approvedIds = HashSet<String>()
+            val unanswered = targetIds.toHashSet()
             var failedCount = 0
             coordinator.resolveBatchApprovals(
                 targets = targets,
                 maxConcurrency = 4,
                 onItemResolved = { cid, outcome ->
-                    approvingCascadeIds = approvingCascadeIds - cid
+                    unanswered.remove(cid)
+                    approvals.answer(cid, isApproved = outcome == BatchApprovalItemOutcome.Approved, isBatch = isBatch)
                     when (outcome) {
                         BatchApprovalItemOutcome.Approved -> {
-                            approvedCount += 1
+                            approvedIds += cid
                             failedApprovalReasons.remove(cid)
-                            if (!style.reducedMotion) {
-                                snapshotById[cid]?.let { snapshot ->
-                                    collapsingApprovedRows[cid] = snapshot
-                                }
-                            }
                         }
                         is BatchApprovalItemOutcome.Failed -> {
                             failedCount += 1
@@ -1063,16 +1066,20 @@ fun AgentsHomeScreen(
                     }
                 },
             )
-            if (!isSingleRetry) {
-                isBatchApproving = false
-            }
-            approvingCascadeIds = approvingCascadeIds - targetIds
+            unanswered.forEach { approvals.answer(it, isApproved = false, isBatch = isBatch) }
+            if (isBatch) approvals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
 
             if (failedCount > 0) {
                 performBatchHaptic(isSuccess = false)
-            } else if (approvedCount > 0) {
+            } else if (approvedIds.isNotEmpty()) {
                 performBatchHaptic(isSuccess = true)
             }
+
+            // "Approved" for half a second, then the approved rows leave together.
+            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.THROUGH_HOLD_MS.toLong())
+            approvals.release(approvedIds)
+            if (homeMotion != HomeMotion.NONE) delay(HomeListTiming.leaveMs(homeMotion).toLong())
+            approvals.forget(approvedIds, isBatch = isBatch)
         }
     }
 
@@ -1092,12 +1099,14 @@ fun AgentsHomeScreen(
         val action = when {
             isQuestionOnly -> tr("Answer a question", "回答问题")
             request?.isCommandPreview == true -> tr("Run a command", "运行命令")
-            waitingIconForSummary(summary) == Icons.Rounded.Public -> tr("Open a page", "打开页面")
+            waitingIconForSummary(summary) == HomeRowGlyphs.Page -> tr("Open a page", "打开页面")
             else -> tr("Review request", "查看请求")
         }
-        val waitingReason = if (request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH) {
-            action + tr(" · risky", " · 高风险")
-        } else action
+        val isRisky = request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH
+        val waitingReason = if (isRisky) action + tr(" · risky", " · 高风险") else action
+        val mark by remember(approvals, summary.cascadeId) {
+            derivedStateOf { approvals.markOf(summary.cascadeId) }
+        }
         val failureReason = failedApprovalReasons[summary.cascadeId]
         val subtitleText = when {
             summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
@@ -1111,10 +1120,11 @@ fun AgentsHomeScreen(
             subtitle = subtitleText,
             isWaiting = true,
             waitingIcon = waitingIconForSummary(summary),
-            animated = !coordinator.isVerificationMode,
+            motion = homeMotion,
             segmentPosition = pos,
             isOffline = !isCurrentHostOnline,
-            isApproving = summary.cascadeId in approvingCascadeIds,
+            isRisky = isRisky && summary.cascadeId !in pendingChecks,
+            mark = mark,
             failureReason = failureReason,
             onCheckClick = if (summary.cascadeId in pendingChecks) {
                 { coordinator.requestApprovalCheck(summary.cascadeId) }
@@ -1178,15 +1188,15 @@ fun AgentsHomeScreen(
             subtitle = runningRowSubtitle,
             startedAt = activity.second?.takeUnless { isStaleRunning },
             isWaiting = false,
-            waitingIcon = Icons.Rounded.Terminal,
-            animated = !coordinator.isVerificationMode,
+            waitingIcon = HomeRowGlyphs.Command,
+            motion = homeMotion,
             segmentPosition = pos,
             onClick = { openHomeRow(summary.cascadeId, inSheet) },
             modifier = Modifier.testTag(if (inSheet) "sheet-running-${summary.cascadeId}" else "home-running-item-${summary.cascadeId}"),
         )
     }
 
-    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+    val renderUnread: @Composable (CascadeSummary, PocketIonSegmentedPosition, Modifier, Boolean) -> Unit = { summary, pos, dotModifier, inSheet ->
         val isError = summary.status == CortexStepStatus.ERROR
         val runtimePrefix = if (summary.isCloud) {
             tr("Cloud", "云端")
@@ -1212,6 +1222,7 @@ fun AgentsHomeScreen(
             isError = isError,
             trailingTime = relTime.takeIf { it.isNotBlank() },
             segmentPosition = pos,
+            dotModifier = dotModifier,
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 openHomeRow(summary.cascadeId, inSheet)
@@ -1220,6 +1231,160 @@ fun AgentsHomeScreen(
                 if (inSheet) "sheet-unread-${summary.cascadeId}" else "home-unread-item-${summary.cascadeId}",
             ),
         )
+    }
+
+    val approveButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+        HomeApproveButton(
+            state = { approvals.button },
+            approvable = approvableCount,
+            total = waitingApprovalSummaries.size,
+            motion = homeMotion,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
+            },
+            modifier = buttonModifier,
+        )
+    }
+
+    val renderMore: @Composable (HomeListSection, HomeListEntry.More, PocketIonSegmentedPosition, Int) -> Unit =
+        { section, more, pos, index ->
+            val mark by remember(approvals, section.list, more) {
+                derivedStateOf {
+                    if (section.list == HomeList.WAITING) {
+                        homeMarkOfAll(more.rows.map { approvals.markOf(it.cascadeId) })
+                    } else {
+                        null
+                    }
+                }
+            }
+            val n = more.rows.size
+            PocketIonListRow(
+                title = when (section.list) {
+                    HomeList.WAITING -> tr("$n more waiting", "还有 $n 项待处理")
+                    HomeList.UNREAD -> tr("$n more unread", "还有 $n 项未读")
+                    HomeList.RUNNING -> tr("$n more running", "还有 $n 项运行中")
+                },
+                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                segmentPosition = pos,
+                trailingContent = { if (mark == null) HomeRowChevron(contentDescription = null) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    // After Mark all read there is nothing left to list.
+                    if (section.wave == null) openList = section.list
+                },
+                modifier = Modifier.testTag(
+                    when (section.list) {
+                        HomeList.WAITING -> "home-needs-approval-overflow"
+                        HomeList.UNREAD -> "home-unread-overflow"
+                        HomeList.RUNNING -> "home-running-overflow"
+                    },
+                ),
+                leadingContent = {
+                    when (section.list) {
+                        HomeList.WAITING -> HomeWaitingMark(
+                            mark = mark,
+                            motion = homeMotion,
+                            spinnerTag = "home-needs-approval-overflow-spinner",
+                        ) {
+                            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                                StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
+                            }
+                        }
+                        HomeList.UNREAD -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                            StatusDot(
+                                color = colors.slotEmerald,
+                                size = HomeUnreadDotSize,
+                                glow = false,
+                                modifier = section.wave.dotModifier(index, homeMotion),
+                            )
+                        }
+                        HomeList.RUNNING -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                            PocketIonBrandRingSpinner(
+                                size = 14.dp,
+                                strokeWidth = 1.8.dp,
+                                tint = colors.inkSecondary,
+                                animated = !coordinator.isVerificationMode,
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
+    val homeSection: @Composable (HomeListSection) -> Unit = { section ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+        ) {
+            when (section.list) {
+                HomeList.WAITING -> HomeListHead(
+                    title = tr("Needs you", "待你处理"),
+                    count = section.count,
+                    countColor = colors.slotAmberText,
+                    titleModifier = Modifier.testTag("home-needs-approval-count"),
+                    action = {
+                        AnimatedVisibility(
+                            visible = section.hasAction,
+                            enter = if (homeMotion == HomeMotion.NONE) {
+                                EnterTransition.None
+                            } else {
+                                fadeIn(tween(HomeListTiming.CHANGE_IN_MS))
+                            },
+                            exit = if (homeMotion == HomeMotion.NONE) {
+                                ExitTransition.None
+                            } else {
+                                fadeOut(tween(HomeListTiming.CHANGE_OUT_MS))
+                            },
+                        ) {
+                            approveButton(Modifier.testTag("btn-approve-all-home"))
+                        }
+                    },
+                )
+                HomeList.UNREAD -> HomeListHead(
+                    title = tr("Unread", "未读"),
+                    count = section.count,
+                    countColor = colors.slotEmeraldText,
+                    titleModifier = Modifier.testTag("home-unread-count"),
+                    action = {
+                        HomeMarkReadButton(
+                            isRead = section.wave != null,
+                            motion = homeMotion,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                // The store writes at once; only the picture takes its time.
+                                if (homeMotion != HomeMotion.NONE) readWave.start(unreadSummaries)
+                                coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
+                            },
+                            modifier = Modifier.testTag("btn-mark-all-read-home"),
+                        )
+                    },
+                )
+                HomeList.RUNNING -> HomeListHead(
+                    title = tr("Running", "运行中"),
+                    count = section.count,
+                    countColor = colors.inkMuted,
+                    titleModifier = Modifier.testTag("home-running-count"),
+                )
+            }
+            HomeFoldingColumn(
+                items = section.entries,
+                idOf = { it.id },
+                motion = homeMotion,
+                gap = spacing.androidSegmentedRowGap,
+            ) { entry, index, count ->
+                val pos = PocketIonSegmentedPosition.forIndex(index, count)
+                when (entry) {
+                    is HomeListEntry.Row -> when (section.list) {
+                        HomeList.WAITING -> renderWaiting(entry.summary, pos, index, false)
+                        HomeList.UNREAD ->
+                            renderUnread(entry.summary, pos, section.wave.dotModifier(index, homeMotion), false)
+                        HomeList.RUNNING -> renderRunning(entry.summary, pos, false)
+                    }
+                    is HomeListEntry.More -> renderMore(section, entry, pos, index)
+                }
+            }
+        }
     }
 
     Box(
@@ -1239,7 +1404,7 @@ fun AgentsHomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .antigravityDismissKeyboardOnTap()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = spacing.s4, vertical = spacing.s8),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
@@ -1344,9 +1509,9 @@ fun AgentsHomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .height(style.metrics.filterPillHeight)
-                                        .padding(start = spacing.s10, end = if (showHostChevron) spacing.s8 else spacing.s12),
+                                        .padding(start = spacing.s8, end = spacing.s12),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                 ) {
                                     if (isConnectingToHost) {
                                         PocketIonBrandRingSpinner(
@@ -1371,10 +1536,10 @@ fun AgentsHomeScreen(
                                     )
                                     if (showHostChevron) {
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = tr("Switch host", "切换主机"),
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -1384,7 +1549,7 @@ fun AgentsHomeScreen(
                         DropdownMenu(
                             expanded = hostMenuExpanded,
                             onDismissRequest = { hostMenuExpanded = false },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isHostOnline) {
@@ -1516,7 +1681,7 @@ fun AgentsHomeScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (isCloudSelected) Icons.Rounded.Cloud else Icons.Outlined.Cloud,
+                                        imageVector = if (isCloudSelected) SolidGlyphs.Cloud else Icons.Outlined.Cloud,
                                         contentDescription = null,
                                         tint = hostScopeMenuIconTint(colors = colors, isSelected = isCloudSelected),
                                     )
@@ -1624,10 +1789,10 @@ fun AgentsHomeScreen(
                             .testTag("btn-search"),
                     ) {
                         Icon(
-                            imageVector = if (isSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                            imageVector = if (isSearchOpen) Icons.Rounded.Close else LineGlyphs.Search,
                             contentDescription = tr("Search conversations", "搜索会话"),
                             tint = colors.inkReading,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(style.iconSizes.composer),
                         )
                     }
                 } else {
@@ -1645,35 +1810,66 @@ fun AgentsHomeScreen(
                         val approvalCount = waitingApprovalSummaries.size
                         val unreadCount = unreadSummaries.size
                         val runningCount = runningSummaries.size
-                        val activeHomeListCount =
-                            (if (approvalCount > 0) 1 else 0) +
-                                (if (unreadCount > 0) 1 else 0) +
-                                (if (runningCount > 0) 1 else 0)
-                        val hasBothHomeLists = showNeedsApprovalBanner && activeHomeListCount >= 2
-                        val disableHomeLayoutMotion = style.reducedMotion || coordinator.isVerificationMode
-                        val homeSpatialSpec = remember(disableHomeLayoutMotion) {
-                            AntigravityMotion.Springs.defaultSpatial<IntSize>(reducedMotion = disableHomeLayoutMotion)
+                        // What the lists show. A list that was just approved or read stays until its picture is done;
+                        // the numbers above are the store's.
+                        val rowBudget = HomeSectionRowBudget.allocate(
+                            needsYouCount = waitingRows.size,
+                            unreadCount = unreadRows.size,
+                            runningCount = runningCount,
+                        )
+                        val waitingEntries = remember(waitingRows, rowBudget.needsYouLimit) {
+                            homeListEntries(waitingRows, rowBudget.needsYouLimit)
                         }
-                        val homeFadeSpec = remember(disableHomeLayoutMotion) {
-                            AntigravityMotion.Springs.defaultEffects<Float>(reducedMotion = disableHomeLayoutMotion)
+                        val unreadEntries = remember(unreadRows, rowBudget.unreadLimit) {
+                            homeListEntries(unreadRows, rowBudget.unreadLimit)
                         }
-                        val homeSectionEnter = remember(homeFadeSpec, homeSpatialSpec) {
-                            fadeIn(animationSpec = homeFadeSpec) +
-                                expandVertically(animationSpec = homeSpatialSpec, expandFrom = Alignment.Top)
+                        val runningEntries = remember(runningSummaries, rowBudget.runningLimit) {
+                            homeListEntries(runningSummaries, rowBudget.runningLimit)
                         }
-                        val homeSectionExit = remember(homeFadeSpec, homeSpatialSpec) {
-                            fadeOut(animationSpec = homeFadeSpec) +
-                                shrinkVertically(animationSpec = homeSpatialSpec, shrinkTowards = Alignment.Top)
+                        LaunchedEffect(readWave, readWave.isRunning) {
+                            if (readWave.isRunning) readWave.run(dots = unreadEntries.size, motion = homeMotion)
                         }
+                        val visibleUnreadIds = remember(unreadSummaries, rowBudget.unreadLimit) {
+                            unreadSummaries.take(rowBudget.unreadLimit).map { it.cascadeId }
+                        }
+                        LaunchedEffect(visibleUnreadIds, connectionState.isConnected, coordinator.isVerificationMode) {
+                            if (coordinator.isVerificationMode || !connectionState.isConnected || visibleUnreadIds.isEmpty()) {
+                                return@LaunchedEffect
+                            }
+                            delay(150L)
+                            coordinator.prioritizeConversationPreloads(visibleUnreadIds)
+                        }
+                        val homeSections = buildList {
+                            if (waitingEntries.isNotEmpty()) {
+                                add(
+                                    HomeListSection(
+                                        list = HomeList.WAITING,
+                                        entries = waitingEntries,
+                                        count = approvalCount,
+                                        hasAction = showApproveButton,
+                                    ),
+                                )
+                            }
+                            if (unreadEntries.isNotEmpty()) {
+                                add(
+                                    HomeListSection(
+                                        list = HomeList.UNREAD,
+                                        entries = unreadEntries,
+                                        count = unreadCount,
+                                        wave = readWave.takeIf { it.isRunning },
+                                    ),
+                                )
+                            }
+                            if (runningEntries.isNotEmpty()) {
+                                add(HomeListSection(list = HomeList.RUNNING, entries = runningEntries, count = runningCount))
+                            }
+                        }
+                        val isGreetingSmall = showNeedsApprovalBanner && homeSections.size >= 2
+                        // The first picture is already the right one: nothing moves until Home has its first data,
+                        // and nothing moves between two computers.
+                        val homeSettleKey = hostScope to
+                            (syncState.summaries.isNotEmpty() || syncState.lastSyncedAtEpochMs > 0L)
                         val homeScrollState = rememberScrollState()
-                        val showHomeStatusBanners = connectionState.isDemoMode ||
-                            shouldShowHomeCloudReauthBanner(
-                                isVerificationMode = coordinator.isVerificationMode,
-                                connectionState = connectionState,
-                                isConnectingToHost = isConnectingToHost,
-                            ) ||
-                            (!syncState.errorText.isNullOrBlank() &&
-                                syncState.errorText!!.contains("Cloud state sync failed"))
 
                         // Material 3 / M3 Expressive native pull-to-refresh wrapping the scrollable Home canvas
                         BoxWithConstraints(
@@ -1699,13 +1895,31 @@ fun AgentsHomeScreen(
                                         enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                     ),
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = viewportHeight),
-                                    verticalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    // Top slot: contextual status banners (plus compact hero when both lists are active)
+                                HomeCanvas(
+                                    isSmall = isGreetingSmall,
+                                    greeting = if (showGreeting) {
+                                        val greetingDisplayName = if (coordinator.isVerificationMode) {
+                                            connectionState.userDisplayName ?: "Alex"
+                                        } else {
+                                            connectionState.userDisplayName
+                                        }
+                                        HomeGreetingText(
+                                            hello = remember(greetingDisplayName, lang) {
+                                                UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
+                                            },
+                                            headline = tr(
+                                                "I’m PocketIon, your Personal Dev Agent.",
+                                                "我是 PocketIon，你的个人助理。",
+                                            ),
+                                            counts = homeCountsLine(approvalCount, unreadCount, runningCount, lang),
+                                        )
+                                    } else {
+                                        null
+                                    },
+                                    motion = homeMotion,
+                                    settleKey = homeSettleKey,
+                                    modifier = Modifier.heightIn(min = viewportHeight),
+                                    banners = {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         if (connectionState.isDemoMode) {
                                             Surface(
@@ -1745,7 +1959,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.testTag("btn-exit-demo-mode"),
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.Rounded.ChevronRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.accentPeriwinkle,
                                                         modifier = Modifier.size(16.dp),
@@ -1788,7 +2002,7 @@ fun AgentsHomeScreen(
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.Rounded.ChevronRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.accentPeriwinkle,
                                                         modifier = Modifier.size(20.dp),
@@ -1851,499 +2065,22 @@ fun AgentsHomeScreen(
                                             }
                                         }
 
-                                        AnimatedVisibility(
-                                            visible = hasBothHomeLists,
-                                            enter = homeSectionEnter,
-                                            exit = homeSectionExit,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .antigravityDismissKeyboardOnTap(
-                                                        enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
-                                                    )
-                                                    .padding(horizontal = spacing.s20)
-                                                    .then(
-                                                        if (hasBothHomeLists) {
-                                                            Modifier.testTag("home-hero-canvas")
-                                                        } else {
-                                                            Modifier
-                                                        },
-                                                    ),
-                                                contentAlignment = Alignment.TopStart,
-                                            ) {
-                                                if (showGreeting) {
-                                                    val greetingDisplayName = if (coordinator.isVerificationMode) {
-                                                        connectionState.userDisplayName ?: "Alex"
-                                                    } else {
-                                                        connectionState.userDisplayName
-                                                    }
-                                                    val heroGreetingText = remember(greetingDisplayName, lang) {
-                                                        UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
-                                                    }
-                                                    val busyPartsEn = buildList {
-                                                        if (approvalCount > 0) {
-                                                            add(if (approvalCount == 1) "1 needs you" else "$approvalCount need you")
-                                                        }
-                                                        if (unreadCount > 0) {
-                                                            add("$unreadCount unread")
-                                                        }
-                                                        if (runningCount > 0) {
-                                                            add("$runningCount running")
-                                                        }
-                                                    }
-                                                    val busyPartsZh = buildList {
-                                                        if (approvalCount > 0) add("$approvalCount 项待处理")
-                                                        if (unreadCount > 0) add("$unreadCount 项未读")
-                                                        if (runningCount > 0) add("$runningCount 项运行中")
-                                                    }
-                                                    val busyHeadlineText = tr(
-                                                        busyPartsEn.joinToString(" · "),
-                                                        busyPartsZh.joinToString(" · "),
-                                                    )
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                                        modifier = Modifier.padding(vertical = spacing.s8),
-                                                    ) {
-                                                        PocketIonBrandMark(size = 40.dp, tint = colors.inkReading)
-                                                        Column(Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = heroGreetingText,
-                                                                style = style.typography.bodyMedium,
-                                                                color = colors.inkSecondary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.testTag("home-greeting"),
-                                                            )
-                                                            Text(
-                                                                text = busyHeadlineText,
-                                                                style = style.typography.titleMedium,
-                                                                color = colors.inkReading,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.testTag("home-greeting-subtitle"),
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (!hasBothHomeLists && !showHomeStatusBanners) {
-                                            Spacer(modifier = Modifier.height(0.dp))
-                                        }
                                     }
-
-                                    // Middle slot (Board 027 Calm / Single List): vertically centered Hero Canvas
-                                    AnimatedVisibility(
-                                        visible = !hasBothHomeLists,
-                                        enter = homeSectionEnter,
-                                        exit = homeSectionExit,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .antigravityDismissKeyboardOnTap(
-                                                    enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
-                                                )
-                                                .padding(horizontal = spacing.s24, vertical = spacing.s16)
-                                                .then(
-                                                    if (!hasBothHomeLists) {
-                                                        Modifier.testTag("home-hero-canvas")
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            if (showGreeting) {
-                                                val greetingDisplayName = if (coordinator.isVerificationMode) {
-                                                    connectionState.userDisplayName ?: "Alex"
-                                                } else {
-                                                    connectionState.userDisplayName
-                                                }
-                                                val heroGreetingText = remember(greetingDisplayName, lang) {
-                                                    UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
-                                                }
-                                                val heroHeadlineText = tr(
-                                                    "I’m PocketIon, your Personal Dev Agent.",
-                                                    "我是 PocketIon，你的个人助理。",
-                                                )
-                                                Column(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalAlignment = Alignment.Start,
-                                                ) {
-                                                    Surface(
-                                                        modifier = Modifier.size(spacing.s48),
-                                                        shape = RoundedCornerShape(radii.md12),
-                                                        color = colors.surfacePopover,
-                                                        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            PocketIonBrandMark(
-                                                                size = spacing.s28,
-                                                                tint = colors.inkReading,
-                                                            )
-                                                        }
-                                                    }
-                                                    Spacer(modifier = Modifier.height(spacing.s12))
-                                                    Text(
-                                                        text = heroGreetingText,
-                                                        style = style.typography.bodyLarge,
-                                                        color = colors.inkSecondary,
-                                                        modifier = Modifier.testTag("home-greeting"),
-                                                    )
-                                                    Spacer(modifier = Modifier.height(spacing.s2))
-                                                    Text(
-                                                        text = heroHeadlineText,
-                                                        style = style.typography.headlineMedium.copy(
-                                                            fontSize = 30.sp,
-                                                            lineHeight = 38.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.inkReading,
-                                                        modifier = Modifier.testTag("home-greeting-subtitle"),
-                                                    )
-                                                }
+                                    },
+                                    lists = {
+                                        if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
+                                            key(homeSettleKey) {
+                                                HomeFoldingColumn(
+                                                    items = homeSections,
+                                                    idOf = { it.list.name },
+                                                    motion = homeMotion,
+                                                    gap = spacing.androidSegmentedRowGap,
+                                                    modifier = Modifier.padding(horizontal = HomeGreetingMetrics.Edge),
+                                                ) { section, _, _ -> homeSection(section) }
                                             }
                                         }
-                                    }
-
-                                    // Bottom slot (Boards 027 & 033): Segmented `Needs you`, `Unread`, & `Running` stack directly above composer
-                                    if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
-                            val rowBudget = HomeSectionRowBudget.allocate(
-                                needsYouCount = waitingApprovalSummaries.size,
-                                unreadCount = unreadSummaries.size,
-                                runningCount = runningSummaries.size,
-                            )
-                            val topWaiting = waitingApprovalSummaries.take(rowBudget.needsYouLimit)
-                            val visibleUnread = unreadSummaries.take(rowBudget.unreadLimit)
-                            val visibleRunning = runningSummaries.take(rowBudget.runningLimit)
-                            val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
-                            val collapsingVisibleRows = collapsingApprovedRows.values.filter {
-                                it.cascadeId !in activeWaitingIds
-                            }
-                            val overflowItems = waitingApprovalSummaries.drop(topWaiting.size)
-                            val overflowCount = overflowItems.size
-                            val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
-                            val overflowIsApproving = overflowItems.any { it.cascadeId in approvingCascadeIds }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.s16),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                            ) {
-                                val approvableCount = waitingApprovalSummaries.count {
-                                    !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
-                                }
-                                val showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
-                                val showNeedsYouSection = totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()
-                                AnimatedVisibility(
-                                    visible = showNeedsYouSection,
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = spacing.s4),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tr("Needs you", "待你处理"),
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .testTag("home-needs-approval-count"),
-                                            )
-                                            if (showApproveAll) {
-                                                Spacer(modifier = Modifier.width(spacing.s8))
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = colors.tonalButtonBackground,
-                                                    contentColor = colors.tonalButtonForeground,
-                                                    modifier = Modifier
-                                                        .height(36.dp)
-                                                        .clip(CircleShape)
-                                                        .alpha(if (isBatchApproving) 0.42f else 1f)
-                                                        .clickable(enabled = !isBatchApproving) {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            launchBatchApprovals(
-                                                                targetSummaries = waitingApprovalSummaries,
-                                                                isSingleRetry = false,
-                                                            )
-                                                        }
-                                                        .testTag("btn-approve-all-home"),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(start = 12.dp, end = 16.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.tonalButtonForeground,
-                                                            modifier = Modifier.size(16.dp),
-                                                        )
-                                                        Text(
-                                                            text = tr("Approve all", "全部批准"),
-                                                            style = style.typography.labelLarge.copy(
-                                                                fontSize = 14.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.tonalButtonForeground,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
-                                            PocketIonSegmentedGroup(
-                                                modifier = Modifier.animateContentSize(
-                                                    animationSpec = homeSpatialSpec,
-                                                ),
-                                            ) {
-                                                topWaiting.forEachIndexed { idx, summary ->
-                                                    key(summary.cascadeId) {
-                                                        val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
-                                                        renderWaiting(summary, pos, idx, false)
-                                                    }
-                                                }
-                                                collapsingVisibleRows.forEach { collapsingSummary ->
-                                                    key("collapsing-${collapsingSummary.cascadeId}") {
-                                                        val visibleState = remember {
-                                                            MutableTransitionState(true).apply { targetState = false }
-                                                        }
-                                                        LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
-                                                            if (visibleState.isIdle && !visibleState.currentState) {
-                                                                collapsingApprovedRows.remove(collapsingSummary.cascadeId)
-                                                            }
-                                                        }
-                                                        AnimatedVisibility(
-                                                            visibleState = visibleState,
-                                                            exit = fadeOut(animationSpec = tween(250)) +
-                                                                shrinkVertically(animationSpec = tween(250)),
-                                                        ) {
-                                                            HomeNeedsYouSegmentedRow(
-                                                                title = coordinator.displayTitleForSummary(collapsingSummary),
-                                                                subtitle = tr("Processing request…", "正在处理请求…"),
-                                                                isWaiting = true,
-                                                                waitingIcon = waitingIconForSummary(collapsingSummary),
-                                                                animated = false,
-                                                                segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                                                isOffline = false,
-                                                                isApproving = true,
-                                                                onClick = {},
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                if (overflowCount > 0) {
-                                                    PocketIonListRow(
-                                                        title = tr("$overflowCount more waiting", "还有 $overflowCount 项待处理"),
-                                                        rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                        showChevron = !overflowIsApproving,
-                                                        onClick = {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            openList = HomeList.WAITING
-                                                        },
-                                                        modifier = Modifier.testTag("home-needs-approval-overflow"),
-                                                        leadingContent = {
-                                                            Box(
-                                                                modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                StatusDot(
-                                                                    color = colors.slotAmber,
-                                                                    size = style.metrics.statusDotSize,
-                                                                    glow = false,
-                                                                )
-                                                            }
-                                                        },
-                                                        trailingContent = if (overflowIsApproving) {
-                                                            {
-                                                                PocketIonBrandRingSpinner(
-                                                                    size = 18.dp,
-                                                                    animated = !coordinator.isVerificationMode,
-                                                                    modifier = Modifier.testTag("home-needs-approval-overflow-spinner"),
-                                                                )
-                                                            }
-                                                        } else {
-                                                            null
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                val visibleUnreadIds = remember(visibleUnread) { visibleUnread.map { it.cascadeId } }
-                                LaunchedEffect(visibleUnreadIds, connectionState.isConnected, coordinator.isVerificationMode) {
-                                    if (coordinator.isVerificationMode || !connectionState.isConnected || visibleUnreadIds.isEmpty()) {
-                                        return@LaunchedEffect
-                                    }
-                                    delay(150L)
-                                    coordinator.prioritizeConversationPreloads(visibleUnreadIds)
-                                }
-                                AnimatedVisibility(
-                                    visible = unreadSummaries.isNotEmpty(),
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tr("Unread · ${unreadSummaries.size}", "未读 · ${unreadSummaries.size}"),
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .testTag("home-unread-count"),
-                                            )
-                                            Spacer(modifier = Modifier.width(spacing.s8))
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.tonalButtonBackground,
-                                                contentColor = colors.tonalButtonForeground,
-                                                modifier = Modifier
-                                                    .height(36.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        coordinator.markHomeUnreadReadWithUndo(unreadSummaries)
-                                                    }
-                                                    .testTag("btn-mark-all-read-home"),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        text = tr("Mark all read", "全部标为已读"),
-                                                        style = style.typography.labelLarge.copy(
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.tonalButtonForeground,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = homeSpatialSpec,
-                                            ),
-                                        ) {
-                                            val unreadOverflow = unreadSummaries.size - visibleUnread.size
-                                            val totalUnreadRows = visibleUnread.size + if (unreadOverflow > 0) 1 else 0
-                                            visibleUnread.forEachIndexed { idx, summary ->
-                                                key(summary.cascadeId) {
-                                                    renderUnread(
-                                                        summary,
-                                                        PocketIonSegmentedPosition.forIndex(idx, totalUnreadRows),
-                                                        false,
-                                                    )
-                                                }
-                                            }
-                                            if (unreadOverflow > 0) {
-                                                PocketIonListRow(
-                                                    title = tr("$unreadOverflow more unread", "还有 $unreadOverflow 项未读"),
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = true,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        openList = HomeList.UNREAD
-                                                    },
-                                                    modifier = Modifier.testTag("home-unread-overflow"),
-                                                    leadingContent = {
-                                                        Box(
-                                                            modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            StatusDot(
-                                                                color = colors.slotEmerald,
-                                                                size = style.metrics.statusDotSize,
-                                                                glow = false,
-                                                            )
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                AnimatedVisibility(
-                                    visible = runningSummaries.isNotEmpty(),
-                                    enter = homeSectionEnter,
-                                    exit = homeSectionExit,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                    ) {
-                                        Text(
-                                            text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
-                                            style = style.typography.titleSmall,
-                                            color = colors.inkSecondary,
-                                            modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                        )
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = homeSpatialSpec,
-                                            ),
-                                        ) {
-                                            val runningOverflow = runningSummaries.size - visibleRunning.size
-                                            val total = visibleRunning.size + if (runningOverflow > 0) 1 else 0
-                                            visibleRunning.forEachIndexed { idx, summary ->
-                                                key(summary.cascadeId) {
-                                                    renderRunning(summary, PocketIonSegmentedPosition.forIndex(idx, total), false)
-                                                }
-                                            }
-                                            if (runningOverflow > 0) {
-                                                PocketIonListRow(
-                                                    title = tr("$runningOverflow more running", "还有 $runningOverflow 项运行中"),
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = true,
-                                                    onClick = { openList = HomeList.RUNNING },
-                                                    modifier = Modifier.testTag("home-running-overflow"),
-                                                    leadingContent = {
-                                                        Box(Modifier.size(style.metrics.androidIconBoxSize), contentAlignment = Alignment.Center) {
-                                                            PocketIonBrandRingSpinner(size = 18.dp, animated = !coordinator.isVerificationMode)
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                                    } else {
-                                        Spacer(modifier = Modifier.height(0.dp))
-                                    }
-                                }
+                                    },
+                                )
                             }
 
                             AntigravityPullToRefreshIndicator(
@@ -2360,7 +2097,7 @@ fun AgentsHomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = HomeGreetingMetrics.Edge)
                                 .padding(bottom = 8.dp)
                                 .onSizeChanged { size ->
                                     if (size.height > 0 && homeComposerHeightPx != size.height) {
@@ -2368,7 +2105,8 @@ fun AgentsHomeScreen(
                                     }
                                 }
                                 .testTag("home-composer-card"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            // The chips are 32dp in a 48dp touch target, so 4dp here is 12dp to the input box.
+                            verticalArrangement = Arrangement.spacedBy(spacing.s4),
                         ) {
                         // Top project + branch lightweight capsules (step aside while @ or / list is open)
                         if (!isHomeAutocompleteOpen) {
@@ -2380,10 +2118,13 @@ fun AgentsHomeScreen(
                                         reducedMotion = style.reducedMotion,
                                     ),
                                 )
-                                .padding(top = spacing.s8, start = 2.dp, end = 2.dp),
+                                .padding(top = spacing.s8),
                             spacing = 8.dp,
                         ) {
                             Box {
+                                // Rows are fixed while the menu is open: a project that syncs in moves the row
+                                // under a pressed finger. An empty menu still fills in.
+                                val menuProjects = remember(projectMenuExpanded, allProjects.isEmpty()) { allProjects }
                                 val isNoProjectActive = isExplicitNoProjectSelected ||
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
                                 Surface(
@@ -2396,15 +2137,15 @@ fun AgentsHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s8),
+                                            .padding(start = spacing.s8, end = spacing.s12),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Icon(
                                             imageVector = when {
                                                 selectedProject == null -> Icons.Rounded.FolderOff
-                                                isSelectedProjectCloud -> Icons.Rounded.Cloud
-                                                else -> Icons.Rounded.Folder
+                                                isSelectedProjectCloud -> SolidGlyphs.Cloud
+                                                else -> LineGlyphs.Folder
                                             },
                                             contentDescription = when {
                                                 selectedProject == null -> tr("No Project", "无项目")
@@ -2423,10 +2164,10 @@ fun AgentsHomeScreen(
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.badge),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -2434,7 +2175,7 @@ fun AgentsHomeScreen(
                                 DropdownMenu(
                                     expanded = projectMenuExpanded,
                                     onDismissRequest = { projectMenuExpanded = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                                     shape = RoundedCornerShape(16.dp),
                                 ) {
                                     DropdownMenuItem(
@@ -2475,7 +2216,7 @@ fun AgentsHomeScreen(
                                         color = colors.subtleDivider,
                                         modifier = Modifier.padding(vertical = 4.dp),
                                     )
-                                    if (allProjects.isEmpty() && !coordinator.isVerificationMode) {
+                                    if (menuProjects.isEmpty() && !coordinator.isVerificationMode) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
@@ -2515,8 +2256,8 @@ fun AgentsHomeScreen(
                                             },
                                         )
                                     } else {
-                                        val localProjects = allProjects.filter { it.runtime != ProjectRuntimeTarget.CLOUD }
-                                        val cloudProjects = allProjects.filter { it.runtime == ProjectRuntimeTarget.CLOUD }
+                                        val localProjects = menuProjects.filter { it.runtime != ProjectRuntimeTarget.CLOUD }
+                                        val cloudProjects = menuProjects.filter { it.runtime == ProjectRuntimeTarget.CLOUD }
                                         val duplicateLocalProjectNames = DeviceGroupingHelper.duplicateLocalProjectNames(localProjects)
                                         if (localProjects.isNotEmpty()) {
                                             Row(
@@ -2528,7 +2269,7 @@ fun AgentsHomeScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Computer,
+                                                    imageVector = SolidGlyphs.Laptop,
                                                     contentDescription = null,
                                                     tint = colors.statusDone,
                                                     modifier = Modifier.size(13.dp),
@@ -2557,7 +2298,7 @@ fun AgentsHomeScreen(
                                                 DropdownMenuItem(
                                                     leadingIcon = {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Folder,
+                                                            imageVector = SolidGlyphs.Folder,
                                                             contentDescription = null,
                                                             tint = colors.inkSecondary,
                                                             modifier = Modifier.size(16.dp),
@@ -2604,7 +2345,7 @@ fun AgentsHomeScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Cloud,
+                                                    imageVector = SolidGlyphs.Cloud,
                                                     contentDescription = null,
                                                     tint = colors.accentPeriwinkle,
                                                     modifier = Modifier.size(13.dp),
@@ -2622,7 +2363,7 @@ fun AgentsHomeScreen(
                                                 DropdownMenuItem(
                                                     leadingIcon = {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Cloud,
+                                                            imageVector = SolidGlyphs.Cloud,
                                                             contentDescription = null,
                                                             tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
                                                             modifier = Modifier.size(16.dp),
@@ -2693,12 +2434,12 @@ fun AgentsHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .height(style.metrics.filterPillHeight)
-                                            .padding(start = spacing.s8, end = spacing.s8),
+                                            .padding(start = spacing.s8, end = spacing.s12),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.AccountTree,
+                                            imageVector = ChatGlyphs.Branch,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(style.iconSizes.row),
@@ -2712,10 +2453,10 @@ fun AgentsHomeScreen(
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.badge),
+                                            modifier = Modifier.size(spacing.s16),
                                         )
                                     }
                                 }
@@ -2769,7 +2510,7 @@ fun AgentsHomeScreen(
                         )
                         val homeComposerShape = RoundedCornerShape(radii.xxl28)
                         val homeBorderColor by animateColorAsState(
-                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.cardBorder,
+                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border",
                         )
@@ -2927,9 +2668,9 @@ fun AgentsHomeScreen(
                                                     ) {
                                                         Icon(
                                                             imageVector = when (workflowName.lowercase()) {
-                                                                "automation" -> Icons.Rounded.Schedule
+                                                                "automation" -> SolidGlyphs.Clock
                                                                 "browser" -> Icons.Rounded.Public
-                                                                else -> Icons.Rounded.AutoAwesome
+                                                                else -> SolidGlyphs.Sparkle
                                                             },
                                                             contentDescription = null,
                                                             tint = homeSlashPalette.iconTint,
@@ -2997,9 +2738,9 @@ fun AgentsHomeScreen(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Add,
+                                                        imageVector = LineGlyphs.Plus,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkSecondary,
+                                                        tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
                                                     )
                                                     if (activePermissionPreset == AgentPermissionPreset.TURBO) {
@@ -3154,7 +2895,7 @@ fun AgentsHomeScreen(
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Mic,
+                                                            imageVector = LineGlyphs.Mic,
                                                             contentDescription = tr("Dictate message", "语音听写"),
                                                             tint = colors.inkSecondary,
                                                             modifier = Modifier.size(style.iconSizes.composer),
@@ -3206,9 +2947,9 @@ fun AgentsHomeScreen(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Add,
+                                                        imageVector = LineGlyphs.Plus,
                                                         contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                                        tint = colors.inkSecondary,
+                                                        tint = colors.inkReading,
                                                         modifier = Modifier.size(style.iconSizes.composer),
                                                     )
                                                     if (activePermissionPreset == AgentPermissionPreset.TURBO) {
@@ -3254,7 +2995,7 @@ fun AgentsHomeScreen(
                                                             contentAlignment = Alignment.Center,
                                                         ) {
                                                             Icon(
-                                                                imageVector = Icons.Rounded.Mic,
+                                                                imageVector = LineGlyphs.Mic,
                                                                 contentDescription = tr("Dictate message", "语音听写"),
                                                                 tint = colors.inkSecondary,
                                                                 modifier = Modifier.size(style.iconSizes.composer),
@@ -3472,8 +3213,8 @@ fun AgentsHomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(
-                                        start = 12.dp,
-                                        end = 12.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
                                         top = 8.dp,
                                         bottom = composerOffsetDp + 8.dp,
                                     ),
@@ -3531,8 +3272,8 @@ fun AgentsHomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(
-                                        start = 12.dp,
-                                        end = 12.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
                                         top = 8.dp,
                                         bottom = composerOffsetDp + 8.dp,
                                     ),
@@ -3543,29 +3284,29 @@ fun AgentsHomeScreen(
         }
 
         openList?.let { section ->
-            val source = when (section) {
-                HomeList.WAITING -> waitingApprovalSummaries
-                HomeList.UNREAD -> unreadSummaries
-                HomeList.RUNNING -> runningSummaries
-            }
-            val trailingAction: Pair<String, () -> Unit>? = when (section) {
-                HomeList.WAITING -> {
-                    val allowBatch = isCurrentHostOnline && !isBatchApproving &&
-                        source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 1
-                    if (allowBatch) tr("Approve all", "全部批准") to { launchBatchApprovals(source, false) } else null
-                }
-                HomeList.UNREAD, HomeList.RUNNING -> null
-            }
             HomeSectionSheet(
                 section = section,
-                summaries = source,
-                trailingActionText = trailingAction?.first,
-                onTrailingAction = trailingAction?.second,
+                summaries = when (section) {
+                    HomeList.WAITING -> waitingRows
+                    HomeList.UNREAD -> unreadSummaries
+                    HomeList.RUNNING -> runningSummaries
+                },
+                count = when (section) {
+                    HomeList.WAITING -> waitingApprovalSummaries.size
+                    HomeList.UNREAD -> unreadSummaries.size
+                    HomeList.RUNNING -> runningSummaries.size
+                },
+                // Mark all read stays on Home; only Needs you has its button here too.
+                action = if (section == HomeList.WAITING && showApproveButton) {
+                    { approveButton(Modifier.testTag("btn-approve-all-sheet")) }
+                } else {
+                    null
+                },
                 onDismiss = { openList = null },
             ) { summary, position, index ->
                 when (section) {
                     HomeList.WAITING -> renderWaiting(summary, position, index, true)
-                    HomeList.UNREAD -> renderUnread(summary, position, true)
+                    HomeList.UNREAD -> renderUnread(summary, position, Modifier, true)
                     HomeList.RUNNING -> renderRunning(summary, position, true)
                 }
             }
@@ -3756,11 +3497,77 @@ fun AgentsHomeScreen(
 private fun waitingIconForSummary(summary: CascadeSummary): androidx.compose.ui.graphics.vector.ImageVector {
     val reason = summary.pendingInteractionTitle.orEmpty().lowercase()
     return when {
-        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> Icons.Rounded.Public
-        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> Icons.Rounded.ChatBubbleOutline
-        else -> Icons.Rounded.Terminal
+        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> HomeRowGlyphs.Page
+        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> HomeRowGlyphs.Question
+        else -> HomeRowGlyphs.Command
     }
 }
+
+/** Android rows of Home's lists and their sheets: a 40 tile with 12 above and below. */
+private val HomeRowMinHeight = 64.dp
+private val HomeUnreadDotSize = 9.dp
+private val HomeRowRingSize = 16.dp
+private val HomeRowRingStroke = 2.dp
+
+@Composable
+private fun HomeRowChevron(contentDescription: String? = tr("Open conversation", "打开会话")) {
+    val style = LocalPocketIonStyle.current
+    Icon(
+        imageVector = HomeRowGlyphs.Chevron,
+        contentDescription = contentDescription,
+        tint = style.colors.inkSecondary,
+        modifier = Modifier.size(style.iconSizes.toolbar),
+    )
+}
+
+/** The mark of a waiting row: its tile, a ring while its ask is being approved, then a check. */
+@Composable
+private fun HomeWaitingMark(
+    mark: HomeApprovalMark?,
+    motion: HomeMotion,
+    spinnerTag: String?,
+    idle: @Composable () -> Unit,
+) {
+    AnimatedContent(
+        targetState = mark,
+        transitionSpec = { homeChangeOver(motion) },
+        label = "homeWaitingMark",
+    ) { shown ->
+        when (shown) {
+            null -> idle()
+            HomeApprovalMark.BUSY -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                PocketIonBrandRingSpinner(
+                    size = HomeRowRingSize,
+                    strokeWidth = HomeRowRingStroke,
+                    animated = motion != HomeMotion.NONE,
+                    modifier = if (spinnerTag != null) Modifier.testTag(spinnerTag) else Modifier,
+                )
+            }
+            HomeApprovalMark.THROUGH -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.EMERALD) {
+                var isDrawn by remember { mutableStateOf(motion == HomeMotion.NONE) }
+                LaunchedEffect(Unit) { isDrawn = true }
+                PocketIonDoneCheckMorph(
+                    completed = isDrawn,
+                    size = LocalPocketIonStyle.current.iconSizes.row,
+                    strokeWidth = 2.dp,
+                    tint = LocalPocketIonStyle.current.colors.slotEmeraldText,
+                )
+            }
+        }
+    }
+}
+
+/** Marks and words change over in place: in 160 ms, out 120 ms. */
+private fun homeChangeOver(motion: HomeMotion): ContentTransform =
+    if (motion == HomeMotion.NONE) {
+        ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+    } else {
+        ContentTransform(
+            targetContentEnter = fadeIn(tween(HomeListTiming.CHANGE_IN_MS)),
+            initialContentExit = fadeOut(tween(HomeListTiming.CHANGE_OUT_MS)),
+            sizeTransform = null,
+        )
+    }
 
 @Composable
 private fun HomeNeedsYouSegmentedRow(
@@ -3768,12 +3575,13 @@ private fun HomeNeedsYouSegmentedRow(
     subtitle: String,
     isWaiting: Boolean,
     waitingIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    animated: Boolean,
+    motion: HomeMotion,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
     startedAt: Long? = null,
     isOffline: Boolean = false,
-    isApproving: Boolean = false,
+    isRisky: Boolean = false,
+    mark: HomeApprovalMark? = null,
     failureReason: String? = null,
     onCheckClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
@@ -3784,13 +3592,15 @@ private fun HomeNeedsYouSegmentedRow(
     val colors = style.colors
     val spacing = style.spacing
     val shape = pocketIonSegmentedShape(segmentPosition)
-    val isCoral = isWaiting && failureReason != null
+    val isCoral = isWaiting && (failureReason != null || isRisky)
+    val busyLabel = tr("Approving", "正在批准")
 
     Surface(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
+            .defaultMinSize(minHeight = HomeRowMinHeight)
+            .semantics { if (mark == HomeApprovalMark.BUSY) stateDescription = busyLabel },
         shape = shape,
         color = colors.surfaceElevated,
         tonalElevation = 0.dp,
@@ -3802,22 +3612,30 @@ private fun HomeNeedsYouSegmentedRow(
                 .padding(
                     start = spacing.androidRowLeadingInset,
                     end = spacing.androidRowTrailingInset,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
+                    top = spacing.s8,
+                    bottom = spacing.s8,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
         ) {
             if (isWaiting) {
-                PocketIonLeadingIconBox(
-                    icon = waitingIcon,
-                    slot = if (isCoral) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
-                )
+                HomeWaitingMark(
+                    mark = mark,
+                    motion = motion,
+                    spinnerTag = cascadeIdForTags?.let { "home-needs-approval-spinner-$it" },
+                ) {
+                    PocketIonLeadingIconBox(
+                        icon = waitingIcon,
+                        slot = if (isCoral) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
+                        iconSize = style.iconSizes.toolbar,
+                    )
+                }
             } else {
                 PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                     PocketIonBrandRingSpinner(
-                        size = style.iconSizes.row,
-                        animated = animated,
+                        size = HomeRowRingSize,
+                        strokeWidth = HomeRowRingStroke,
+                        animated = motion != HomeMotion.NONE,
                     )
                 }
             }
@@ -3833,18 +3651,25 @@ private fun HomeNeedsYouSegmentedRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = subtitle,
-                    style = style.typography.rowSubtitle,
-                    color = when {
-                        !isWaiting -> colors.inkSecondary
-                        isOffline -> colors.inkSecondary
-                        isCoral -> colors.slotCoralText
-                        else -> colors.slotAmberText
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (isWaiting) {
+                    AnimatedContent(
+                        targetState = mark == HomeApprovalMark.THROUGH,
+                        transitionSpec = { homeChangeOver(motion) },
+                        label = "homeWaitingSubtitle",
+                    ) { isThrough ->
+                        HomeRowSubtitle(
+                            text = if (isThrough) HomeListActionLabel.through(LocalAppLanguage.current) else subtitle,
+                            color = when {
+                                isThrough -> colors.slotEmeraldText
+                                isOffline -> colors.inkSecondary
+                                isCoral -> colors.slotCoralText
+                                else -> colors.slotAmberText
+                            },
+                        )
+                    }
+                } else {
+                    HomeRowSubtitle(text = subtitle, color = colors.inkSecondary)
+                }
             }
 
             if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
@@ -3858,21 +3683,12 @@ private fun HomeNeedsYouSegmentedRow(
                 Text(
                     if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
                     style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
+                    color = colors.inkMuted,
                 )
             }
             when {
-                isApproving -> {
-                    PocketIonBrandRingSpinner(
-                        size = 18.dp,
-                        animated = animated,
-                        modifier = if (cascadeIdForTags != null) {
-                            Modifier.testTag("home-needs-approval-spinner-$cascadeIdForTags")
-                        } else {
-                            Modifier
-                        },
-                    )
-                }
+                // The place of the chevron stays: the words beside it do not move.
+                mark != null -> Spacer(Modifier.size(style.iconSizes.toolbar))
                 onCheckClick != null -> {
                     TextButton(onClick = onCheckClick, enabled = !isOffline) {
                         Text(tr("Check status", "核对状态"))
@@ -3898,16 +3714,22 @@ private fun HomeNeedsYouSegmentedRow(
                     }
                 }
                 else -> {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = tr("Open conversation", "打开会话"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.toolbar),
-                    )
+                    HomeRowChevron()
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HomeRowSubtitle(text: String, color: Color) {
+    Text(
+        text = text,
+        style = LocalPocketIonStyle.current.typography.rowSubtitle,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -3918,6 +3740,7 @@ private fun HomeUnreadSegmentedRow(
     trailingTime: String?,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    dotModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -3929,7 +3752,7 @@ private fun HomeUnreadSegmentedRow(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
+            .defaultMinSize(minHeight = HomeRowMinHeight),
         shape = shape,
         color = colors.surfaceElevated,
         tonalElevation = 0.dp,
@@ -3941,8 +3764,8 @@ private fun HomeUnreadSegmentedRow(
                 .padding(
                     start = spacing.androidRowLeadingInset,
                     end = spacing.androidRowTrailingInset,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
+                    top = spacing.s8,
+                    bottom = spacing.s8,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
@@ -3950,8 +3773,9 @@ private fun HomeUnreadSegmentedRow(
             PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                 StatusDot(
                     color = if (isError) colors.slotCoral else colors.slotEmerald,
-                    size = style.metrics.statusDotSize,
+                    size = HomeUnreadDotSize,
                     glow = false,
+                    modifier = dotModifier,
                 )
             }
 
@@ -3966,12 +3790,9 @@ private fun HomeUnreadSegmentedRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
+                HomeRowSubtitle(
                     text = subtitle,
-                    style = style.typography.rowSubtitle,
                     color = if (isError) colors.slotCoralText else colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -3979,31 +3800,67 @@ private fun HomeUnreadSegmentedRow(
                 Text(
                     text = trailingTime,
                     style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
+                    color = colors.inkMuted,
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = tr("Open conversation", "打开会话"),
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(style.iconSizes.toolbar),
-            )
+            HomeRowChevron()
         }
     }
 }
 
 private enum class HomeList { WAITING, UNREAD, RUNNING }
 
+/** A row of one of Home's lists: a conversation, or the ones that did not fit. */
+@Immutable
+private sealed interface HomeListEntry {
+    val id: String
+
+    data class Row(val summary: CascadeSummary) : HomeListEntry {
+        override val id: String get() = summary.cascadeId
+    }
+
+    data class More(val rows: List<CascadeSummary>) : HomeListEntry {
+        override val id: String get() = "more"
+    }
+}
+
+private fun homeListEntries(rows: List<CascadeSummary>, limit: Int): List<HomeListEntry> = buildList {
+    rows.take(limit).forEach { add(HomeListEntry.Row(it)) }
+    if (rows.size > limit) add(HomeListEntry.More(rows.drop(limit)))
+}
+
+/** What one of Home's lists shows. A list that folds away keeps the last one it had. */
+@Immutable
+private data class HomeListSection(
+    val list: HomeList,
+    val entries: List<HomeListEntry>,
+    val count: Int,
+    val hasAction: Boolean = false,
+    /** Set while the dots go out after Mark all read. */
+    val wave: HomeReadWave? = null,
+)
+
+/** "2 need you · 6 unread · 9 running" */
+private fun homeCountsLine(waiting: Int, unread: Int, running: Int, lang: AppLanguage): String = buildList {
+    if (waiting > 0) {
+        add(lang.t(if (waiting == 1) "1 needs you" else "$waiting need you", "$waiting 项待处理"))
+    }
+    if (unread > 0) add(lang.t("$unread unread", "$unread 项未读"))
+    if (running > 0) add(lang.t("$running running", "$running 项运行中"))
+}.joinToString(" · ")
+
+/** All rows of one list. As high as its rows, up to the screen; the title starts where the cards do. */
 @Composable
 private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
-    trailingActionText: String?,
-    onTrailingAction: (() -> Unit)?,
+    count: Int,
+    action: (@Composable () -> Unit)?,
     onDismiss: () -> Unit,
     row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
-    val spacing = LocalPocketIonStyle.current.spacing
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
     var order by remember(section) { mutableStateOf(summaries.map { it.cascadeId }) }
     val sorted = remember(order, summaries) {
         val ranks = order.withIndex().associate { it.value to it.index }
@@ -4032,24 +3889,50 @@ private fun HomeSectionSheet(
         HomeList.UNREAD -> "home-unread-scrim"
         HomeList.RUNNING -> "home-running-scrim"
     }
-    PocketIonModalSheet(
-        title = "$sheetTitle · ${sorted.size}",
-        trailingActionText = trailingActionText,
-        onTrailingActionClick = onTrailingAction,
+    AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        showCloseButton = true,
-        closeTestTag = closeTag,
         sheetModifier = Modifier.testTag(sheetTag),
         scrimTestTag = scrimTag,
-        contentPadding = PaddingValues(start = spacing.s16, end = spacing.s16, bottom = spacing.s20),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = HomeGreetingMetrics.Edge, end = HomeGreetingMetrics.Edge, bottom = spacing.s20),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
         ) {
-            itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
-                Box(Modifier.animateItem()) {
-                    row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = style.metrics.minTouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                Text(
+                    text = "$sheetTitle · $count",
+                    style = style.typography.titleLarge,
+                    color = style.colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
+                action?.invoke()
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = tr("Close", "关闭"),
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag(closeTag),
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+            ) {
+                itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
+                    Box(Modifier.animateItem()) {
+                        row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
+                    }
                 }
             }
         }
@@ -4229,7 +4112,7 @@ private fun GlobalSearchModalSheet(
                     } else {
                         tr("No results for \"$trimmedQuery\"", "未找到与“$trimmedQuery”匹配的内容")
                     },
-                    icon = Icons.Rounded.Search,
+                    icon = LineGlyphs.Search,
                     iconSlot = PocketIonAccentSlot.NEUTRAL,
                 )
             }
@@ -4274,9 +4157,9 @@ private fun GlobalSearchModalSheet(
                                 PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                                     Icon(
                                         imageVector = if (proj.runtime == ProjectRuntimeTarget.CLOUD) {
-                                            Icons.Rounded.Cloud
+                                            SolidGlyphs.Cloud
                                         } else {
-                                            Icons.Rounded.Folder
+                                            SolidGlyphs.Folder
                                         },
                                         contentDescription = null,
                                         tint = colors.inkSecondary,
@@ -4409,7 +4292,7 @@ fun AgentsSidebarDrawerOverlay(
     val colors = style.colors
     val scrimColor = style.glass.drawerScrimColor
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvasObsidian),
@@ -4436,7 +4319,7 @@ fun AgentsSidebarDrawerOverlay(
         Surface(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.84f)
+                .width(sidebarDrawerWidth(maxWidth))
                 .align(Alignment.CenterStart)
                 .testTag("sidebar-drawer"),
             shape = RoundedCornerShape(
@@ -4466,6 +4349,9 @@ fun AgentsSidebarDrawerOverlay(
         }
     }
 }
+
+/** The drawer as drawn on a 412dp screen, and never more than 84% of a narrower one. */
+internal fun sidebarDrawerWidth(available: Dp): Dp = minOf(available * 0.84f, 336.dp)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -4649,19 +4535,19 @@ fun AgentsSidebarDrawerContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(spacing.androidRowSingleLineHeight)
-                .padding(start = spacing.s16, end = spacing.s8),
+                .padding(start = DrawerEdge, end = spacing.s20),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             Surface(
                 modifier = Modifier.size(spacing.s32),
                 shape = RoundedCornerShape(radii.chip),
-                color = colors.surfacePopover,
+                color = if (colors.isDark) colors.canvasObsidian else colors.surfaceElevated,
                 border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     PocketIonBrandMark(
-                        size = style.iconSizes.row,
+                        size = spacing.s24,
                         tint = colors.inkReading,
                     )
                 }
@@ -4676,7 +4562,7 @@ fun AgentsSidebarDrawerContent(
             )
             if (onOpenSearch != null) {
                 PocketIonTopBarIconButton(
-                    icon = Icons.Rounded.Search,
+                    icon = LineGlyphs.Search,
                     contentDescription = tr("Search conversations", "搜索会话"),
                     onClick = onOpenSearch,
                     tint = colors.inkReading,
@@ -4696,7 +4582,7 @@ fun AgentsSidebarDrawerContent(
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
             modifier = Modifier
-                .padding(horizontal = spacing.s12)
+                .padding(horizontal = spacing.s16)
                 .defaultMinSize(minHeight = style.metrics.buttonMediumHeight)
                 .testTag("btn-new-conversation"),
         ) {
@@ -4708,7 +4594,7 @@ fun AgentsSidebarDrawerContent(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Edit,
+                    imageVector = LineGlyphs.Edit,
                     contentDescription = null,
                     tint = colors.inkReading,
                     modifier = Modifier.size(style.iconSizes.toolbar),
@@ -4722,11 +4608,11 @@ fun AgentsSidebarDrawerContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(spacing.s8))
+        Spacer(modifier = Modifier.height(11.dp))
 
         // Board 028 Top nav shortcuts: Automations (Violet) & Rules & skills (Cyan)
         DrawerNavItem(
-            icon = Icons.Rounded.Schedule,
+            icon = SolidGlyphs.Clock,
             iconTint = colors.slotViolet,
             label = tr("Automations", "自动化"),
             trailingCount = automationsCount.takeIf { it > 0 },
@@ -4734,15 +4620,17 @@ fun AgentsSidebarDrawerContent(
             modifier = Modifier.testTag("drawer-automations"),
         )
         DrawerNavItem(
-            icon = Icons.Rounded.Extension,
+            icon = SolidGlyphs.Puzzle,
             iconTint = colors.slotCyan,
             label = tr("Rules & skills", "规则与技能"),
             trailingCount = rulesSkillsCount.takeIf { it > 0 },
             onClick = onOpenCustomizations,
             modifier = Modifier.testTag("drawer-customizations"),
         )
-
-        Spacer(modifier = Modifier.height(spacing.s6))
+        HorizontalDivider(
+            modifier = Modifier.padding(start = DrawerEdge, end = DrawerEdge, top = 7.dp, bottom = 3.dp),
+            color = colors.outlineControl,
+        )
 
         // Scrollable Pinned & Projects list — memoized so drawer open/close state transitions
         // never recompute project grouping on the settle-animation frame.
@@ -5094,7 +4982,6 @@ fun AgentsSidebarDrawerContent(
                         )
                     }
                 }
-                entries += DrawerListEntry.SectionSpacer(key = "spacer-before-projects", heightDp = 8)
                 if (!isPinnedCollapsed) {
                     stickySectionRanges += DrawerStickySectionRange(
                         kind = DrawerStickySectionKind.PINNED,
@@ -5355,7 +5242,7 @@ fun AgentsSidebarDrawerContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(
-                                        start = 20.dp,
+                                        start = DrawerEdge,
                                         end = 12.dp,
                                         top = if (entry.isFirstSection) 6.dp else 12.dp,
                                         bottom = 3.dp,
@@ -5369,7 +5256,7 @@ fun AgentsSidebarDrawerContent(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (entry.isCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
+                                        imageVector = if (entry.isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
                                         contentDescription = null,
                                         tint = headerIconTint,
                                         modifier = Modifier.size(14.dp),
@@ -5438,7 +5325,7 @@ fun AgentsSidebarDrawerContent(
                                         if (entry.nestedUnderRuntime) {
                                             Modifier.runtimeTreeGuide(
                                                 lineColor = colors.cardBorder,
-                                                xOffset = 27.dp,
+                                                xOffset = DrawerGuideX,
                                                 isLastInGroup = entry.isLastRowInSection,
                                             )
                                         } else {
@@ -5719,10 +5606,6 @@ fun AgentsSidebarDrawerContent(
         }
 
         // Board 028 Bottom Host Identity & Settings Footer (`56dp`, status dot + 2-line host + 48dp Settings gear)
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = spacing.s16),
-            color = colors.subtleDivider,
-        )
         val drawerState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode)
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
             (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline)
@@ -5742,7 +5625,7 @@ fun AgentsSidebarDrawerContent(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
                 .clickable(onClick = onOpenSettings)
-                .padding(start = spacing.s20, end = spacing.s8, top = spacing.s6, bottom = spacing.s6)
+                .padding(start = DrawerEdge, end = spacing.s20, top = spacing.s6, bottom = spacing.s6)
                 .testTag("drawer-settings"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
@@ -5758,7 +5641,7 @@ fun AgentsSidebarDrawerContent(
             ) {
                 Text(
                     text = drawerHostTitle,
-                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                    style = style.typography.titleMedium,
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -5772,11 +5655,11 @@ fun AgentsSidebarDrawerContent(
                 )
             }
             PocketIonTopBarIconButton(
-                icon = Icons.Rounded.Settings,
+                icon = SolidGlyphs.Gear,
                 contentDescription = tr("Settings", "设置"),
                 onClick = onOpenSettings,
                 tint = colors.inkSecondary,
-                iconSize = style.iconSizes.composer,
+                iconSize = DrawerNavIcon,
             )
         }
     }
@@ -5891,6 +5774,22 @@ private object SidebarDrawerProjectionCache {
     }
 }
 
+/** Where every line of the drawer starts: headings, icons, pinned conversations, the host. */
+private val DrawerEdge = 28.dp
+
+/** Nested one level in, below a project's name. */
+private val DrawerNestedShift = 18.dp
+
+/** The guide line runs down from the middle of the 14dp icon of a device heading. */
+private val DrawerGuideX = 35.dp
+
+/** A project's conversations: their text starts just right of the project's name. */
+private val DrawerConversationInset = 52.dp
+
+private val DrawerNavIcon = 22.dp
+private val DrawerRowIcon = 20.dp
+private val DrawerRowButton = 48.dp
+
 @Composable
 private fun DrawerNavItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -5906,23 +5805,23 @@ private fun DrawerNavItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.s12)
+            .padding(horizontal = spacing.s12, vertical = 1.dp)
             .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
             .clip(RoundedCornerShape(style.radii.xxl28))
             .clickable(onClick = onClick)
             .padding(horizontal = spacing.s16, vertical = spacing.s12),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s14),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = iconTint,
-            modifier = Modifier.size(style.iconSizes.composer),
+            modifier = Modifier.size(DrawerNavIcon),
         )
         Text(
             text = label,
-            style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+            style = style.typography.rowTitle.copy(fontWeight = FontWeight.SemiBold),
             color = colors.inkReading,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -5931,7 +5830,7 @@ private fun DrawerNavItem(
         if (trailingCount != null) {
             Text(
                 text = "$trailingCount",
-                style = style.typography.labelMedium,
+                style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
                 maxLines = 1,
             )
@@ -5941,7 +5840,7 @@ private fun DrawerNavItem(
 
 private fun Modifier.runtimeTreeGuide(
     lineColor: Color,
-    xOffset: Dp = 27.dp,
+    xOffset: Dp = DrawerGuideX,
     isLastInGroup: Boolean = false,
 ): Modifier = drawBehind {
     val x = xOffset.toPx()
@@ -6173,7 +6072,7 @@ private fun DrawerPinnedSectionHeader(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = togglePinned)
-            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
+            .padding(start = DrawerEdge, end = 16.dp, top = 1.dp, bottom = 1.dp)
             .semantics {
                 stateDescription = if (isCollapsed) "collapsed" else "expanded"
             }
@@ -6184,16 +6083,13 @@ private fun DrawerPinnedSectionHeader(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 34.dp),
+                .heightIn(min = DrawerRowButton),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = pinnedLabel,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -6228,17 +6124,17 @@ private fun DrawerPinnedSectionHeader(
         IconButton(
             onClick = togglePinned,
             modifier = Modifier
-                .size(34.dp)
+                .size(DrawerRowButton)
                 .testTag(if (isSticky) "sticky-btn-toggle-pinned" else "btn-toggle-pinned"),
         ) {
             Icon(
-                imageVector = if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
+                imageVector = if (isCollapsed) LineGlyphs.ChevronRight else LineGlyphs.ChevronDown,
                 contentDescription = if (isCollapsed) {
                     tr("Expand $pinnedLabel", "展开 $pinnedLabel")
                 } else {
                     tr("Collapse $pinnedLabel", "收起 $pinnedLabel")
                 },
-                tint = colors.inkMuted,
+                tint = colors.inkSecondary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -6257,7 +6153,7 @@ private fun DrawerProjectsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = DrawerEdge, end = 16.dp, top = 1.dp, bottom = 1.dp)
             .testTag(if (isSticky) "sticky-section-projects" else "sidebar-section-projects"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -6272,10 +6168,7 @@ private fun DrawerProjectsSectionHeader(
                 } else {
                     tr("Projects", "项目")
                 },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inkSecondary,
             )
         }
@@ -6286,10 +6179,10 @@ private fun DrawerProjectsSectionHeader(
                 .testTag(if (isSticky) "sticky-btn-display-options" else "btn-display-options"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.FilterList,
+                imageVector = LineGlyphs.Filter,
                 contentDescription = tr("Display options", "显示选项"),
                 tint = colors.inkSecondary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(DrawerRowIcon),
             )
         }
         IconButton(
@@ -6299,10 +6192,10 @@ private fun DrawerProjectsSectionHeader(
                 .testTag(if (isSticky) "sticky-btn-create-project" else "btn-create-project"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.Add,
+                imageVector = LineGlyphs.Plus,
                 contentDescription = tr("New project", "新建项目"),
                 tint = colors.inkSecondary,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(DrawerRowIcon),
             )
         }
     }
@@ -6338,7 +6231,7 @@ private fun DrawerRecentsSectionHeader(
                     onClick = toggleRecents,
                     onLongClick = { recentsMenuExpanded = true },
                 )
-                .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                .padding(start = DrawerEdge, end = 16.dp, top = 1.dp, bottom = 1.dp)
                 .testTag(if (isSticky) "sticky-section-recents" else "project-header-$recentsGroupId"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -6350,10 +6243,7 @@ private fun DrawerRecentsSectionHeader(
             ) {
                 Text(
                     text = recentsLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -6389,31 +6279,31 @@ private fun DrawerRecentsSectionHeader(
             IconButton(
                 onClick = toggleRecents,
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(DrawerRowButton)
                     .testTag(if (isSticky) "sticky-project-toggle-$recentsGroupId" else "project-toggle-$recentsGroupId"),
             ) {
                 Icon(
-                    imageVector = if (isRecentsCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
+                    imageVector = if (isRecentsCollapsed) LineGlyphs.ChevronRight else LineGlyphs.ChevronDown,
                     contentDescription = if (isRecentsCollapsed) {
                         tr("Expand $recentsLabel", "展开 $recentsLabel")
                     } else {
                         tr("Collapse $recentsLabel", "收起 $recentsLabel")
                     },
-                    tint = colors.inkMuted,
+                    tint = colors.inkSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
             IconButton(
                 onClick = { onNewConversation(recentsTargetProjectId) },
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(DrawerRowButton)
                     .testTag(if (isSticky) "sticky-project-add-$recentsGroupId" else "project-add-$recentsGroupId"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = LineGlyphs.Plus,
                     contentDescription = tr("New conversation", "新建会话"),
-                    tint = colors.inkLabel,
-                    modifier = Modifier.size(19.dp),
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(DrawerRowIcon),
                 )
             }
         }
@@ -6422,7 +6312,7 @@ private fun DrawerRecentsSectionHeader(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { recentsMenuExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-$recentsGroupId" else "project-context-menu-$recentsGroupId"),
             ) {
@@ -6430,7 +6320,7 @@ private fun DrawerRecentsSectionHeader(
                     text = { Text(tr("New conversation", "新建会话"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6672,12 +6562,12 @@ private fun DrawerProjectHeaderRow(
     }
     var projectMenuExpanded by remember(project.id, isSticky) { mutableStateOf(false) }
     val leadingIcon = when {
-        nestedUnderRuntime -> Icons.Rounded.Folder
-        isCloudProject -> Icons.Rounded.Cloud
-        else -> Icons.Rounded.Computer
+        nestedUnderRuntime -> SolidGlyphs.Folder
+        isCloudProject -> SolidGlyphs.Cloud
+        else -> SolidGlyphs.Laptop
     }
     val leadingTint = if (isCloudProject) {
-        colors.accentPeriwinkle.copy(alpha = 0.88f)
+        colors.accentPeriwinkle
     } else {
         colors.inkSecondary
     }
@@ -6689,14 +6579,19 @@ private fun DrawerProjectHeaderRow(
                 if (nestedUnderRuntime) {
                     Modifier.runtimeTreeGuide(
                         lineColor = colors.cardBorder,
-                        xOffset = 27.dp,
+                        xOffset = DrawerGuideX,
                         isLastInGroup = !isSticky && isLastProjectInSection && !hasVisibleItems,
                     )
                 } else {
                     Modifier
                 },
             )
-            .padding(start = if (nestedUnderRuntime) 38.dp else 20.dp, end = 12.dp),
+            .padding(
+                start = if (nestedUnderRuntime) DrawerEdge + DrawerNestedShift else DrawerEdge,
+                end = 16.dp,
+                top = 1.dp,
+                bottom = 1.dp,
+            ),
     ) {
         Row(
             modifier = Modifier
@@ -6714,20 +6609,19 @@ private fun DrawerProjectHeaderRow(
                     },
                     onLongClick = { projectMenuExpanded = true },
                 )
-                .padding(top = 6.dp, bottom = 4.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .semantics {
                     stateDescription = if (isCloudProject) "cloud" else "local"
                 }
                 .testTag(if (isSticky) "sticky-project-header-${project.id}" else "project-header-${project.id}"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = leadingTint,
                 modifier = Modifier
-                    .size(17.dp)
+                    .size(DrawerRowIcon)
                     .semantics {
                         stateDescription = if (isCloudProject) "cloud" else "local"
                     }
@@ -6739,7 +6633,9 @@ private fun DrawerProjectHeaderRow(
                 ""
             }
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -6749,11 +6645,8 @@ private fun DrawerProjectHeaderRow(
                 ) {
                     Text(
                         text = displayProjectName,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkSecondary,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -6774,7 +6667,7 @@ private fun DrawerProjectHeaderRow(
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
                         contentDescription = tr("Pinned project", "已置顶项目"),
-                        tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
+                        tint = colors.accentPeriwinkle,
                         modifier = Modifier
                             .size(13.dp)
                             .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
@@ -6814,17 +6707,17 @@ private fun DrawerProjectHeaderRow(
                         )
                     },
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(DrawerRowButton)
                         .testTag(if (isSticky) "sticky-project-toggle-${project.id}" else "project-toggle-${project.id}"),
                 ) {
                     Icon(
-                        imageVector = if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.KeyboardArrowDown,
+                        imageVector = if (isCollapsed) LineGlyphs.ChevronRight else LineGlyphs.ChevronDown,
                         contentDescription = if (isCollapsed) {
                             tr("Expand ${project.name}", "展开 ${project.name}")
                         } else {
                             tr("Collapse ${project.name}", "收起 ${project.name}")
                         },
-                        tint = colors.inkMuted,
+                        tint = colors.inkSecondary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -6832,14 +6725,14 @@ private fun DrawerProjectHeaderRow(
             IconButton(
                 onClick = { onNewConversation(project.id) },
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(DrawerRowButton)
                     .testTag(if (isSticky) "sticky-project-add-${project.id}" else "project-add-${project.id}"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = LineGlyphs.Plus,
                     contentDescription = tr("New conversation in ${project.name}", "在 ${project.name} 中新建会话"),
-                    tint = colors.inkLabel,
-                    modifier = Modifier.size(19.dp),
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(DrawerRowIcon),
                 )
             }
         }
@@ -6848,7 +6741,7 @@ private fun DrawerProjectHeaderRow(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { projectMenuExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.antigravityColors.surfaceMenu,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.testTag(if (isSticky) "sticky-project-context-menu-${project.id}" else "project-context-menu-${project.id}"),
             ) {
@@ -6898,7 +6791,7 @@ private fun DrawerProjectHeaderRow(
                     text = { Text(tr("New conversation in project", "在项目中新建会话"), color = colors.inkReading) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = LineGlyphs.Plus,
                             contentDescription = null,
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
@@ -6931,7 +6824,7 @@ private fun DrawerProjectHeaderRow(
                         text = { Text(tr("Reveal in Finder on Mac", "在 Mac 访达中显示"), color = colors.inkReading) },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.Computer,
+                                imageVector = SolidGlyphs.Laptop,
                                 contentDescription = null,
                                 tint = colors.inkSecondary,
                                 modifier = Modifier.size(18.dp),
@@ -6968,22 +6861,20 @@ private fun DrawerConversationRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val outerStartPadding = if (indentLevel >= 2) spacing.s32 else spacing.s12
+    val outerStartPadding = if (indentLevel >= 2) spacing.s12 + DrawerNestedShift else spacing.s12
     val innerStartPadding = when {
-        indentLevel >= 2 -> spacing.s24
-        indentLevel == 1 -> spacing.s40
+        indentLevel >= 1 -> DrawerConversationInset
         else -> spacing.s16
     }
-    val activePillBg = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
     val pressedPillBg = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
     val containerModifier = Modifier
         .fillMaxWidth()
-        .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
+        .padding(start = outerStartPadding, end = spacing.s12, top = 1.dp, bottom = 1.dp)
         .clip(RoundedCornerShape(style.radii.drawer))
         .let { base ->
             when {
                 isMenuExpanded -> base.background(pressedPillBg)
-                isSelected -> base.background(activePillBg)
+                isSelected -> base.background(colors.surfaceSegmentSelected)
                 else -> base
             }
         }
@@ -6995,7 +6886,7 @@ private fun DrawerConversationRow(
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(
                     start = innerStartPadding,
-                    end = spacing.s14,
+                    end = spacing.s16,
                     top = spacing.s12,
                     bottom = spacing.s12,
                 )
@@ -7008,7 +6899,11 @@ private fun DrawerConversationRow(
                 style = style.typography.rowTitle.copy(
                     fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
                 ),
-                color = colors.inkReading,
+                color = when {
+                    isSelected -> colors.inkSelected
+                    summary.isUnread -> colors.inkReading
+                    else -> colors.inkBody
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -7065,7 +6960,7 @@ internal fun DrawerConversationTrailingIndicator(
             summary.status == CortexStepStatus.BLOCKED -> {
             PocketIonBrandMark(
                 size = style.iconSizes.badge + style.spacing.s2,
-                tint = colors.inkSecondary,
+                tint = colors.inkReading,
                 status = PocketIonBrandMarkStatus.NEEDS_YOU,
                 dotKnockoutColor = colors.surfaceElevated,
             )
@@ -7103,7 +6998,7 @@ internal fun DrawerConversationTrailingIndicator(
             Text(
                 text = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang),
                 style = style.typography.bodySmall,
-                color = colors.inkMuted,
+                color = colors.inkSecondary,
                 maxLines = 1,
             )
         }

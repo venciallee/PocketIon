@@ -9,7 +9,7 @@ import kotlin.time.measureTime
 
 /**
  * Blocks and inline styles nest eight deep. Below that their marks go and their content stays, so no reply can use up the
- * stack. Same cases as `MarkdownNestingLimitTests.swift`, without the tags this parser leaves as text.
+ * stack. Same cases as `MarkdownNestingLimitTests.swift`.
  */
 class MarkdownNestingLimitTest {
 
@@ -46,6 +46,15 @@ class MarkdownNestingLimitTest {
         assertEquals(listOf("quote(p a; quote(p b; quote(p c; quote(0 - d))))"), outline("> a\n>> b\n>>> c\n>>>> - d"))
         assertEquals(listOf("NOTE(p a; quote(p b))"), outline("> [!NOTE]\n> a\n> > b"))
         assertEquals(listOf("fold A (quote(p b))"), outline("<details><summary>A</summary>\n\n> b\n\n</details>"))
+        assertEquals(
+            listOf("quote(p a; quote(p b); p c)", "p d"),
+            outline("<blockquote>\na\n<blockquote>\nb\n</blockquote>\nc\n</blockquote>\nd"),
+        )
+        assertEquals(
+            listOf("fold A (fold B (quote(p b)))"),
+            outline("<details><summary>A</summary>\n\n<details><summary>B</summary>\n\n> b\n\n</details>\n</details>"),
+        )
+        assertEquals(listOf("0 - a; quote(p b; 0 - c)"), listOf(lines(AntigravityMarkdownParser.parse("<ul><li>a<blockquote>b<ul><li>c</li></ul></blockquote></li></ul>"))))
         assertEquals(listOf("slides(quote(p a) | p b)"), outline("````carousel\n> a\n<!-- slide -->\nb\n````"))
         assertEquals(listOf("p b(a i(b s(c a(d))))"), outline("**a _b ~~c [d](u)~~_**"))
     }
@@ -53,7 +62,10 @@ class MarkdownNestingLimitTest {
     @Test
     fun theDeepestLevelIsStillThere() {
         assertEquals(listOf(nested("quote", "p deep")), outline(">".repeat(8) + " deep"))
+        assertEquals(listOf(nested("quote", "p deep")), outline("<blockquote>".repeat(8) + "deep" + "</blockquote>".repeat(8)))
+        assertEquals(listOf("p " + nested("b", "deep")), outline("<b>".repeat(8) + "deep" + "</b>".repeat(8)))
         assertEquals(listOf("p " + nested("a", "deep")), outline("[".repeat(8) + "deep" + "](u)".repeat(8)))
+        assertEquals(listOf("p " + "b(a(".repeat(4) + "deep" + "))".repeat(4)), outline("<b>[".repeat(4) + "deep" + "](u)</b>".repeat(4)))
     }
 
     @Test
@@ -67,19 +79,50 @@ class MarkdownNestingLimitTest {
                     .joinToString("\n") { ">".repeat(8) + it },
             ),
         )
+        assertEquals(
+            listOf(nested("quote", "p a; 0 - b"), "p after"),
+            outline("<blockquote>\n".repeat(9) + "a\n\n- b\n" + "</blockquote>\n".repeat(9) + "after"),
+        )
+        assertEquals(
+            listOf(nested("quote", "p S; p a; p b")),
+            outline("<blockquote>\n".repeat(8) + "<details><summary>S</summary>a</details>\nb\n" + "</blockquote>\n".repeat(8)),
+        )
+        assertEquals(
+            listOf(nested("quote", "0 - a; p b; 1 - c")),
+            outline("<blockquote>".repeat(8) + "<ul><li>a<blockquote>b<ul><li>c</li></ul></blockquote></li></ul>"),
+        )
         assertEquals(listOf("p " + nested("a", "deep") + " x"), outline("[".repeat(12) + "deep" + "](u)".repeat(12) + " x"))
         assertEquals(
             listOf("p " + nested("a", "a b c d")),
             outline("[".repeat(8) + "**a** *b* ~~c~~ `d`" + "](u)".repeat(8)),
         )
+        assertEquals(
+            listOf("p " + nested("b", "a b c")),
+            outline("<b>".repeat(8) + "[a](u) *b* <i>c</i>" + "</b>".repeat(8)),
+        )
+    }
+
+    /** Tags that are never closed are no levels: nine of them don't take a link's address away. */
+    @Test
+    fun aTagWithoutItsCloseIsNoLevel() {
+        assertEquals(listOf("p x a(y)"), outline("<b>".repeat(9) + "x [y](u)"))
     }
 
     @Test
     fun thousandsOfLevelsKeepTheirText() {
         val count = 20_000
         assertEquals(listOf(nested("quote", "p deep")), outline(">".repeat(count) + " deep"))
+        assertEquals(listOf(nested("quote", "p deep")), outline("<blockquote>".repeat(count) + "deep" + "</blockquote>".repeat(count)))
         assertEquals(listOf(nested("fold Details ", "p deep")), outline("<details>\n".repeat(count) + "deep"))
+        assertEquals(listOf("p deep"), outline("<figure>".repeat(count) + "deep" + "</figure>".repeat(count)))
+        assertEquals(List(count) { "other" } + "p deep", outline("<figure><img src=\"a.png\">".repeat(count) + "deep"))
+        assertEquals(listOf("p deep"), outline("<figure><figcaption>".repeat(count) + "deep"))
+        assertEquals(listOf("p " + nested("b", "deep")), outline("<b>".repeat(count) + "deep" + "</b>".repeat(count)))
         assertEquals(listOf("p " + nested("a", "deep")), outline("[".repeat(5_000) + "deep" + "](u)".repeat(5_000)))
+        assertEquals(listOf("p " + "b(a(".repeat(4) + "deep" + "))".repeat(4)), outline("<b>[".repeat(5_000) + "deep" + "](u)</b>".repeat(5_000)))
+        for (tag in listOf("blockquote", "details", "figure")) {
+            assertEquals(true, outline("<ul><li><$tag>".repeat(5_000) + "deep").last().contains("deep"), tag)
+        }
     }
 
     /** A reply that streams passes through `<details`. Its inside was itself, without end. */
@@ -87,6 +130,7 @@ class MarkdownNestingLimitTest {
     fun aTagWithoutItsBracketIsText() {
         assertEquals(listOf("p a", "p <details"), outline("a\n\n<details"))
         assertEquals(listOf("p a", "p <details open"), outline("a\n\n<details open"))
+        assertEquals(listOf("p a", "p <blockquote"), outline("a\n\n<blockquote"))
         assertEquals(listOf("fold Details (p b)"), outline("<details\n  open>\nb\n</details>"))
     }
 

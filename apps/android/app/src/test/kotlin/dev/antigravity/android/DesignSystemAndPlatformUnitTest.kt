@@ -3,10 +3,7 @@ package dev.antigravity.android
 import android.content.Context
 import android.content.Intent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
@@ -15,6 +12,7 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -60,10 +58,10 @@ class DesignSystemAndPlatformUnitTest {
 
     @Test
     fun concretePermissionPresetsMapToDistinctMaterialIcons() {
-        assertEquals(Icons.Rounded.Visibility, AgentPermissionPreset.REQUEST_REVIEW.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.Eye, AgentPermissionPreset.REQUEST_REVIEW.semanticIcon.toMaterialIcon())
         assertEquals(Icons.Rounded.Lock, AgentPermissionPreset.DEFAULT_POLICY.semanticIcon.toMaterialIcon())
-        assertEquals(Icons.Rounded.VerifiedUser, AgentPermissionPreset.AUTO.semanticIcon.toMaterialIcon())
-        assertEquals(Icons.Rounded.GppMaybe, AgentPermissionPreset.TURBO.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.ShieldCheck, AgentPermissionPreset.AUTO.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.ShieldAlert, AgentPermissionPreset.TURBO.semanticIcon.toMaterialIcon())
         val uniqueIcons = listOf(
             AgentPermissionPreset.REQUEST_REVIEW,
             AgentPermissionPreset.DEFAULT_POLICY,

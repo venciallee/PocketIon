@@ -32,19 +32,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -199,7 +201,6 @@ fun AntigravityMaterialSheetContainer(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = spacing.s32)
                             .draggable(
                                 orientation = Orientation.Vertical,
                                 state = rememberDraggableState { delta ->
@@ -230,7 +231,7 @@ fun AntigravityMaterialSheetContainer(
                                     }
                                 },
                             )
-                            .padding(top = spacing.s12, bottom = spacing.s8),
+                            .padding(top = spacing.s16, bottom = spacing.s14),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -242,11 +243,16 @@ fun AntigravityMaterialSheetContainer(
                         )
                     }
                 }
-                content()
+                CompositionLocalProvider(LocalIsOnSheet provides true) {
+                    content()
+                }
             }
         }
     }
 }
+
+/** Rows on a sheet are one step lighter than rows on a page. */
+internal val LocalIsOnSheet = staticCompositionLocalOf { false }
 
 /**
  * Material Design 3 Elevated Popup / Menu container (`surfacePopover`, 1dp hairline border,
@@ -256,10 +262,9 @@ fun AntigravityMaterialSheetContainer(
 fun AntigravityMaterialElevatedPopupSurface(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = LocalPocketIonStyle.current.radii.popover,
-    containerColor: Color = LocalAntigravityColors.current.surfacePopover,
+    containerColor: Color = LocalAntigravityColors.current.surfaceMenu,
     tonalElevation: Dp = 0.dp,
     shadowElevation: Dp = if (LocalPocketIonStyle.current.profile.supportsSurfaceBlur) 6.dp else 4.dp,
-    borderColor: Color = LocalAntigravityColors.current.cardBorder,
     content: @Composable () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -267,7 +272,8 @@ fun AntigravityMaterialElevatedPopupSurface(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
-        border = BorderStroke(style.metrics.dividerThickness, borderColor),
+        // White on white needs its edge; on dark the lighter fill is enough.
+        border = if (style.colors.isDark) null else BorderStroke(style.metrics.dividerThickness, style.colors.cardBorder),
         tonalElevation = tonalElevation,
         shadowElevation = shadowElevation,
         content = content,
@@ -352,7 +358,7 @@ fun AntigravityMaterialSearchBarPill(
                 }
             } else {
                 Icon(
-                    imageVector = Icons.Rounded.Search,
+                    imageVector = LineGlyphs.Search,
                     contentDescription = null,
                     tint = colors.inkSecondary,
                     modifier = Modifier.size(icons.composer),

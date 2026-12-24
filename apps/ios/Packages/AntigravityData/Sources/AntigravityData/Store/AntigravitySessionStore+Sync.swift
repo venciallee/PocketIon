@@ -1617,11 +1617,13 @@ extension AntigravitySessionStore {
     }
 
     internal func syncRelayInstancesToHosts(
-        _ relayInstances: [RelayInstanceInfo],
+        _ listedInstances: [RelayInstanceInfo],
         latencyMs: Int? = nil,
         preferredActiveInstance: RelayInstanceInfo? = nil,
         persistKeychainIfChanged: Bool = true
     ) {
+        let relayInstances = withoutRemovedHosts(listedInstances)
+        let preferredActiveInstance = preferredActiveInstance.flatMap { withoutRemovedHosts([$0]).first }
         guard !relayInstances.isEmpty else { return }
         lastRelayTopologyProbeAt = Date()
         let previousActiveId = activeHost.instanceId
@@ -5702,8 +5704,13 @@ extension AntigravitySessionStore {
                         break
                     }
                     await pageTask.value
-                    guard !Task.isCancelled, self.activeCascadeId == cascadeId else { break }
                     let updatedSteps = self.stepsByCascadeId[cascadeId] ?? []
+                    if (updatedSteps.first?.stepIndex ?? effectiveBoundary) >= effectiveBoundary,
+                       self.earlierHistoryLoadFailureByCascadeId[cascadeId] == nil {
+                        // The page was cancelled (chat exit, background), not answered: let the next open try again.
+                        self.processOnlyInitialBackfillAttemptedKeys.remove(dedupKey)
+                    }
+                    guard !Task.isCancelled, self.activeCascadeId == cascadeId else { break }
                     guard StepWindowMetrics.needsProcessOnlyInitialBackfill(updatedSteps) else { break }
                     guard let nextBoundary = StepWindowMetrics.processOnlyPrefix(
                         updatedSteps,
@@ -5987,6 +5994,18 @@ extension AntigravitySessionStore {
         let capturedHostGen = hostSwitchGeneration
         let capturedDataVersion = scope.dataVersion
 
+        // Ends this request's loading state when it finishes without a page or an error. The KMP engine cancels
+        // history loads on chat exit and on background, and returning to the same chat resets nothing.
+        let releaseCancelledRequest: @MainActor (AntigravitySessionStore) -> Void = { store in
+            // A newer request for this chat may already be loading the same range: leave its state alone.
+            let isSuperseded = isExplicit
+                ? store.earlierHistoryExplicitTaskToken != taskToken && store.loadingEarlierHistoryCascadeId == cascadeId
+                : store.speculativeHistoryPrefetchTaskToken != taskToken
+            guard !isSuperseded else { return }
+            pagingEngine.markRemoteRequestCancelled(scope: scope, range: requestedInterval, networkTier: networkTier)
+            store.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+        }
+
         let task = Task { @MainActor [weak self] in
             defer {
                 if let self {
@@ -6123,6 +6142,7 @@ extension AntigravitySessionStore {
                       self.currentPagingScopeKey(for: cascadeId) == scope,
                       (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
                     historyEvent("dropped=cancelled-or-stale")
+                    releaseCancelledRequest(self)
                     self.messageDeliveryDiagnostics.recordMerge(
                         cascadeId: cascadeId,
                         source: StepMergeSource.historyPage.rawValue,
@@ -6447,10 +6467,7 @@ extension AntigravitySessionStore {
                 }
             } catch is CancellationError {
                 historyEvent("cancelled")
-                if !isExplicit {
-                    pagingEngine.markRemoteRequestCancelled(scope: scope, range: requestedInterval, networkTier: networkTier)
-                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
-                }
+                releaseCancelledRequest(self)
                 return
             } catch {
                 // Deadline exhaustion or UX hint expiry NEVER flips the host offline; preserve cached steps.
@@ -6459,6 +6476,7 @@ extension AntigravitySessionStore {
                       self.currentPagingScopeKey(for: cascadeId) == scope,
                       (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
                     historyEvent("dropped=cancelled-or-stale")
+                    releaseCancelledRequest(self)
                     return
                 }
                 let wasPromoted = speculativeBox?.promotedToReveal == true

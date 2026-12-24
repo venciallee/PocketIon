@@ -32,11 +32,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -93,11 +91,13 @@ import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
@@ -314,15 +314,7 @@ fun TurnDiffReviewScreen(
                             modifier = Modifier.testTag("btn-back-diff-review"),
                         )
                     },
-                    subtitleContent = {
-                        Text(
-                            text = headerSubtitle,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
+                    subtitle = headerSubtitle,
                     actions = {
                         if (diffs.isNotEmpty()) {
                             PocketIonTopBarIconButton(
@@ -348,7 +340,7 @@ fun TurnDiffReviewScreen(
                             DropdownMenu(
                                 expanded = showTopOverflow,
                                 onDismissRequest = { showTopOverflow = false },
-                                containerColor = colors.surfacePopover,
+                                containerColor = colors.surfaceMenu,
                             ) {
                                 if (diffs.isNotEmpty()) {
                                     DropdownMenuItem(
@@ -798,7 +790,7 @@ private fun DiffSummaryProportionalHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.s12, vertical = spacing.s6),
+            .padding(start = spacing.s12, end = spacing.s12, top = spacing.s8, bottom = spacing.s6),
         verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Text(
@@ -820,7 +812,7 @@ private fun DiffSummaryProportionalHeader(
                     append(" · $scopeLabel")
                 }
             },
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium.wholeLines(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -916,7 +908,6 @@ private fun DiffCollapsibleFileHeader(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
             ) {
                 Text(
                     text = fileName,
@@ -928,7 +919,7 @@ private fun DiffCollapsibleFileHeader(
                 if (directory.isNotEmpty()) {
                     Text(
                         text = directory,
-                        style = style.typography.monoCompact,
+                        style = style.typography.mono12,
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.StartEllipsis,
@@ -943,13 +934,13 @@ private fun DiffCollapsibleFileHeader(
                 ) {
                     Text(
                         text = "+${diff.additions}",
-                        style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
+                        style = style.typography.mono12,
                         color = colors.diffAdditionText,
                         maxLines = 1,
                     )
                     Text(
                         text = "−${diff.deletions}",
-                        style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
+                        style = style.typography.mono12,
                         color = colors.diffDeletionText,
                         maxLines = 1,
                     )
@@ -961,10 +952,7 @@ private fun DiffCollapsibleFileHeader(
                     IconButton(
                         onClick = { showMenu = true },
                         modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = style.metrics.minTouchTarget,
-                                minHeight = style.metrics.minTouchTarget,
-                            )
+                            .size(spacing.s40)
                             .testTag("btn-file-menu-$index"),
                     ) {
                         Icon(
@@ -977,7 +965,7 @@ private fun DiffCollapsibleFileHeader(
                     DropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false },
-                        containerColor = colors.surfacePopover,
+                        containerColor = colors.surfaceMenu,
                     ) {
                         DropdownMenuItem(
                             text = {
@@ -1025,10 +1013,7 @@ private fun DiffCollapsibleFileHeader(
                 IconButton(
                     onClick = onOpenFile,
                     modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = style.metrics.minTouchTarget,
-                            minHeight = style.metrics.minTouchTarget,
-                        )
+                        .size(spacing.s40)
                         .testTag("btn-open-file-$index"),
                 ) {
                     Icon(
@@ -1045,7 +1030,7 @@ private fun DiffCollapsibleFileHeader(
                 modifier = Modifier.size(spacing.s32),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = if (isExpanded) {
                         tr("Collapse $fileName", "折叠 $fileName")
                     } else {
@@ -1181,18 +1166,7 @@ fun PocketIonDocumentViewerFrame(
                         modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
                     )
                 },
-                subtitleContent = {
-                    val resolvedSubtitle = subtitle?.takeIf { it.isNotBlank() }
-                    if (resolvedSubtitle != null) {
-                        Text(
-                            text = resolvedSubtitle,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
+                subtitle = subtitle,
                 actions = topBarActions,
             )
         },
@@ -1209,7 +1183,7 @@ fun PocketIonDocumentViewerFrame(
             ) {
                 if (onEdit != null) {
                     PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Edit,
+                        icon = LineGlyphs.Edit,
                         contentDescription = tr("Edit", "编辑"),
                         onClick = onEdit,
                         modifier = if (editTestTag != null) Modifier.testTag(editTestTag) else Modifier,
@@ -1337,7 +1311,7 @@ fun RichArtifactViewerSheet(
                 DropdownMenu(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false },
-                    containerColor = colors.surfacePopover,
+                    containerColor = colors.surfaceMenu,
                 ) {
                     if (cleanPath.isNotBlank()) {
                         DropdownMenuItem(

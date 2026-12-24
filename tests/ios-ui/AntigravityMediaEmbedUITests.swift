@@ -1,0 +1,661 @@
+import AVFoundation
+import UIKit
+import XCTest
+
+/// Pictures, videos and files in a reply, in the real app against the mock Desktop: the system's share sheet, a video
+/// that loops, a refused sign-in, and a finger on a diagram.
+///
+/// An extension, so that `verification/ios-simulator-runner.py` can select these tests like the others of the class.
+extension AntigravityInteractiveUITests {
+
+    // MARK: Share
+
+    func testShareDiagramAsPictureThroughSystemShareSheet() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        defer { printRequestsIfFailed(server) }
+        seedChat(server, lastReply: Self.diagramReply)
+        let app = launchLiveApp(serverPort: server.port)
+        try openChat(in: app)
+        try openDiagram(in: app)
+
+        let share = app.buttons["mermaid-fullscreen-share"].firstMatch
+        try require(share.waitForExistence(timeout: 15), "A drawn diagram must have a Share button")
+        share.tap()
+
+        let save = try XCTUnwrap(
+            saveImageAction(in: app),
+            "The system share sheet must offer to save the picture (alert: \(app.alerts.firstMatch.exists))"
+        )
+        attachScreenshot(named: "Diagram_Share_Sheet")
+        save.tap()
+        // The runner grants Photos before the tests, so this prompt may not come.
+        dismissSpringboardAlerts(maxRounds: 1, firstAlertTimeout: 6)
+
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 20) {
+                app.state == .runningForeground && !save.exists && share.exists && share.isHittable
+            },
+            "Saving the picture must lead back to the diagram (app state \(app.state.rawValue), "
+                + "sheet still there: \(save.exists))"
+        )
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Sharing must not end in an alert")
+
+        app.buttons["mermaid-fullscreen-done"].firstMatch.tap()
+        XCTAssertTrue(diagramButton(in: app).waitForExistence(timeout: 8), "Close must lead back to the conversation")
+    }
+
+    // MARK: Video
+
+    func testVideoInlineHeightFullScreenLoopBackgroundAndRotation() throws {
+        let wideClip = try TestClip.make(width: 640, height: 360)
+        let tallClip = try TestClip.make(width: 360, height: 640)
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        defer { printRequestsIfFailed(server) }
+        let wideName = "wide.\(wideClip.fileExtension)"
+        let tallName = "tall.\(tallClip.fileExtension)"
+        server.addFile(wideClip.data, uri: Self.fileAddress(wideName))
+        server.addFile(tallClip.data, uri: Self.fileAddress(tallName))
+        seedChat(server, lastReply: "Two clips:\n\n\(Self.embed(tallName))\n\n\(Self.embed(wideName))")
+        let app = launchLiveApp(serverPort: server.port)
+        // The two videos fill the screen: the question above them is out of sight.
+        try openChat(in: app, showing: "Two clips:")
+
+        // 1. In the reply: as tall as its own proportions say, from 140 pt to a third of the window.
+        let wide = app.buttons["Play video \(wideName)"].firstMatch
+        let tall = app.buttons["Play video \(tallName)"].firstMatch
+        let length = "0:0\(TestClip.seconds)"
+        try require(
+            waitUntilCondition(timeout: 30) {
+                wide.exists && tall.exists && wide.value as? String == length && tall.value as? String == length
+            },
+            "Both videos must show their first picture and their length (\(length))"
+        )
+        let tallest = min(420, max(240, (app.frame.height / 3).rounded()))
+        let wideHeight = min(tallest, max(140, (wide.frame.width * 9 / 16).rounded(.up)))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) {
+                abs(wide.frame.height - wideHeight) <= 2 && abs(tall.frame.height - tallest) <= 2
+            },
+            "Expected heights of \(wideHeight) and \(tallest) pt in a window of \(app.frame.height) pt, "
+                + "got \(wide.frame) and \(tall.frame)"
+        )
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { (ScreenPixels(of: app)?.share(of: .red, in: wide.frame) ?? 0) > 0.5 },
+            "The reply must show the clip's first picture, which is red"
+        )
+        attachScreenshot(named: "Video_Inline")
+
+        // 2. Full screen: it plays by itself, and from the start again after its end (blue, then red), and goes on.
+        wide.tap()
+        let done = app.buttons["embed-fullscreen-done"].firstMatch
+        try require(done.waitForExistence(timeout: 10), "Tapping the video must open it in full screen")
+        let loop = watchClip(for: [.blue, .red, .green], timeout: 60)
+        XCTAssertTrue(loop.didSee, "The video must start over after its end; the colours shown were \(loop.seen)")
+        attachScreenshot(named: "Video_Full_Screen")
+
+        // 3. Away and back. The app pauses the video when it leaves, so Play may have to be tapped.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 10) { app.state != .runningForeground },
+            "Home must send the app to the background"
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        app.activate()
+        try require(app.wait(for: .runningForeground, timeout: 15), "The app must come back from the background")
+        try require(done.waitForExistence(timeout: 8), "The video must still be open after coming back")
+        let playedByItself = isClipPlaying()
+        XCTAssertTrue(
+            playedByItself || playClip(in: app, below: done),
+            "The video must play again after coming back from the background"
+        )
+
+        // 4. Turned and turned back.
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertTrue(
+                waitUntilCondition(timeout: 10) {
+                    app.state == .runningForeground
+                        && (app.frame.width > app.frame.height) == (orientation == .landscapeLeft)
+                },
+                "The screen must turn with the phone (orientation \(orientation.rawValue), window \(app.frame))"
+            )
+            XCTAssertTrue(done.waitForExistence(timeout: 5), "Turning the phone must not close the video")
+            XCTAssertTrue(isClipPlaying(), "Turning the phone must not stop the video (\(orientation.rawValue))")
+            attachScreenshot(named: orientation == .portrait ? "Video_Turned_Back" : "Video_Landscape")
+        }
+
+        done.tap()
+        XCTAssertTrue(waitForNonExistence(done, timeout: 8), "Close must close the video")
+        XCTAssertTrue(wide.waitForExistence(timeout: 8), "Close must lead back to the conversation")
+        print(
+            "[UITEST-DIAG] video: .\(wideClip.fileExtension), window \(app.frame.size), "
+                + "wide \(wide.frame.size), tall \(tall.frame.size), "
+                + "colours \(loop.seen), resumed by itself \(playedByItself)"
+        )
+    }
+
+    // MARK: Refused sign-in
+
+    /// On the local network the computer itself refuses.
+    func testRefusedSignInOnFilesAndRetryOnLocalNetwork() throws {
+        try checkRefusedSignIn(reason: "rejected access") { launchLiveApp(serverPort: $0.port) }
+    }
+
+    /// Through the relay it is Google that refuses.
+    func testExpiredGoogleSignInOnFilesAndRetryThroughRelay() throws {
+        try checkRefusedSignIn(reason: "Google sign-in expired") { server in
+            let app = XCUIApplication()
+            app.launchEnvironment["ANTIGRAVITY_RELAY_URL"] =
+                "http://127.0.0.1:\(server.port)/r/\(EmbeddedDesktopMockServer.relayInstanceId)"
+            app.launchEnvironment["ANTIGRAVITY_RELAY_COOKIE"] = "SAPISID=uitest; SID=uitest"
+            app.launchEnvironment["ANTIGRAVITY_RELAY_API_KEY"] = "uitest-relay-key"
+            app.launchEnvironment["ANTIGRAVITY_HOST_NAME"] = "MacBook-Pro-Live"
+            app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+            app.launchEnvironment["ANTIGRAVITY_UITEST_RESET_STATE"] = "1"
+            app.launch()
+            return app
+        }
+    }
+
+    private func checkRefusedSignIn(
+        reason: String,
+        launch: (EmbeddedDesktopMockServer) -> XCUIApplication
+    ) throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        defer { printRequestsIfFailed(server) }
+        let pageAddress = Self.fileAddress("report.html")
+        let codeAddress = Self.fileAddress("main.go")
+        // A page that is one green block: a screenshot tells whether it is drawn.
+        let page = "<!doctype html><html><body><div style=\"height:200px;background:#00ff00\"></div></body></html>"
+        server.addFile(Data(page.utf8), uri: pageAddress)
+        server.addFile(Data("package main\n\nfunc main() {}\n".utf8), uri: codeAddress)
+        server.setRefusesFileReads(true)
+        seedChat(server, lastReply: "Two files:\n\n\(Self.embed("main.go"))\n\n\(Self.embed("report.html"))")
+        let app = launch(server)
+        try openChat(in: app)
+
+        // 1. Both say why. Through the relay the app first tries to renew the sign-in, which takes a while.
+        let anything = app.descendants(matching: .any)
+        let pageReason = anything.matching(
+            NSPredicate(format: "label CONTAINS 'report.html' AND label CONTAINS %@", reason)
+        ).firstMatch
+        let codeName = app.staticTexts["main.go"].firstMatch
+        // The page's own reason is a text of its own as well: only its place tells whose it is.
+        func codeReason() -> XCUIElement? {
+            guard codeName.exists else { return nil }
+            let below = codeName.frame.maxY
+            return app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", reason))
+                .allElementsBoundByIndex.first { abs($0.frame.minY - below) <= 12 }
+        }
+        let asked = Date()
+        try require(pageReason.waitForExistence(timeout: 90), "The page must say '\(reason)'")
+        XCTAssertTrue(waitUntilCondition(timeout: 60) { codeReason() != nil }, "The file must say '\(reason)'")
+        let waited = Date().timeIntervalSince(asked)
+        attachScreenshot(named: "Refused_Sign_In")
+
+        // 2. Retry really asks again, and says the same while the answer is the same.
+        let readsBefore = server.fileReadCount(uri: pageAddress)
+        retryButton(beside: pageReason, in: app).tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 30) { server.fileReadCount(uri: pageAddress) > readsBefore },
+            "Retry must ask for the page again"
+        )
+        XCTAssertTrue(pageReason.waitForExistence(timeout: 90), "Still refused, the page must say '\(reason)' again")
+
+        // 3. Accepted again: Retry shows what it was about. The page comes last, as it grows.
+        server.setRefusesFileReads(false)
+        let waiting = try XCTUnwrap(codeReason(), "The file must wait for Retry")
+        retryButton(beside: waiting, in: app).tap()
+        let codeRow = anything.matching(NSPredicate(format: "label CONTAINS '3 lines'")).firstMatch
+        XCTAssertTrue(codeRow.waitForExistence(timeout: 45), "Retry must show the file once the sign-in is accepted")
+        XCTAssertNil(codeReason(), "The reason must be gone once the file is there")
+        try require(pageReason.exists, "The page must wait for its own Retry")
+        retryButton(beside: pageReason, in: app).tap()
+        XCTAssertTrue(waitForNonExistence(pageReason, timeout: 10), "Retry must take the reason away")
+        var isDrawn = false
+        for _ in 0..<4 where !isDrawn {
+            isDrawn = waitUntilCondition(timeout: 10) { (ScreenPixels(of: app)?.share(of: .green) ?? 0) > 0.1 }
+            // It may have grown below the edge.
+            if !isDrawn { app.swipeUp() }
+        }
+        XCTAssertTrue(isDrawn, "Retry must show the page once the sign-in is accepted")
+        XCTAssertFalse(pageReason.exists, "The reason must be gone once the page is there")
+        attachScreenshot(named: "Accepted_Sign_In")
+        print("[UITEST-DIAG] refused sign-in: '\(reason)' after \(String(format: "%.1f", waited)) s")
+    }
+
+    // MARK: A finger on a diagram
+
+    func testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        defer { printRequestsIfFailed(server) }
+        seedChat(server, lastReply: Self.diagramReply)
+        let app = launchLiveApp(serverPort: server.port)
+        try openChat(in: app)
+        let expand = diagramButton(in: app)
+        try require(expand.waitForExistence(timeout: 30), "A diagram that is cut must have a button to expand it")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+
+        // 1. In the reply: a drag that starts on the diagram moves the conversation, down and up again. Every time:
+        // one in several drags used to be lost.
+        let start = expand.frame
+        let onDiagram = CGPoint(x: start.minX - 120, y: start.minY - 120)
+        var moves: [String] = []
+        for round in 1...3 {
+            let before = expand.frame.minY
+            drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: 140))
+            let movedDown = expand.frame.minY - before
+            XCTAssertTrue(
+                (84...160).contains(movedDown),
+                "The conversation must move with a finger that starts on the diagram: 140 pt, not \(movedDown) (\(round))"
+            )
+            drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: -140))
+            let movedBack = expand.frame.minY - before
+            XCTAssertLessThan(abs(movedBack), 40, "The same drag upwards must lead back (\(round))")
+            moves.append("\(movedDown) and back to \(movedBack)")
+        }
+        XCTAssertFalse(
+            app.buttons["mermaid-fullscreen-done"].firstMatch.exists,
+            "A drag is no tap: it must not open the diagram"
+        )
+
+        // 2. Full screen. The red step in the middle of the diagram tells where the page is and how large.
+        try openDiagram(in: app)
+        let fit = try settledMarker(in: app, "The diagram must be drawn in full screen")
+        let zoomIn = app.buttons["Zoom In"].firstMatch
+        try require(zoomIn.waitForExistence(timeout: 5), "The full screen must have a Zoom In button")
+        for _ in 0..<3 {
+            zoomIn.tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        let zoomed = try settledMarker(in: app, "The middle of the diagram must stay in view while zooming in")
+        XCTAssertGreaterThan(zoomed.width, fit.width * 1.5, "Zoom In must enlarge the diagram")
+
+        let middle = CGPoint(x: app.frame.midX, y: app.frame.midY)
+        drag(in: app, from: middle, by: CGVector(dx: 0, dy: -80))
+        let afterUp = try settledMarker(in: app, "The step must still be in view after a drag upwards")
+        let movedUp = zoomed.midY - afterUp.midY
+        XCTAssertTrue((48...92).contains(movedUp), "The page must move up with the finger: 80 pt, not \(movedUp)")
+        XCTAssertLessThan(abs(afterUp.midX - zoomed.midX), 12, "A drag upwards must not move the page sideways")
+
+        drag(in: app, from: middle, by: CGVector(dx: -60, dy: 0))
+        let afterLeft = try settledMarker(in: app, "The step must still be in view after a drag to the left")
+        let movedLeft = afterUp.midX - afterLeft.midX
+        XCTAssertTrue((32...70).contains(movedLeft), "The page must move left with the finger: 60 pt, not \(movedLeft)")
+        attachScreenshot(named: "Diagram_Zoomed_And_Moved")
+
+        // 3. Two fingers.
+        app.buttons["Fit"].firstMatch.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { abs((marker(in: app)?.width ?? 0) - fit.width) <= 6 },
+            "Fit must show the whole diagram again (\(fit.width) pt wide step, not \(marker(in: app)?.width ?? 0))"
+        )
+        let canvas = app.webViews.allElementsBoundByIndex.max {
+            $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+        } ?? app
+        canvas.pinch(withScale: 2, velocity: 2)
+        let pinched = try settledMarker(in: app, "The step must still be in view after a pinch")
+        XCTAssertGreaterThan(pinched.width, fit.width * 1.3, "Two fingers moving apart must enlarge the diagram")
+        attachScreenshot(named: "Diagram_Pinched")
+        print(
+            "[UITEST-DIAG] diagram: conversation of 140 pt \(moves.joined(separator: ", ")); "
+                + "full screen \(movedUp) of 80 pt up, \(movedLeft) of 60 pt left; "
+                + "step \(fit.width) pt wide, \(zoomed.width) by button, \(pinched.width) by two fingers"
+        )
+    }
+
+    // MARK: What the conversation says
+
+    /// Taller than a reply may be, so it is cut there. Its middle step is plain red.
+    private static let diagramReply = """
+        The steps of an order:
+
+        ```mermaid
+        flowchart TD
+          A[Order received] --> B1[Check stock]
+          A --> B2[Check payment]
+          A --> B3[Check address]
+          B1 --> C[Reserve items]
+          B2 --> C
+          B3 --> C
+          C --> M[Approve order]
+          M --> D[Create parcel]
+          D --> E1[Print label]
+          D --> E2[Send invoice]
+          D --> E3[Tell customer]
+          E1 --> F[Ship]
+          E2 --> F
+          E3 --> F
+          style M fill:#ff0000,stroke:#ff0000,color:#ff0000
+        ```
+        """
+
+    private static func fileAddress(_ name: String) -> String { "file:///Users/dev/sample_app_ai/\(name)" }
+
+    private static func embed(_ name: String) -> String { "<agent-embed src=\"\(fileAddress(name))\"></agent-embed>" }
+
+    /// Enough above the last reply to scroll.
+    private func seedChat(_ server: EmbeddedDesktopMockServer, lastReply: String) {
+        for turn in 1...4 {
+            server.injectPCMessage(
+                cascadeId: "cid-sample-review",
+                userText: "Synthetic context turn \(turn)",
+                assistantReply: "Acknowledged synthetic context turn \(turn) with sufficient height to make the chat scrollable."
+            )
+        }
+        server.injectPCMessage(cascadeId: "cid-sample-review", userText: "Show it here", assistantReply: lastReply)
+    }
+
+    // MARK: Steps
+
+    /// Ends the test here if `condition` is false: what follows would only repeat the failure.
+    private func require(
+        _ condition: Bool,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        _ = try XCTUnwrap(condition ? true : nil, message, file: file, line: line)
+    }
+
+    /// Batch E2E only exposes the text log.
+    private func printRequestsIfFailed(_ server: EmbeddedDesktopMockServer) {
+        guard let testRun, testRun.totalFailureCount > 0 else { return }
+        print("[UITEST-DIAG] \(name) requests: \(server.requestLogSnapshot(last: 150))")
+    }
+
+    private func openChat(in app: XCUIApplication, showing text: String = "Show it here") throws {
+        try require(openSampleReviewFromHome(in: app), "The seeded conversation must open from Home")
+        try require(waitForTextContaining(text, in: app, timeout: 30), "The conversation must open at its end")
+    }
+
+    private func diagramButton(in app: XCUIApplication) -> XCUIElement {
+        app.buttons["mermaid-expand-fullscreen-pill"].firstMatch
+    }
+
+    private func openDiagram(in app: XCUIApplication) throws {
+        let expand = diagramButton(in: app)
+        try require(expand.waitForExistence(timeout: 30), "A diagram that is cut must have a button to expand it")
+        expand.tap()
+        try require(
+            app.buttons["mermaid-fullscreen-done"].firstMatch.waitForExistence(timeout: 10),
+            "The button must open the diagram in full screen"
+        )
+    }
+
+    /// The share sheet is the system's: its rows may be further down or behind "View More".
+    private func saveImageAction(in app: XCUIApplication) -> XCUIElement? {
+        let isSave = NSPredicate(format: "label == 'Save Image' OR label == 'Save to Photos'")
+        let save = app.descendants(matching: .any).matching(isSave).firstMatch
+        if save.waitForExistence(timeout: 30) && save.isHittable { return save }
+        for _ in 0..<3 {
+            let more = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'View More'")).firstMatch
+            if more.exists && more.isHittable {
+                more.tap()
+            } else {
+                app.swipeUp()
+            }
+            if save.waitForExistence(timeout: 4) && save.isHittable { return save }
+        }
+        return save.exists ? save : nil
+    }
+
+    private func retryButton(beside row: XCUIElement, in app: XCUIApplication) -> XCUIElement {
+        let middle = row.frame.midY
+        return app.buttons.matching(NSPredicate(format: "label == 'Retry'")).allElementsBoundByIndex.min {
+            abs($0.frame.midY - middle) < abs($1.frame.midY - middle)
+        } ?? app.buttons["Retry"].firstMatch
+    }
+
+    /// One finger, slowly, resting at the end so that nothing rolls on.
+    private func drag(in app: XCUIApplication, from start: CGPoint, by distance: CGVector) {
+        let finger = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: start.x, dy: start.y))
+        finger.press(
+            forDuration: 0.05,
+            thenDragTo: finger.withOffset(distance),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.3
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    }
+
+    // MARK: What the screen shows
+
+    private func marker(in app: XCUIApplication) -> CGRect? {
+        ScreenPixels(of: app)?.box(of: .red)
+    }
+
+    /// Where the red step is, once it is there and rests.
+    private func settledMarker(in app: XCUIApplication, _ message: String) throws -> CGRect {
+        var last: CGRect?
+        var isSettled = false
+        _ = waitUntilCondition(timeout: 15) {
+            let now = marker(in: app)
+            isSettled = now != nil && now == last
+            last = now
+            return isSettled
+        }
+        return try XCTUnwrap(isSettled ? last : nil, message)
+    }
+
+    /// Watches the open video until these colours have come by, one right after the other.
+    private func watchClip(
+        for order: [ScreenPixels.Colour],
+        timeout: TimeInterval
+    ) -> (didSee: Bool, seen: String) {
+        var seen: [ScreenPixels.Colour] = []
+        let didSee = waitUntilCondition(timeout: timeout) {
+            if let colour = ScreenPixels.clipColour(), colour != seen.last { seen.append(colour) }
+            return Array(seen.suffix(order.count)) == order
+        }
+        return (didSee, seen.map { "\($0)" }.joined(separator: ", "))
+    }
+
+    /// Each colour lasts three seconds, so a video that plays has another one soon.
+    private func isClipPlaying() -> Bool {
+        var first: ScreenPixels.Colour?
+        return waitUntilCondition(timeout: 8) {
+            guard let colour = ScreenPixels.clipColour() else { return false }
+            guard let known = first else {
+                first = colour
+                return false
+            }
+            return colour != known
+        }
+    }
+
+    /// Taps the system player's Play. The first tap may only bring its buttons back.
+    private func playClip(in app: XCUIApplication, below bar: XCUIElement) -> Bool {
+        let play = app.buttons.matching(
+            NSPredicate(format: "label == 'Play' OR label == 'Play/Pause' OR identifier == 'Play/Pause'")
+        ).firstMatch
+        let middle = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.frame.midX, dy: (bar.frame.maxY + app.frame.maxY) / 2))
+        for _ in 0..<4 {
+            if !play.waitForExistence(timeout: 1) {
+                middle.tap()
+                _ = play.waitForExistence(timeout: 1.5)
+            }
+            if play.exists && play.isHittable { play.tap() } else { middle.tap() }
+            if isClipPlaying() { return true }
+        }
+        return false
+    }
+}
+
+// MARK: - The screen's colours
+
+/// The screen as it looks. Accessibility tells neither which picture of a video is showing nor where a page has moved.
+@MainActor
+private struct ScreenPixels {
+    /// One channel, and little of the other two: also a picture under the player's shade.
+    enum Colour: Int, CaseIterable {
+        case red, green, blue
+    }
+
+    private let columns: Int
+    private let rows: Int
+    private let bytes: [UInt8]
+
+    /// A pixel for each point of an upright app, so places are those of `XCUIElement.frame`.
+    init?(of app: XCUIApplication) {
+        self.init(columns: Int(app.frame.width), rows: Int(app.frame.height))
+    }
+
+    private init?(columns: Int, rows: Int) {
+        guard columns > 0, rows > 0,
+              let picture = XCUIScreen.main.screenshot().image.cgImage,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: columns * rows * 4)
+        let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: columns,
+                height: rows,
+                bitsPerComponent: 8,
+                bytesPerRow: columns * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+            return true
+        }
+        guard isDrawn else { return nil }
+        self.columns = columns
+        self.rows = rows
+        self.bytes = bytes
+    }
+
+    /// The colour of the test video on the screen, whichever way up the phone is. Nothing else there is as colourful.
+    static func clipColour() -> Colour? {
+        guard let pixels = ScreenPixels(columns: 100, rows: 100) else { return nil }
+        return Colour.allCases.first { pixels.share(of: $0) > 0.1 }
+    }
+
+    private func has(_ colour: Colour, x: Int, y: Int) -> Bool {
+        let start = (y * columns + x) * 4
+        let own = Int(bytes[start + colour.rawValue])
+        guard own >= 70 else { return false }
+        for channel in 0..<3 where channel != colour.rawValue && Int(bytes[start + channel]) * 100 > own * 45 {
+            return false
+        }
+        return true
+    }
+
+    /// How much of `frame` has this colour, from 0 to 1.
+    func share(of colour: Colour, in frame: CGRect? = nil) -> Double {
+        let screen = CGRect(x: 0, y: 0, width: columns, height: rows)
+        let area = (frame ?? screen).intersection(screen).integral.intersection(screen)
+        guard !area.isEmpty else { return 0 }
+        var count = 0
+        for y in Int(area.minY)..<Int(area.maxY) {
+            for x in Int(area.minX)..<Int(area.maxX) where has(colour, x: x, y: y) { count += 1 }
+        }
+        return Double(count) / Double(area.width * area.height)
+    }
+
+    /// Where this colour is, or nil if there is too little of it.
+    func box(of colour: Colour) -> CGRect? {
+        var inColumn = [Int](repeating: 0, count: columns)
+        var inRow = [Int](repeating: 0, count: rows)
+        for y in 0..<rows {
+            for x in 0..<columns where has(colour, x: x, y: y) {
+                inColumn[x] += 1
+                inRow[y] += 1
+            }
+        }
+        guard let left = inColumn.firstIndex(where: { $0 >= 10 }),
+              let right = inColumn.lastIndex(where: { $0 >= 10 }),
+              let top = inRow.firstIndex(where: { $0 >= 10 }),
+              let bottom = inRow.lastIndex(where: { $0 >= 10 }) else { return nil }
+        return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+    }
+}
+
+// MARK: - A video made on the spot
+
+/// Nine seconds: three red, three green, three blue. So a screenshot tells where the video is.
+private struct TestClip {
+    static let seconds = 9
+
+    let data: Data
+    let fileExtension: String
+
+    private struct CannotWrite: Error {
+        let reason: String
+    }
+
+    /// H.264, or a row of JPEGs where the machine has no H.264 encoder.
+    static func make(width: Int, height: Int) throws -> TestClip {
+        do {
+            return TestClip(data: try write(.h264, .mp4, width, height), fileExtension: "mp4")
+        } catch {
+            print("[UITEST-DIAG] no H.264 here (\(error)), writing JPEGs instead")
+            return TestClip(data: try write(.jpeg, .mov, width, height), fileExtension: "mov")
+        }
+    }
+
+    private static func write(
+        _ codec: AVVideoCodecType,
+        _ fileType: AVFileType,
+        _ width: Int,
+        _ height: Int
+    ) throws -> Data {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("uitest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let writer = try AVAssetWriter(outputURL: file, fileType: fileType)
+        let input = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height]
+        )
+        let pictures = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        guard writer.canAdd(input) else { throw CannotWrite(reason: "input refused") }
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CannotWrite(reason: "not started") }
+        writer.startSession(atSourceTime: .zero)
+
+        let colours = try [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF].map { try picture($0, width, height) }
+        let picturesPerSecond = 10
+        for index in 0..<(seconds * picturesPerSecond) {
+            let limit = Date().addingTimeInterval(10)
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing, Date() < limit else {
+                    throw writer.error ?? CannotWrite(reason: "stuck at picture \(index)")
+                }
+                usleep(2_000)
+            }
+            let time = CMTime(value: CMTimeValue(index), timescale: CMTimeScale(picturesPerSecond))
+            let colour = colours[index * colours.count / (seconds * picturesPerSecond)]
+            guard pictures.append(colour, withPresentationTime: time) else {
+                throw writer.error ?? CannotWrite(reason: "picture \(index) refused")
+            }
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(seconds), timescale: 1))
+        let isFinished = DispatchSemaphore(value: 0)
+        writer.finishWriting { isFinished.signal() }
+        guard isFinished.wait(timeout: .now() + 30) == .success, writer.status == .completed else {
+            throw writer.error ?? CannotWrite(reason: "not finished")
+        }
+        return try Data(contentsOf: file)
+    }
+
+    /// One plain colour, as `0xAARRGGBB`.
+    private static func picture(_ colour: UInt32, _ width: Int, _ height: Int) throws -> CVPixelBuffer {
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &made)
+        guard let made else { throw CannotWrite(reason: "no picture") }
+        CVPixelBufferLockBaseAddress(made, [])
+        defer { CVPixelBufferUnlockBaseAddress(made, []) }
+        guard let base = CVPixelBufferGetBaseAddress(made) else { throw CannotWrite(reason: "no pixels") }
+        let count = CVPixelBufferGetBytesPerRow(made) * height / MemoryLayout<UInt32>.size
+        // BGRA in memory is ARGB as a little-endian number.
+        base.bindMemory(to: UInt32.self, capacity: count).update(repeating: colour.littleEndian, count: count)
+        return made
+    }
+}

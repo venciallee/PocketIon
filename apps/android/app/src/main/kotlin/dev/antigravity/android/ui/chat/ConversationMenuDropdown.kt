@@ -9,12 +9,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.MarkChatRead
@@ -40,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.ConversationMenuGroup
 import dev.antigravity.shared.model.ConversationMenuIconKey
@@ -83,7 +82,7 @@ fun ConversationMenuDropdown(
             isForkSubmenuExpanded = false
             onDismissRequest()
         },
-        containerColor = colors.surfacePopover,
+        containerColor = colors.surfaceMenu,
         shape = RoundedCornerShape(style.radii.lg16),
         border = BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = 8.dp,
@@ -123,7 +122,7 @@ fun ConversationMenuDropdown(
                             },
                             trailingIcon = {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    imageVector = LineGlyphs.ChevronRight,
                                     contentDescription = null,
                                     tint = colors.inkSecondary,
                                     modifier = Modifier.size(18.dp),
@@ -137,7 +136,7 @@ fun ConversationMenuDropdown(
                         DropdownMenu(
                             expanded = isForkSubmenuExpanded,
                             onDismissRequest = { isForkSubmenuExpanded = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(style.radii.lg16),
                             border = BorderStroke(1.dp, colors.cardBorder),
                             shadowElevation = 8.dp,
@@ -254,7 +253,7 @@ private fun ConversationMenuIconKey.toMaterialIcon(): ImageVector = when (this) 
     ConversationMenuIconKey.PIN, ConversationMenuIconKey.UNPIN -> Icons.Rounded.PushPin
     ConversationMenuIconKey.UNREAD -> Icons.Rounded.MarkChatUnread
     ConversationMenuIconKey.READ -> Icons.Rounded.MarkChatRead
-    ConversationMenuIconKey.RENAME -> Icons.Rounded.Edit
+    ConversationMenuIconKey.RENAME -> LineGlyphs.Edit
     ConversationMenuIconKey.FORK, ConversationMenuIconKey.FORK_NEW_WORKTREE -> Icons.Rounded.ForkLeft
     ConversationMenuIconKey.FORK_CURRENT_FOLDER -> Icons.Rounded.FolderOpen
     ConversationMenuIconKey.BACKGROUND_TASKS -> Icons.Rounded.Terminal

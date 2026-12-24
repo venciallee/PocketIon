@@ -205,7 +205,7 @@ def row_spec():
         tr = ''.join(f'<div style="display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid {t["hair"]}; font-size: 13px"><span style="width: 150px; color: {SEC}; flex: none">{a}</span><span style="flex: 1; color: {t["body"]}">{b}</span></div>' for a, b in rows)
         return f'<div style="display: flex; flex-direction: column">{tr}</div>'
 
-    ios_t = table([('Leading inset', '<b>16</b> — icon never touches the card edge'), ('Lead slot', '<b>34</b> wide, always — badge 34×28 · bare glyph 16–18 · file icon 16 in a 34×28 capsule'),
+    ios_t = table([('Leading inset', '<b>16</b> — icon never touches the card edge'), ('Lead slot', '<b>34</b> wide — badge 34×28 · bare glyph 16–18 · file icon 16 in a 34×28 capsule. Home’s lists: <b>16</b>, their marks have no box'),
                    ('Lead → text', '<b>12</b> (never less)'), ('Text → trailing', '<b>12</b>'), ('Trailing inset', '<b>14</b> (16 when the card ends in full-width buttons)'),
                    ('Height', 'list 54 / 60 with subtitle · stream card ≥ 52, 10 vertical padding'), ('Divider', 'inset <b>62</b> = 16 + 34 + 12')])
     and_t = table([('Leading inset', '<b>16</b>'), ('Lead slot', '<b>40</b> wide — 40×40 box r12 · glyph 20 · file icon 20'), ('Lead → text', '<b>16</b> (M3 list spec)'),
@@ -250,8 +250,8 @@ def standard():
 
     ios_type = type_rows(IOS_TYPE, 'Inter, -apple-system, sans-serif', ['largeTitle', 'title1', 'title2', 'title3', 'headline', 'body', 'callout', 'subhead', 'footnote', 'caption1', 'caption2'])
     and_type = type_rows(AND_TYPE, 'Roboto, Inter, sans-serif', ['headlineMedium', 'headlineSmall', 'titleLarge', 'titleMedium', 'titleSmall', 'bodyLarge', 'bodyMedium', 'bodySmall', 'labelLarge', 'labelMedium', 'labelSmall'])
-    use_ios = f'<span style="font-size: 12.5px; color: {SEC}; line-height: 1.5">Screen titles: largeTitle (pages) / headline (sheets, nav). Rows: callout semibold + footnote. Chat prose: subhead. Code: SF Mono 12–13. Never below 11.</span>'
-    use_and = f'<span style="font-size: 12.5px; color: {SEC}; line-height: 1.5">Top app bar: titleLarge. Rows: bodyLarge + bodyMedium. Buttons: labelLarge. Chat prose: bodyLarge. Code: Roboto Mono 12–14.</span>'
+    use_ios = f'<span style="font-size: 12.5px; color: {SEC}; line-height: 1.5">Screen titles: largeTitle (pages) / headline (sheets, nav). Rows: callout semibold + footnote. Conversation: body, work and table cells subhead, captions footnote. Code: SF Mono 12–13. Never below 11.</span>'
+    use_and = f'<span style="font-size: 12.5px; color: {SEC}; line-height: 1.5">Top app bar: titleLarge. Rows: bodyLarge + bodyMedium. Buttons: labelLarge. Conversation: bodyLarge, work and table cells bodyMedium, captions bodySmall. Code: Roboto Mono 12–14.</span>'
 
     def ibtn(label, recipe, h, w=None, color=None):
         wd = f'width: {w}px;' if w else 'padding: 0 20px;'

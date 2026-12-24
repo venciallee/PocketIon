@@ -3,7 +3,7 @@ import AntigravityData
 
 /// State `UE02_DISPLAY_OPTIONS` (Board 022): Display Options modal sheet.
 /// Uses PocketIon v2 glass-nested sheet controls, neutral 40pt header pills,
-/// native-style segmented pills (`Group by`, `Sort by`), and Emerald (`#34C77B`) toggles.
+/// native-style segmented pills (`Group by`, `Sort by`), and Emerald (`#30D158`) toggles.
 public struct DisplayOptionsSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isPresentedAsNativeSheet: Bool
@@ -160,7 +160,7 @@ public struct DisplayOptionsSheetView: View {
         VStack(spacing: 0) {
             sheetHeaderBar
                 .padding(.top, PocketIonSpacing.s14)
-                .padding(.bottom, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s10)
 
             ScrollView(.vertical, showsIndicators: false) {
                 sheetSectionsContent
@@ -183,7 +183,7 @@ public struct DisplayOptionsSheetView: View {
             leading: {
                 PocketIonSheetNestedPillButton(
                     lang.t("Reset", "重置"),
-                    foregroundColor: AntigravityTheme.inkSecondary,
+                    foregroundColor: AntigravityTheme.inkReading,
                     height: 40,
                     accessibilityIdentifier: "sheet-reset-btn"
                 ) {
@@ -206,8 +206,8 @@ public struct DisplayOptionsSheetView: View {
     // MARK: - Sections
 
     private var sheetSectionsContent: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 PocketIonSectionEyebrow(lang.t("Group by", "分组方式"))
 
                 segmentedControl(
@@ -221,7 +221,7 @@ public struct DisplayOptionsSheetView: View {
                 .accessibilityIdentifier(PocketIonAccessibilityID.DisplayOptions.groupByRow)
             }
 
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 PocketIonSectionEyebrow(lang.t("Sort by", "排序方式")) {
                     Button {
                         AntigravityHaptics.selection()
@@ -232,12 +232,13 @@ public struct DisplayOptionsSheetView: View {
                                 .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                             Text(currentSortDirection.localizedTitle(for: lang))
                                 .pocketIonFont(.caption1, maxPointSize: 14)
+                                .fontWeight(.semibold)
                         }
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, PocketIonSpacing.s10)
-                        .frame(height: 28)
-                        .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
-                        .contentShape(Capsule())
+                        .frame(height: 24)
+                        .background(AntigravityTheme.surfaceWell, in: Capsule())
+                        .contentShape(Rectangle().inset(by: -10))
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.80))
                     .accessibilityIdentifier(store.displayOptions.newestFirst ? "sort-dir-newest" : "sort-dir-oldest")
@@ -254,7 +255,7 @@ public struct DisplayOptionsSheetView: View {
                 .accessibilityIdentifier("row-sort-conversations")
             }
 
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 PocketIonSectionEyebrow(lang.t("Options", "选项"))
 
                 PocketIonSheetNestedCard {
@@ -292,7 +293,7 @@ public struct DisplayOptionsSheetView: View {
                         store.updateDisplayOptions { $0.sortProjectsOrder = nextOrder }
                     } label: {
                         PocketIonListRow(
-                            leading: .badge(systemName: "arrow.up.arrow.down", slot: .neutral),
+                            leading: .bareSymbol(systemName: "list.bullet"),
                             title: lang.t("Sort projects", "项目排序"),
                             trailingValue: localizedSortProjectsOrder(store.displayOptions.sortProjectsOrder),
                             showsChevron: true
@@ -311,7 +312,7 @@ public struct DisplayOptionsSheetView: View {
                         store.updateDisplayOptions { $0.filterScopeLabel = nextFilter }
                     } label: {
                         PocketIonListRow(
-                            leading: .badge(systemName: "line.3.horizontal.decrease", slot: .neutral),
+                            leading: .bareSymbol(systemName: "line.3.horizontal.decrease"),
                             title: lang.t("Filter", "筛选"),
                             trailingValue: localizedFilterScope(store.displayOptions.filterScopeLabel),
                             showsChevron: true
@@ -328,7 +329,7 @@ public struct DisplayOptionsSheetView: View {
                     store.markAllConversationsAsRead()
                 } label: {
                     PocketIonListRow(
-                        leading: .badge(systemName: "checkmark.circle.fill", slot: .emerald),
+                        leading: .badge(systemName: "checkmark", slot: .emerald),
                         title: lang.t("Mark all as read", "全部标为已读"),
                         trailingValue: lang.t("\(store.unreadCount) unread", "\(store.unreadCount) 条未读")
                     )
@@ -339,7 +340,7 @@ public struct DisplayOptionsSheetView: View {
         }
     }
 
-    // MARK: - Glass-Nested Segmented Control (Board 022)
+    // MARK: - Segmented Control (Board 022)
 
     private func segmentedControl<Option: Hashable>(
         options: [Option],
@@ -348,7 +349,7 @@ public struct DisplayOptionsSheetView: View {
         accessibilityId: @escaping (Option) -> String,
         onSelect: @escaping (Option) -> Void
     ) -> some View {
-        HStack(spacing: PocketIonSpacing.s4) {
+        HStack(spacing: PocketIonSpacing.s2) {
             ForEach(options, id: \.self) { option in
                 let isSelected = (option == selected)
                 Button {
@@ -359,15 +360,16 @@ public struct DisplayOptionsSheetView: View {
                     }
                 } label: {
                     Text(label(option))
-                        .pocketIonFont(.chrome, maxPointSize: 16)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .fontWeight(isSelected ? .semibold : .medium)
                         .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(height: 32)
                         .background {
                             if isSelected {
                                 Capsule()
-                                    .fill(AntigravityTheme.surfaceBubble)
+                                    .fill(AntigravityTheme.surfaceActiveTabSlot)
                                     .overlay(
                                         Capsule()
                                             .strokeBorder(AntigravityTheme.glassControlBorder, lineWidth: 1)
@@ -381,8 +383,8 @@ public struct DisplayOptionsSheetView: View {
                 .accessibilityIdentifier(accessibilityId(option))
             }
         }
-        .padding(PocketIonSpacing.s4)
-        .pocketIonGlassNestedSurface(.sheetNestedGroup, in: Capsule())
+        .padding(3)
+        .background(AntigravityTheme.surfaceEffortTrack, in: Capsule())
         // Keep the control a container so a caller's `.accessibilityIdentifier` (e.g. `row-group-by`)
         // names the group instead of overwriting every option's own `group-opt-*` / `sort-opt-*` id.
         .accessibilityElement(children: .contain)

@@ -170,7 +170,7 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
     }
 
     public var body: some View {
-        HStack(spacing: PocketIonSpacing.xxs) {
+        HStack(spacing: PocketIonSpacing.s2) {
             ForEach(options, id: \.self) { option in
                 let isSelected = (option == selected)
                 Button {
@@ -181,8 +181,8 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                     }
                 } label: {
                     Text(label(option))
-                        .pocketIonFont(isSelected ? .chrome : .secondary, maxPointSize: 16)
-                        .fontWeight(isSelected ? .semibold : .regular)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .fontWeight(isSelected ? .semibold : .medium)
                         .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -205,7 +205,7 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(PocketIonSpacing.xxs)
+        .padding(3)
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(trackBackground)
@@ -509,7 +509,7 @@ public struct AntigravityIconBadge<Content: View>: View {
 }
 
 public extension AntigravityIconBadge where Content == AnyView {
-    /// Standard single-glyph SF Symbol badge inside the `34×28pt` Liquid Glass Tinted Capsule (`15pt` optical safe zone).
+    /// Standard single-glyph SF Symbol badge inside the `34×28pt` Liquid Glass Tinted Capsule.
     init(
         systemName: String,
         tone: AntigravityIconTone,

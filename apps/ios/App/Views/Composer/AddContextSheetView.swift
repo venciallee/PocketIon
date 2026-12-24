@@ -657,7 +657,7 @@ public struct AddContextSheetView: View {
                     HStack(spacing: PocketIonSpacing.s10) {
                         if let onPickPhotos {
                             PocketIonSheetActionTile(
-                                systemImage: "photo.on.rectangle.angled",
+                                systemImage: "photo.fill",
                                 slot: .coral,
                                 title: lang.t("Photos", "相册"),
                                 subtitle: lang.t("Photo Library", "照片图库"),
@@ -682,7 +682,7 @@ public struct AddContextSheetView: View {
                 }
 
                 // 2. Workspace & tools (Board 091)
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                     if !isCloudSession {
                         PocketIonSectionEyebrow(lang.t("Workspace & tools", "工作区与工具")) {
                             PocketIonStatusChip(
@@ -860,7 +860,7 @@ public struct AddContextSheetView: View {
                 )
             }
             .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.top, PocketIonSpacing.s4)
+            .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s20)
         }
         .antigravitySoftVerticalScrollEdges()
@@ -1730,7 +1730,7 @@ private struct AddContextConversationConfigCard: View {
     var body: some View {
         let preset = activePermissionPreset
 
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(
                 isNewConversationContext
                     ? lang.t("New conversations", "新对话默认")
@@ -1749,8 +1749,7 @@ private struct AddContextConversationConfigCard: View {
                         minHeight: PocketIonSpacing.streamCardMinHeight
                     ) {
                         Text(preset.localizedTitle(for: lang))
-                            .pocketIonFont(.chrome, maxPointSize: 16)
-                            .fontWeight(.regular)
+                            .pocketIonFont(.subhead, maxPointSize: 17)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                     }
