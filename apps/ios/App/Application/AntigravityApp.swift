@@ -55,6 +55,8 @@ public struct AntigravityApp: App {
                 defaults.removeObject(forKey: "antigravity.ios.permissionPreset.local")
                 defaults.removeObject(forKey: "antigravity.ios.permissionPreset.remote")
                 defaults.removeObject(forKey: "antigravity.kmp.composerDrafts.v1")
+                // Without this, a test can pass on the name that an earlier test saved.
+                defaults.removeObject(forKey: "antigravity.userDisplayName.v1")
                 // The on-disk projection cache (Swift LocalProjectionStore and KMP kmp_storage) also
                 // survives a relaunch. A summary cached by the previous test, or by the previous
                 // iteration of the same test, can then win over the mock server's fresh one (the mock's

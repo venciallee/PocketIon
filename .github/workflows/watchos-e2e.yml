@@ -1,0 +1,55 @@
+name: Apple Watch Simulator E2E
+
+# Called by macos-xcode-verify.yml and batch-e2e.yml next to their iPhone job, so the two suites run at the
+# same time and a failure in one is rerun without the other. Can also be started by hand for the Watch alone.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  watchos-simulator-e2e:
+    name: Apple Watch Simulator XCUITest + Screens + Device Build
+    runs-on: xcode-27
+    # A pass takes about 45 minutes. After simulator errors the runner makes a second attempt.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Select stable Xcode 27.x (iOS 27 SDK)
+        run: |
+          set -euo pipefail
+          bash scripts/select-xcode.sh 27
+          swift --version
+
+      - name: Install XcodeGen & Pillow
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          fi
+          python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
+
+      # The Watch app doesn't link the KMP framework, so nothing from shared/ is built here.
+      - name: "[Gate 3c] Apple Watch Simulator XCUITests, W01-W08 Screens & Device Build"
+        run: |
+          set -euo pipefail
+          mkdir -p verification/output/real-simulator/watch
+          PYTHONUNBUFFERED=1 python3 verification/watchos-simulator-runner.py \
+            2>&1 | tee verification/output/real-simulator/watch/watch-runner.log
+
+      - name: Upload Apple Watch Logs & Screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: watchos-simulator-verification
+          path: verification/output/real-simulator/watch/
+          if-no-files-found: warn
+          retention-days: 14

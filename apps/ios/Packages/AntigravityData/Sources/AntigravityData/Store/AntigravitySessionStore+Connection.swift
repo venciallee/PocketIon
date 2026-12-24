@@ -2606,7 +2606,7 @@ extension AntigravitySessionStore {
                 )
             }
         }
-        if admitAuxMetadata && userDisplayName == nil &&
+        if userDisplayName == nil &&
             (activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost) {
             Task { [weak self] in
                 await self?.refreshUserProfile()
@@ -5111,7 +5111,14 @@ extension AntigravitySessionStore {
     /// `AntigravityRPCClient` ONLY when KMP does not support native user profile).
     public func refreshUserProfile() async {
         guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
-        if shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
+        let target = activeLocalOriginInstanceUuid
+        if userDisplayName == nil {
+            // While the name is missing, this small read also goes out on a slow link and in Low Power
+            // Mode. The first handshake counts as the link's response time, so after a slow one the
+            // greeting would otherwise stay without a name.
+            guard !isNetworkingSuspended, isDeviceNetworkReachable,
+                  kmpEngine?.shouldAdmitRequest(hostId: target, isInteractiveOrEssential: true) ?? true else { return }
+        } else if shouldShedAuxiliaryMetadata(forTarget: target) {
             return
         }
         let knownLocalCloudHostOffline = activeHost.channel == .cloudRelay
@@ -5121,6 +5128,7 @@ extension AntigravitySessionStore {
         if knownLocalCloudHostOffline {
             return
         }
+        let generation = hostSwitchGeneration
         var resolvedName: String? = nil
         if let engine = kmpEngine {
             resolvedName = await engine.fetchUserDisplayName()
@@ -5136,6 +5144,8 @@ extension AntigravitySessionStore {
            let client = rpcClient {
             resolvedName = await client.fetchUserProfile()?.displayName
         }
+        // A late answer must not bring back the name after a disconnect.
+        guard hostSwitchGeneration == generation else { return }
         if let clean = UserGreetingFormatter.formatGreetingName(resolvedName) {
             userDisplayName = clean
             if !isVerificationMode {
