@@ -1291,6 +1291,13 @@ extension AntigravitySessionStore {
                         let latencySuffix = lastPingLatencyMs.map { " · \($0)ms" } ?? ""
                         connectionStatusText = "Connected · \(activeHost.hostname)\(latencySuffix)"
                     }
+                    if userDisplayName == nil {
+                        // The read after connecting can fail. As on Android, each sync that reaches the
+                        // host asks again while the name is missing.
+                        Task { [weak self] in
+                            await self?.refreshUserProfile()
+                        }
+                    }
                 }
             }
 

@@ -61,6 +61,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
 import kotlin.test.Test
@@ -590,6 +591,77 @@ class CoreDomainStoreTest {
             coordinator.disconnectAndClearCredentials()
             assertEquals(null, coordinator.connectionState.value.userDisplayName)
             assertEquals(null, AntigravityCoreCoordinator(preferencesStore = prefs).connectionState.value.userDisplayName)
+        }
+    }
+
+    @Test
+    fun testSyncAsksAgainForAMissingUserDisplayName() = runTest {
+        withContext(Dispatchers.Default) {
+            val rawUuid = "a1b2c3d4-0002-4000-8000-000000000002-v2"
+            val answersName = MutableStateFlow(false)
+            val nameRequests = MutableStateFlow(0)
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = runCatching { request.body.toByteArray().decodeToString() }.getOrDefault("")
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$rawUuid",["Studio-Mac","2.33.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && bodyText.contains("GetUserStatus") && !answersName.value -> {
+                        nameRequests.update { it + 1 }
+                        respond("", HttpStatusCode.InternalServerError)
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val jsonPayload = when {
+                            bodyText.contains("GetUserStatus") -> """{"userStatus":{"name":"Vencial Lee"}}"""
+                            bodyText.contains("GetWorkspaceInfos") ->
+                                """{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-agent","displayName":"demo-agent"}]}"""
+                            bodyText.contains("GetAllCascadeTrajectories") -> """{"trajectorySummaries":{}}"""
+                            else -> """{"projects":[]}"""
+                        }
+                        val b64 = ByteString.of(*jsonPayload.encodeToByteArray()).base64()
+                        respond(
+                            content = """["$b64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                scope = this,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            coordinator.connectCloudRelay(
+                relayUrlString = "https://antigravity.google.com/r/$rawUuid",
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                relayApiKey = "AI" + "zaSyMISSINGNAME00000000000000000000000",
+                startSummaryStream = false,
+            )
+            withTimeout(5_000L) { nameRequests.first { it > 0 } }
+            assertEquals(null, coordinator.connectionState.value.userDisplayName)
+
+            answersName.value = true
+            coordinator.refreshWorkspacesAndSummaries()
+            val name = withTimeoutOrNull(5_000L) {
+                coordinator.connectionState.first { it.userDisplayName != null }.userDisplayName
+            }
+            assertEquals("Vencial", name)
+            coordinator.disconnectAndClearCredentials()
         }
     }
 
