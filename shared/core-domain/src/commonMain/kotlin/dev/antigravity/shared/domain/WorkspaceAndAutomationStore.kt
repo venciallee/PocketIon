@@ -1940,6 +1940,7 @@ public class WorkspaceAndAutomationStore(
                 deferred.complete(normalizedSnapshot)
                 return normalizedSnapshot
             } else {
+                // The host answered: a folder without branches is not one that is still being read.
                 val fallbackSnapshot = RepoBranchesSnapshot(
                     repoUri = AntigravityCloudDetector.normalizeWorkspaceUri(trimmedUri, isCloud = false),
                     branches = cached?.branches.orEmpty(),
@@ -1947,15 +1948,16 @@ public class WorkspaceAndAutomationStore(
                 )
                 _state.update { prev ->
                     prev.copy(
-                        repoBranchesByKey = if (cached != null) prev.repoBranchesByKey + (key to fallbackSnapshot) else prev.repoBranchesByKey,
+                        repoBranchesByKey = prev.repoBranchesByKey + (key to fallbackSnapshot),
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
                         repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
                     )
                 }
-                deferred.complete(cached)
-                return cached
+                val answer = cached ?: fallbackSnapshot
+                deferred.complete(answer)
+                return answer
             }
         } catch (e: CancellationException) {
             _state.update { prev ->

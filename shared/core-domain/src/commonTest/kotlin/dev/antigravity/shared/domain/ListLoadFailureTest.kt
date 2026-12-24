@@ -86,6 +86,21 @@ class ListLoadFailureTest {
         }
     }
 
+    @Test
+    fun aHostWithoutBranchesHasAnswered() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = WorkspaceAndAutomationStore()
+            val key = RepoBranchesSnapshot.cacheKey(REPO, null)
+
+            store.fetchRepoBranches(clientResponding(HttpStatusCode.BadGateway), REPO, forceRefresh = true)
+            assertNull(store.state.value.repoBranchesByKey[key])
+
+            store.fetchRepoBranches(clientResponding(HttpStatusCode.OK, "{}"), REPO, forceRefresh = true)
+            assertEquals(emptyList(), store.state.value.repoBranchesByKey[key]?.branches)
+            assertNull(store.state.value.repoBranchErrorByKey[key])
+        }
+    }
+
     private fun clientResponding(status: HttpStatusCode, body: String = "host error"): AntigravityKmpRpcClient {
         val engine = MockEngine { respond(body, status, headersOf(HttpHeaders.ContentType, "application/json")) }
         return AntigravityKmpRpcClient(
