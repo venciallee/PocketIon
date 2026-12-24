@@ -99,6 +99,8 @@ public data class WorkspaceAndAutomationState(
     public val loadingRepoBranchKeys: Set<String> = emptySet(),
     public val refreshingRepoBranchKeys: Set<String> = emptySet(),
     public val repoBranchErrorByKey: Map<String, String> = emptyMap(),
+    /** The keys of [repoBranchErrorByKey] whose host answered with 401 or 403. */
+    public val repoBranchRefusedKeys: Set<String> = emptySet(),
     public val homeBranchSelectionByProjectId: Map<String, HomeBranchSelection> = emptyMap(),
 ) {
     /** Hosts that failed to answer, as opposed to [offlineAutomationHostNames]. */
@@ -1725,6 +1727,7 @@ public class WorkspaceAndAutomationStore(
                     hasLoadedAutomations = prev.hasLoadedAutomations && prev.automationsLoadError == null,
                     automationsLoadError = null,
                     repoBranchErrorByKey = emptyMap(),
+                    repoBranchRefusedKeys = emptySet(),
                 )
             }
         }
@@ -1795,6 +1798,7 @@ public class WorkspaceAndAutomationStore(
             prev.copy(
                 repoBranchesByKey = prev.repoBranchesByKey + (key to snapshot),
                 repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
             )
         }
     }
@@ -1824,6 +1828,7 @@ public class WorkspaceAndAutomationStore(
                     loadingRepoBranchKeys = emptySet(),
                     refreshingRepoBranchKeys = emptySet(),
                     repoBranchErrorByKey = emptyMap(),
+                    repoBranchRefusedKeys = emptySet(),
                     homeBranchSelectionByProjectId = emptyMap(),
                 )
             }
@@ -1893,6 +1898,7 @@ public class WorkspaceAndAutomationStore(
                 loadingRepoBranchKeys = if (hasCached) prev.loadingRepoBranchKeys else prev.loadingRepoBranchKeys + key,
                 refreshingRepoBranchKeys = if (hasCached) prev.refreshingRepoBranchKeys + key else prev.refreshingRepoBranchKeys,
                 repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
             )
         }
 
@@ -1928,6 +1934,7 @@ public class WorkspaceAndAutomationStore(
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
                     )
                 }
                 deferred.complete(normalizedSnapshot)
@@ -1944,6 +1951,7 @@ public class WorkspaceAndAutomationStore(
                         loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                         refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                         repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                        repoBranchRefusedKeys = prev.repoBranchRefusedKeys - key,
                     )
                 }
                 deferred.complete(cached)
@@ -1961,11 +1969,13 @@ public class WorkspaceAndAutomationStore(
         } catch (e: Throwable) {
             val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
                 .ifBlank { e.message ?: "Couldn't load branches" }
+            val isRefused = DiffLoadFailure.from(e, unsupportedMessage = "").kind == DiffLoadFailure.Kind.AUTH
             _state.update { prev ->
                 prev.copy(
                     loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
                     refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
                     repoBranchErrorByKey = prev.repoBranchErrorByKey + (key to message),
+                    repoBranchRefusedKeys = if (isRefused) prev.repoBranchRefusedKeys + key else prev.repoBranchRefusedKeys - key,
                 )
             }
             deferred.complete(cached)

@@ -42,6 +42,13 @@ public data class ReviewAndVcsState(
     public val isLoadingTurnDiff: Boolean = false,
     /** Why the last live turn-diff load failed (cleared on the next attempt); `diffs` may still hold a fallback. */
     public val turnDiffLoadFailure: DiffLoadFailure? = null,
+    /**
+     * Why the last read of the artifacts failed, so that this never reads as "no artifacts". It stays until a read
+     * succeeds. Never [DiffLoadFailure.Kind.UNSUPPORTED]: such a host's artifacts all come from the steps.
+     */
+    public val artifactsLoadFailure: DiffLoadFailure? = null,
+    /** The conversation [artifacts] belong to. */
+    internal val artifactsCascadeId: String = "",
 ) {
     public val selectedArtifact: ArtifactSnapshot?
         get() = artifacts.firstOrNull { it.artifactPath == selectedArtifactPath } ?: artifacts.firstOrNull()
@@ -51,8 +58,8 @@ public data class ReviewAndVcsState(
 }
 
 /**
- * Why a live turn-diff load failed, rendered inline by the diff screens so a failure never reads
- * as "no changed files".
+ * Why a live load of changes or artifacts failed, rendered inline so a failure never reads
+ * as "no changed files" or "no artifacts".
  */
 public data class DiffLoadFailure(
     public val kind: Kind,
@@ -62,7 +69,7 @@ public data class DiffLoadFailure(
         /** HTTP 401/403: the host rejected this session. */
         AUTH,
 
-        /** The host does not implement `GetTurnDiff`; retrying will not help. */
+        /** The host does not implement the method; retrying will not help. */
         UNSUPPORTED,
         OTHER,
     }
@@ -133,14 +140,18 @@ public class ReviewAndVcsStore(
         cascadeId: String,
         fallbackSteps: List<CascadeStep> = emptyList(),
     ): List<ArtifactSnapshot> {
+        var failure: DiffLoadFailure? = null
         val remote = if (client != null) {
             try {
                 client.getArtifactSnapshots(cascadeId)
             } catch (c: CancellationException) {
                 throw c
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
                 // Cloud Direct and older hosts may not implement GetArtifactSnapshots; fall back to step artifacts.
-                emptyList()
+                failure = DiffLoadFailure.from(e, unsupportedMessage = "")
+                    .takeIf { it.kind != DiffLoadFailure.Kind.UNSUPPORTED }
+                // What was read before stays.
+                _state.value.takeIf { failure != null && it.artifactsCascadeId == cascadeId }?.artifacts.orEmpty()
             }
         } else {
             emptyList()
@@ -156,6 +167,8 @@ public class ReviewAndVcsStore(
                 artifacts = merged,
                 selectedArtifactPath = nextSelected,
                 lastCapabilityError = null,
+                artifactsLoadFailure = failure,
+                artifactsCascadeId = cascadeId,
             )
         }
         return merged
@@ -237,6 +250,8 @@ public class ReviewAndVcsStore(
                 selectedDiffLineNumber = -1,
                 lastCapabilityError = null,
                 turnDiffLoadFailure = null,
+                artifactsLoadFailure = null,
+                artifactsCascadeId = "",
             )
         }
     }
