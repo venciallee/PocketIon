@@ -350,6 +350,9 @@ jobs:
           git add docs/images/screenshots README.md CHANGELOG.md
           git commit -m "chore(docs): refresh visual showcase & UE changelog (${VERSION})"
           gh auth setup-git
+          # main moves while the captures run, and GITHUB_TOKEN can't push a base whose workflows differ from main's.
+          git fetch origin main
+          git rebase --onto FETCH_HEAD HEAD~1
           git push -u origin "${BRANCH}" --force-with-lease
 
           EXISTING_PR="$(gh pr list -R "${GITHUB_REPOSITORY}" --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"

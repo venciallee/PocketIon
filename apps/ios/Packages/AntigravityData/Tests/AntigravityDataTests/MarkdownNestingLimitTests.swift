@@ -232,11 +232,7 @@ final class MarkdownNestingLimitTests: XCTestCase {
                     XCTAssertFalse(AntigravityMarkdownParser.parse(markdown).isEmpty)
                     return Date().timeIntervalSince(begin)
                 }
-                _ = time(50)
-                let small = time(500)
-                let large = time(2_000)
-                // Four times the text: about four times the time. Sixteen would be quadratic.
-                XCTAssertLessThan(large, max(small, 0.005) * 10, start + sample)
+                XCTAssertLinearTime(start + sample, from: 500, time: time)
             }
         }
     }

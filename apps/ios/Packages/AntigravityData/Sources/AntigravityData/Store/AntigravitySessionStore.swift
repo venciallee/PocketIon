@@ -1524,19 +1524,12 @@ public final class AntigravitySessionStore {
     /// Bidirectional Desktop <-> Mobile version compatibility assessment for the active host.
     /// Strictly non-blocking: never locks out chat or approvals by version number alone.
     public var desktopVersionCompatibility: DesktopCompatibilityAssessment {
-        guard !isVerificationMode, (hasPairedBackend || isLiveBackendConnected) else {
-            return DesktopCompatibilityAssessment(
-                action: .compatible,
-                isBlocking: false,
-                serverVersion: activeHost.version,
-                range: .current,
-                dismissKey: nil
-            )
-        }
-        let hostOffline = !activeHost.isOnline && !isLiveBackendConnected
+        // Without a paired computer there is nothing to prompt about, as with one that is offline.
+        let hasHost = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+        let isReachable = activeHost.isOnline || isLiveBackendConnected
         return DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion: activeHost.version,
-            isHostOffline: hostOffline,
+            isHostOffline: !hasHost || !isReachable,
             capabilityProfile: activeHostCapabilities,
             recentProtocolError: lastProtocolCompatibilityError,
             range: .current

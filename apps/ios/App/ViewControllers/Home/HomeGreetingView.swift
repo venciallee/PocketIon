@@ -128,6 +128,14 @@ private struct HomeGreetingLayout: Layout {
     /// The path is worked out once per set of sizes, not per frame.
     struct Cache {
         var geometry: HomeGreetingGeometry?
+        var title: BalancedTitle?
+    }
+
+    /// The narrowest width that keeps the title's number of lines, so that they come out about equally long.
+    struct BalancedTitle {
+        let room: CGFloat
+        let ideal: CGSize
+        let width: CGFloat
     }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -161,10 +169,11 @@ private struct HomeGreetingLayout: Layout {
         let textSize = ProposedViewSize(width: textWidth(in: width), height: nil)
         let leading = geometry.helloLeading(at: progress)
         place(1, x: leading, y: geometry.helloTop(at: progress), textSize)
+        let title = titleSize(in: width, title: subviews[2], cache: &cache)
         subviews[2].place(
             at: CGPoint(x: bounds.midX, y: bounds.minY + geometry.titleTop),
             anchor: .top,
-            proposal: titleSize(in: width)
+            proposal: title
         )
         place(3, x: leading, y: geometry.countsTop(at: progress), textSize)
         place(4, x: 0, y: geometry.listsTop(at: progress), ProposedViewSize(width: width, height: nil))
@@ -173,11 +182,12 @@ private struct HomeGreetingLayout: Layout {
     private func resolvedGeometry(width: CGFloat, subviews: Subviews, cache: inout Cache) -> HomeGreetingGeometry {
         let text = ProposedViewSize(width: textWidth(in: width), height: nil)
         let hello = subviews[1].sizeThatFits(text)
+        let title = titleSize(in: width, title: subviews[2], cache: &cache)
         let input = HomeGreetingGeometry.Input(
             width: width,
             helloWidth: hello.width,
             helloHeight: hello.height,
-            titleHeight: subviews[2].sizeThatFits(titleSize(in: width)).height,
+            titleHeight: subviews[2].sizeThatFits(title).height,
             countsHeight: subviews[3].sizeThatFits(text).height
         )
         if let known = cache.geometry, known.input == input { return known }
@@ -191,8 +201,29 @@ private struct HomeGreetingLayout: Layout {
         max(0, width - HomeGreetingGeometry.smallTextLeading)
     }
 
-    private func titleSize(in width: CGFloat) -> ProposedViewSize {
-        ProposedViewSize(width: max(0, width - 2 * PocketIonSpacing.s12), height: nil)
+    private func titleSize(in width: CGFloat, title: LayoutSubview, cache: inout Cache) -> ProposedViewSize {
+        let room = max(0, width - 2 * PocketIonSpacing.s12)
+        let ideal = title.sizeThatFits(.unspecified)
+        if let known = cache.title, known.room == room, known.ideal == ideal {
+            return ProposedViewSize(width: known.width, height: nil)
+        }
+        let balanced = balancedWidth(of: title, in: room)
+        cache.title = BalancedTitle(room: room, ideal: ideal, width: balanced)
+        return ProposedViewSize(width: balanced, height: nil)
+    }
+
+    private func balancedWidth(of title: LayoutSubview, in room: CGFloat) -> CGFloat {
+        func height(at width: CGFloat) -> CGFloat {
+            title.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        }
+        let target = height(at: room)
+        var tooNarrow = room / 2
+        var fits = room
+        while fits - tooNarrow > 2 {
+            let middle = (tooNarrow + fits) / 2
+            if height(at: middle) > target { tooNarrow = middle } else { fits = middle }
+        }
+        return fits.rounded(.up)
     }
 
     private func resolvedWidth(_ proposed: CGFloat?) -> CGFloat {

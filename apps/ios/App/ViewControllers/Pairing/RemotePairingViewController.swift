@@ -238,15 +238,17 @@ public struct RemotePairingViewController: View {
             }
             return lang.t("Not Connected", "未连接")
         }()
-        let hostLeadingSymbol: String = conn.isDemoMode
-            ? "play.circle.fill"
-            : (conn.isOnlineConnected
-                ? "laptopcomputer"
-                : (conn.isCloudOnlyOnline
-                    ? "cloud.fill"
-                    : (conn.isOfflinePaired
-                        ? (conn.isGoogleAuthExpired ? "person.crop.circle.badge.exclamationmark" : "wifi.slash")
-                        : "qrcode")))
+        // The computer keeps its icon while offline; the colour says the state.
+        let hostBadge: AntigravityIconBadge<AnyView> = {
+            let slot = conn.heroSlot
+            if conn.isDemoMode { return AntigravityIconBadge(systemName: "play.circle.fill", slot: slot) }
+            if conn.isOnlineConnected { return AntigravityIconBadge(glyph: .laptop, slot: slot) }
+            if conn.isCloudOnlyOnline { return AntigravityIconBadge(systemName: "cloud.fill", slot: slot) }
+            guard conn.isOfflinePaired else { return AntigravityIconBadge(systemName: "qrcode", slot: slot) }
+            return conn.isGoogleAuthExpired
+                ? AntigravityIconBadge(systemName: "person.crop.circle.badge.exclamationmark", slot: slot)
+                : AntigravityIconBadge(glyph: .laptop, slot: slot)
+        }()
         let activePermissionSummary = store.permissionPreset(isRemote: false).localizedTitle(for: lang)
         let notificationsSummary = store.appearancePreferences.notificationsEnabled
             ? lang.t("On", "已开启")
@@ -268,7 +270,7 @@ public struct RemotePairingViewController: View {
                         settingsNavigationRow(
                             title: lang.t("Appearance", "外观"),
                             value: store.appearancePreferences.appearanceMode.localizedTitle(for: lang),
-                            leading: .badge(systemName: "circle.lefthalf.filled", slot: .violet),
+                            leading: .badge(glyph: .contrast, slot: .violet),
                             accessibilityId: "row-settings-appearance"
                         ) {
                             activeSubpage = .appearance
@@ -279,7 +281,7 @@ public struct RemotePairingViewController: View {
                         settingsNavigationRow(
                             title: lang.t("Language", "语言"),
                             value: lang.displayLabel,
-                            leading: .badge(systemName: "globe", slot: .cyan),
+                            leading: .badge(glyph: .globe, slot: .cyan),
                             accessibilityId: "row-settings-language"
                         ) {
                             activeSubpage = .language
@@ -315,7 +317,7 @@ public struct RemotePairingViewController: View {
                         settingsNavigationRow(
                             title: lang.t("Mid-turn messages", "运行中消息"),
                             value: midTurnSummary,
-                            leading: .badge(systemName: "text.badge.plus", slot: .ionBlue),
+                            leading: .badge(glyph: .queue, slot: .ionBlue),
                             accessibilityId: "row-settings-midturn"
                         ) {
                             activeSubpage = .midTurn
@@ -331,7 +333,7 @@ public struct RemotePairingViewController: View {
                             activeSubpage = .hosts
                         } label: {
                             hostsRootSummaryRow(
-                                symbol: hostLeadingSymbol,
+                                badge: hostBadge,
                                 slot: conn.heroSlot,
                                 subtitle: hostSubtitleValue
                             )
@@ -543,7 +545,6 @@ public struct RemotePairingViewController: View {
                         Task { await store.refreshHostCapabilitiesFromClient() }
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .compactLarge)
             }
         }
     }
@@ -600,12 +601,12 @@ public struct RemotePairingViewController: View {
     // MARK: - Root Rows & Recovery Strip
 
     private func hostsRootSummaryRow(
-        symbol: String,
+        badge: AntigravityIconBadge<AnyView>,
         slot: PocketIonAccentSlot,
         subtitle: String
     ) -> some View {
         HStack(spacing: 0) {
-            AntigravityIconBadge(systemName: symbol, slot: slot)
+            badge
                 .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
@@ -1182,7 +1183,10 @@ public struct RemotePairingViewController: View {
         let isRefreshingThisHost = store.isRefreshingHost(instanceId: inst.uuid, hostname: inst.name)
         let isDeletingThisHost = store.deletingHostIds.contains(inst.uuid)
         let isRemovable = !isInstOnline && !isDeletingThisHost && store.canRemoveOfflineHost(instanceId: inst.uuid)
-        let hostSymbol = inst.name.lowercased().contains("imac") ? "desktopcomputer" : "laptopcomputer"
+        let isDesktopMac = inst.name.lowercased().contains("imac")
+        let hostLeading: PocketIonRowLeading = isDesktopMac
+            ? .badge(systemName: "desktopcomputer", slot: state.hostStatusSlot())
+            : .badge(glyph: .laptop, slot: state.hostStatusSlot())
         let subtitle: String = isDeletingThisHost
             ? lang.t("Removing…", "正在移除…")
             : (isInstOnline && state != .fresh ? state.hostStatusText(lang) : isInstOnline
@@ -1213,7 +1217,7 @@ public struct RemotePairingViewController: View {
                 }
             } label: {
                 PocketIonListRow(
-                    leading: .badge(systemName: hostSymbol, slot: state.hostStatusSlot()),
+                    leading: hostLeading,
                     title: inst.name,
                     subtitle: subtitle
                 ) {
@@ -1271,7 +1275,7 @@ public struct RemotePairingViewController: View {
             CompactContextPreviewCard(
                 title: inst.name,
                 subtitle: subtitle,
-                systemImage: hostSymbol,
+                systemImage: isDesktopMac ? "desktopcomputer" : "laptopcomputer",
                 accentSlot: state.hostStatusSlot()
             )
         }
@@ -1852,24 +1856,9 @@ public struct RemotePairingViewController: View {
 
     private var settingsVersionsRow: some View {
         let assessment = store.desktopVersionCompatibility
-        let subtitle: String = {
-            switch assessment.settingsStatus {
-            case .compatible:
-                return "Antigravity \(assessment.serverVersion ?? "–")"
-            case .updatePC:
-                return lang.t(
-                    "Antigravity \(assessment.serverVersion ?? "–") · recommended \(assessment.range.maxVerifiedDesktopVersion)",
-                    "Antigravity \(assessment.serverVersion ?? "–") · 建议 \(assessment.range.maxVerifiedDesktopVersion)"
-                )
-            case .updateApp:
-                return lang.t(
-                    "Antigravity \(assessment.serverVersion ?? "–") · newer than tested",
-                    "Antigravity \(assessment.serverVersion ?? "–") · 高于已验证版本"
-                )
-            case .checkVersions:
-                return lang.t("Antigravity version unknown", "桌面端版本未知")
-            }
-        }()
+        // Which version it needs is in the sheet; the app's own is in About.
+        let subtitle = assessment.serverVersion.map { "Antigravity \($0)" }
+            ?? lang.t("Antigravity version unknown", "桌面端版本未知")
         let statusLabel: String = {
             switch assessment.settingsStatus {
             case .compatible: return lang.t("Compatible", "兼容")
@@ -1878,8 +1867,15 @@ public struct RemotePairingViewController: View {
             case .checkVersions: return lang.t("Check versions", "检查版本")
             }
         }()
-        // Colour only when there is something to do; a match is a plain fact.
-        let needsAction = assessment.settingsStatus == .updatePC || assessment.settingsStatus == .updateApp
+        // Colour only when something on the computer is missing; a match is a plain fact.
+        let isMatch = assessment.settingsStatus == .compatible
+        let statusColor: Color = {
+            switch assessment.settingsStatus {
+            case .updatePC: return PocketIonAccentSlot.amber.textColor
+            case .updateApp: return AntigravityTheme.inkReading
+            case .compatible, .checkVersions: return AntigravityTheme.inkSecondary
+            }
+        }()
         return Button {
             AntigravityHaptics.selection()
             presentModalSheet(.versionsGuide)
@@ -1890,10 +1886,15 @@ public struct RemotePairingViewController: View {
                 subtitle: subtitle,
                 showsChevron: true
             ) {
-                Text(statusLabel)
-                    .pocketIonFont(needsAction ? .subheadSemibold : .subhead, maxPointSize: 18)
-                    .foregroundStyle(needsAction ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if assessment.settingsStatus == .updatePC {
+                        PocketIonStatusDot(slot: .amber, diameter: 7)
+                    }
+                    Text(statusLabel)
+                        .pocketIonFont(isMatch ? .subhead : .footnoteSemibold, maxPointSize: 18)
+                        .foregroundStyle(statusColor)
+                        .lineLimit(1)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -1912,7 +1913,7 @@ public struct RemotePairingViewController: View {
                 settingsNavigationRow(
                     title: lang.t("Feedback", "问题反馈"),
                     value: "",
-                    leading: .badge(systemName: "ellipsis.message.fill", slot: .cyan),
+                    leading: .badge(glyph: .chat, slot: .cyan),
                     accessibilityId: "row-settings-feedback"
                 ) {
                     presentModalSheet(.feedbackIssue)
