@@ -51,6 +51,53 @@ WATCH_SCENES: list[tuple[str, str]] = [
     ("W08_APPROVAL_NOTIFICATION", "W08 Approval"),
 ]
 
+# Failures that come from the simulator itself, not from an assertion.
+SIMULATOR_FAILURES = (
+    "hung before establishing connection",
+    "Failed to launch",
+    "Timed out while launching",
+    "Lost connection to the test runner",
+    "Test runner exited before starting test execution",
+)
+# A launch that timed out leaves a half-started app behind, and the next launches trip over it. On their own these
+# could also be a crash of the app, so they count only in a log that has one of the failures above.
+SIMULATOR_AFTERSHOCKS = (
+    "does not have a process ID",
+    "Failed to get background assertion for target app",
+    "Failed to terminate",
+)
+
+
+def simulator_failures(log_text: str) -> list[str]:
+    """What the simulator did wrong, if that is all that failed; empty if any test failed for another reason."""
+    found = [marker for marker in SIMULATOR_FAILURES if marker in log_text]
+    if not found:
+        return []
+    known = SIMULATOR_FAILURES + SIMULATOR_AFTERSHOCKS
+    errors = [line for line in log_text.splitlines() if ": error: -[" in line]
+    return found if all(any(marker in line for marker in known) for line in errors) else []
+
+
+def run_self_test() -> int:
+    def log(*messages: str) -> str:
+        return "\n".join(f"WatchUITests.swift:45: error: -[WatchUITests testA] : {message}" for message in messages)
+
+    timeout = "Failed to launch <App> via Xcode: Timed out while launching application via Xcode."
+    aftershocks = (
+        "Application 'watchkitapp' does not have a process ID",
+        "Failed to get background assertion for target app with pid 1: No failure details provided",
+        "Failed to terminate watchkitapp:1: Failed to terminate watchkitapp:0",
+    )
+    assertion = "XCTAssertTrue failed - The last reply must start at the top"
+    assert simulator_failures(log(timeout))
+    assert simulator_failures(log(timeout, *aftershocks))
+    assert not simulator_failures(log(*aftershocks)), "without a launch that timed out it may be a crash"
+    assert not simulator_failures(log(timeout, *aftershocks, assertion)), "a failed assertion is a real result"
+    assert not simulator_failures(log(assertion))
+    assert not simulator_failures("")
+    print("watchos-simulator-runner self-test PASSED")
+    return 0
+
 
 def _stream_command(
     cmd: list[str],
@@ -453,7 +500,10 @@ def main() -> int:
         action="store_true",
         help="Skip generic/platform=watchOS device build check",
     )
+    parser.add_argument("--self-test", action="store_true", help="Check how failures are told apart, then exit")
     args = parser.parse_args()
+    if args.self_test:
+        return run_self_test()
 
     repo_root = Path(__file__).resolve().parents[1]
     out_dir = (repo_root / args.out_dir).resolve()
@@ -632,15 +682,7 @@ def main() -> int:
                 outcome = "timed out after 420 s (ignored)"
             print(f"  [WARM] XCUITest warm-up launch: {outcome} in {round(time.monotonic() - t_warm, 1)}s", flush=True)
 
-        # Failures that come from the simulator itself, not from an assertion. When the whole
-        # attempt fails with one of these, reboot the simulator and run the suite once more.
-        infra_markers = (
-            "hung before establishing connection",
-            "Failed to launch",
-            "Timed out while launching",
-            "Lost connection to the test runner",
-            "Test runner exited before starting test execution",
-        )
+        # When only the simulator failed, reboot it and run the suite once more.
         for attempt in (1, 2):
             _warm_watch_app()
             _warm_xctest_launch_path()
@@ -665,12 +707,8 @@ def main() -> int:
                 break
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 log_text = uitest_log.read_text(encoding="utf-8", errors="replace") if uitest_log.exists() else ""
-                infra = [m for m in infra_markers if m in log_text]
-                # Only when every failure is a launch or connection failure. An assertion that
-                # failed (even next to a launch timeout that passed on retry) is a real result.
-                error_lines = [line for line in log_text.splitlines() if ": error: -[" in line]
-                assertion_failures = [line for line in error_lines if not any(m in line for m in infra_markers)]
-                if attempt == 2 or not infra or assertion_failures:
+                infra = simulator_failures(log_text)
+                if attempt == 2 or not infra:
                     raise
                 print(
                     f"  [RETRY] Watch suite failed on simulator errors ({', '.join(infra)}); "
