@@ -13,6 +13,8 @@ public enum WatchVerificationFixtures {
     public static let rateLimiterCascadeId = "cas-rate-limiter"
     public static let darkModeCascadeId = "cas-dark-mode-settings"
     public static let upgradeGoCascadeId = "cas-upgrade-go-125"
+    public static let readCascadeId = "cas-config-keys"
+    public static let failedCascadeId = "cas-flaky-test"
 
     public static func makeDevices() -> [WatchDeviceSnapshot] {
         [
@@ -373,6 +375,28 @@ public enum WatchVerificationFixtures {
             sessions: sessions,
             activeApproval: approval
         )
+    }
+
+    /// `--watch-finished`: one that was read and one that failed, next to the unread one of `makeSnapshot`.
+    public static func makeFinishedSessions() -> [WatchSessionSnapshot] {
+        let items: [(id: String, title: String, status: WatchSessionStatus, subtitle: String)] = [
+            (readCascadeId, "Rename the config keys", .done, "Done"),
+            (failedCascadeId, "Fix flaky test", .error, "Failed"),
+        ]
+        return items.map { item in
+            WatchSessionSnapshot(
+                cascadeId: item.id,
+                title: item.title,
+                status: item.status,
+                isCloud: false,
+                currentStepIndex: 3,
+                totalSteps: 3,
+                statusSubtitle: item.subtitle,
+                hasUnread: false,
+                hostId: "macbook-pro",
+                hostName: "MacBook Pro"
+            )
+        }
     }
 
     /// Sample Implementation Plan summary demonstrating `<= 3` points + `Proceed` primary CTA (Double Tap + wrist-unlock gated).

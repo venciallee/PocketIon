@@ -385,15 +385,18 @@ public struct WatchSessionsListView: View {
 
     private func markVariant(for session: WatchSessionSnapshot) -> WatchMarkVariant {
         if session.status == .done {
-            return .done
+            return .done(isUnread: session.hasUnread)
         }
         let hasQueued = !store.localQueuedMessages(for: session.cascadeId).isEmpty || session.latestQueuedBubble != nil
         if hasQueued {
-            return .cached(hasPendingApproval: false)
+            return .cached
         }
-        let sessionLink = store.linkState(for: session)
-        if !sessionLink.isOk {
-            return .cached(hasPendingApproval: session.status == .waitingApproval)
+        // Failed is still true without a connection. That it needs you may not be.
+        if session.status == .error {
+            return .error
+        }
+        guard store.linkState(for: session).isOk else {
+            return .cached
         }
         switch session.status {
         case .waitingApproval:
@@ -401,7 +404,7 @@ public struct WatchSessionsListView: View {
         case .running:
             return .running(isAnimated: !store.isVerificationMode)
         case .done:
-            return .done
+            return .done(isUnread: session.hasUnread)
         case .error:
             return .error
         case .idle:
