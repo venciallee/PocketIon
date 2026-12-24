@@ -1,5 +1,6 @@
 package dev.antigravity.android.core.ui.motion
 
+import android.content.Context
 import android.provider.Settings
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -56,6 +57,17 @@ import kotlin.math.PI
  */
 val LocalReducedMotion = compositionLocalOf { false }
 
+/** Whether the phone has its animations switched off (`Settings.Global.ANIMATOR_DURATION_SCALE == 0f`). */
+fun prefersReducedMotion(context: Context): Boolean = try {
+    Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+    ) == 0f
+} catch (_: Throwable) {
+    false
+}
+
 /**
  * Safely reads the system Animator Duration Scale so previews, Robolectric, and real Android
  * devices all resolve Reduce Motion without exceptions.
@@ -63,17 +75,7 @@ val LocalReducedMotion = compositionLocalOf { false }
 @Composable
 fun rememberPrefersReducedMotion(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        try {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            ) == 0f
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    return remember(context) { prefersReducedMotion(context) }
 }
 
 /**

@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -100,15 +101,14 @@ fun PocketIonBrandMark(
             .clearAndSetSemantics {},
     ) {
         val scale = this.size.minDimension / MARK_GRID
-        val strokeWidth = 2.2f * scale
         val ringStroke = Stroke(
-            width = strokeWidth,
+            width = BRAND_LINE_WIDTH * scale,
             cap = StrokeCap.Round,
             join = StrokeJoin.Round,
         )
 
         // Open ring (viewBox 0 0 24 24, radius 8.2 centered at (12, 12), upper-right gap ~55°)
-        val radius = 8.2f * scale
+        val radius = BRAND_RING_RADIUS * scale
         val center = Offset(12f * scale, 12f * scale)
         rotate(degrees = ringRotation(), pivot = center) {
             drawArc(
@@ -122,22 +122,10 @@ fun PocketIonBrandMark(
             )
         }
 
-        // Chevron `>`
-        val chevron = Path().apply {
-            moveTo(8.7f * scale, 9.5f * scale)
-            lineTo(11.2f * scale, 12.0f * scale)
-            lineTo(8.7f * scale, 14.5f * scale)
+        // The prompt `>_`
+        translate(left = center.x, top = center.y) {
+            drawPath(path = brandPromptPath(scale), color = tint, style = ringStroke)
         }
-        drawPath(path = chevron, color = tint, style = ringStroke)
-
-        // Underscore `_`
-        drawLine(
-            color = tint,
-            start = Offset(12.6f * scale, 14.7f * scale),
-            end = Offset(15.6f * scale, 14.7f * scale),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-        )
 
         // Optional status dot sitting cleanly in the ring's upper-right gap (cx=17.05, cy=5.54)
         if (statusDotColor != null) {
@@ -159,6 +147,36 @@ fun PocketIonBrandMark(
 /** The square the mark is drawn in: `mark.viewBox` in `assets/brand/icon-spec.json`. */
 private const val MARK_GRID = 24f
 
+/** The mark's ring, from its middle to the middle of its line, and the line of all of the mark. In steps of its grid. */
+const val BRAND_RING_RADIUS: Float = 8.2f
+const val BRAND_LINE_WIDTH: Float = 2.2f
+
+/** The mark's `>_` round (0, 0), the middle of the ring. One step of the mark's grid is [unit] long. */
+fun brandPromptPath(unit: Float): Path = Path().apply {
+    moveTo(-3.3f * unit, -2.5f * unit)
+    lineTo(-0.8f * unit, 0f)
+    lineTo(-3.3f * unit, 2.5f * unit)
+    moveTo(0.6f * unit, 2.7f * unit)
+    lineTo(3.6f * unit, 2.7f * unit)
+}
+
+/**
+ * The colours of the mark's ring for a ring of [radius] round (0, 0). Whoever draws the ring at many sizes makes it once
+ * and scales the canvas.
+ */
+fun brandRingBrush(stops: List<Pair<Float, Color>>, radius: Float): Brush {
+    val end = (GRADIENT_TO - MARK_GRID / 2f) / BRAND_RING_RADIUS * radius
+    return Brush.linearGradient(
+        colorStops = stops.toTypedArray(),
+        start = Offset(-end, end),
+        end = Offset(end, -end),
+    )
+}
+
+/** The ring's gradient goes from ([GRADIENT_FROM], [GRADIENT_TO]) to the opposite corner. */
+private const val GRADIENT_FROM = 6.2f
+private const val GRADIENT_TO = 17.8f
+
 /** How much of its tile the mark fills, as on the app icon. */
 const val BRAND_TILE_MARK_SHARE: Float = 0.75f
 
@@ -167,8 +185,8 @@ private class BrandRingBrush(private val stops: List<Pair<Float, Color>>) : Shad
     override fun createShader(size: Size): Shader {
         val scale = size.minDimension / MARK_GRID
         return LinearGradientShader(
-            from = Offset(6.2f, 17.8f) * scale,
-            to = Offset(17.8f, 6.2f) * scale,
+            from = Offset(GRADIENT_FROM, GRADIENT_TO) * scale,
+            to = Offset(GRADIENT_TO, GRADIENT_FROM) * scale,
             colors = stops.map { it.second },
             colorStops = stops.map { it.first },
         )
