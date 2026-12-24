@@ -192,10 +192,7 @@ public struct RemotePairingViewController: View {
             if isDemoMode || isUnpaired {
                 return .ionBlue
             }
-            if isOnlineConnected || isCloudOnlyOnline {
-                return store.selectedDeviceStatusSlot
-            }
-            return .coral
+            return store.selectedDeviceStatusSlot
         }()
         return (
             isDemoMode,
@@ -211,41 +208,36 @@ public struct RemotePairingViewController: View {
 
     public var body: some View {
         let conn = currentConnectionSnapshot
+        let shown = store.shownHostStatus(for: store.selectedHostScope)
         let hostSubtitleValue: String = {
-            if store.isSwitchingHost {
-                return lang.t("Switching…", "切换中…")
+            if shown.state == .trying, shown.reason == .none {
+                return store.isSwitchingHost ? lang.t("Switching…", "切换中…") : lang.t("Connecting…", "连接中…")
             }
-            if store.isConnectingToBackend {
+            if store.isConnectingToBackend, !store.hasPairedBackend {
                 return lang.t("Connecting…", "连接中…")
             }
             if conn.isDemoMode {
                 return lang.t("Offline Demo", "离线演示")
             }
-            if conn.isOnlineConnected {
-                let state = store.displaySyncState(for: store.selectedHostScope)
-                return "\(store.selectedDeviceTitle(lang)) · \(state.hostStatusText(lang))"
+            if conn.isUnpaired {
+                return lang.t("Not Connected", "未连接")
             }
-            if conn.isCloudOnlyOnline {
-                return "Antigravity Cloud · \(store.displaySyncState(for: .allHosts).hostStatusText(lang))"
-            }
-            if conn.isNoInternet {
+            if shown.reason == .noNetwork {
                 return lang.t("No Internet", "无网络")
             }
-            if conn.isOfflinePaired {
-                return conn.isGoogleAuthExpired
-                    ? lang.t("Sign-in expired", "登录已过期")
-                    : lang.t("\(store.selectedDeviceTitle(lang)) · Offline", "\(store.selectedDeviceTitle(lang)) · 离线")
+            if shown.state == .offline, conn.isGoogleAuthExpired {
+                return lang.t("Sign-in expired", "登录已过期")
             }
-            return lang.t("Not Connected", "未连接")
+            let title = conn.isCloudOnlyOnline ? "Antigravity Cloud" : store.selectedDeviceTitle(lang)
+            return "\(title) · \(shown.hostStatusText(lang))"
         }()
         // The computer keeps its icon while offline; the colour says the state.
         let hostBadge: AntigravityIconBadge<AnyView> = {
             let slot = conn.heroSlot
             if conn.isDemoMode { return AntigravityIconBadge(systemName: "play.circle.fill", slot: slot) }
-            if conn.isOnlineConnected { return AntigravityIconBadge(glyph: .laptop, slot: slot) }
+            if conn.isUnpaired { return AntigravityIconBadge(systemName: "qrcode", slot: slot) }
             if conn.isCloudOnlyOnline { return AntigravityIconBadge(systemName: "cloud.fill", slot: slot) }
-            guard conn.isOfflinePaired else { return AntigravityIconBadge(systemName: "qrcode", slot: slot) }
-            return conn.isGoogleAuthExpired
+            return shown.state == .offline && conn.isGoogleAuthExpired
                 ? AntigravityIconBadge(systemName: "person.crop.circle.badge.exclamationmark", slot: slot)
                 : AntigravityIconBadge(glyph: .laptop, slot: slot)
         }()
@@ -973,22 +965,20 @@ public struct RemotePairingViewController: View {
                         store.selectHostScope(.antigravityCloud)
                     }
                 } label: {
-                    let cloudState = store.displaySyncState(for: .antigravityCloud)
+                    let cloudStatus = store.shownHostStatus(for: .antigravityCloud)
                     let cloudSubtitle: String = {
-                        if !store.isDeviceNetworkReachable {
-                            return lang.t("Remote · No internet", "云端 · 无网络")
+                        switch cloudStatus.reason {
+                        case .noNetwork: return lang.t("Remote · No internet", "云端 · 无网络")
+                        case .signIn: return lang.t("Remote · Sign-in required", "云端 · 需要登录")
+                        case .none, .reconnecting: break
                         }
-                        if store.activeHost.channel == .cloudRelay && store.isCloudReauthRequired {
-                            return lang.t("Remote · Sign-in required", "云端 · 需要登录")
-                        }
-                        if store.activeHost.channel == .cloudRelay && !store.isCloudOnline {
+                        if cloudStatus.state == .offline, store.activeHost.channel == .cloudRelay {
                             return lang.t("Remote · Offline", "云端 · 离线")
                         }
-                        if cloudState != .fresh { return cloudState.hostStatusText(lang) }
-                        return lang.t("Remote · Online", "云端 · 在线")
+                        return cloudStatus.hostStatusWord(lang) ?? lang.t("Remote · Online", "云端 · 在线")
                     }()
                     PocketIonListRow(
-                        leading: .badge(systemName: "cloud.fill", slot: cloudState.hostStatusSlot(cloud: true)),
+                        leading: .badge(systemName: "cloud.fill", slot: cloudStatus.hostStatusSlot(cloud: true)),
                         title: "Antigravity Cloud",
                         subtitle: cloudSubtitle
                     ) {
@@ -1176,21 +1166,22 @@ public struct RemotePairingViewController: View {
 
     @ViewBuilder
     private func hostGroupedRow(inst: RelayInstanceInfo, isSelected: Bool) -> some View {
-        let state: HostBusinessSyncState = store.isVerificationMode
-            ? (inst.status.isReachable ? .fresh : .unavailable)
-            : store.displaySyncState(for: .localHost(id: inst.uuid, name: inst.name))
-        let isInstOnline = state != .unavailable
+        let shown: HostStatusShown = store.isVerificationMode
+            ? HostStatusShown(inst.status.isReachable ? .online : .offline)
+            : store.shownHostStatus(for: .localHost(id: inst.uuid, name: inst.name))
+        let isInstOnline = shown.state != .offline
+        let statusWord = shown.hostStatusWord(lang)
         let isRefreshingThisHost = store.isRefreshingHost(instanceId: inst.uuid, hostname: inst.name)
         let isDeletingThisHost = store.deletingHostIds.contains(inst.uuid)
         let isRemovable = !isInstOnline && !isDeletingThisHost && store.canRemoveOfflineHost(instanceId: inst.uuid)
         let isDesktopMac = inst.name.lowercased().contains("imac")
         let hostLeading: PocketIonRowLeading = isDesktopMac
-            ? .badge(systemName: "desktopcomputer", slot: state.hostStatusSlot())
-            : .badge(glyph: .laptop, slot: state.hostStatusSlot())
+            ? .badge(systemName: "desktopcomputer", slot: shown.hostStatusSlot())
+            : .badge(glyph: .laptop, slot: shown.hostStatusSlot())
         let subtitle: String = isDeletingThisHost
             ? lang.t("Removing…", "正在移除…")
-            : (isInstOnline && state != .fresh ? state.hostStatusText(lang) : isInstOnline
-                ? (isSelected
+            : (isInstOnline
+                ? statusWord ?? (isSelected
                     ? lang.t("This Computer · Connected", "本机电脑 · 已连接")
                     : lang.t("This Computer · Online", "本机电脑 · 在线"))
                 : lang.t("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步"))
@@ -1276,7 +1267,7 @@ public struct RemotePairingViewController: View {
                 title: inst.name,
                 subtitle: subtitle,
                 systemImage: isDesktopMac ? "desktopcomputer" : "laptopcomputer",
-                accentSlot: state.hostStatusSlot()
+                accentSlot: shown.hostStatusSlot()
             )
         }
     }

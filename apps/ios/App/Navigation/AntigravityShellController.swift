@@ -1583,6 +1583,8 @@ public struct AntigravityRootContainerView: View {
             AntigravityWelcomeView(store: store, initialShowConnectSheet: true)
         case .globalSearch:
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)
+        case .hostStatus:
+            HostStatusShowcaseView(lang: store.appearancePreferences.language)
         case .conversationOverview:
             ConversationOverviewSheetView(store: store)
         case .modelUsage:

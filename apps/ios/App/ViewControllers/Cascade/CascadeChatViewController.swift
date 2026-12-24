@@ -5509,7 +5509,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
             let localHosts = store.pairedLocalHosts
             let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
             let selectedHostOnline = !isPendingDraftSendBlocked
-            let hostDotColor = store.displaySyncState(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
+            let hostDotColor = store.shownHostStatus(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
                 .hostStatusSlot().swatchColor
             let hostPillLabel = HStack(spacing: 6) {
                 Circle()
@@ -5547,8 +5547,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
                         ForEach(localHosts, id: \.instanceId) { host in
                             let isSelected = (host.instanceId == selectedHostId)
                                 || (draft.originInstanceUuid == nil && host.hostname == activeHostDisplayName)
-                            let status = store.displaySyncState(for: .localHost(id: host.instanceId, name: host.hostname))
-                            let hostOnline = status != .unavailable
+                            let status = store.shownHostStatus(for: .localHost(id: host.instanceId, name: host.hostname))
+                            let hostOnline = status.state != .offline
                             Button {
                                 performAfterMenuCollapse {
                                     store.updatePendingDraftHost(instanceId: host.instanceId, hostname: host.hostname)

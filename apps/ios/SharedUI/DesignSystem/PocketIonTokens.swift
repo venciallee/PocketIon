@@ -638,9 +638,8 @@ public enum PocketIonMetrics {
     /// Floating glass top-bar & chrome controls (Board 002 & `v2-ds-standard`).
     public enum GlassControl {
         public static let iconButtonSize: CGFloat = 44
-        /// Toolbar glass pill (`36pt` per `v2-ds-standard`, e.g. `MacBook Pro`, `+128 −14`).
+        /// Toolbar glass pill (`36pt` per `v2-ds-standard`, e.g. `+128 −14`).
         public static let toolbarPillHeight: CGFloat = 36
-        public static let hostPillHeight: CGFloat = toolbarPillHeight
         public static let donePillHeight: CGFloat = 38
         public static let diffPillHeight: CGFloat = toolbarPillHeight
         public static let pillHorizontalPadding: CGFloat = 14

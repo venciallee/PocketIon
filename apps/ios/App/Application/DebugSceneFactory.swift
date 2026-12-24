@@ -221,6 +221,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case welcome = "UE00_WELCOME"
     case connectHost = "UE00B_CONNECT_HOST"
     case globalSearch = "UE01C_GLOBAL_SEARCH"
+    case hostStatus = "UE01D_HOST_STATUS"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
@@ -242,6 +243,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .connectHost
         case "ue01c", "global-search", "search":
             return .globalSearch
+        case "ue01d", "host-status":
+            return .hostStatus
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
         case "ue09b", "model-usage", "usage":

@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 /// Groups sibling Liquid Glass controls inside iOS 26 `GlassEffectContainer` so optical lensing
@@ -274,61 +275,53 @@ public struct AntigravityGlassCapsuleButton: View {
 
 // MARK: - Board 002 Floating Glass Top-Bar Pills (Host Selector & Diff Counter)
 
-/// Reusable `40pt` floating Liquid Glass host-selector pill (`● MacBook Pro ⌄`) matching Board 002.
-/// Zero internal `.id(...)` and no structural view-type swaps when toggling `isLoading`.
+/// `● MacBook Pro · Syncing ⌄` on Liquid Glass: which computer, and how it is. Name and word are two texts: the
+/// name never fades, and it is the one that gets shorter.
 /// When pairing with a fixed-width center-slot `Menu` anchor, render this view outside the `Menu`
 /// `label:` (e.g., in `.background(alignment: .center)` with `isInteractive: false` and
 /// `.allowsHitTesting(false)`) so iOS 26+ never stretches the Liquid Glass capsule to fill the anchor.
 public struct PocketIonGlassHostPillLabel: View {
-    public var hostName: String
-    public var statusSlot: PocketIonAccentSlot
+    public var name: String
+    public var shown: HostStatusShown
+    public var isCloud: Bool
     public var showsChevron: Bool
-    public var height: CGFloat
-    public var isLoading: Bool
     public var isInteractive: Bool
+    public var lang: AppLanguage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
-        hostName: String,
-        statusSlot: PocketIonAccentSlot = .emerald,
+        name: String,
+        shown: HostStatusShown,
+        isCloud: Bool = false,
         showsChevron: Bool = true,
-        height: CGFloat = PocketIonMetrics.GlassControl.hostPillHeight,
-        isLoading: Bool = false,
-        isInteractive: Bool = true
+        isInteractive: Bool = true,
+        lang: AppLanguage
     ) {
-        self.hostName = hostName
-        self.statusSlot = statusSlot
+        self.name = name
+        self.shown = shown
+        self.isCloud = isCloud
         self.showsChevron = showsChevron
-        self.height = height
-        self.isLoading = isLoading
         self.isInteractive = isInteractive
+        self.lang = lang
     }
 
     public var body: some View {
-        HStack(spacing: isLoading ? PocketIonSpacing.s8 : PocketIonMetrics.GlassControl.pillContentGap) {
-            Group {
-                if isLoading {
-                    PocketIonRingSpinner(
-                        isLoading: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize - 2
-                    )
-                } else {
-                    Circle()
-                        .fill(statusSlot.swatchColor)
-                        .frame(
-                            width: PocketIonMetrics.GlassControl.statusDotDiameter,
-                            height: PocketIonMetrics.GlassControl.statusDotDiameter
-                        )
-                }
-            }
-            .fixedSize()
-            .accessibilityHidden(true)
+        let word = shown.hostPillWord(lang)
+        HStack(spacing: PocketIonSpec.Distance.inline) {
+            #if canImport(UIKit) && os(iOS)
+            PocketIonHostMark(shown: shown, slot: shown.hostStatusSlot(cloud: isCloud))
+            #endif
 
-            Text(hostName)
-                .pocketIonFont(.chrome, maxPointSize: 17)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(-1)
+            HStack(spacing: 0) {
+                Text(shown.reason == .noNetwork ? PocketIonWords.noNetwork(lang) : name)
+                    .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .contentTransition(.identity)
+                HostPillWord(word: word, lang: lang)
+                    .layoutPriority(1)
+            }
+            .foregroundStyle(AntigravityTheme.inkReading)
 
             if showsChevron {
                 Image(systemName: "chevron.down")
@@ -338,11 +331,57 @@ public struct PocketIonGlassHostPillLabel: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
-        .frame(height: height)
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .frame(minHeight: PocketIonSpec.Computer.height)
         .antigravityLiquidGlass(in: Capsule(), isInteractive: isInteractive)
-        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
         .contentShape(Capsule())
+        .animation(
+            reduceMotion
+                ? nil
+                : .spring(response: PocketIonSpec.Motion.Spring.widthResponse, dampingFraction: PocketIonSpec.Motion.Spring.widthDamping),
+            value: word
+        )
+    }
+
+    /// The largest text that leaves room for a word, for the start of a name and for both buttons beside the capsule.
+    fileprivate static let largestText: CGFloat = 24
+}
+
+/// The old word goes up and fades, the new one comes from below.
+private struct HostPillWord: View {
+    let word: String?
+    let lang: AppLanguage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The capsule goes to and from these by itself, so it is as wide for one as for the other.
+    private var steadyWords: [String] { [PocketIonWords.syncing(lang), PocketIonWords.delayed(lang)] }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if let word {
+                if steadyWords.contains(word) {
+                    ForEach(steadyWords, id: \.self) { text($0).hidden() }
+                }
+                text(word).id(word).transition(change)
+            }
+        }
+    }
+
+    private func text(_ word: String) -> some View {
+        Text(verbatim: " · \(word)")
+            .pocketIonFont(.subheadSemibold, maxPointSize: PocketIonGlassHostPillLabel.largestText)
+            .lineLimit(1)
+            // Only the longest words at the largest text sizes need this.
+            .minimumScaleFactor(0.6)
+    }
+
+    private var change: AnyTransition {
+        typealias Word = PocketIonSpec.Motion.Word
+        guard !reduceMotion else { return .opacity.animation(.linear(duration: PocketIonSpec.Motion.Base.fade)) }
+        return .asymmetric(
+            insertion: .offset(y: Word.rise).combined(with: .opacity).animation(.easeOut(duration: Word.enter).delay(Word.after)),
+            removal: .offset(y: -Word.rise).combined(with: .opacity).animation(.easeOut(duration: Word.leave))
+        )
     }
 }
 
