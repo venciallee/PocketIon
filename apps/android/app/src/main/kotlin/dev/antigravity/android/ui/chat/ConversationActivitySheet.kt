@@ -103,6 +103,9 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.TimeLabel
+import dev.antigravity.android.ui.time.TimeText
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.AppLanguage
@@ -114,6 +117,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.delay
@@ -1364,7 +1368,7 @@ private fun ActivityTaskDetailContent(
                             task.modelLabel?.takeIf { it.isNotBlank() }?.let { model ->
                                 DetailMetadataChip(icon = SolidGlyphs.Sparkle, text = model, monospace = false)
                             }
-                            task.durationLabel?.takeIf { it.isNotBlank() }?.let { dur ->
+                            task.durationText(language)?.let { dur ->
                                 DetailMetadataChip(icon = null, text = dur, monospace = true)
                             }
                         }
@@ -1797,13 +1801,7 @@ private fun SwarmPostCard(
                         )
                     }
                 }
-                if (post.timestampLabel.isNotBlank()) {
-                    Text(
-                        text = post.timestampLabel,
-                        style = style.typography.labelMedium,
-                        color = colors.inkMuted,
-                    )
-                }
+                SwarmPostTime(post)
             }
             Text(
                 text = post.body,
@@ -1811,6 +1809,17 @@ private fun SwarmPostCard(
                 color = colors.inkBody,
             )
         }
+    }
+}
+
+/** When it was written, or the computer's own text when that could not be read as a time. */
+@Composable
+internal fun SwarmPostTime(post: SwarmBoardPost) {
+    val tag = Modifier.testTag("swarm-post-time-${post.id}")
+    if (UeTime.isKnown(post.createdAtEpochMs, LocalPageNow.current.nowMs)) {
+        TimeText(thenMs = post.createdAtEpochMs, modifier = tag)
+    } else if (post.timestampLabel.isNotBlank()) {
+        TimeLabel(text = post.timestampLabel, spoken = null, modifier = tag)
     }
 }
 
@@ -1825,7 +1834,7 @@ private fun TaskStatusBadge(task: ConversationActivityTask) {
     val exitCode = task.exitCode
     val label = when {
         task.isWaiting -> tr("Needs you", "待审批")
-        task.isRunning -> task.durationLabel ?: tr("Running", "运行中")
+        task.isRunning -> task.durationText(LocalAppLanguage.current) ?: tr("Running", "运行中")
         exitCode != null -> "exit $exitCode"
         task.status == CortexStepStatus.ERROR -> tr("Failed", "失败")
         task.status == CortexStepStatus.CANCELLED -> tr("Stopped", "已停止")

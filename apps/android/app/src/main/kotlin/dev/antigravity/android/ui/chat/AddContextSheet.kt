@@ -79,6 +79,8 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.spokenAs
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComposerAttachmentChip
@@ -87,6 +89,7 @@ import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteFolderPathUtils
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import dev.antigravity.shared.model.localizedTitle
@@ -1450,15 +1453,7 @@ fun AddContextSheetScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (item.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = item.subtitle,
-                                            style = style.typography.secondary,
-                                            color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    ContextCandidateSubtitle(item)
                                 }
                             }
                         }
@@ -1467,6 +1462,24 @@ fun AddContextSheetScreen(
             }
         }
     }
+}
+
+/** The project and, for a conversation, how long ago it changed. */
+@Composable
+private fun ContextCandidateSubtitle(item: ContextCandidateItem) {
+    val style = LocalPocketIonStyle.current
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
+    val shown = item.subtitleText(now.nowMs, now.utcOffsetSeconds, lang)
+    if (shown.isBlank()) return
+    Text(
+        text = shown,
+        style = style.typography.secondary,
+        color = style.colors.inkSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.spokenAs(shown, now.after(item.subtitle, item.updatedAtEpochMs, lang, UeTime.Style.VOICE)),
+    )
 }
 
 private data class WorkspaceDirectoryBreadcrumb(

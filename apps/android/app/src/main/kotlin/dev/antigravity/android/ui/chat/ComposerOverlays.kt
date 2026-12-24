@@ -99,6 +99,8 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.spokenAs
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ContextCandidateCategory
@@ -106,6 +108,7 @@ import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionBrowseCategory
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.UeTime
 
 /**
  * Resolves the 7-slot semantic accent for `/` commands and skills per Board 059:
@@ -982,9 +985,12 @@ private fun MentionCandidateRow(
     val highlightedTitle = remember(item.title, query, colors.inkReading) {
         buildHighlightedMatchText(item.title, query, colors.inkReading)
     }
-    val resolvedSubtitle = item.subtitle.ifBlank {
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
+    val resolvedSubtitle = item.subtitleText(now.nowMs, now.utcOffsetSeconds, lang).ifBlank {
         if (isFolder) tr("Folder", "文件夹") else ""
     }
+    val spokenSubtitle = now.after(item.subtitle, item.updatedAtEpochMs, lang, UeTime.Style.VOICE).ifBlank { null }
     val kindLabel = when (item.category) {
         ContextCandidateCategory.FILES -> tr("File", "文件")
         ContextCandidateCategory.FOLDER -> tr("Folder", "文件夹")
@@ -1055,6 +1061,7 @@ private fun MentionCandidateRow(
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.spokenAs(resolvedSubtitle, spokenSubtitle),
                 )
             }
         }

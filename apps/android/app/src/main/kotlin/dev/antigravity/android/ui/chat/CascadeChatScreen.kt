@@ -6914,14 +6914,6 @@ fun CascadeChatScreen(
             activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
             else -> "LAN"
         }
-        val relTime = lastErrTs?.let { ts ->
-            val sec = ((dev.antigravity.shared.protocol.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
-            when {
-                sec < 60L -> "${sec}s ago"
-                sec < 3600L -> "${sec / 60L}m ago"
-                else -> "${sec / 3600L}h ago"
-            }
-        }
         val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
         dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
             environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
@@ -6932,8 +6924,8 @@ fun CascadeChatScreen(
                 desktopVersion = activeHost?.version,
                 connectionLabel = connLabel,
                 lastErrorCode = lastErrCode,
-                lastErrorRelativeTime = relTime,
             ),
+            lastErrorAtMs = lastErrTs,
             initialTitle = feedbackInitialTitle,
             onCompleted = { outcome ->
                 localDraftText = ""
