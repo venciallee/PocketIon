@@ -8,11 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
+import dev.antigravity.shared.model.LiveQueueActionKind
 import dev.antigravity.shared.model.NotificationTransitionPolicy
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -130,6 +132,9 @@ object AndroidLiveUpdateBuilder {
     const val CHANNEL_LIVE_PROGRESS: String = "antigravity_live_progress"
     const val CHANNEL_WAITING_ALERTS: String = "antigravity_waiting_alerts"
     const val CHANNEL_STATUS_ALERTS: String = "antigravity_status_alerts"
+    /** Longer than any request to the computer takes. */
+    private const val DECISION_SENDING_TIMEOUT_MS: Long = 120_000L
+
     const val GROUP_STATUS_ALERTS: String = "com.thousandtimes.pocketion.group.STATUS_ALERTS"
 
     const val ACTION_APPROVE_BIOMETRIC: String = "com.thousandtimes.pocketion.action.APPROVE_BIOMETRIC"
@@ -332,6 +337,40 @@ object AndroidLiveUpdateBuilder {
     private fun encodeUriSegment(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
+    /** The request that an alert is about, so that the answer to an older one does not remove it. */
+    fun approvalRequestIdOf(alert: Notification): String? = alert.extras.getString(EXTRA_APPROVAL_REQUEST_ID)
+
+    private fun alertRequestExtras(approvalRequestId: String?): Bundle =
+        Bundle().apply { putString(EXTRA_APPROVAL_REQUEST_ID, approvalRequestId) }
+
+    /** Replaces the alert that was tapped, without its buttons, until the computer has answered. */
+    fun buildDecisionSendingNotification(
+        context: Context,
+        contentIntent: PendingIntent,
+        title: String,
+        approvalRequestId: String?,
+        isChinese: Boolean = false,
+    ): Notification {
+        ensureChannels(context)
+        return NotificationCompat.Builder(context, CHANNEL_WAITING_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(COLOR_WAITING)
+            .setContentTitle(title.trim().ifEmpty { if (isChinese) "代理任务" else "Agent task" })
+            .setContentText(progressText(LiveQueueActionKind.DENY, isChinese))
+            .setProgress(0, 0, true)
+            .setContentIntent(contentIntent)
+            .addExtras(alertRequestExtras(approvalRequestId))
+            // If Android ends the app before the answer is back, nothing else would take this down.
+            .setTimeoutAfter(DECISION_SENDING_TIMEOUT_MS)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setGroup(GROUP_STATUS_ALERTS)
+            .build()
+    }
+
     /** Shown when a notification decision did not reach the host, so the tap never fails silently. */
     fun buildDecisionNotSentNotification(
         context: Context,
@@ -461,6 +500,7 @@ object AndroidLiveUpdateBuilder {
             )
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setGroup(GROUP_STATUS_ALERTS)
+            .addExtras(alertRequestExtras(event.approvalRequestId))
 
         if (spec.hasDenyAction && denyIntent != null) {
             val denyAction = NotificationCompat.Action.Builder(
@@ -603,11 +643,14 @@ object AndroidLiveUpdateBuilder {
 
         val staleTaskCount = (waitingCount + runningCount).coerceAtLeast(1)
 
+        val tapStatus = tapStatusText(snapshot, isChinese = isChinese)
+
         val subtitle = when {
             isJustRead -> if (isChinese) "已读" else "Read"
             snapshot.phase == LiveProgressPhase.UNREAD -> if (isChinese) "新回复" else "New reply"
             snapshot.phase == LiveProgressPhase.FAILED -> if (isChinese) "执行出错" else "Failed"
             isStale -> if (isChinese) "后台未实时同步 · 点击查看最新进度" else "Not live in background · Tap to check"
+            tapStatus != null -> tapStatus
             !snapshot.actionFeedback.isNullOrBlank() -> snapshot.actionFeedback!!
             snapshot.phase == LiveProgressPhase.RUNNING -> {
                 val action = localizedAction.ifBlank { subText.ifBlank { snapshot.hostName } }
@@ -664,6 +707,8 @@ object AndroidLiveUpdateBuilder {
                     chipTotalSteps > MAX_PROGRESS_SEGMENTS)
 
             when {
+                snapshot.processingAction != null && (!useFront || snapshot.frontCascadeId == snapshot.cascadeId) ->
+                    if (isChinese) "发送中" else "Sending"
                 chipPhase == LiveProgressPhase.WAITING_APPROVAL || chipWaiting > 0 ->
                     if (chipWaiting > 1) {
                         if (isChinese) "待确认 $chipWaiting" else "$chipWaiting Approve"
@@ -706,6 +751,7 @@ object AndroidLiveUpdateBuilder {
         // - `Deny` only when the shown request is known, so it can never refuse another one; `Open` takes its slot
         // - `Mark read` requires device unlock (`setAuthenticationRequired(true)`)
         // - `isJustRead` or settled `COMPLETED` or stale -> 0 buttons
+        // - While an answer is on its way only `Next` is left, so the same request cannot be answered twice
         val effectiveQueueCount = snapshot.queueCount.coerceAtLeast(1)
         val hasQueueNext = effectiveQueueCount > 1
         val displayPosition = snapshot.focusIndex.coerceIn(0, effectiveQueueCount - 1) + 1
@@ -742,6 +788,7 @@ object AndroidLiveUpdateBuilder {
 
         val actions: List<LiveUpdateActionSpec> = when {
             isJustRead || isStale || snapshot.phase == LiveProgressPhase.COMPLETED -> emptyList()
+            snapshot.processingAction != null -> if (hasQueueNext) listOf(nextAction) else emptyList()
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
                 val canDeny = snapshot.pendingApprovalRequestId != null
                 when {
@@ -767,7 +814,8 @@ object AndroidLiveUpdateBuilder {
 
         // Lock-screen public copy (Board 142): NEVER expose raw command text or reply text.
         val publicTitle = when {
-            !isStale && !isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
+            !isStale && !isJustRead && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL &&
+                snapshot.processingAction == null ->
                 if (isChinese) "$title · 需要你" else "$title · needs you"
             else -> title
         }
@@ -776,6 +824,7 @@ object AndroidLiveUpdateBuilder {
             snapshot.phase == LiveProgressPhase.UNREAD -> if (isChinese) "新回复" else "New reply"
             snapshot.phase == LiveProgressPhase.FAILED -> if (isChinese) "执行出错" else "Failed"
             isStale -> subtitle
+            tapStatus != null -> tapStatus
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
                 if (hasDeterminateTotal) {
                     val activeStep = (snapshot.currentStepIndex + 1).coerceIn(1, snapshot.totalSteps)
@@ -836,6 +885,26 @@ object AndroidLiveUpdateBuilder {
             segmentColors = segmentColors,
             showWhenEpochMs = showWhenEpochMs,
         )
+    }
+
+    /** How the last tap on Deny or Stop is going. Holds no command or reply text, so the lock screen may show it. */
+    private fun tapStatusText(snapshot: LiveProgressSnapshot, isChinese: Boolean): String? =
+        snapshot.processingAction?.let { progressText(it, isChinese) }
+            ?: snapshot.failedAction?.let { failureText(it, isChinese) }
+
+    private fun progressText(kind: LiveQueueActionKind, isChinese: Boolean): String = when (kind) {
+        LiveQueueActionKind.ALLOW -> if (isChinese) "正在允许…" else "Allowing…"
+        LiveQueueActionKind.DENY -> if (isChinese) "正在拒绝…" else "Denying…"
+        LiveQueueActionKind.STOP -> if (isChinese) "正在停止…" else "Stopping…"
+        LiveQueueActionKind.MARK_READ, LiveQueueActionKind.NEXT -> if (isChinese) "正在同步…" else "Syncing…"
+    }
+
+    private fun failureText(kind: LiveQueueActionKind, isChinese: Boolean): String = when (kind) {
+        LiveQueueActionKind.ALLOW -> if (isChinese) "确认失败 · 打开 App 重试" else "Approval failed · Open app to retry"
+        LiveQueueActionKind.DENY -> if (isChinese) "拒绝失败 · 打开 App 重试" else "Deny failed · Open app to retry"
+        LiveQueueActionKind.STOP -> if (isChinese) "停止失败 · 打开 App 重试" else "Stop failed · Open app to retry"
+        LiveQueueActionKind.MARK_READ, LiveQueueActionKind.NEXT ->
+            if (isChinese) "同步失败 · 打开 App 重试" else "Sync failed · Open app to retry"
     }
 
     private fun localizeToolAction(
@@ -916,7 +985,10 @@ object AndroidLiveUpdateBuilder {
 
         val publicSubText = snapshot.hostName.ifBlank { snapshot.workspaceName }
         val onlyAlertOnce = onlyAlertOnceOverride
-            ?: (spec.isStale || snapshot.isJustRead || snapshot.phase != LiveProgressPhase.WAITING_APPROVAL)
+            ?: (
+                spec.isStale || snapshot.isJustRead || snapshot.phase != LiveProgressPhase.WAITING_APPROVAL ||
+                    snapshot.processingAction != null || snapshot.failedAction != null
+                )
 
         fun applyProgressStyle(target: NotificationCompat.Builder, bigTitle: String, bigBody: String) {
             if (Build.VERSION.SDK_INT >= 36) {

@@ -8,9 +8,12 @@ import dev.antigravity.android.AppGraph
 import dev.antigravity.android.core.platform.AndroidLiveQueuePolicy
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.LiveQueueMarkReadOutcome
+import dev.antigravity.android.core.platform.LiveQueueTap
 import dev.antigravity.android.core.platform.LiveQueueTargetedActionOutcome
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveActionRejectionReason
+import dev.antigravity.shared.model.LiveQueueActionKind
 import dev.antigravity.shared.model.LiveQueueState
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import java.util.concurrent.atomic.AtomicReference
@@ -173,66 +176,36 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
             }
 
             AndroidLiveUpdateBuilder.ACTION_DENY -> {
-                if (cascadeId.isEmpty()) return
-                val store = AppGraph.liveQueueStore(appContext)
-                val currentState = store.load() ?: LiveQueueState()
-                val queueOutcome = if (shownAtEpochMs > 0L) {
+                val approvalRequestId = intent.getStringExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID)
+                val tap = LiveQueueTap(cascadeId, LiveQueueActionKind.DENY, stepIndex, approvalRequestId)
+                if (cascadeId.isEmpty() || AppGraph.liveQueueDecisionTracker.isSending(tap)) return
+                if (shownAtEpochMs > 0L) {
                     val evaluated = AndroidLiveQueuePolicy.evaluateDeny(
-                        state = currentState,
+                        state = AppGraph.liveQueueStore(appContext).load() ?: LiveQueueState(),
                         cascadeId = cascadeId,
                         stepIndex = stepIndex,
                         shownAtEpochMs = shownAtEpochMs,
                         nowEpochMs = nowMs,
                     )
-                    when (evaluated) {
-                        is LiveQueueTargetedActionOutcome.Accepted -> evaluated
-                        is LiveQueueTargetedActionOutcome.Ignored -> {
-                            // A tap in the first moments of a card was meant for the card before it. Any other
-                            // refusal means that the request changed, and the user has to hear that.
-                            if (evaluated.reason != LiveActionRejectionReason.LATE_TAP_TOO_SOON) {
-                                AndroidNotificationDispatcher.postDecisionNotSent(
-                                    context = appContext,
-                                    cascadeId = cascadeId,
-                                    needsSignIn = false,
-                                )
-                            }
-                            return
-                        }
-                    }
-                } else {
-                    null
-                }
-                val approvalRequestId = intent.getStringExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID)
-                val pendingResult = goAsync()
-                val coordinator = AppGraph.coordinator(appContext)
-                AppGraph.appScope.launch {
-                    try {
-                        val resolvedResult = runCatching {
-                            coordinator.resolveShownApproval(
-                                cascadeId = cascadeId,
-                                requestId = approvalRequestId,
-                                decision = InteractionDecision.Reject,
-                            )
-                        }
-                        if (resolvedResult.isSuccess) {
-                            AndroidNotificationDispatcher.clearAlertNotification(appContext, cascadeId)
-                            applyPostActionQueueTransition(
-                                appContext = appContext,
-                                queueOutcome = queueOutcome,
-                            )
-                        } else {
+                    if (evaluated is LiveQueueTargetedActionOutcome.Ignored) {
+                        // A tap in the first moments of a card was meant for the card before it. Any other
+                        // refusal means that the request changed, and the user has to hear that.
+                        if (evaluated.reason != LiveActionRejectionReason.LATE_TAP_TOO_SOON) {
                             AndroidNotificationDispatcher.postDecisionNotSent(
                                 context = appContext,
                                 cascadeId = cascadeId,
-                                needsSignIn = resolvedResult.exceptionOrNull() is AntigravityRpcError.Unauthorized,
+                                needsSignIn = false,
                             )
                         }
-                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } finally {
-                        pendingResult.finish()
+                        return
                     }
+                }
+                sendDecision(appContext, tap) { coordinator ->
+                    coordinator.resolveShownApproval(
+                        cascadeId = cascadeId,
+                        requestId = approvalRequestId,
+                        decision = InteractionDecision.Reject,
+                    )
                 }
             }
 
@@ -241,93 +214,99 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                     AgentProgressForegroundService.stop(appContext)
                     return
                 }
-                val store = AppGraph.liveQueueStore(appContext)
-                val currentState = store.load() ?: LiveQueueState()
-                val queueOutcome = if (shownAtEpochMs > 0L) {
+                if (shownAtEpochMs > 0L) {
                     val evaluated = AndroidLiveQueuePolicy.evaluateStop(
-                        state = currentState,
+                        state = AppGraph.liveQueueStore(appContext).load() ?: LiveQueueState(),
                         cascadeId = cascadeId,
                         shownAtEpochMs = shownAtEpochMs,
                         nowEpochMs = nowMs,
                     )
                     if (evaluated !is LiveQueueTargetedActionOutcome.Accepted) return
-                    evaluated
-                } else {
-                    null
                 }
-
-                val pendingResult = goAsync()
-                val coordinator = AppGraph.coordinator(appContext)
-                AppGraph.appScope.launch {
-                    try {
-                        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
-                        val stopResult = runCatching {
-                            coordinator.cancelActiveTurn(
-                                cascadeId = cascadeId,
-                                instanceUuidOverride = summary?.originInstanceUuid,
-                            )
-                        }
-                        if (stopResult.isSuccess) {
-                            AppGraph.dismissTracker.markUserDismissed(cascadeId, stepIndex)
-                            AndroidNotificationDispatcher.clearAlertNotification(appContext, cascadeId)
-                            applyPostActionQueueTransition(
-                                appContext = appContext,
-                                queueOutcome = queueOutcome,
-                            )
-                        }
-                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } finally {
-                        pendingResult.finish()
-                    }
+                sendDecision(appContext, LiveQueueTap(cascadeId, LiveQueueActionKind.STOP)) { coordinator ->
+                    val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+                    coordinator.cancelActiveTurn(
+                        cascadeId = cascadeId,
+                        instanceUuidOverride = summary?.originInstanceUuid,
+                    )
+                    AppGraph.dismissTracker.markUserDismissed(cascadeId, stepIndex)
                 }
             }
         }
     }
 
-    private fun applyPostActionQueueTransition(
+    /** Shows at once that the answer is on its way, sends it, and then shows the next card or that it failed. */
+    private fun sendDecision(
         appContext: Context,
-        queueOutcome: LiveQueueTargetedActionOutcome.Accepted?,
+        tap: LiveQueueTap,
+        send: suspend (AntigravityCoreCoordinator) -> Unit,
     ) {
-        if (queueOutcome == null) {
-            AgentProgressForegroundService.stop(appContext)
-            return
+        val decisions = AppGraph.liveQueueDecisionTracker
+        if (!decisions.begin(tap)) return
+        AgentProgressForegroundService.refreshShownCard(appContext)
+        if (tap.kind == LiveQueueActionKind.DENY) {
+            AndroidNotificationDispatcher.showDecisionSending(appContext, tap)
         }
+
+        val pendingResult = goAsync()
+        val coordinator = AppGraph.coordinator(appContext)
+        AppGraph.appScope.launch {
+            try {
+                val result = runCatching { send(coordinator) }
+                if (result.isSuccess) {
+                    decisions.clear(tap)
+                    AndroidNotificationDispatcher.clearAnsweredAlert(appContext, tap)
+                    showQueueAfterDecision(appContext, tap)
+                } else {
+                    decisions.fail(tap, nowEpochMs = System.currentTimeMillis())
+                    AgentProgressForegroundService.refreshShownCard(appContext)
+                    if (tap.kind == LiveQueueActionKind.DENY) {
+                        AndroidNotificationDispatcher.postDecisionNotSent(
+                            context = appContext,
+                            cascadeId = tap.cascadeId,
+                            needsSignIn = result.exceptionOrNull() is AntigravityRpcError.Unauthorized,
+                        )
+                    }
+                }
+                runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun showQueueAfterDecision(appContext: Context, tap: LiveQueueTap) {
+        // Opening the app has taken the card down already, and the app keeps the queue up to date by itself.
+        if (AppGraph.isAppInForeground) return
         val store = AppGraph.liveQueueStore(appContext)
-        if (queueOutcome.remainingState.isEmpty) {
+        val outcome = AndroidLiveQueuePolicy.afterConfirmedDecision(
+            state = store.load() ?: LiveQueueState(),
+            tap = tap,
+            nowEpochMs = System.currentTimeMillis(),
+        )
+        val nextSnapshot = outcome.nextSnapshot
+        if (outcome.remainingState.isEmpty || nextSnapshot == null) {
             store.clear()
             AgentProgressForegroundService.stop(appContext)
             return
         }
-        store.save(queueOutcome.remainingState)
-        val nextSnapshot = queueOutcome.nextSnapshot
-        if (nextSnapshot == null) {
-            AgentProgressForegroundService.stop(appContext)
-            return
-        }
-        if (queueOutcome.remainingHasActiveWork) {
-            if (AppGraph.isLiveProgressForegroundServiceRunning) {
-                val manager = appContext.getSystemService(NotificationManager::class.java)
-                val notification = AgentProgressForegroundService.buildLiveQueueNotification(
-                    context = appContext,
-                    snapshot = nextSnapshot,
-                    onlyAlertOnceOverride = true,
-                )
-                manager?.notify(AgentProgressForegroundService.NOTIFICATION_ID, notification)
-                AppGraph.isLiveQueueCardActive = true
-            } else {
-                AgentProgressForegroundService.startOrUpdate(
-                    context = appContext,
-                    snapshot = nextSnapshot,
-                    liveSyncEnabled = true,
-                )
-            }
-        } else {
-            AgentProgressForegroundService.demoteToNormalQueueNotification(
+        store.save(outcome.remainingState)
+        // Swiped away while the answer was on its way, or answered on an alert without a card.
+        if (!AppGraph.isLiveQueueCardActive) return
+        when {
+            !outcome.remainingHasActiveWork -> AgentProgressForegroundService.demoteToNormalQueueNotification(
                 context = appContext,
                 snapshot = nextSnapshot,
                 alertSound = false,
+            )
+
+            AppGraph.isLiveProgressForegroundServiceRunning ->
+                AgentProgressForegroundService.refreshShownCard(appContext)
+
+            else -> AgentProgressForegroundService.startOrUpdate(
+                context = appContext,
+                snapshot = nextSnapshot,
+                liveSyncEnabled = true,
             )
         }
     }

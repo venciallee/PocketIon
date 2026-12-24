@@ -74,6 +74,10 @@ public data class LiveProgressSnapshot(
     public val pendingApprovalStepIndex: Int? = null,
     /** Names the request shown here, for a Deny action to send back. Null when it is unknown. */
     public val pendingApprovalRequestId: String? = null,
+    /** The answer that is on its way to the computer. Set from the tap until the computer has replied. */
+    public val processingAction: LiveQueueActionKind? = null,
+    /** The last answer, when it did not get through. */
+    public val failedAction: LiveQueueActionKind? = null,
 ) {
     /**
      * Returns true when this active snapshot has explicitly been flagged stale or has exceeded

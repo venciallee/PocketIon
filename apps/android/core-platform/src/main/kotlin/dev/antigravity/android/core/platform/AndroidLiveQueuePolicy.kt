@@ -143,8 +143,8 @@ sealed class LiveQueueTargetedActionOutcome {
  * Keeping all transition rules here makes every Android Live Queue behavior 100% JVM unit-testable.
  */
 object AndroidLiveQueuePolicy {
-    const val MARK_READ_NEXT_CARD_DELAY_MS: Long = 800L
-    const val MARK_READ_LAST_ITEM_CANCEL_DELAY_MS: Long = 3_000L
+    const val MARK_READ_NEXT_CARD_DELAY_MS: Long = 400L
+    const val MARK_READ_LAST_ITEM_CANCEL_DELAY_MS: Long = 1_000L
 
     fun LiveQueueGroup.toLiveProgressPhase(): LiveProgressPhase = when (this) {
         LiveQueueGroup.NEEDS_YOU -> LiveProgressPhase.WAITING_APPROVAL
@@ -443,9 +443,30 @@ object AndroidLiveQueuePolicy {
         return buildPostRemovalOutcome(state = state, removedCascadeId = cascadeId, nowEpochMs = nowEpochMs)
     }
 
+    /**
+     * The queue after the computer confirmed [tap]. [state] is the queue as it is now, not as it was at the tap:
+     * requests that arrived in between stay, also in the same conversation, and so does one that already moved on.
+     */
+    fun afterConfirmedDecision(
+        state: LiveQueueState,
+        tap: LiveQueueTap,
+        nowEpochMs: Long,
+    ): LiveQueueTargetedActionOutcome.Accepted {
+        val answeredGroup = if (tap.kind == LiveQueueActionKind.STOP) LiveQueueGroup.RUNNING else LiveQueueGroup.NEEDS_YOU
+        val isStillListed = state.items.any {
+            it.cascadeId == tap.cascadeId && it.group == answeredGroup &&
+                !tap.isAboutAnotherRequestThan(it.pendingApprovalRequestId, it.pendingApprovalStepIndex)
+        }
+        return buildPostRemovalOutcome(
+            state = state,
+            removedCascadeId = tap.cascadeId.takeIf { isStillListed },
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
     private fun buildPostRemovalOutcome(
         state: LiveQueueState,
-        removedCascadeId: String,
+        removedCascadeId: String?,
         nowEpochMs: Long,
     ): LiveQueueTargetedActionOutcome.Accepted {
         val remainingItems = state.items.filterNot { it.cascadeId == removedCascadeId }

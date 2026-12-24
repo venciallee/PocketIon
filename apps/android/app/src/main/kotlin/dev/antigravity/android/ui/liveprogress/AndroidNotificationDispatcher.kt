@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.liveprogress
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -12,6 +13,7 @@ import dev.antigravity.android.AppGraph
 import dev.antigravity.android.MainActivity
 import dev.antigravity.android.core.platform.AndroidLiveQueuePolicy
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
+import dev.antigravity.android.core.platform.LiveQueueTap
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import java.util.Locale
@@ -101,6 +103,36 @@ object AndroidNotificationDispatcher {
         runCatching {
             manager.notify(notificationId, notification)
         }
+    }
+
+    /** Takes the buttons off the alert of the tapped request, if it is showing, while the answer is on its way. */
+    fun showDecisionSending(context: Context, tap: LiveQueueTap) {
+        if (tap.cascadeId.isBlank() || !hasNotificationPermission(context)) return
+        val shown = shownAlert(context, tap) ?: return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = AndroidLiveUpdateBuilder.buildDecisionSendingNotification(
+            context = context,
+            contentIntent = buildOpenCascadeIntent(context, tap.cascadeId),
+            title = shown.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+            approvalRequestId = tap.requestId,
+            isChinese = prefersChinese(context),
+        )
+        runCatching { manager.notify(AndroidLiveUpdateBuilder.alertNotificationId(tap.cascadeId), notification) }
+    }
+
+    /** Takes the alert of the answered request down. The alert of a newer request stays. */
+    fun clearAnsweredAlert(context: Context, tap: LiveQueueTap) {
+        if (shownAlert(context, tap) != null) clearAlertNotification(context, tap.cascadeId)
+    }
+
+    private fun shownAlert(context: Context, tap: LiveQueueTap): Notification? {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+        val notificationId = AndroidLiveUpdateBuilder.alertNotificationId(tap.cascadeId)
+        return runCatching { manager.activeNotifications.firstOrNull { it.id == notificationId } }.getOrNull()
+            ?.notification
+            ?.takeUnless {
+                tap.isAboutAnotherRequestThan(AndroidLiveUpdateBuilder.approvalRequestIdOf(it), shownStepIndex = null)
+            }
     }
 
     /** Replaces the conversation's alert with a notice that the tapped decision was not sent. */

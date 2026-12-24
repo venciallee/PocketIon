@@ -345,7 +345,7 @@ public final class WatchConnectivityBridge: NSObject {
         now: Date = Date()
     ) async -> WatchCommandAck {
         #if canImport(UIKit) && os(iOS)
-        let bgTaskBox = WatchBackgroundTaskBox()
+        let bgTaskBox = BackgroundTaskBox()
         let startedId = UIApplication.shared.beginBackgroundTask(withName: "PocketIonWatchCommand") {
             bgTaskBox.endIfNeeded()
         }
@@ -989,7 +989,8 @@ extension WatchConnectivityBridge: WCSessionDelegate {
 }
 
 #if canImport(UIKit) && os(iOS)
-private final class WatchBackgroundTaskBox: Sendable {
+/// Holds a `beginBackgroundTask` grant, so that the work and the expiry handler end it only once.
+final class BackgroundTaskBox: Sendable {
     private let taskId = OSAllocatedUnfairLock<UIBackgroundTaskIdentifier>(initialState: .invalid)
 
     func set(_ id: UIBackgroundTaskIdentifier) {

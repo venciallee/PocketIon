@@ -60,6 +60,13 @@ public struct ApprovalRequestReference: Sendable, Equatable {
             && hasSameAsker(as: other)
     }
 
+    /// Whether both ids name one request. The id from a summary can hold fewer details than the one from the full step.
+    static func nameSameRequest(_ first: String, _ second: String) -> Bool {
+        if first == second { return true }
+        guard let one = Self(encoded: first), let other = Self(encoded: second) else { return false }
+        return one.hasSameSlot(as: other) && !one.namesAnotherAction(than: other)
+    }
+
     /// Whether `step` is proof that something else now waits at the step of this request.
     func isContradicted(by step: CascadeStep) -> Bool {
         let other = Self(step: step)

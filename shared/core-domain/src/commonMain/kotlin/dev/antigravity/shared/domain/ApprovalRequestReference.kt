@@ -105,6 +105,17 @@ public class ApprovalRequestReference private constructor(
         internal fun isAnotherRequest(expected: CascadeStep, live: CascadeStep): Boolean =
             of(expected).namesAnotherActionThan(of(live))
 
+        /**
+         * Whether both ids name one request. The id from a summary can hold fewer details than the one from the
+         * full step.
+         */
+        public fun nameSameRequest(first: String, second: String): Boolean {
+            if (first == second) return true
+            val one = decode(first) ?: return false
+            val other = decode(second) ?: return false
+            return one.hasSameSlot(other) && !one.namesAnotherActionThan(other)
+        }
+
         public fun decode(encoded: String?): ApprovalRequestReference? {
             val parts = encoded?.split(SEPARATOR) ?: return null
             if (parts.size < 5) return null

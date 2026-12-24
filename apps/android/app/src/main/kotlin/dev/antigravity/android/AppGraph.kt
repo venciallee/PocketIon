@@ -52,6 +52,8 @@ object AppGraph {
     val dismissTracker: LiveUpdateDismissTracker = LiveUpdateDismissTracker()
     val liveQueueDismissTracker: dev.antigravity.android.core.platform.LiveQueueDismissTracker =
         dev.antigravity.android.core.platform.LiveQueueDismissTracker()
+    val liveQueueDecisionTracker: dev.antigravity.android.core.platform.LiveQueueDecisionTracker =
+        dev.antigravity.android.core.platform.LiveQueueDecisionTracker()
 
     @Volatile
     var isAppInForeground: Boolean = false
