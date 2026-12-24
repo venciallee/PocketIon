@@ -255,6 +255,8 @@ public class AntigravityCoreCoordinator(
     public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
     private var currentActionFeedbackHandler: (() -> Unit)? = null
     private var actionFeedbackDismissJob: Job? = null
+    private var isScreenReaderOn: Boolean = false
+    private var isActionFeedbackHeld: Boolean = false
     private val pendingActionFeedbackJobs = mutableMapOf<String, Job>()
     internal var actionFeedbackPendingDelayMs: Long = ActionFeedback.PENDING_SPINNER_DELAY_MS
     internal var actionFeedbackAutoDismissEnabled: Boolean = true
@@ -2689,7 +2691,9 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun dismissCapabilityError() {
+        val notice = _capabilityNotice.value
         _capabilityNotice.value = null
+        if (notice != null) dismissActionFeedback(id = noticeFeedbackId(notice.revision))
         _capabilityErrorBanner.value = null
         workspaceStore.clearCapabilityError()
         reviewStore.clearCapabilityError()
@@ -2711,7 +2715,12 @@ public class AntigravityCoreCoordinator(
             message = trimmed,
         )
         _capabilityErrorBanner.value = trimmed
+        if (!isVerificationMode) {
+            postActionFeedback(ActionFeedback.notice(id = noticeFeedbackId(revision), message = trimmed))
+        }
     }
+
+    private fun noticeFeedbackId(revision: Long): String = "notice-$revision"
 
     private fun reportCapabilityError(message: String) {
         presentCapabilityNotice(message)
@@ -2721,32 +2730,52 @@ public class AntigravityCoreCoordinator(
         feedback: ActionFeedback,
         onAction: (() -> Unit)? = null,
     ) {
-        actionFeedbackDismissJob?.cancel()
-        actionFeedbackDismissJob = null
         _currentActionFeedback.value = feedback
         currentActionFeedbackHandler = onAction
-        val dismissMs = feedback.autoDismissMs
-        if (actionFeedbackAutoDismissEnabled && dismissMs != null) {
-            val feedbackId = feedback.id
-            actionFeedbackDismissJob = scope.launch {
-                try {
-                    kotlinx.coroutines.delay(dismissMs)
-                    dismissActionFeedback(id = feedbackId)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort timer dismissal; never crash host scope
-                }
+        restartActionFeedbackTimer()
+    }
+
+    /** TalkBack or VoiceOver. While it is on, a toast with a button stays until it is closed. */
+    public fun setScreenReaderOn(isOn: Boolean) {
+        if (isScreenReaderOn == isOn) return
+        isScreenReaderOn = isOn
+        restartActionFeedbackTimer()
+    }
+
+    /** A sheet covers the toast: it waits, and has its whole time once the sheet is closed. */
+    public fun setActionFeedbackHeld(isHeld: Boolean) {
+        if (isActionFeedbackHeld == isHeld) return
+        isActionFeedbackHeld = isHeld
+        restartActionFeedbackTimer()
+    }
+
+    private fun restartActionFeedbackTimer() {
+        actionFeedbackDismissJob?.cancel()
+        actionFeedbackDismissJob = null
+        val feedback = _currentActionFeedback.value ?: return
+        val dismissMs = feedback.dismissAfterMs(isScreenReaderOn)
+        if (!actionFeedbackAutoDismissEnabled || isActionFeedbackHeld || dismissMs == null) return
+        actionFeedbackDismissJob = scope.launch {
+            try {
+                kotlinx.coroutines.delay(dismissMs)
+                dismissActionFeedback(id = feedback.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort timer dismissal; never crash host scope
             }
         }
     }
 
     public fun dismissActionFeedback(id: String? = null) {
-        if (id != null && _currentActionFeedback.value?.id != id) return
+        val current = _currentActionFeedback.value
+        if (id != null && current?.id != id) return
         actionFeedbackDismissJob?.cancel()
         actionFeedbackDismissJob = null
         _currentActionFeedback.value = null
         currentActionFeedbackHandler = null
+        val notice = _capabilityNotice.value
+        if (notice != null && current?.id == noticeFeedbackId(notice.revision)) dismissCapabilityError()
     }
 
     public fun invokeCurrentActionFeedbackAction() {
@@ -12961,12 +12990,25 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    public fun toggleConversationPinned(cascadeId: String) {
-        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
+    private fun listedConversation(cascadeId: String): CascadeSummary? =
+        conversationSyncStore.state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }
-        val previousPinned = existing?.isPinned ?: false
-        val nextPinned = !previousPinned
+
+    public fun toggleConversationPinned(cascadeId: String) {
+        val existing = listedConversation(cascadeId)
+        setConversationPinned(cascadeId, nextPinned = !(existing?.isPinned ?: false), known = existing)
+    }
+
+    /** @param known the conversation as it was when the user acted: a refreshed list may have dropped it since. */
+    private fun setConversationPinned(cascadeId: String, nextPinned: Boolean, known: CascadeSummary?) {
+        val existing = listedConversation(cascadeId) ?: known
+        val previousPinned = !nextPinned
+        val onUndo: (() -> Unit)? = if (nextPinned) {
+            { setConversationPinned(cascadeId, nextPinned = false, known = existing) }
+        } else {
+            null
+        }
         conversationSyncStore.setPinned(cascadeId, isPinned = nextPinned, recordOverride = true)
         val conn = connectionStore.state.value
         val needsHostConfirm = !isVerificationMode && (conn.isConnected || conn.hasPairedBackend)
@@ -12976,6 +13018,7 @@ public class AntigravityCoreCoordinator(
                     id = nextActionFeedbackId("pin"),
                     isPinned = nextPinned,
                 ),
+                onAction = onUndo,
             )
             return
         }
@@ -13002,7 +13045,7 @@ public class AntigravityCoreCoordinator(
                             reasonEn = reasonEn,
                             reasonZh = reasonZh,
                         ),
-                        onAction = { toggleConversationPinned(cascadeId) },
+                        onAction = { setConversationPinned(cascadeId, nextPinned = nextPinned, known = existing) },
                     )
                     return@launch
                 }
@@ -13017,6 +13060,7 @@ public class AntigravityCoreCoordinator(
                         id = nextActionFeedbackId("pin"),
                         isPinned = nextPinned,
                     ),
+                    onAction = onUndo,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 cancelPendingActionFeedback(opKey)
@@ -13033,7 +13077,7 @@ public class AntigravityCoreCoordinator(
                         reasonEn = reasonEn,
                         reasonZh = reasonZh,
                     ),
-                    onAction = { toggleConversationPinned(cascadeId) },
+                    onAction = { setConversationPinned(cascadeId, nextPinned = nextPinned, known = existing) },
                 )
             }
         }
@@ -13281,38 +13325,47 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun toggleConversationUnread(cascadeId: String) {
-        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
-            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
-        }
-        val nextUnread = !(existing?.isUnread ?: false)
+        val existing = listedConversation(cascadeId)
+        setConversationUnreadWithFeedback(cascadeId, nextUnread = !(existing?.isUnread ?: false), known = existing)
+    }
+
+    /** Marking as read says so, with Undo. Marking as unread shows in the row itself. */
+    private fun setConversationUnreadWithFeedback(cascadeId: String, nextUnread: Boolean, known: CascadeSummary?) {
+        val existing = listedConversation(cascadeId) ?: known
         conversationSyncStore.setUnread(cascadeId = cascadeId, isUnread = nextUnread, recordOverride = true)
+        if (!nextUnread) {
+            postActionFeedback(
+                ActionFeedback.markedRead(id = nextActionFeedbackId("mark-read")),
+                onAction = { setConversationUnreadWithFeedback(cascadeId, nextUnread = true, known = existing) },
+            )
+        }
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
-        if (!isVerificationMode && existing != null && canDispatch) {
-            scope.launch {
-                try {
-                    val client = awaitActiveClientIfConnecting() ?: return@launch
-                    performLiveCapabilityWrite(
-                        client = client,
-                        capability = HostCapability.CONVERSATION_ANNOTATIONS,
-                        onUnsupported = ::reportCapabilityError,
-                        rollback = {
-                            conversationSyncStore.clearPendingUnreadOverride(cascadeId)
-                            conversationSyncStore.upsertSummary(existing)
-                        },
-                    ) { rpc ->
-                        rpc.setCascadeUnread(
-                            cascadeId = cascadeId,
-                            isUnread = nextUnread,
-                            updatedAtEpochMs = existing.updatedAtEpochMs,
-                            instanceUuidOverride = existing.originInstanceUuid,
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: "Failed to update unread state")
-                }
+        if (isVerificationMode || existing == null || !canDispatch) return
+        scope.launch {
+            try {
+                val client = awaitActiveClientIfConnecting() ?: return@launch
+                client.setCascadeUnread(
+                    cascadeId = cascadeId,
+                    isUnread = nextUnread,
+                    updatedAtEpochMs = existing.updatedAtEpochMs,
+                    instanceUuidOverride = existing.originInstanceUuid,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                conversationSyncStore.clearPendingUnreadOverride(cascadeId)
+                conversationSyncStore.setUnread(cascadeId, isUnread = !nextUnread, recordOverride = false)
+                val (reasonEn, reasonZh) = resolveActionFailureReason(e)
+                postActionFeedback(
+                    ActionFeedback.failedUnread(
+                        id = nextActionFeedbackId("unread-fail"),
+                        isUnread = nextUnread,
+                        reasonEn = reasonEn,
+                        reasonZh = reasonZh,
+                    ),
+                    onAction = { setConversationUnreadWithFeedback(cascadeId, nextUnread = nextUnread, known = existing) },
+                )
             }
         }
     }
@@ -13391,10 +13444,22 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun setConversationArchived(cascadeId: String, isArchived: Boolean) {
-        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
-            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        setConversationArchived(cascadeId, isArchived = isArchived, known = null)
+    }
+
+    /** @param known the conversation as it was before it was archived: Undo brings it back as it was, pinned or not. */
+    private fun setConversationArchived(cascadeId: String, isArchived: Boolean, known: CascadeSummary?) {
+        val listed = listedConversation(cascadeId)
+        val existing = listed ?: known?.copy(isArchived = !isArchived)
+        val onUndo: (() -> Unit)? = if (isArchived) {
+            { setConversationArchived(cascadeId, isArchived = false, known = existing) }
+        } else {
+            null
         }
-        conversationSyncStore.setArchived(cascadeId = cascadeId, isArchived = isArchived)
+        conversationSyncStore.setArchived(cascadeId = cascadeId, isArchived = isArchived, recordOverride = true)
+        if (!isArchived && known != null) {
+            conversationSyncStore.restoreUnarchived(listed = listed, known = known)
+        }
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
         val needsHostConfirm = !isVerificationMode && existing != null && canDispatch
@@ -13404,11 +13469,7 @@ public class AntigravityCoreCoordinator(
                     id = nextActionFeedbackId("archive"),
                     isArchived = isArchived,
                 ),
-                onAction = if (isArchived) {
-                    { setConversationArchived(cascadeId = cascadeId, isArchived = false) }
-                } else {
-                    null
-                },
+                onAction = onUndo,
             )
             return
         }
@@ -13425,6 +13486,7 @@ public class AntigravityCoreCoordinator(
                 val client = awaitActiveClientIfConnecting()
                 if (client == null) {
                     cancelPendingActionFeedback(opKey)
+                    conversationSyncStore.clearPendingArchiveOverride(cascadeId)
                     conversationSyncStore.upsertSummary(existing)
                     val (reasonEn, reasonZh) = resolveActionFailureReason(null)
                     postActionFeedback(
@@ -13434,7 +13496,7 @@ public class AntigravityCoreCoordinator(
                             reasonEn = reasonEn,
                             reasonZh = reasonZh,
                         ),
-                        onAction = { setConversationArchived(cascadeId = cascadeId, isArchived = isArchived) },
+                        onAction = { setConversationArchived(cascadeId, isArchived = isArchived, known = existing) },
                     )
                     return@launch
                 }
@@ -13449,17 +13511,14 @@ public class AntigravityCoreCoordinator(
                         id = nextActionFeedbackId("archive"),
                         isArchived = isArchived,
                     ),
-                    onAction = if (isArchived) {
-                        { setConversationArchived(cascadeId = cascadeId, isArchived = false) }
-                    } else {
-                        null
-                    },
+                    onAction = onUndo,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 cancelPendingActionFeedback(opKey)
                 throw e
             } catch (e: Throwable) {
                 cancelPendingActionFeedback(opKey)
+                conversationSyncStore.clearPendingArchiveOverride(cascadeId)
                 conversationSyncStore.upsertSummary(existing)
                 val (reasonEn, reasonZh) = resolveActionFailureReason(e)
                 postActionFeedback(
@@ -13469,7 +13528,7 @@ public class AntigravityCoreCoordinator(
                         reasonEn = reasonEn,
                         reasonZh = reasonZh,
                     ),
-                    onAction = { setConversationArchived(cascadeId = cascadeId, isArchived = isArchived) },
+                    onAction = { setConversationArchived(cascadeId, isArchived = isArchived, known = existing) },
                 )
             }
         }
