@@ -100,6 +100,21 @@ public enum MarkdownEmbedKind: String, Sendable, Equatable {
         }
     }
 
+    /// True for non-textual media/document files that never have line-by-line text diffs.
+    public var isBinaryRichPreview: Bool {
+        switch self {
+        case .image, .video, .audio, .pdf, .document:
+            return true
+        case .htmlWidget, .svg, .markdown, .webURL, .sidecar, .generic:
+            return false
+        }
+    }
+
+    /// True for files that should open the rich artifact/media preview when tapped from a view-file step.
+    public var prefersRichPreviewForViewFile: Bool {
+        isBinaryRichPreview || self == .htmlWidget || self == .svg
+    }
+
     public var displayBadge: String {
         switch self {
         case .htmlWidget: return "Interactive Widget"

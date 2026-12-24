@@ -3400,6 +3400,22 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertEqual(MarkdownEmbedKind.detect(from: "sidecar://panel.png"), .sidecar)
         XCTAssertEqual(MarkdownEmbedKind.detect(from: "file:///Users/dev/report.docx"), .document)
         XCTAssertEqual(MarkdownEmbedKind.detect(from: "https://example.com/report.docx"), .webURL)
+
+        // Binary rich-preview vs view-file routing classification
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "file:///Users/dev/brain/final_step_24.png").isBinaryRichPreview)
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "file:///Users/dev/demo.mp4").isBinaryRichPreview)
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "file:///Users/dev/voice-note.mp3").isBinaryRichPreview)
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "file:///Users/dev/spec.pdf").isBinaryRichPreview)
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "file:///Users/dev/report.docx").isBinaryRichPreview)
+        XCTAssertFalse(MarkdownEmbedKind.detect(from: "/Users/dev/widget.html").isBinaryRichPreview)
+        XCTAssertFalse(MarkdownEmbedKind.detect(from: "/Users/dev/diagram.svg").isBinaryRichPreview)
+        XCTAssertFalse(MarkdownEmbedKind.detect(from: "file:///Users/dev/main.swift").isBinaryRichPreview)
+
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "file:///Users/dev/brain/final_step_24.png").prefersRichPreviewForViewFile)
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "/Users/dev/widget.html").prefersRichPreviewForViewFile)
+        XCTAssertTrue(MarkdownEmbedKind.detect(from: "/Users/dev/diagram.svg").prefersRichPreviewForViewFile)
+        XCTAssertFalse(MarkdownEmbedKind.detect(from: "file:///Users/dev/walkthrough.md").prefersRichPreviewForViewFile)
+        XCTAssertFalse(MarkdownEmbedKind.detect(from: "file:///Users/dev/main.swift").prefersRichPreviewForViewFile)
     }
 
     func testDesktopOnlyLinkKindDetectionForSwarmAndSidecarPanels() {

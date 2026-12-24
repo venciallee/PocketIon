@@ -2346,21 +2346,31 @@ public struct CascadeChatViewController: View {
                 workspacePath: workspacePath,
                 lang: lang,
                 onOpenCodeAction: { ca, stepIdx in
+                    let embedKind = MarkdownEmbedKind.detect(from: ca.targetFileUri)
                     if ca.isArtifactFile {
                         let lower = ca.targetFileUri.lowercased()
                         if lower.contains("plan") && lower.hasSuffix(".md") {
                             store.currentRoute = .planReview
                         } else if store.activeArtifacts.contains(where: { $0.artifactPath == ca.targetFileUri }) {
                             store.presentedSheet = .richArtifactViewer(artifactPath: ca.targetFileUri)
+                        } else if embedKind.prefersRichPreviewForViewFile {
+                            inspectedArtifactURI = ca.targetFileUri
                         } else {
                             store.presentedSheet = .fileDiffPreview(filePath: ca.targetFileUri, stepIndex: stepIdx)
                         }
+                    } else if embedKind.isBinaryRichPreview {
+                        inspectedArtifactURI = ca.targetFileUri
                     } else {
                         store.presentedSheet = .fileDiffPreview(filePath: ca.targetFileUri, stepIndex: stepIdx)
                     }
                 },
                 onOpenViewFile: { vf, stepIdx in
-                    store.presentedSheet = .fileDiffPreview(filePath: vf.fileUri, stepIndex: stepIdx)
+                    let embedKind = MarkdownEmbedKind.detect(from: vf.fileUri)
+                    if embedKind.prefersRichPreviewForViewFile {
+                        inspectedArtifactURI = vf.fileUri
+                    } else {
+                        store.presentedSheet = .fileDiffPreview(filePath: vf.fileUri, stepIndex: stepIdx)
+                    }
                 },
                 onToggleTerminalOutput: { _ in
                     scrollBookkeeping.timelineController?.holdTappedRow(entry.id)

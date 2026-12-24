@@ -167,6 +167,7 @@ import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ApprovalCodeWellMetrics
 import dev.antigravity.shared.model.ApprovalDisplayFormatter
+import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -219,6 +220,7 @@ internal fun CascadeStepItemView(
     onToggleThinking: () -> Unit,
     onOpenPlanReview: () -> Unit,
     onOpenFileDiff: (filePath: String, stepIndex: Int?) -> Unit = { _, _ -> },
+    onOpenArtifactPreview: ((uri: String) -> Unit)? = null,
     onOpenSwarmBoard: () -> Unit,
     onApproveCommand: () -> Unit,
     onDenyCommand: () -> Unit,
@@ -482,8 +484,11 @@ internal fun CascadeStepItemView(
                 shadowElevation = 0.dp,
                 onClick = {
                     val lower = ca.targetFileUri.lowercase()
+                    val embedKind = MarkdownEmbedKind.detect(ca.targetFileUri)
                     if (ca.isArtifactFile && lower.contains("plan") && lower.endsWith(".md")) {
                         onOpenPlanReview()
+                    } else if (onOpenArtifactPreview != null && (ca.isArtifactFile || embedKind.isBinaryRichPreview)) {
+                        onOpenArtifactPreview(ca.targetFileUri)
                     } else {
                         onOpenFileDiff(ca.targetFileUri, step.stepIndex)
                     }
@@ -2833,6 +2838,7 @@ internal fun EvidenceStepVirtualizedRow(
     animated: Boolean = true,
     onOpenFileDiff: (filePath: String, stepIndex: Int?) -> Unit,
     onOpenPlanReview: () -> Unit,
+    onOpenArtifactPreview: ((uri: String) -> Unit)? = null,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
     isTerminalExpanded: Boolean? = null,
     onToggleTerminalExpanded: (() -> Unit)? = null,
@@ -2930,8 +2936,13 @@ internal fun EvidenceStepVirtualizedRow(
                     modifier = Modifier
                         .clickable {
                             val lower = ca.targetFileUri.lowercase()
+                            val embedKind = MarkdownEmbedKind.detect(ca.targetFileUri)
                             if (ca.isArtifactFile && lower.contains("plan") && lower.endsWith(".md")) {
                                 onOpenPlanReview()
+                            } else if (onOpenArtifactPreview != null &&
+                                (embedKind.isBinaryRichPreview || (ca.isArtifactFile && embedKind.prefersRichPreviewForViewFile))
+                            ) {
+                                onOpenArtifactPreview(ca.targetFileUri)
                             } else {
                                 onOpenFileDiff(ca.targetFileUri, ev.stepIndex)
                             }
@@ -2957,7 +2968,16 @@ internal fun EvidenceStepVirtualizedRow(
                     mark = railMark,
                     position = position,
                     animated = animated,
-                    modifier = Modifier.clickable { onOpenFileDiff(vf.fileUri, ev.stepIndex) },
+                    modifier = Modifier
+                        .clickable {
+                            val embedKind = MarkdownEmbedKind.detect(vf.fileUri)
+                            if (onOpenArtifactPreview != null && embedKind.prefersRichPreviewForViewFile) {
+                                onOpenArtifactPreview(vf.fileUri)
+                            } else {
+                                onOpenFileDiff(vf.fileUri, ev.stepIndex)
+                            }
+                        }
+                        .testTag("evidence-view-file-${ev.stepIndex}"),
                 ) {
                     StepsRailSentenceLine(
                         sentence = sentence,

@@ -53,6 +53,14 @@ public enum class MarkdownEmbedKind(
     SIDECAR("UI Extension", SemanticIcon.EMBED_SIDECAR),
     GENERIC("Artifact Embed", SemanticIcon.EMBED_ARTIFACT);
 
+    /** True for non-textual media/document files that never have line-by-line text diffs. */
+    public val isBinaryRichPreview: Boolean
+        get() = this == IMAGE || this == VIDEO || this == AUDIO || this == PDF || this == DOCUMENT
+
+    /** True for files that should open the rich artifact/media preview when tapped from a view-file step. */
+    public val prefersRichPreviewForViewFile: Boolean
+        get() = isBinaryRichPreview || this == HTML_WIDGET || this == SVG
+
     public companion object {
         public fun detect(rawSrc: String): MarkdownEmbedKind {
             val lower = rawSrc.trim().lowercase()
