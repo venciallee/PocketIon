@@ -272,7 +272,7 @@ class AndroidLiveUpdateQueueTest {
         assertTrue(flippedEn.requestPromotedOngoing)
         assertTrue(flippedEn.isOngoing)
         assertEquals(finishedAt, flippedEn.showWhenEpochMs)
-        assertTrue(flippedEn.segmentColors.all { it == AndroidLiveUpdateBuilder.COLOR_RUNNING })
+        assertTrue(flippedEn.segmentColors.all { it == AndroidLiveUpdateBuilder.COLOR_DONE })
 
         val flippedZh = AndroidLiveUpdateBuilder.buildRenderSpec(flippedUnread, isChinese = true)
         assertEquals("新回复", flippedZh.subtitle)

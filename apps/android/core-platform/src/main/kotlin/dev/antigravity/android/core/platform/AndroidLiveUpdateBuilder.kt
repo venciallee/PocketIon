@@ -604,8 +604,9 @@ object AndroidLiveUpdateBuilder {
 
         val segmentColors = (0 until totalSegments).map { index ->
             when {
-                isJustRead || snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
-                snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_RUNNING
+                isJustRead ||
+                    snapshot.phase == LiveProgressPhase.COMPLETED ||
+                    snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_DONE
                 snapshot.phase == LiveProgressPhase.FAILED ->
                     if (index == totalSegments - 1) COLOR_ERROR else COLOR_RUNNING
                 index < completedSegments ->
@@ -975,9 +976,10 @@ object AndroidLiveUpdateBuilder {
         }
 
         val accentColor = when {
-            snapshot.isJustRead || snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
+            snapshot.isJustRead ||
+                snapshot.phase == LiveProgressPhase.COMPLETED ||
+                snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_DONE
             snapshot.phase == LiveProgressPhase.FAILED -> COLOR_ERROR
-            snapshot.phase == LiveProgressPhase.UNREAD -> COLOR_RUNNING
             spec.isStale -> COLOR_STALE
             snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> COLOR_WAITING
             else -> COLOR_RUNNING

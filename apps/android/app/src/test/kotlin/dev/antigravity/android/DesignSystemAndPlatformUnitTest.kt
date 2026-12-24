@@ -450,6 +450,31 @@ class DesignSystemAndPlatformUnitTest {
         )
     }
 
+    /** Android draws the icon and, before 16, the bar in the notification's colour. */
+    @Test
+    fun theCardHasTheColourOfItsState() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
+        val running = LiveProgressSnapshot(
+            cascadeId = "cas-1",
+            cascadeTitle = "Fix flaky CI retry",
+            hostName = "MacBook Pro",
+            workspaceName = "pocketion",
+            branchName = "main",
+            phase = LiveProgressPhase.RUNNING,
+            currentStepIndex = 7,
+            totalSteps = 7,
+            activeToolAction = "",
+        )
+        fun colorOf(phase: LiveProgressPhase, isJustRead: Boolean = false) = AndroidLiveUpdateBuilder
+            .buildNotification(context, running.copy(phase = phase, isJustRead = isJustRead)).color
+        assertEquals(colors.slotEmerald.toArgb(), colorOf(LiveProgressPhase.UNREAD))
+        assertEquals(colors.slotEmerald.toArgb(), colorOf(LiveProgressPhase.COMPLETED, isJustRead = true))
+        assertEquals(colors.slotCoral.toArgb(), colorOf(LiveProgressPhase.FAILED))
+        assertEquals(colors.slotAmber.toArgb(), colorOf(LiveProgressPhase.WAITING_APPROVAL))
+        assertEquals(colors.slotIonBlue.toArgb(), colorOf(LiveProgressPhase.RUNNING))
+    }
+
     @Test
     fun statusAlertNotificationSpecAndActionsMatchPlatformPolicy() {
         // Standalone status alert specs & deterministic per-cascade notification IDs
