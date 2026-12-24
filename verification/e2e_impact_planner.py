@@ -59,6 +59,7 @@ ALL_XCUITESTS: list[str] = [
     "testRefusedSignInOnFilesAndRetryOnLocalNetwork",
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
+    "testCodeInSentencesStaysInsideTheMargins",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -533,7 +534,10 @@ def classify_file(path: str) -> dict[str, Any]:
             res["gate1_swift_data_tests"] = True
             res["gate2_live_rpc"] = True
             res["gate3_ios_build"] = True
-            res["xcuitests"] = ["testOfflineHostRecoveryAndSettingsAttribution"]
+            res["xcuitests"] = [
+                "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
+                "testOfflineHostRecoveryAndSettingsAttribution",
+            ]
             res["run_live_app_rpc"] = True
             res["esdd_stages"] = [1, 2]
             return res
@@ -747,6 +751,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
+            "testCodeInSentencesStaysInsideTheMargins",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]

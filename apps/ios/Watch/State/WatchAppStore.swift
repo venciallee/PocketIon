@@ -117,6 +117,7 @@ public final class WatchAppStore {
     @ObservationIgnored var detailStamps: [String: Int] = [:]
     @ObservationIgnored var verificationEarlierFailures = 0
     private static let detailRetryDelays: [Duration] = [.seconds(2), .seconds(5)]
+    private static let longestBackgroundDelivery: Duration = .seconds(10)
 
     // MARK: - Path A Voice Engine
     public let voiceEngine = WatchVoiceEngine()
@@ -134,11 +135,15 @@ public final class WatchAppStore {
     private var queueExpiryTask: Task<Void, Never>?
     private var refreshRetryTask: Task<Void, Never>?
     private var foregroundRefreshTask: Task<Void, Never>?
+    private var snapshotPersistTask: Task<Void, Never>?
     private var isSceneActive: Bool = false
     private var lastAutoRefreshAt: Date = .distantPast
-    private var lastSnapshotAppliedAt: Date = .distantPast
-    private var lastWidgetReloadAt: Date = .distantPast
-    private var lastWidgetWaitingSignature: String? = nil
+    public private(set) var lastSnapshotAppliedAt: Date = .distantPast
+    private var lastRefreshRequestedAt: Date = .distantPast
+    private var complicationReloads = WatchComplicationReloadPlan()
+    /// A redraw that waits for its turn.
+    private var complicationReloadTask: Task<Void, Never>?
+    private var lastWidgetVoiceAvailable: Bool? = nil
     private var activeVoiceCapturePurpose: WatchVoiceCapturePurpose = .dictatePrompt
     private var detailFetchGenerationByCascadeId: [String: UInt64] = [:]
     private var deviceSwitchGeneration: UInt64 = 0
@@ -1483,16 +1488,51 @@ public final class WatchAppStore {
         return nil
     }
 
-    /// Cancels the foreground refresh loop immediately when Watch leaves `.active` to save battery.
-    public func handleWatchSceneDidEnterBackground() {
+    /// The wrist went down or something covers the app. Stops asking iPhone for news, but lets a spoken
+    /// summary finish: people listen to it with the wrist down.
+    public func handleWatchSceneDidResignActive() {
         isSceneActive = false
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = nil
     }
 
+    /// The app is about to be suspended, so nothing may be left waiting or hold the audio session.
+    public func handleWatchSceneDidEnterBackground() {
+        handleWatchSceneDidResignActive()
+        if !isVoiceSheetPresented && voiceEngine.phase == .speaking {
+            voiceEngine.stopSpeaking()
+        }
+        finishWaitingComplicationReload()
+    }
+
+    /// A waiting redraw would not run while the app is suspended.
+    private func finishWaitingComplicationReload() {
+        guard complicationReloadTask != nil else { return }
+        reloadStatusComplication()
+    }
+
+    /// watchOS woke the app to hand over what iPhone sent, and may suspend it as soon as this returns.
+    /// Waits until everything has arrived and is saved, so the watch face shows it.
+    public func finishBackgroundDelivery() async {
+        guard !isVerificationMode else { return }
+        #if canImport(WatchConnectivity) && os(watchOS)
+        let session = WCSession.default
+        let deadline = ContinuousClock.now + Self.longestBackgroundDelivery
+        while session.activationState != .activated || session.hasContentPending, ContinuousClock.now < deadline {
+            guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { break }
+        }
+        if let latest = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext),
+           !hasSyncedFromPhone || latest.generatedAt > snapshot.generatedAt {
+            applyReceivedSnapshot(latest)
+        }
+        #endif
+        if !isSceneActive { finishWaitingComplicationReload() }
+        await snapshotPersistTask?.value
+    }
+
     /// Re-checks `WCSession` state and cached applicationContext whenever the Watch app becomes active
     /// (e.g. wrist raise / returning from background) so stale `isReachable == false` states self-heal immediately,
-    /// and starts the adaptive foreground refresh loop (3s active/focused, 8s idle).
+    /// and starts asking iPhone for news (`WatchForegroundPolling`).
     public func handleWatchSceneDidBecomeActive() {
         guard !isVerificationMode else { return }
         isSceneActive = true
@@ -1538,10 +1578,7 @@ public final class WatchAppStore {
         foregroundRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self, self.isSceneActive, !self.isVerificationMode else { break }
-                let hasActiveRunOrWaiting = self.snapshot.activeApproval != nil
-                    || self.snapshot.sessions.contains(where: { $0.status == .running || $0.status == .waitingApproval })
-                let intervalSeconds: TimeInterval = (self.focusedCascadeId != nil || hasActiveRunOrWaiting) ? 3.0 : 8.0
-                try? await Task.sleep(nanoseconds: UInt64(intervalSeconds * 1_000_000_000))
+                try? await Task.sleep(for: .seconds(WatchForegroundPolling.tick))
                 guard !Task.isCancelled, self.isSceneActive, !self.isVerificationMode else { break }
                 guard self.isPhoneReachable,
                       !self.isRefreshingFromPhone,
@@ -1549,9 +1586,16 @@ public final class WatchAppStore {
                       !self.isVoiceSheetPresented else {
                     continue
                 }
-                if Date().timeIntervalSince(self.lastSnapshotAppliedAt) < 2.0 {
-                    continue
-                }
+                let openChatStatus = self.focusedCascadeId.map { self.session(for: $0)?.status ?? .idle }
+                let polling = WatchForegroundPolling(
+                    openChatStatus: openChatStatus,
+                    hasActiveWork: self.snapshot.hasActiveWork
+                )
+                guard polling.isDue(
+                    lastRequestAt: self.lastRefreshRequestedAt,
+                    lastSnapshotAt: self.lastSnapshotAppliedAt,
+                    now: Date()
+                ) else { continue }
                 self.requestRefreshFromPhone(
                     userInitiated: false,
                     allowColdWakeRetry: false,
@@ -1628,6 +1672,7 @@ public final class WatchAppStore {
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         isRefreshingFromPhone = true
+        lastRefreshRequestedAt = Date()
         refreshInitialSyncRunningState()
         if userInitiated && hasSyncedFromPhone {
             showToast(!snapshot.phoneOnline ? "iPhone has no network" : "Syncing with iPhone…")
@@ -2095,8 +2140,9 @@ public final class WatchAppStore {
             requestSessionDetailIfNeeded(for: cid, force: true)
         }
 
-        // Concise spoken feedback when a running session finishes or requests approval while Watch is foregrounded.
-        if hadPriorSync && voiceEngine.phase == .idle && !isVoiceSheetPresented {
+        // Concise spoken feedback ONLY when Watch is actively foregrounded so background
+        // `applicationContext` deliveries never wake `AVAudioSession` or speak unexpectedly.
+        if isSceneActive && hadPriorSync && voiceEngine.phase == .idle && !isVoiceSheetPresented {
             for updated in mergedSnapshot.sessions {
                 let prior = previousById[updated.cascadeId]?.status
                 if prior == .running && (updated.status == .done || updated.status == .waitingApproval),
@@ -2248,30 +2294,67 @@ public final class WatchAppStore {
         return (try? decoder.decode([WatchLocalQueuedMessage].self, from: data)) ?? []
     }
 
+    private static let statusComplicationKind = "dev.antigravity.watch.status"
+    private static let voiceComplicationKind = "dev.antigravity.watch.voice"
+
+    /// Saves the snapshot for the next launch and for the watch face. Encoding and writing happen in the
+    /// background, one after the other, so the last snapshot always wins.
     func persistCachedSnapshot() {
-        guard !isVerificationMode,
-              let data = WatchConnectivityCodec.encodeSnapshot(snapshot) else { return }
-        UserDefaults.standard.set(data, forKey: Self.cachedSnapshotDefaultsKey)
-        WatchComplicationSnapshotStore.save(snapshot)
+        guard !isVerificationMode else { return }
+        let saved = snapshot
+        let previousPersist = snapshotPersistTask
+        snapshotPersistTask = Task.detached(priority: .utility) {
+            await previousPersist?.value
+            guard let data = WatchConnectivityCodec.encodeSnapshot(saved) else { return }
+            WatchComplicationSnapshotStore.saveEncoded(data)
+        }
+
+        let canStartVoiceTask = saved.canStartVoiceTask(hasSyncedFromPhone: hasSyncedFromPhone)
+        if canStartVoiceTask != lastWidgetVoiceAvailable {
+            lastWidgetVoiceAvailable = canStartVoiceTask
+            reloadComplicationOnceSaved(kind: Self.voiceComplicationKind)
+        }
+        switch complicationReloads.step(for: saved, now: Date()) {
+        case .none:
+            break
+        case .now:
+            reloadStatusComplication()
+        case .later(let delay):
+            guard complicationReloadTask == nil else { return }
+            complicationReloadTask = Task { @MainActor [weak self] in
+                guard (try? await Task.sleep(for: .seconds(delay))) != nil else { return }
+                self?.reloadStatusComplication()
+            }
+        }
+    }
+
+    private func reloadStatusComplication() {
+        complicationReloadTask?.cancel()
+        complicationReloadTask = nil
+        complicationReloads = complicationReloads.showing(snapshot, at: Date())
+        reloadComplicationOnceSaved(kind: Self.statusComplicationKind)
+    }
+
+    /// The complication reads the saved snapshot, so it is redrawn after the write and not before.
+    private func reloadComplicationOnceSaved(kind: String) {
         #if canImport(WidgetKit) && os(watchOS)
-        let waitingCount = snapshot.sessions.filter { $0.status == .waitingApproval }.count
-        let waitingSignature = "\(waitingCount)|\(snapshot.activeApproval?.id ?? "")|\(snapshot.activeApproval?.stepIndex ?? -1)"
-        let now = Date()
-        let isUrgentChange = (waitingSignature != lastWidgetWaitingSignature)
-        if isUrgentChange || now.timeIntervalSince(lastWidgetReloadAt) >= 30.0 {
-            lastWidgetWaitingSignature = waitingSignature
-            lastWidgetReloadAt = now
-            WidgetCenter.shared.reloadAllTimelines()
+        let previousPersist = snapshotPersistTask
+        snapshotPersistTask = Task.detached(priority: .utility) {
+            await previousPersist?.value
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
         }
         #endif
     }
 
     private static func loadCachedSnapshot() -> WatchCompanionSnapshot? {
+        if let shared = WatchComplicationSnapshotStore.load() {
+            return shared
+        }
         if let data = UserDefaults.standard.data(forKey: Self.cachedSnapshotDefaultsKey),
            let decoded = WatchConnectivityCodec.decodeSnapshot(from: data) {
             return decoded
         }
-        return WatchComplicationSnapshotStore.load()
+        return nil
     }
 }
 
@@ -2402,6 +2485,13 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 needsUnlockAfterReboot: needsUnlock
             )
             weakStore.applyReceivedSnapshot(decoded)
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: (any Error)?) {
+        let fileURL = fileTransfer.file.fileURL
+        if fileURL.lastPathComponent.hasPrefix("pocketion-watch-tx-") {
+            try? FileManager.default.removeItem(at: fileURL)
         }
     }
 }

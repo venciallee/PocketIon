@@ -58,6 +58,14 @@ public final class LiveActivityCoordinator {
     private var programmaticallyEndedActivityIds: Set<String> = []
     private var observedActivityIds: Set<String> = []
     private var activityObservationTasks: [String: Task<Void, Never>] = [:]
+    private struct Broadcast {
+        let state: AntigravityActivityAttributes.ContentState
+        let staleDate: Date?
+    }
+
+    /// What each Live Activity was last told to show, so that an update that looks the same can be skipped.
+    /// Every update has to be noted here, or the next poll may take the card for up to date.
+    private var lastBroadcasts: [String: Broadcast] = [:]
 
     private var lastActivityOpTask: Task<Void, Never>? = nil
     private var backgroundSyncTask: Task<Void, Never>? = nil
@@ -185,7 +193,7 @@ public final class LiveActivityCoordinator {
                     break
                 }
                 self.sync(with: store)
-                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
+                WatchConnectivityBridge.shared.sync(with: store, immediate: false)
                 if !self.hasActiveLiveTasks(in: store) {
                     break
                 }
@@ -214,6 +222,9 @@ public final class LiveActivityCoordinator {
         isBackgroundLiveSyncActive = false
         let suspendCallback = backgroundSuspendCallback
         backgroundSuspendCallback = nil
+        if allowWhenForeground || !isAppInForeground {
+            WatchConnectivityBridge.shared.flushHeldBackPush()
+        }
 
         if invokeSuspend && (allowWhenForeground || !isAppInForeground) {
             if let suspendCallback {
@@ -500,6 +511,7 @@ public final class LiveActivityCoordinator {
                     totalSteps: itemProgress.total,
                     isCloud: item.isCloud,
                     hostName: itemHost,
+                    startedAt: item.group == .running ? runStartTimes[item.cascadeId] : nil,
                     finishedAt: finishedAt,
                     isJustRead: rowJustRead ? true : nil,
                     shownAt: queue.shownAt ?? now
@@ -736,6 +748,21 @@ public final class LiveActivityCoordinator {
             }
             let titleForAlert = alertTitle
             let bodyForAlert = alertBody
+            let hasAlert = (titleForAlert != nil && bodyForAlert != nil)
+            let previous = lastBroadcasts[existingId]
+                ?? Broadcast(state: existing.content.state, staleDate: existing.content.staleDate)
+            let isSemanticallyUnchanged = previous.state.semanticBroadcastEquals(contentState)
+            let staleHorizonStillFresh: Bool = {
+                guard let previousStaleDate = previous.staleDate else { return false }
+                if previousStaleDate <= now && staleDate <= now { return true }
+                if previousStaleDate.timeIntervalSince(now) > 60 && staleDate.timeIntervalSince(now) > 60 { return true }
+                return previousStaleDate.timeIntervalSince(now) > 20.0
+            }()
+            if !hasAlert && isSemanticallyUnchanged && staleHorizonStillFresh {
+                activeCascadeId = focusItem.cascadeId
+                return
+            }
+            lastBroadcasts[existingId] = Broadcast(state: contentState, staleDate: staleDate)
             enqueueActivityOperation {
                 await Self.updateActivity(
                     activityId: existingId,
@@ -766,6 +793,7 @@ public final class LiveActivityCoordinator {
                 ),
                 pushType: nil
             )
+            lastBroadcasts[created.id] = Broadcast(state: contentState, staleDate: staleDate)
             observeActivityDismissalIfNeeded(created)
             activeCascadeId = focusItem.cascadeId
         } catch {
@@ -802,6 +830,7 @@ public final class LiveActivityCoordinator {
                 if state == .dismissed || state == .ended {
                     self.observedActivityIds.remove(activityId)
                     self.activityObservationTasks.removeValue(forKey: activityId)
+                    self.lastBroadcasts[activityId] = nil
                     let wasProgrammatic = self.programmaticallyEndedActivityIds.remove(activityId) != nil
                     if !wasProgrammatic && !self.isAppInForeground {
                         let currentQueue = LiveQueueSnapshotStore.load() ?? self.lastQueueState
@@ -835,6 +864,7 @@ public final class LiveActivityCoordinator {
         if !preserveRunStartTimes {
             runStartTimes.removeAll()
         }
+        lastBroadcasts.removeAll()
         activeCascadeId = nil
     }
 
@@ -872,6 +902,7 @@ public final class LiveActivityCoordinator {
            let nextState = buildContentState(from: advanced, store: attachedStore, now: now) {
             observeActivityDismissalIfNeeded(target)
             let staleDate = computeStaleDate(queue: advanced, store: attachedStore, now: now)
+            lastBroadcasts[target.id] = Broadcast(state: nextState, staleDate: staleDate)
             await Self.updateActivity(
                 activityId: target.id,
                 contentState: nextState,
@@ -997,10 +1028,12 @@ public final class LiveActivityCoordinator {
                 }
             }()
             if let immediateState {
+                let immediateStaleDate = now.addingTimeInterval(24 * 3600)
+                lastBroadcasts[target.id] = Broadcast(state: immediateState, staleDate: immediateStaleDate)
                 await Self.updateActivity(
                     activityId: target.id,
                     contentState: immediateState,
-                    staleDate: now.addingTimeInterval(24 * 3600),
+                    staleDate: immediateStaleDate,
                     alertTitle: nil,
                     alertBody: nil
                 )
@@ -1019,6 +1052,7 @@ public final class LiveActivityCoordinator {
                 let latestQueue = LiveQueueSnapshotStore.load() ?? self.lastQueueState
                 if latestQueue.isEmpty {
                     self.programmaticallyEndedActivityIds.insert(targetId)
+                    self.lastBroadcasts[targetId] = nil
                     self.cancelScheduledExpiryRefreshTask()
                     self.enqueueActivityOperation {
                         await Self.endActivities(ids: [targetId])
@@ -1035,6 +1069,7 @@ public final class LiveActivityCoordinator {
                         store: self.attachedStore,
                         now: Date()
                     )
+                    self.lastBroadcasts[targetId] = Broadcast(state: settledState, staleDate: staleDate)
                     self.enqueueActivityOperation {
                         await Self.updateActivity(
                             activityId: targetId,
@@ -1416,10 +1451,13 @@ public final class LiveActivityCoordinator {
             }()
             failedState.actionFeedback = errorLabel
             failedState.actionFeedbackIsError = true
+            let shownState = failedState.trimmedForActivityKitPayload()
+            let staleDate = now.addingTimeInterval(Self.activeLiveStaleInterval)
+            lastBroadcasts[targetId] = Broadcast(state: shownState, staleDate: staleDate)
             await Self.updateOrEndActivity(
                 activityId: targetId,
-                contentState: failedState.trimmedForActivityKitPayload(),
-                staleDate: now.addingTimeInterval(Self.activeLiveStaleInterval),
+                contentState: shownState,
+                staleDate: staleDate,
                 autoEndAfterSeconds: nil
             )
             return
@@ -1444,6 +1482,7 @@ public final class LiveActivityCoordinator {
                 isJustAllowed: action == .approve ? true : false
             ) {
                 let staleDate = computeStaleDate(queue: updatedQueue, store: store, now: now)
+                lastBroadcasts[targetId] = Broadcast(state: nextState, staleDate: staleDate)
                 await Self.updateOrEndActivity(
                     activityId: targetId,
                     contentState: nextState,
@@ -1466,6 +1505,7 @@ public final class LiveActivityCoordinator {
                 now: now
             )
             programmaticallyEndedActivityIds.insert(targetId)
+            lastBroadcasts[targetId] = nil
             await Self.updateOrEndActivity(
                 activityId: targetId,
                 contentState: endedState.trimmedForActivityKitPayload(),
@@ -1486,13 +1526,18 @@ public final class LiveActivityCoordinator {
             && updatedState.effectiveRunningCount == 0
             && updatedState.effectiveWaitingCount == 0
             && updatedState.effectiveUnreadCount == 0
+        let trimmedState = updatedState.trimmedForActivityKitPayload()
+        let intentStaleDate = now.addingTimeInterval(Self.activeLiveStaleInterval)
         if shouldAutoEnd {
             programmaticallyEndedActivityIds.insert(targetId)
+            lastBroadcasts[targetId] = nil
+        } else {
+            lastBroadcasts[targetId] = Broadcast(state: trimmedState, staleDate: intentStaleDate)
         }
         await Self.updateOrEndActivity(
             activityId: targetId,
-            contentState: updatedState.trimmedForActivityKitPayload(),
-            staleDate: now.addingTimeInterval(Self.activeLiveStaleInterval),
+            contentState: trimmedState,
+            staleDate: intentStaleDate,
             autoEndAfterSeconds: shouldAutoEnd ? Self.allowedCollapseDelaySeconds : nil
         )
         if action == .approve && !shouldAutoEnd {
@@ -1516,11 +1561,13 @@ public final class LiveActivityCoordinator {
             settled.isJustAllowed = false
             settled.actionFeedback = nil
             let finalSettled = settled.trimmedForActivityKitPayload()
+            let collapseStaleDate = Date().addingTimeInterval(Self.activeLiveStaleInterval)
+            self.lastBroadcasts[activityId] = Broadcast(state: finalSettled, staleDate: collapseStaleDate)
             self.enqueueActivityOperation {
                 await Self.updateActivity(
                     activityId: activityId,
                     contentState: finalSettled,
-                    staleDate: Date().addingTimeInterval(Self.activeLiveStaleInterval),
+                    staleDate: collapseStaleDate,
                     alertTitle: nil,
                     alertBody: nil
                 )
@@ -1530,18 +1577,27 @@ public final class LiveActivityCoordinator {
     #endif
 
     /// Publishes a deterministic real `ActivityKit` Live Activity for simulator Dynamic Island capture.
-    public func startShowcaseDemoActivity() {
+    ///
+    /// Returns `"active"` once ActivityKit accepted the request, otherwise the reason it did not, so the
+    /// showcase UI test can fail with the real cause instead of capturing an empty Home Screen.
+    public func startShowcaseDemoActivity() async -> String {
         #if canImport(ActivityKit) && os(iOS)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let existingIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
-        if !existingIds.isEmpty {
-            for id in existingIds {
-                programmaticallyEndedActivityIds.insert(id)
+        // ActivityKit only accepts requests from a foreground app, and `.task` can run before activation.
+        let activationDeadline = Date().addingTimeInterval(10)
+        while UIApplication.shared.applicationState != .active {
+            guard Date() < activationDeadline, !Task.isCancelled else {
+                return "app never became active (applicationState=\(UIApplication.shared.applicationState.rawValue))"
             }
-            enqueueActivityOperation {
-                await Self.endActivities(ids: existingIds)
-            }
+            try? await Task.sleep(for: .milliseconds(100))
         }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            return "Live Activities are disabled for this app"
+        }
+        let existingIds = Activity<AntigravityActivityAttributes>.activities.map(\.id)
+        for id in existingIds {
+            programmaticallyEndedActivityIds.insert(id)
+        }
+        await Self.endActivities(ids: existingIds)
         let now = Date()
         let attributes = AntigravityActivityAttributes(
             cascadeId: "cas-rate-limiter",
@@ -1611,23 +1667,29 @@ public final class LiveActivityCoordinator {
             )
             observeActivityDismissalIfNeeded(created)
             activeCascadeId = "cas-dark-settings"
+            return "active"
         } catch {
-            // Simulator environment without Live Activity support falls back cleanly.
+            return "Activity.request failed: \(error)"
         }
+        #else
+        return "ActivityKit is unavailable"
         #endif
     }
 
     private func markActiveActivitiesStaleNow() {
         #if canImport(ActivityKit) && os(iOS)
+        let now = Date()
         let targets: [StaleActivityTarget] = Activity<AntigravityActivityAttributes>.activities.compactMap { activity in
             guard activity.activityState == .active,
                   activity.content.state.canRenderStaleForFocus || activity.content.state.canRenderStaleForFront else {
                 return nil
             }
-            return StaleActivityTarget(id: activity.id, state: activity.content.state)
+            return StaleActivityTarget(id: activity.id, state: activity.content.state.stoppingClocks(at: now))
         }
         guard !targets.isEmpty else { return }
-        let now = Date()
+        for target in targets {
+            lastBroadcasts[target.id] = Broadcast(state: target.state, staleDate: now)
+        }
         enqueueActivityOperation {
             for target in targets {
                 await Self.updateActivity(

@@ -5834,7 +5834,9 @@ public class AntigravityCoreCoordinator(
         isCloud: Boolean = false,
         instanceUuidOverride: String? = null,
     ) {
-        adoptStreamedChatAsViewedOnIos(cascadeId)
+        // An open iOS chat can still get a new id. Sends use [startLiveChatStreamInternal] instead:
+        // sending to a chat does not open it.
+        if (!enableForegroundHeartbeatLoop) markChatOpened(cascadeId)
         startLiveChatStreamInternal(
             cascadeId = cascadeId,
             isCloud = isCloud,
@@ -5844,13 +5846,12 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Android calls `setActiveCascade` whenever a chat opens. The iOS store can open a cached idle
-     * chat with a stream start alone, so on iOS that start also marks the chat as viewed. Sends use
-     * [startLiveChatStreamInternal] instead: sending to a chat does not open it.
+     * Marks [cascadeId] as the chat the user is looking at. The iOS store calls this whenever a chat
+     * opens, as Android calls `setActiveCascade`: it can show a cached chat without a step sync and
+     * without a live stream, so nothing else would tell the shared code. Starts no request itself.
      */
-    private fun adoptStreamedChatAsViewedOnIos(cascadeId: String) {
-        if (enableForegroundHeartbeatLoop || isVerificationMode) return
-        if (cascadeId.isBlank() || isOptimisticLocalDraftId(cascadeId)) return
+    public fun markChatOpened(cascadeId: String) {
+        if (isVerificationMode || cascadeId.isBlank() || isOptimisticLocalDraftId(cascadeId)) return
         if (AntigravityCloudDetector.matchesCascadeIdentifier(chatStore.state.value.activeCascadeId, cascadeId)) return
         chatStore.setActiveCascade(cascadeId)
     }
@@ -6763,6 +6764,41 @@ public class AntigravityCoreCoordinator(
         showLatestSyncIndicator: Boolean = false,
         selectAsActive: Boolean = true,
     ): List<CascadeStep> {
+        var hasStoreTakenOver = false
+        return try {
+            syncStepsMarkingChat(
+                cascadeId = cascadeId,
+                knownStepCount = knownStepCount,
+                isCloud = isCloud,
+                instanceUuidOverride = instanceUuidOverride,
+                forceRefresh = forceRefresh,
+                bypassIdleCache = bypassIdleCache,
+                preferTailOnly = preferTailOnly,
+                allowFullHistory = allowFullHistory,
+                showLatestSyncIndicator = showLatestSyncIndicator,
+                selectAsActive = selectAsActive,
+                onStoreRead = { hasStoreTakenOver = true },
+            )
+        } catch (e: CancellationException) {
+            // The store clears the marks of the reads it runs. Cancelled before that, nobody else would.
+            if (!hasStoreTakenOver) chatStore.clearLoadingStateUnlessReading(cascadeId)
+            throw e
+        }
+    }
+
+    private suspend fun syncStepsMarkingChat(
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Boolean,
+        instanceUuidOverride: String?,
+        forceRefresh: Boolean,
+        bypassIdleCache: Boolean,
+        preferTailOnly: Boolean,
+        allowFullHistory: Boolean,
+        showLatestSyncIndicator: Boolean,
+        selectAsActive: Boolean,
+        onStoreRead: () -> Unit,
+    ): List<CascadeStep> {
         if (selectAsActive) {
             chatStore.setActiveCascade(cascadeId, markSyncingLatest = showLatestSyncIndicator)
         } else if (showLatestSyncIndicator) {
@@ -6977,6 +7013,7 @@ public class AntigravityCoreCoordinator(
             var didEmitPartial = false
             recordChatOpenStage(cascadeId, "sync")
             val isWithinOptimisticSendWindow = (optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L) > currentTimeMillis()
+            onStoreRead()
             val steps = chatStore.syncSteps(
                 client = client,
                 cascadeId = cascadeId,
@@ -11893,7 +11930,13 @@ public class AntigravityCoreCoordinator(
                 ) {
                     val targetInstance = resolveRelayTargetInstance(liveConn, targetScope)
                     val bindStart = deviceSwitchTelemetry.nowMs()
-                    client.setTargetRelayInstance(targetInstance.uuid, targetInstance.name)
+                    val bound = client.setTargetRelayInstance(targetInstance.uuid, targetInstance.name) {
+                        hostSwitchGeneration == generation
+                    }
+                    if (!bound) {
+                        deviceSwitchTelemetry.markCancelled(switchId, "superseded_before_bind")
+                        return@launch
+                    }
                     deviceSwitchTelemetry.recordSpan(
                         switchId = switchId,
                         name = "bind_relay_target",

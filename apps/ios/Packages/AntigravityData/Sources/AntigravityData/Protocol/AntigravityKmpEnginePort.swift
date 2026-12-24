@@ -446,6 +446,10 @@ public protocol AntigravityKmpEnginePort: Sendable {
         requireRemoteRefresh: Bool
     ) async throws -> [CascadeStep]
 
+    /// Tells the shared code which chat is open now. A chat shown from cache may need neither a step
+    /// sync nor a live stream, so neither of those says it.
+    func markChatOpened(cascadeId: String)
+
     var supportsNativeLiveChatStream: Bool { get }
     func startLiveChatStream(
         cascadeId: String,
@@ -1427,6 +1431,8 @@ public extension AntigravityKmpEnginePort {
     ) async throws -> [CascadeStep] {
         []
     }
+
+    func markChatOpened(cascadeId: String) {}
 
     var supportsNativeLiveChatStream: Bool { false }
 
