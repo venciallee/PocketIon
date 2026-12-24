@@ -44,6 +44,7 @@ jobs:
       run_gate2_v233: ${{ steps.plan.outputs.run_gate2_v233 }}
       run_gate3_ios_build: ${{ steps.plan.outputs.run_gate3_ios_build }}
       run_ios_device_build: ${{ steps.plan.outputs.run_ios_device_build }}
+      run_watchos_sim: ${{ steps.plan.outputs.run_watchos_sim }}
       ios_simulator_mode: ${{ steps.plan.outputs.ios_simulator_mode }}
       run_live_app_rpc: ${{ steps.plan.outputs.run_live_app_rpc }}
       run_kmp_full_release: ${{ steps.plan.outputs.run_kmp_full_release }}
@@ -301,12 +302,12 @@ jobs:
           set -euo pipefail
           mkdir -p verification/output/real-simulator
           cp verification/output/e2e-plan.json verification/output/real-simulator/e2e-plan.json
-          ONLY=()
+          ONLY=(--skip-watch) # runs in the watchos-e2e job
           if [ -n "${UI_TESTS}" ]; then
-            ONLY=(--only-testing "${UI_TESTS}" --screens none --skip-live-rpc)
+            ONLY+=(--only-testing "${UI_TESTS}" --screens none --skip-live-rpc)
           fi
           PYTHONUNBUFFERED=1 python3 verification/ios-simulator-runner.py \
-            --plan verification/output/e2e-plan.json ${ONLY[@]+"${ONLY[@]}"} 2>&1 | tee verification/output/real-simulator/simulator-runner.log
+            --plan verification/output/e2e-plan.json "${ONLY[@]}" 2>&1 | tee verification/output/real-simulator/simulator-runner.log
 
       - name: "[Gate 3b] Verify iOS Device (iphoneos arm64) Compile & Link (Full/Release only)"
         if: needs.plan-and-fast-gates.outputs.run_ios_device_build == 'true' && !inputs.ui_tests
@@ -330,6 +331,14 @@ jobs:
           name: real-ios-simulator-verification
           path: verification/output/real-simulator/
           if-no-files-found: warn
+
+  watchos-e2e:
+    name: Apple Watch (Full/Release only)
+    needs: plan-and-fast-gates
+    if: needs.plan-and-fast-gates.outputs.run_watchos_sim == 'true' && !inputs.ui_tests
+    permissions:
+      contents: read
+    uses: ./.github/workflows/watchos-e2e.yml
 
   release-full-kmp-e2e:
     name: "[Release Mandatory] Full KMP JVM + iOS Simulator XCFramework E2E"
