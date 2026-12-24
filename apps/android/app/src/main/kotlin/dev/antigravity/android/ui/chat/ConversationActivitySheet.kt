@@ -360,27 +360,16 @@ fun ConversationActivitySheet(
         }
     }
 
-    // Predictive Back: pop detail route back to root before dismissing the sheet.
-    BackHandler(enabled = true) {
-        if (route != ActivitySheetRoute.Root) {
-            route = ActivitySheetRoute.Root
-        } else {
-            onDismiss()
-        }
-    }
-
     val density = LocalDensity.current
     val slideOffsetPx = with(density) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        modifier = modifier.testTag(rootTestTag),
-        sheetModifier = Modifier.fillMaxHeight(0.86f),
-        enableBackHandler = false,
-        showDragHandle = true,
+        sheetModifier = modifier.fillMaxHeight(0.86f).testTag(rootTestTag),
         containerColor = colors.surfaceSheetContainer,
-        shadowElevation = 0.dp,
     ) {
+        // Inside the sheet, which is a window of its own: Back goes to the list first, then closes it.
+        BackHandler(enabled = route != ActivitySheetRoute.Root) { route = ActivitySheetRoute.Root }
         if (tasksUnavailable) Text(language.t("Background tasks unavailable", "暂时无法读取后台任务"))
         AnimatedContent(
             targetState = route,

@@ -4521,6 +4521,8 @@ extension AntigravitySessionStore {
         let cid = activeCascadeId
         if !cid.isEmpty {
             await loadLiveArtifactsAndDiffs(for: cid)
+            // Another conversation was opened meanwhile: its artifacts must not mix with the steps of this one.
+            guard activeCascadeId == cid else { return }
         }
         let steps = cid.isEmpty ? activeSteps : (stepsByCascadeId[cid] ?? activeSteps)
         let diffs = effectiveLiveTurnDiffs

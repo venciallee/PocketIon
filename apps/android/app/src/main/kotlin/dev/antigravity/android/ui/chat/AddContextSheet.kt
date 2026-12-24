@@ -749,8 +749,6 @@ fun AddContextSheetScreen(
             }
         }
 
-        BackHandler(onBack = handleBackAction)
-
         LaunchedEffect(
             drilldownCategory,
             searchQuery,
@@ -975,10 +973,10 @@ fun AddContextSheetScreen(
 
         PocketIonModalSheet(
             title = drilldownCategory?.localizedTitle(lang) ?: tr("Add context", "添加上下文"),
-            onDismiss = handleBackAction,
+            onDismiss = onDismiss,
             modifier = modifier.background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
             sheetModifier = Modifier.testTag("add-context-picker-sheet"),
-            enableBackHandler = false,
+            onClose = handleBackAction,
             showCloseButton = true,
             closeTestTag = "btn-add-context-back",
             backdrop = homeBackdrop,
@@ -1013,6 +1011,9 @@ fun AddContextSheetScreen(
                 )
             },
         ) {
+            // Inside the sheet, which is a window of its own: Back goes up a folder, then to the list of kinds.
+            BackHandler(onBack = handleBackAction)
+
             AntigravityMaterialSearchBarPill(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },

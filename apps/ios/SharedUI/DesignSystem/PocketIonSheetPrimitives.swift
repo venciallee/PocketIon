@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: - 1. Standardized Sheet Detents & Presentation Modifier (Board 153 & v2-ds-standard)
 
-/// Standard detent presets for PocketIon v2 modal sheets.
+/// Standard detent presets for PocketIon v2 modal sheets. Goes away with its last caller (UE PRs 21 to 23):
+/// `PocketIonModalSheet` sets its own height.
 public enum PocketIonSheetDetentPreset: Sendable, Equatable {
     /// Medium → Large adaptive sheet (`[.medium, .large]`).
     case mediumLarge
@@ -122,6 +123,8 @@ public struct PocketIonSheetNestedPillButton: View {
     public var foregroundColor: Color
     /// The sheet's one main action once it can run: solid ink instead of a quiet well.
     public var isProminent: Bool
+    public var textStyle: PocketIonTypography.Style
+    public var maxPointSize: CGFloat
     public var horizontalPadding: CGFloat
     public var height: CGFloat
     public var accessibilityIdentifier: String?
@@ -133,6 +136,8 @@ public struct PocketIonSheetNestedPillButton: View {
         leadingIconColor: Color? = nil,
         foregroundColor: Color = AntigravityTheme.inkReading,
         isProminent: Bool = false,
+        textStyle: PocketIonTypography.Style = .subheadSemibold,
+        maxPointSize: CGFloat = 17,
         horizontalPadding: CGFloat = PocketIonSpacing.s16,
         height: CGFloat = PocketIonMetrics.Button.compactHeight,
         accessibilityIdentifier: String? = nil,
@@ -143,6 +148,8 @@ public struct PocketIonSheetNestedPillButton: View {
         self.leadingIconColor = leadingIconColor
         self.foregroundColor = foregroundColor
         self.isProminent = isProminent
+        self.textStyle = textStyle
+        self.maxPointSize = maxPointSize
         self.horizontalPadding = horizontalPadding
         self.height = height
         self.accessibilityIdentifier = accessibilityIdentifier
@@ -162,7 +169,7 @@ public struct PocketIonSheetNestedPillButton: View {
                         .accessibilityHidden(true)
                 }
                 Text(title)
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
+                    .pocketIonFont(textStyle, maxPointSize: maxPointSize)
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
             }
@@ -266,14 +273,9 @@ public extension PocketIonSheetHeaderBar where Leading == EmptyView, Trailing ==
     }
 }
 
-/// Reusable PocketIon v2 Adaptive Modal Sheet container (Board 091–097, Board 153 & `v2-ds-standard`).
-///
-/// Performance-guardrail compliant by construction:
-/// - Zero `GeometryReader`
-/// - Zero `.scrollBounceBehavior(.basedOnSize)` (preserves smooth scroll-to-detent handoff on multi-detent sheets)
-/// - Zero offscreen `.shadow(...)` on inner cards
-/// - Uses `.antigravityLiquidGlassSheetSurface(isNativeSheet:)` and `.antigravitySoftVerticalScrollEdges()`.
-public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, Footer: View>: View {
+/// The sheet before `PocketIonModalSheet`: a title between two views of the caller's, and margins of its own.
+/// Its six callers move over in UE PRs 22 and 23, then it goes.
+public struct PocketIonTitledSheet<Leading: View, Trailing: View, Content: View, Footer: View>: View {
     public var title: String
     public var subtitle: String?
     public var isPresentedAsNativeSheet: Bool
@@ -288,9 +290,7 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
     private let content: Content
     private let footer: Footer
 
-    @State private var headerHeight: CGFloat = 0
-    @State private var bodyHeight: CGFloat = 0
-    @State private var footerHeight: CGFloat = 0
+    @State private var measured = PocketIonSheetMeasures()
 
     /// Only until the first measurement, which comes before the sheet is on screen.
     private static var estimatedHeight: CGFloat { 400 }
@@ -323,9 +323,9 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
 
     public var body: some View {
         if fitsContent {
-            let measured = headerHeight + bodyHeight + footerHeight
+            let height = measured.header + measured.rows + measured.pinned
             sheet.modifier(
-                PocketIonFittedSheetPresentation(contentHeight: bodyHeight > 0 ? measured : Self.estimatedHeight)
+                PocketIonFittedSheetPresentation(contentHeight: measured.rows > 0 ? height : Self.estimatedHeight)
             )
         } else {
             sheet
@@ -333,7 +333,7 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
     }
 
     private var sheet: some View {
-        VStack(spacing: 0) {
+        PocketIonSheetFrame(isPage: isPage, isNativeSheet: isPresentedAsNativeSheet, measured: $measured) {
             PocketIonSheetHeaderBar(
                 title: title,
                 subtitle: subtitle,
@@ -343,8 +343,7 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
             )
             .padding(.top, isPage ? PocketIonSpacing.pageSheetHeaderTop : PocketIonSpacing.s10)
             .padding(.bottom, isPage ? PocketIonSpacing.s10 : PocketIonSpacing.s8)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-
+        } content: {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: contentSpacing) {
                     content
@@ -352,16 +351,14 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
                 .padding(.horizontal, contentHorizontalPadding)
                 .padding(.top, PocketIonSpacing.s4)
                 .padding(.bottom, PocketIonSpacing.s20)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured.rows = $0 }
             }
             // The bottom margin above already clears the home indicator, and it is part of the measured height.
             .ignoresSafeArea(.container, edges: fitsContent ? .bottom : [])
             .antigravitySoftVerticalScrollEdges()
-
+        } pinned: {
             footer
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
         }
-        .modifier(PocketIonSheetSurface(isPage: isPage, isNativeSheet: isPresentedAsNativeSheet))
     }
 }
 
@@ -392,8 +389,16 @@ public struct PocketIonFittedSheetPresentation: ViewModifier {
 
     private var detents: Set<PresentationDetent> {
         if let expandedDetents { return expandedDetents }
-        if let fullHeight, fullHeight > 0, contentHeight > fullHeight * Self.nearlyFull { return [.large] }
-        return [.height(max(1, contentHeight - homeIndicatorInset).rounded(.up)), .large]
+        return [
+            Self.detent(contentHeight: contentHeight, homeIndicatorInset: homeIndicatorInset, fullHeight: fullHeight),
+            .large
+        ]
+    }
+
+    /// The height for content as tall as this, down to the screen's edge.
+    static func detent(contentHeight: CGFloat, homeIndicatorInset: CGFloat, fullHeight: CGFloat?) -> PresentationDetent {
+        if let fullHeight, fullHeight > 0, contentHeight > fullHeight * nearlyFull { return .large }
+        return .height(max(1, contentHeight - homeIndicatorInset).rounded(.up))
     }
 
     public func body(content: Content) -> some View {
@@ -426,7 +431,7 @@ public struct PocketIonSheetSurface: ViewModifier {
     }
 }
 
-public extension PocketIonModalSheet where Leading == EmptyView, Trailing == PocketIonSheetNestedIconButton, Footer == EmptyView {
+public extension PocketIonTitledSheet where Leading == EmptyView, Trailing == PocketIonSheetNestedIconButton, Footer == EmptyView {
     /// Ergonomic modal sheet with centered title, circular `xmark` close button, and scrollable content.
     init(
         title: String,

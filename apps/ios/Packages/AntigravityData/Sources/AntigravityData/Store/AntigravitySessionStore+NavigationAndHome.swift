@@ -4062,6 +4062,7 @@ extension AntigravitySessionStore {
             conversationOverview = ConversationOverviewSnapshot()
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
+            artifactsLoadFailure = nil
             selectedDiffFileIndex = 0
             selectedDiffTurn = 0
             pendingSelectedDiffFilePath = nil

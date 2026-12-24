@@ -201,72 +201,15 @@ public struct CascadeChatViewController: View {
     }
 
     private var activeProjectWorkspace: ProjectWorkspace? {
-        if let draft = activePendingDraft {
-            if AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug) {
-                return nil
-            }
-            return store.projects.first(where: { $0.id == draft.projectSlug })
-                ?? store.projects.first(where: {
-                    $0.name == draft.projectSlug
-                        && ($0.runtime == .cloud) == draft.isCloud
-                        && (draft.isCloud
-                            || draft.originInstanceUuid == nil
-                            || $0.originInstanceUuid == draft.originInstanceUuid)
-                })
-                ?? store.projects.first(where: { $0.name == draft.projectSlug && ($0.runtime == .cloud) == draft.isCloud })
-                ?? store.projects.first(where: { $0.name == draft.projectSlug })
-        }
-        if let summary = store.activeSummary {
-            let summaryIsCloud = store.isSummaryCloudRuntime(summary)
-            if AntigravityCloudDetector.isNoProjectSlug(summary.projectSlug)
-                && !summary.projectSlug.lowercased().hasPrefix("host:") {
-                return nil
-            }
-            return store.projects.first(where: { $0.id == summary.projectSlug })
-                ?? store.projects.first(where: {
-                    $0.name == summary.projectSlug
-                        && ($0.runtime == .cloud) == summaryIsCloud
-                        && (summaryIsCloud
-                            || summary.originInstanceUuid == nil
-                            || $0.originInstanceUuid == summary.originInstanceUuid)
-                })
-                ?? store.projects.first(where: { $0.name == summary.projectSlug && ($0.runtime == .cloud) == summaryIsCloud })
-                ?? store.projects.first(where: { $0.name == summary.projectSlug })
-        }
-        return store.selectedProject
+        store.openConversationProject
     }
 
     private var isActiveSessionCloud: Bool {
-        if let draft = activePendingDraft {
-            return draft.isCloud
-        }
-        if let summary = store.activeSummary {
-            return store.isSummaryCloudRuntime(summary)
-        }
-        return store.isActiveSessionCloud
+        store.isOpenConversationInCloud
     }
 
     private var isActiveSessionHostOnline: Bool {
-        if isActiveSessionCloud {
-            guard store.hasPairedBackend else { return true }
-            guard store.isDeviceNetworkReachable else { return false }
-            if store.activeHost.channel == .cloudRelay {
-                return store.isCloudOnline && !store.isCloudReauthRequired
-            }
-            return store.isLiveBackendConnected && store.activeHost.isOnline
-        }
-        if !store.hasPairedBackend { return true }
-        let targetUuid = activePendingDraft?.originInstanceUuid
-            ?? store.activeSummary?.originInstanceUuid
-            ?? activeProjectWorkspace?.originInstanceUuid
-        let hostTitle = activePendingDraft?.originHostName
-            ?? store.activeSummary?.originHostName
-            ?? activeProjectWorkspace?.hostName
-            ?? store.activeHost.hostname
-        return store.isLocalHostOnline(
-            instanceId: targetUuid,
-            hostname: hostTitle
-        )
+        store.isOpenConversationHostOnline
     }
 
     private var isPendingDraftSendBlocked: Bool {

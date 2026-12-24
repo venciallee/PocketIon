@@ -350,10 +350,7 @@ fun WelcomeAndPairingScreen(
         if (showConnectSheet) {
             AntigravityMaterialSheetContainer(
                 onDismiss = { showConnectSheet = false },
-                scrimTestTag = "welcome-connect-scrim",
                 sheetModifier = Modifier.testTag("sheet-connect-remote-host"),
-                showBorder = false,
-                shadowElevation = 0.dp,
             ) {
                 Column(
                     modifier = Modifier

@@ -230,7 +230,7 @@ fun FeedbackIssueSheet(
             countdownJob?.cancel()
             onDismiss()
         },
-        modifier = Modifier.testTag("sheet-feedback-github"),
+        sheetModifier = Modifier.testTag("sheet-feedback-github"),
     ) {
         Column(
             modifier = Modifier
