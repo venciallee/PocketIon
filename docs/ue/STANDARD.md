@@ -68,6 +68,10 @@ iPhone `NavigationStack with PocketIonPageBar` · Android `Scaffold with PocketI
 Where you are, and the way back. Left: back, or the sidebar on Home. Title. Right: at most two, the last one is ••• if there is more.
 
 - The title is in the bar, one line, 28 bold on iPhone, 22 on Android
+- Without room the title gets smaller, down to 80%, then it is cut. With very large text it goes under the bar and has up to 3 lines
+- The first thing on the page starts 16 under its buttons
+- It is the same bar on Home and in a conversation: the computer’s capsule or the two lines take the title’s place. Two lines don’t get smaller. The capsule stays in the bar
+- An automation’s name can be long: it stands below the bar, 16 from the edge
 - Never a word that says Back or Close
 - A state of the page belongs in a banner, not in the bar. The computer’s capsule is the one exception
 
@@ -191,6 +195,15 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | In a bar, a sheet’s header, on a page | 44 | 48 | `Button.bar` |
 | In a row or a card | 36 | 40 | `Button.row` |
 | Next to a list’s title, chips | 32 | 32 | `Button.chip` |
+
+| Bar | iPhone | Android | Name |
+|---|---|---|---|
+| The bar with its buttons is at least as high as | 56 | 64 | `Bar.height` |
+| From a button to the title | 12 | 4 | `Bar.gap` |
+| From its buttons to the first thing on the page | 16 | 16 | `Bar.under` |
+| Its title gets smaller, down to this many % of its size, before it is cut | 80 | 80 | `Bar.titleLeast` |
+| From a text size of this many % on, its title goes under it. On iPhone these are the accessibility sizes | 165 | 150 | `Bar.titleUnder` |
+| Under the bar its title has at most this many lines | 3 | 3 | `Bar.titleLines` |
 
 | Icon | iPhone | Android | Name |
 |---|---|---|---|
