@@ -680,13 +680,13 @@ public struct DiffLine: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Why a live turn-diff load failed; diff screens render it inline so a failure never reads as
-/// "no changed files". Mirrors KMP `DiffLoadFailure`.
+/// Why a live load of changes or artifacts failed, rendered inline so a failure never reads as
+/// "no changed files" or "no artifacts". Mirrors KMP `DiffLoadFailure`.
 public struct DiffLoadFailure: Sendable, Equatable {
     public enum Kind: String, Sendable, Equatable {
         /// HTTP 401/403: the host rejected this session.
         case auth
-        /// The host does not implement `GetTurnDiff`; retrying will not help.
+        /// The host does not implement the method; retrying will not help.
         case unsupported
         case other
     }

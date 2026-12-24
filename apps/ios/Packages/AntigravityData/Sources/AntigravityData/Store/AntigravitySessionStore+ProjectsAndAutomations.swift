@@ -3379,9 +3379,12 @@ extension AntigravitySessionStore {
         if repoBranchesByKey[key] != snapshot {
             repoBranchesByKey[key] = snapshot
         }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
-        }
+        clearRepoBranchFailure(forKey: key)
+    }
+
+    private func clearRepoBranchFailure(forKey key: String) {
+        if repoBranchErrorByKey[key] != nil { repoBranchErrorByKey.removeValue(forKey: key) }
+        if repoBranchRefusedKeys.contains(key) { repoBranchRefusedKeys.remove(key) }
     }
 
     public func invalidateRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) {
@@ -3402,6 +3405,7 @@ extension AntigravitySessionStore {
         if !loadingRepoBranchKeys.isEmpty { loadingRepoBranchKeys.removeAll() }
         if !refreshingRepoBranchKeys.isEmpty { refreshingRepoBranchKeys.removeAll() }
         if !repoBranchErrorByKey.isEmpty { repoBranchErrorByKey.removeAll() }
+        if !repoBranchRefusedKeys.isEmpty { repoBranchRefusedKeys.removeAll() }
         if !homeBranchSelectionByProjectId.isEmpty { homeBranchSelectionByProjectId.removeAll() }
         pendingWorktreeBaseBranchByCascadeId.removeAll()
     }
@@ -3456,9 +3460,7 @@ extension AntigravitySessionStore {
                 loadingRepoBranchKeys.insert(key)
             }
         }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
-        }
+        clearRepoBranchFailure(forKey: key)
 
         let engineRef = kmpEngine
         let clientRef = rpcClient
@@ -3523,6 +3525,8 @@ extension AntigravitySessionStore {
                     fetched = repos.first(where: {
                         AntigravityCloudDetector.normalizeWorkspaceURI($0.repoUri, isCloud: false).lowercased() == target
                     }) ?? repos.first
+                    // It answered: a folder without branches is not one that is still being read.
+                        ?? (cached == nil ? RepoBranchesSnapshot(repoUri: trimmedUri, branches: [], fetchedAt: Date()) : nil)
                 }
                 guard let self, !Task.isCancelled else { return fetched ?? cached }
                 if let fetched {
@@ -3537,9 +3541,7 @@ extension AntigravitySessionStore {
                     if self.repoBranchesByKey[key] != normalized {
                         self.repoBranchesByKey[key] = normalized
                     }
-                    if self.repoBranchErrorByKey[key] != nil {
-                        self.repoBranchErrorByKey.removeValue(forKey: key)
-                    }
+                    self.clearRepoBranchFailure(forKey: key)
                     self.syncProjectBranchMetadata(from: normalized, instanceUuid: instanceUuidOverride)
                     return normalized
                 }
@@ -3552,6 +3554,12 @@ extension AntigravitySessionStore {
                 let effectiveMsg = msg.isEmpty ? "Couldn't load branches" : msg
                 if self.repoBranchErrorByKey[key] != effectiveMsg {
                     self.repoBranchErrorByKey[key] = effectiveMsg
+                }
+                let isRefused = DiffLoadFailure.from(error, unsupportedMessage: "").kind == .auth
+                if isRefused, !self.repoBranchRefusedKeys.contains(key) {
+                    self.repoBranchRefusedKeys.insert(key)
+                } else if !isRefused, self.repoBranchRefusedKeys.contains(key) {
+                    self.repoBranchRefusedKeys.remove(key)
                 }
                 return cached
             }

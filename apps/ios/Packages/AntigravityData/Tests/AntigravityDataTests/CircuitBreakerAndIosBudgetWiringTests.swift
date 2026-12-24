@@ -503,6 +503,29 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
     }
 
+    @MainActor
+    func testBranchesRefusedThroughTheKmpEngineAreMarkedAsRefused() async {
+        let repo = "file:///Users/dev/workspace/sample-svc"
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repo, instanceUuid: nil)
+        for refusal in [
+            AntigravityRPCError.unauthorized("sign in again"),
+            AntigravityRPCError.httpError(statusCode: 401, body: ""),
+            AntigravityRPCError.httpError(statusCode: 403, body: "")
+        ] {
+            let engine = MockKmpTelemetryAndFallbackEngine()
+            engine.repoBranchesErrorToThrow = refusal
+            let store = makeTestStore(kmpEngine: engine)
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertNotNil(store.repoBranchErrorByKey[key], "\(refusal)")
+            XCTAssertTrue(store.repoBranchRefusedKeys.contains(key), "\(refusal)")
+
+            engine.repoBranchesErrorToThrow = AntigravityRPCError.httpError(statusCode: 502, body: "")
+            await store.refreshRepoBranches(repoUri: repo, forceRefresh: true)
+            XCTAssertNotNil(store.repoBranchErrorByKey[key])
+            XCTAssertTrue(store.repoBranchRefusedKeys.isEmpty)
+        }
+    }
+
     // MARK: - Missing name in the Home greeting
 
     @MainActor

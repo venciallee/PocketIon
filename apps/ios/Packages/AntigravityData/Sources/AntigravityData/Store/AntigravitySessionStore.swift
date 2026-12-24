@@ -267,6 +267,8 @@ public final class AntigravitySessionStore {
     public var loadingRepoBranchKeys: Set<String> = []
     public var refreshingRepoBranchKeys: Set<String> = []
     public var repoBranchErrorByKey: [String: String] = [:]
+    /// The keys of `repoBranchErrorByKey` whose computer answered with 401 or 403.
+    public internal(set) var repoBranchRefusedKeys: Set<String> = []
     public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
     @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]
@@ -318,7 +320,7 @@ public final class AntigravitySessionStore {
     public internal(set) var unavailableAutomationHosts: [UnavailableAutomationHost] = []
     public internal(set) var isUnavailableAutomationsNoticeDismissed = false
     /// Stays set after the user dismisses the message, because the list is still not up to date.
-    internal var didLastAutomationsReadFail = false
+    public internal(set) var didLastAutomationsReadFail = false
     /// Changes with the set of hosts to read, so that an answer about the previous set is dropped.
     @ObservationIgnored internal var automationsReadGeneration = 0
     /// Hosts that failed to answer, as opposed to `offlineAutomationHostNames`.
@@ -866,6 +868,13 @@ public final class AntigravitySessionStore {
     public var isLoadingTurnDiffs: Bool = false
     /// Why the last live turn-diff load failed (cleared on the next attempt); `activeTurnDiffs` may still hold a fallback.
     public var turnDiffLoadFailure: DiffLoadFailure? = nil
+    /// Why the last read of the artifacts failed, so that this never reads as "no artifacts". It stays until a read
+    /// succeeds. Never `.unsupported`: the artifacts of such a computer all come from the steps.
+    public internal(set) var artifactsLoadFailure: DiffLoadFailure? = nil
+    /// The computer has answered with the artifacts of this conversation, so that none of them means none.
+    public internal(set) var hasReadArtifacts: Bool = false
+    /// The conversation `activeArtifacts` were read for.
+    @ObservationIgnored internal var artifactsCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedAt: TimeInterval = 0
     @ObservationIgnored internal var cachedSynthesizedDiffsKey: (cascadeId: String, stepCount: Int, mergeRev: Int64) = ("", -1, -1)
