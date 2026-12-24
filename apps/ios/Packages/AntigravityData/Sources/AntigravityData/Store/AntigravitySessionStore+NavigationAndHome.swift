@@ -618,8 +618,9 @@ extension AntigravitySessionStore {
             .sorted { $0.updatedAt < $1.updatedAt }
     }
 
-    /// Unified Running summaries for Home & counters, strictly excluding any conversation currently
+    /// Unified Running summaries for Home, strictly excluding any conversation currently
     /// awaiting user approval so a conversation never appears simultaneously in Needs You and Running.
+    /// Includes the conversations that ran when their computer was lost: `homeRunningRowState(for:)` says so.
     public func runningHomeSummaries(
         for scope: AgentsHostFilterScope,
         applyHostScope: Bool = true
@@ -630,14 +631,15 @@ extension AntigravitySessionStore {
                 !summary.isArchived
                     && !waitingIds.contains(summary.cascadeId)
                     && !isUnsentLocalNewConversation(summary.cascadeId)
-                    && summary.isEffectivelyRunning
+                    && (summary.isEffectivelyRunning || summary.wasRunningWhenHostWasLost)
                     && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
             }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// Counts only what is known to run, unlike the rows on Home.
     public func runningCount(for scope: AgentsHostFilterScope) -> Int {
-        runningHomeSummaries(for: scope).count
+        runningHomeSummaries(for: scope).filter(\.isEffectivelyRunning).count
     }
 
     public func needsYouCount(for scope: AgentsHostFilterScope) -> Int {
@@ -659,6 +661,7 @@ extension AntigravitySessionStore {
             .filter { summary in
                 !summary.isArchived
                     && !waitingIds.contains(summary.cascadeId)
+                    && !summary.wasRunningWhenHostWasLost
                     && !isUnsentLocalNewConversation(summary.cascadeId)
                     && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
                     && SidebarTaskStatusHelper.classifyConversation(
@@ -859,6 +862,10 @@ extension AntigravitySessionStore {
             merged.hasRunningSubagents = existing.hasRunningSubagents
             merged.backgroundTaskCount = existing.backgroundTaskCount
         }
+        merged.wasRunningWhenHostWasLost = existing.wasRunningWhenHostWasLost
+            && merged.isIdleRunStatus
+            && !incoming.hasExplicitStatus
+            && !incoming.hasAuthoritativeActivityState
         merged.hasAuthoritativeActivityState = existing.hasAuthoritativeActivityState || incoming.hasAuthoritativeActivityState
     }
 
@@ -3112,7 +3119,7 @@ extension AntigravitySessionStore {
                 if !result.refreshedCloud {
                     mergedList.append(existing)
                 } else if let oldestReturnedCloudDate, existing.updatedAt <= oldestReturnedCloudDate {
-                    mergedList.append(existing)
+                    mergedList.append(existing.withoutLostRun())
                 }
             } else if !isAuthoritativeReplacedLocal(
                 originUuid: existing.originInstanceUuid,

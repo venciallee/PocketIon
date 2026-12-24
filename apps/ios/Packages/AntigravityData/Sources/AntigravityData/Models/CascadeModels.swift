@@ -4298,7 +4298,11 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public var projectSlug: String
     public var workspaceUri: String
     public var branchName: String
-    public var status: CortexStepStatus
+    public var status: CortexStepStatus {
+        didSet {
+            if status != oldValue { wasRunningWhenHostWasLost = false }
+        }
+    }
     public var stepCount: Int
     public var currentStepIndex: Int
     public var totalSteps: Int
@@ -4331,6 +4335,16 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public var hasAuthoritativeAnnotations: Bool
     public var hasExplicitStatus: Bool
     public var hasAuthoritativeActivityState: Bool
+    /// It ran when its computer was lost, and the computer has not said since whether it still does.
+    /// Home keeps such a row, everything else sees an idle conversation. Any new status ends it, and it is not saved.
+    public internal(set) var wasRunningWhenHostWasLost = false
+
+    /// The cloud answered with its latest conversations and this one is not among them, so it does not run.
+    internal func withoutLostRun() -> CascadeSummary {
+        var copy = self
+        copy.wasRunningWhenHostWasLost = false
+        return copy
+    }
 
     public var needsTitleHydration: Bool {
         !hasResolvedTitle || CascadeSummaryTitleResolver.isPlaceholderTitle(title)
