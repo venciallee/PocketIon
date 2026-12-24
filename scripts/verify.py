@@ -485,6 +485,19 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 tail_log=filter_noise_lines(mq_out)[-args.tail_lines :],
             )
 
+    watch_runner_path = VERIFICATION_DIR / "watchos-simulator-runner.py"
+    if watch_runner_path.exists():
+        wr_rc, wr_out = run_subprocess([sys.executable, str(watch_runner_path), "--self-test"])
+        if wr_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 verification/watchos-simulator-runner.py --self-test",
+                summary="watchos-simulator-runner.py --self-test failed",
+                tail_log=filter_noise_lines(wr_out)[-args.tail_lines :],
+            )
+
     ai_doc_review_path = SCRIPTS_DIR / "ai_doc_review.py"
     if ai_doc_review_path.exists():
         ai_rc, ai_out = run_subprocess([sys.executable, str(ai_doc_review_path), "--self-test"])
