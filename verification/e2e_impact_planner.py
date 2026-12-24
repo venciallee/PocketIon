@@ -67,6 +67,9 @@ ALL_XCUITESTS: list[str] = [
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
     "testCodeInSentencesStaysInsideTheMargins",
+    # AntigravityDesignSizeUITests.swift, another one
+    "testSettingsRowsAndSectionsFollowTheData",
+    "testSettingsRowsGrowWithLargeText",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -1050,6 +1053,7 @@ def detect_version_bump_in_git_diff(
 UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
+    "tests/ios-ui/AntigravityDesignSizeUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"

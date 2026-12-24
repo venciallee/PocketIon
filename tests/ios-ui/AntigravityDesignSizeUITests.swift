@@ -1,0 +1,53 @@
+import XCTest
+
+/// A real page measured against `specs/ue/ue-spec.json`, which is in the test bundle: change a number there and this
+/// expects the new one. The twin on Android is in `AndroidUeV5BehaviorTest`.
+extension AntigravityInteractiveUITests {
+
+    func testSettingsRowsAndSectionsFollowTheData() throws {
+        let row = try iPhoneSizes("row")
+        let distance = try iPhoneSizes("distance")
+        let app = launchSettings(textSize: "UICTContentSizeCategoryL")
+
+        let appearance = app.buttons["row-settings-appearance"].frame
+        let language = app.buttons["row-settings-language"].frame
+        let notifications = app.buttons["row-settings-notifications"].frame
+        let agent = app.staticTexts["Agent"].firstMatch.frame
+        let permissions = app.buttons["row-settings-permissions"].frame
+        attachScreenshot(named: "Settings_Sizes")
+
+        XCTAssertEqual(appearance.height, try XCTUnwrap(row["one"]), accuracy: 0.5, "A row with one line")
+        XCTAssertEqual(language.minY - appearance.maxY, 0, accuracy: 1.01, "Only a hairline between two rows of a box")
+        XCTAssertEqual(appearance.minX, try XCTUnwrap(distance["edge"]), accuracy: 0.5, "A box starts at the page's edge distance")
+        XCTAssertEqual(app.frame.maxX - appearance.maxX, try XCTUnwrap(distance["edge"]), accuracy: 0.5, "And ends there")
+        XCTAssertEqual(agent.minY - notifications.maxY, try XCTUnwrap(distance["section"]), accuracy: 1.5, "Between two sections")
+        XCTAssertEqual(permissions.minY - agent.maxY, try XCTUnwrap(distance["underTitle"]), accuracy: 1.5, "A title to its box")
+    }
+
+    func testSettingsRowsGrowWithLargeText() throws {
+        let row = try iPhoneSizes("row")
+        let app = launchSettings(textSize: "UICTContentSizeCategoryAccessibilityXL")
+
+        let hosts = app.buttons["row-settings-hosts"]
+        for _ in 0..<4 where !hosts.isHittable { app.swipeUp() }
+        attachScreenshot(named: "Settings_Large_Text")
+        XCTAssertGreaterThan(hosts.frame.height, try XCTUnwrap(row["two"]), "Two lines of large text need more than the least height")
+        XCTAssertGreaterThanOrEqual(app.buttons["row-settings-permissions"].frame.height, try XCTUnwrap(row["one"]), "A least height")
+    }
+
+    private func launchSettings(textSize: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "settings", "-UIPreferredContentSizeCategoryName", textSize]
+        app.launch()
+        XCTAssertTrue(app.buttons["row-settings-appearance"].waitForExistence(timeout: 12), "Settings must open")
+        return app
+    }
+
+    /// name → points, from one group of `size` in the data: `[what it is, iPhone, Android]`.
+    private func iPhoneSizes(_ group: String) throws -> [String: CGFloat] {
+        let file = try XCTUnwrap(Bundle(for: AntigravityInteractiveUITests.self).url(forResource: "ue-spec", withExtension: "json"))
+        let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let sizes = try XCTUnwrap((data["size"] as? [String: Any])?[group] as? [String: [Any]])
+        return sizes.compactMapValues { ($0[1] as? NSNumber).map { CGFloat(truncating: $0) } }
+    }
+}
