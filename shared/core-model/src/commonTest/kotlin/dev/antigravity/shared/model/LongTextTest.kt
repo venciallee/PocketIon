@@ -73,8 +73,9 @@ class LongTextTest {
 
         // Warm up JIT once, then measure
         assertTrue(LongText.isLong(oneMb, columns = 36, limit = 20))
-        val elapsed = measureTime {
-            assertTrue(LongText.isLong(oneMb, columns = 36, limit = 20))
+        // The shortest of five: a single one also counts a moment in which something else used the machine.
+        val elapsed = (1..5).minOf {
+            measureTime { assertTrue(LongText.isLong(oneMb, columns = 36, limit = 20)) }
         }
         assertTrue(
             elapsed.inWholeMilliseconds < 5,
