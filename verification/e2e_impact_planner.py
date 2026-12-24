@@ -49,6 +49,7 @@ ALL_XCUITESTS: list[str] = [
     "testStepsV4RailRunningDoneOpenAndWaiting",
     "testTopHostSwitcherMenuHorizontalStability",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
+    "testMissingConversationListIsShownUntilItArrives",
     "testHomeUnreadSectionMarkAllReadAndUndo",
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
     "testDemoChatOpensWithApprovalButtonsUncovered",
@@ -566,6 +567,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
+            "testMissingConversationListIsShownUntilItArrives",
         ]
         res["simulator_screens"] = ["UE01_AGENTS_HOME"]
         res["esdd_stages"] = [1, 3, 4]
