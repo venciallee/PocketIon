@@ -66,6 +66,7 @@ class AgentProgressForegroundService : Service() {
     private var activePollingJob: Job? = null
     private var liveSyncOwnershipActive: Boolean = false
     private var lastPostedRenderKey: String? = null
+    private var lastPostedDecisionKey: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -348,13 +349,21 @@ class AgentProgressForegroundService : Service() {
             LiveQueuePresentationMode.START_OR_UPDATE_FOREGROUND -> {
                 val snapshot = decision.snapshot ?: return
                 val key = renderKeyFor(snapshot)
-                if (key != lastPostedRenderKey || decision.shouldAlertSound) {
+                val decisionKey = decisionKeyFor(snapshot, nowMs)
+                val isNewContent = key != lastPostedRenderKey
+                if (isNewContent || decisionKey != lastPostedDecisionKey || decision.shouldAlertSound) {
                     lastPostedRenderKey = key
+                    lastPostedDecisionKey = decisionKey
                     val manager = getSystemService(NotificationManager::class.java)
                     val notification = buildLiveQueueNotification(
                         context = this,
                         snapshot = snapshot,
-                        onlyAlertOnceOverride = if (decision.shouldAlertSound) false else null,
+                        onlyAlertOnceOverride = when {
+                            decision.shouldAlertSound -> false
+                            isNewContent -> null
+                            // Only the text about the last tap came or went, and that is no reason to ring again.
+                            else -> true
+                        },
                     )
                     manager?.notify(NOTIFICATION_ID, notification)
                     AppGraph.isLiveQueueCardActive = true
@@ -375,6 +384,11 @@ class AgentProgressForegroundService : Service() {
                 // Best-effort Glance refresh from Live Update stream (Board 143).
             }
         }
+    }
+
+    private fun decisionKeyFor(snapshot: LiveProgressSnapshot, nowEpochMs: Long): String {
+        val shown = AppGraph.liveQueueDecisionTracker.applyTo(snapshot, nowEpochMs = nowEpochMs)
+        return "${shown.processingAction}|${shown.failedAction}"
     }
 
     private fun renderKeyFor(snapshot: LiveProgressSnapshot): String =
@@ -494,7 +508,10 @@ class AgentProgressForegroundService : Service() {
 
             return AndroidLiveUpdateBuilder.buildNotification(
                 context = context,
-                snapshot = snapshot,
+                snapshot = AppGraph.liveQueueDecisionTracker.applyTo(
+                    snapshot = snapshot,
+                    nowEpochMs = System.currentTimeMillis(),
+                ),
                 contentIntent = contentIntent,
                 approveIntent = approveIntent,
                 denyIntent = denyIntent,
@@ -546,6 +563,20 @@ class AgentProgressForegroundService : Service() {
                 manager.notify(NOTIFICATION_ID, notification)
                 AppGraph.isLiveQueueCardActive = true
             }
+        }
+
+        /** Draws the running card again from the saved queue, for example after a tap on one of its buttons. */
+        fun refreshShownCard(context: Context) {
+            if (AppGraph.isAppInForeground || !AppGraph.isLiveProgressForegroundServiceRunning) return
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val state = AppGraph.liveQueueStore(context).load() ?: return
+            val snapshot = AndroidLiveQueuePolicy.toLiveProgressSnapshot(state, System.currentTimeMillis()) ?: return
+            val notification = buildLiveQueueNotification(
+                context = context,
+                snapshot = snapshot,
+                onlyAlertOnceOverride = true,
+            )
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
         }
 
         /**

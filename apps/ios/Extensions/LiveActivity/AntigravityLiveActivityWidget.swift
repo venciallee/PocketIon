@@ -458,6 +458,37 @@ private struct LiveActivityRunningIndicator: View {
     }
 }
 
+/// How the last tap is going (`Allowing…`, `Denied`), in the row where the buttons were.
+private struct LiveActivityTapStatusLine: View {
+    let status: LiveCardTapStatus
+    let fontSize: CGFloat
+
+    var body: some View {
+        HStack(spacing: PocketIonSpacing.s6) {
+            switch status {
+            case .sending(let label):
+                LiveActivityRunningIndicator()
+                text(label, color: LiveActivityStyle.inkBody)
+            case .confirmed(let label):
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(LiveActivityStyle.emerald)
+                text(label, color: LiveActivityStyle.inkBody)
+            case .failed(let label):
+                text(label, color: LiveActivityStyle.coral)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func text(_ label: String, color: Color) -> some View {
+        Text(label)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+}
+
 /// Adaptive Minimal Dynamic Island mark (`22pt` in `36.67pt`/`45pt` slot, `18pt` in `28pt` limited slot — Board `141`).
 /// Always represents the **front** of the queue (`effectiveFrontPhase`), never a flipped unread card.
 private struct LiveActivityMinimalMark: View {
@@ -508,6 +539,9 @@ private struct LiveActivityCompactTrailingView: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(LiveActivityStyle.emerald)
                 .accessibilityLabel(LiveActivityLocale.t("Done", "已完成", isChinese: isZh))
+        } else if state.processingAction != nil && state.effectiveFrontCascadeId(fallback: "") == state.focusCascadeId {
+            LiveActivityRunningIndicator()
+                .accessibilityLabel(LiveActivityLocale.t("Sending", "发送中", isChinese: isZh))
         } else if frontPhase == .waitingApproval {
             ZStack {
                 Circle()
@@ -577,6 +611,7 @@ public struct AntigravityExpandedIslandBottomView: View {
         let focusStale = isStale && state.canRenderStaleForFocus
         let isJustAllowed = state.isJustAllowed == true
         let isJustRead = state.isJustRead == true
+        let tapStatus = state.tapStatus(isChinese: isZh)
         let hasSwitcher = state.effectiveQueueCount > 1
         let shownAtMs = Int(state.shownAtEpochMs)
         let focusURL = URL(string: "pocketion://cascade/\(focusCascadeId)") ?? URL(string: "pocketion://home")!
@@ -621,7 +656,16 @@ public struct AntigravityExpandedIslandBottomView: View {
                     }
                     .frame(height: DynamicIslandExpandedLayout.buttonHeight)
                 }
-            } else if state.phase == .waitingApproval && !isJustAllowed {
+            } else if case .sending = tapStatus, let tapStatus {
+                VStack(alignment: .leading, spacing: DynamicIslandExpandedLayout.stackSpacing) {
+                    Link(destination: focusURL) {
+                        titleSubtitleBlock(title: focusTitle, subtitle: subtitleLine)
+                    }
+
+                    LiveActivityTapStatusLine(status: tapStatus, fontSize: 13)
+                        .frame(height: DynamicIslandExpandedLayout.buttonHeight)
+                }
+            } else if state.canAnswerRequest {
                 let visibleCommand = state.dynamicIslandVisibleCommand
                 VStack(
                     alignment: .leading,
@@ -657,20 +701,28 @@ public struct AntigravityExpandedIslandBottomView: View {
 
                     HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                         HStack(spacing: 4) {
-                            Text(LiveActivityLocale.t("Needs approval", "需要确认", isChinese: isZh))
-                                .font(.system(size: DynamicIslandExpandedLayout.statusFontSize, weight: .medium))
-                                .foregroundStyle(LiveActivityStyle.amber)
-                                .lineLimit(1)
-                            if hasSwitcher {
-                                Text("·")
-                                    .font(.system(size: DynamicIslandExpandedLayout.statusFontSize))
-                                    .foregroundStyle(LiveActivityStyle.inkSecondary)
-                                LiveActivityElapsedLabel(
-                                    state: state,
-                                    isStale: false,
-                                    fontSize: DynamicIslandExpandedLayout.statusFontSize,
-                                    alignment: .leading
-                                )
+                            if case .failed(let failure) = tapStatus {
+                                Text(failure)
+                                    .font(.system(size: DynamicIslandExpandedLayout.statusFontSize, weight: .medium))
+                                    .foregroundStyle(LiveActivityStyle.coral)
+                                    .lineLimit(2)
+                                    .minimumScaleFactor(0.85)
+                            } else {
+                                Text(LiveActivityLocale.t("Needs approval", "需要确认", isChinese: isZh))
+                                    .font(.system(size: DynamicIslandExpandedLayout.statusFontSize, weight: .medium))
+                                    .foregroundStyle(LiveActivityStyle.amber)
+                                    .lineLimit(1)
+                                if hasSwitcher {
+                                    Text("·")
+                                        .font(.system(size: DynamicIslandExpandedLayout.statusFontSize))
+                                        .foregroundStyle(LiveActivityStyle.inkSecondary)
+                                    LiveActivityElapsedLabel(
+                                        state: state,
+                                        isStale: false,
+                                        fontSize: DynamicIslandExpandedLayout.statusFontSize,
+                                        alignment: .leading
+                                    )
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -776,28 +828,22 @@ public struct AntigravityExpandedIslandBottomView: View {
                     }
 
                     HStack(spacing: PocketIonSpacing.s8) {
-                        if isJustAllowed {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(LiveActivityStyle.emerald)
+                        if let tapStatus {
+                            LiveActivityTapStatusLine(status: tapStatus, fontSize: 12.5)
                         } else {
                             LiveActivityRunningIndicator()
+
+                            Text(state.localizedToolAction(isChinese: isZh))
+                                .font(.system(
+                                    size: 12.5,
+                                    weight: .regular,
+                                    design: useMonospaced ? .monospaced : .default
+                                ))
+                                .foregroundStyle(LiveActivityStyle.inkBody)
+                                .lineLimit(1)
+
+                            Spacer(minLength: PocketIonSpacing.s6)
                         }
-
-                        Text(
-                            isJustAllowed
-                                ? LiveActivityLocale.t("Allowed", "已允许", isChinese: isZh)
-                                : state.localizedToolAction(isChinese: isZh)
-                        )
-                        .font(.system(
-                            size: 12.5,
-                            weight: .regular,
-                            design: useMonospaced ? .monospaced : .default
-                        ))
-                        .foregroundStyle(LiveActivityStyle.inkBody)
-                        .lineLimit(1)
-
-                        Spacer(minLength: PocketIonSpacing.s6)
 
                         HStack(spacing: 4) {
                             if let stepCounter = state.expandedStepCounterLabel(isChinese: isZh) {
@@ -838,14 +884,20 @@ public struct AntigravityExpandedIslandBottomView: View {
                         titleSubtitleBlock(title: focusTitle, subtitle: subtitleLine)
                     }
 
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(LiveActivityStyle.emerald)
-                        Text(LiveActivityLocale.t("Done", "已完成", isChinese: isZh))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(LiveActivityStyle.emerald)
-                        Spacer(minLength: 0)
+                    Group {
+                        if let tapStatus {
+                            LiveActivityTapStatusLine(status: tapStatus, fontSize: 13)
+                        } else {
+                            HStack(spacing: PocketIonSpacing.s6) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(LiveActivityStyle.emerald)
+                                Text(LiveActivityLocale.t("Done", "已完成", isChinese: isZh))
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(LiveActivityStyle.emerald)
+                                Spacer(minLength: 0)
+                            }
+                        }
                     }
                     .frame(height: DynamicIslandExpandedLayout.buttonHeight)
                 }
@@ -1050,6 +1102,7 @@ public struct AntigravityLiveActivityView: View {
         let subtitleLine = "\(focusWorkspace) · \(focusHost)"
         let shownAtMs = Int(state.shownAtEpochMs)
         let isUnreadOrFailed = (state.phase == .unread || state.phase == .failed)
+        let didTapFail = state.actionFeedbackIsError == true && state.tapStatus(isChinese: isZh) != nil
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             HStack(spacing: PocketIonSpacing.s10) {
@@ -1144,7 +1197,10 @@ public struct AntigravityLiveActivityView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(LiveActivityLocale.t("Mark read", "标为已读", isChinese: isZh))
                 }
-            } else if state.phase == .waitingApproval && !effectiveStale && !isJustAllowed {
+            } else if !effectiveStale, let tapStatus = state.tapStatusInsteadOfButtons(isChinese: isZh) {
+                LiveActivityTapStatusLine(status: tapStatus, fontSize: 13)
+                    .frame(height: 34)
+            } else if state.canAnswerRequest && !effectiveStale {
                 HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                     Text(state.lockScreenDetailSubtitle(
                         hostName: focusHost,
@@ -1152,7 +1208,7 @@ public struct AntigravityLiveActivityView: View {
                         isStale: false
                     ))
                     .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(LiveActivityStyle.inkSecondary)
+                    .foregroundStyle(didTapFail ? LiveActivityStyle.coral : LiveActivityStyle.inkSecondary)
                     .lineSpacing(1.5)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1290,7 +1346,7 @@ public struct AntigravityLiveActivityView: View {
                         LiveActivityRelativeAgeText(finishedAt: finishedAt, fontSize: 12)
                     }
                 } else {
-                    Text(agent.subtitle)
+                    Text(state.rowSubtitle(agent, isChinese: isZh))
                         .font(.system(size: 12))
                         .foregroundStyle(LiveActivityStyle.inkSecondary)
                         .lineLimit(1)
@@ -1364,6 +1420,9 @@ public struct AntigravityLiveActivityView: View {
             }
             if state.isJustRead == true {
                 return LiveActivityLocale.t("Read", "已读", isChinese: isZh)
+            }
+            if state.processingAction != nil {
+                return LiveActivityLocale.t("Sending", "发送中", isChinese: isZh)
             }
             switch state.phase {
             case .waitingApproval:
@@ -1636,7 +1695,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
             Text("Compact · Just read / Done")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
-            Text("Emerald ring + check · ends after 3s on last read")
+            Text("Emerald ring + check · ends after 1s on last read")
                 .font(.system(size: 11))
                 .foregroundStyle(LiveActivityStyle.inkSecondary)
                 .lineLimit(2)

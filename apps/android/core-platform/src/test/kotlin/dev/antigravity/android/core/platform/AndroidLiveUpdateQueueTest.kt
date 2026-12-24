@@ -414,7 +414,7 @@ class AndroidLiveUpdateQueueTest {
         assertTrue(tooSoon is LiveQueueMarkReadOutcome.Ignored)
         assertEquals(LiveActionRejectionReason.LATE_TAP_TOO_SOON, (tooSoon as LiveQueueMarkReadOutcome.Ignored).reason)
 
-        // >= 700ms with another item remaining -> 800ms delay, emerald Read card
+        // >= 700ms with another item remaining -> short pause, emerald Read card
         val firstRead = AndroidLiveQueuePolicy.evaluateMarkRead(
             state = state,
             cascadeId = "unread-1",
@@ -427,7 +427,7 @@ class AndroidLiveUpdateQueueTest {
         assertEquals("unread-2", firstRead.nextSnapshot?.cascadeId)
         assertFalse(firstRead.remainingHasActiveWork)
 
-        // Mark last remaining item read -> 3000ms delay then cancel
+        // Mark last remaining item read -> short pause, then cancel
         val lastRead = AndroidLiveQueuePolicy.evaluateMarkRead(
             state = firstRead.remainingState,
             cascadeId = "unread-2",
