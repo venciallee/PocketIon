@@ -1297,11 +1297,7 @@ public struct StepInlineApprovalCardView: View {
 
             // 4. Action buttons: Deny + Allow (this time), followed by one-tap remembered scope row when supported on the wire
             if store.approvalNeedsCheck(store.activeCascadeId) {
-                Button(lang.t("Approval unconfirmed · Check status", "审批结果待核对 · 查询状态")) {
-                    let cid = store.activeCascadeId
-                    Task { await store.checkPendingApproval(cid) }
-                }
-                .accessibilityIdentifier("btn-chat-check-approval")
+                ApprovalCheckButton(store: store, cascadeId: store.activeCascadeId)
             } else {
                 PocketIonApprovalActionPair(
                     denyTitle: lang.t("Deny", "拒绝"),

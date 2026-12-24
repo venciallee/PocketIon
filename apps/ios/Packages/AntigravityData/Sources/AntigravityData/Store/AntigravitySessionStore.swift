@@ -487,6 +487,9 @@ public final class AntigravitySessionStore {
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
     internal var pendingApprovalChecks: [String: PendingApprovalCheck] = [:]
     @ObservationIgnored internal var checkingApprovalIDs = Set<UUID>()
+    /// The latest automatic round of checks per pending approval. An older round stops at its next step.
+    @ObservationIgnored internal var approvalCheckRounds: [UUID: UUID] = [:]
+    internal var approvalCheckProgressByCascadeId: [String: ApprovalCheckProgress] = [:]
     @ObservationIgnored internal var acknowledgedApprovalsByCascadeId: [String: [AcknowledgedApprovalHold]] = [:]
     @ObservationIgnored internal var acknowledgedApprovalHoldSeconds: TimeInterval = 8.0
     @ObservationIgnored internal var acknowledgedApprovalClock: () -> Date = Date.init
@@ -3250,9 +3253,7 @@ public final class AntigravitySessionStore {
            activeHost.isOnline {
             return
         }
-        if kmpDisplayStatusByHost != snapshot.statusByHost {
-            kmpDisplayStatusByHost = snapshot.statusByHost
-        }
+        applyKmpDisplayStatus(snapshot.statusByHost)
         // Progressive handshake feedback: even while `isConnectingToBackend` is still true (waiting
         // on initial workspace/summary sync), immediately apply the real resolved hostname & relay
         // roster as soon as KMP's `ListInstances` completes (~1 RTT) so the top pill never sits on

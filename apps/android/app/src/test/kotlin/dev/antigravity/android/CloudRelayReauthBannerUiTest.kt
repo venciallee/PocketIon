@@ -3,6 +3,7 @@ package dev.antigravity.android
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.shouldShowHomeCloudReauthBanner
@@ -191,6 +192,7 @@ class CloudRelayReauthBannerUiTest {
             }
 
             composeRule.onNodeWithTag("home-google-reauth-banner").assertIsDisplayed()
+            composeRule.onNodeWithText("demo-mac-studio · Sign in needed", useUnmergedTree = true).assertIsDisplayed()
 
             coordinator.beginOptimisticConnectingSession(
                 hostName = "demo-mac-studio",

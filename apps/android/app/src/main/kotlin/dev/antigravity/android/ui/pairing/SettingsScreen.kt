@@ -226,7 +226,8 @@ fun SettingsAndCustomizationsScreen(
         (connectionState.isConnecting || connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting)
     val isSelectedCloudScope = connectionState.selectedHostScope is AgentsHostFilterScope.AntigravityCloud
     val isCloudOnlyOnline = !coordinator.isVerificationMode &&
-        connectionState.selectedHostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline
+        connectionState.selectedHostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline &&
+        selectedStatus != HostBusinessSyncState.RECONNECTING
     val isOnlineConnected = !isDemoMode && !isCloudOnlyOnline &&
         (coordinator.isVerificationMode || (connectionState.hasPairedBackend && selectedStatus != HostBusinessSyncState.UNAVAILABLE))
     var showAllHosts by rememberSaveable { mutableStateOf(false) }

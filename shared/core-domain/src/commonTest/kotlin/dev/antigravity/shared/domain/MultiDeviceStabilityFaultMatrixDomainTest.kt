@@ -89,6 +89,30 @@ class MultiDeviceStabilityFaultMatrixDomainTest {
     }
 
     @Test
+    fun droppedTunnelShowsReconnectingEvenWhenTheHostListAlreadySaysOffline() {
+        val a = RemoteHostInstance(instanceId = "a", hostname = "Desktop A", channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://example.invalid/r/a", isOnline = true)
+        val scope = AgentsHostFilterScope.LocalHost("a", "Desktop A")
+        val online = ConnectionState(hasPairedBackend = true, activeHost = a, isConnected = true, knownHosts = listOf(a),
+            selectedHostScope = scope, isCloudOnline = true,
+            availableRelayInstances = listOf(RelayInstanceInfo(uuid = "a", name = "Desktop A", status = RelayInstanceStatus.CONNECTED)))
+        val listedOffline = online.copy(isConnected = false, activeHost = a.copy(isOnline = false), knownHosts = listOf(a.copy(isOnline = false)),
+            availableRelayInstances = online.availableRelayInstances.map { it.copy(status = RelayInstanceStatus.DISCONNECTED) })
+        val lost = HostSyncHealth("a", syncState = HostBusinessSyncState.UNAVAILABLE, lastFailureReason = "tunnel-unavailable", reconnecting = true)
+
+        for (state in listOf(online, listedOffline)) {
+            for (shown in listOf(scope, AgentsHostFilterScope.AllHosts)) {
+                assertEquals(HostBusinessSyncState.RECONNECTING, state.displaySyncState(shown, mapOf("a" to lost)))
+            }
+            val offline = mapOf("a" to lost.copy(reconnecting = false))
+            assertEquals(HostBusinessSyncState.UNAVAILABLE, state.displaySyncState(scope, offline))
+            // Without a network or a sign-in there is nothing to reconnect to.
+            assertEquals(HostBusinessSyncState.UNAVAILABLE, state.copy(isDeviceNetworkReachable = false).displaySyncState(scope, mapOf("a" to lost)))
+            assertEquals(HostBusinessSyncState.UNAVAILABLE, state.copy(requiresCloudSignIn = true).displaySyncState(scope, mapOf("a" to lost)))
+        }
+    }
+
+    @Test
     fun p0_1_selectedHostAFailureNeverMarksHealthyActiveHostBOfflineAndReportsSelectedTargetFirst() = runTest {
         withContext(Dispatchers.Default) {
             val hostAUuid = "host-a-uuid"

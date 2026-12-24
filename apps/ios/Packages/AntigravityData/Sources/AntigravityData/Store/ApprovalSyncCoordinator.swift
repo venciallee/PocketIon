@@ -65,7 +65,12 @@ public enum HostBusinessSyncState: String, Sendable, Equatable {
     case fresh = "fresh"
     case stale = "stale"
     case degraded = "degraded"
+    /// The tunnel dropped and the shared engine is still checking the host.
+    case reconnecting = "reconnecting"
     case unavailable = "unavailable"
+
+    /// Nothing can be sent to the host right now.
+    public var isConnectionLost: Bool { self == .reconnecting || self == .unavailable }
 }
 
 public struct HostSyncHealth: Sendable, Equatable {

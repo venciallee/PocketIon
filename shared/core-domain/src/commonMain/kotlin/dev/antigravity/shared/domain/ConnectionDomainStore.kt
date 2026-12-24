@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.HostRemovalFailure
 import dev.antigravity.shared.model.NewProjectOnlineHost
@@ -353,15 +354,19 @@ public data class ConnectionState(
         if (scope == selectedHostScope && (isSwitchingHost || verifyingTargetHostId != null || (isConnecting && !isConnected))) {
             return HostBusinessSyncState.SYNCING
         }
-        if (scope == AgentsHostFilterScope.AntigravityCloud || (scope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline)) {
+        fun isReconnecting(id: String) = health[id]?.reconnecting == true
+        val isCloudOnly = scope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline &&
+            availableRelayInstances.none { isReconnecting(it.uuid) } && knownHosts.none { isReconnecting(it.instanceId) }
+        if (scope == AgentsHostFilterScope.AntigravityCloud || isCloudOnly) {
             val online = if (activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) isCloudOnline else isHostScopeOnline(scope)
             return if (online) health["cloud"]?.syncState ?: HostBusinessSyncState.FRESH else HostBusinessSyncState.UNAVAILABLE
         }
         if (scope == AgentsHostFilterScope.AllHosts) {
             val locals = if (availableRelayInstances.isNotEmpty()) {
-                availableRelayInstances.filter { it.status.isReachable }.map { AgentsHostFilterScope.LocalHost(it.uuid, it.name) }
+                availableRelayInstances.filter { it.status.isReachable || isReconnecting(it.uuid) }
+                    .map { AgentsHostFilterScope.LocalHost(it.uuid, it.name) }
             } else {
-                knownHosts.ifEmpty { listOfNotNull(activeHost) }.filter { it.isOnline }
+                knownHosts.ifEmpty { listOfNotNull(activeHost) }.filter { it.isOnline || isReconnecting(it.instanceId) }
                     .map { AgentsHostFilterScope.LocalHost(it.instanceId, it.hostname) }
             }
             val states = locals.map { displaySyncState(it, health) }
@@ -371,10 +376,11 @@ public data class ConnectionState(
                 else -> HostBusinessSyncState.DEGRADED
             }
         }
-        if (scope !is AgentsHostFilterScope.LocalHost || !isLocalHostOnline(scope.id, scope.name)) {
-            return HostBusinessSyncState.UNAVAILABLE
-        }
+        if (scope !is AgentsHostFilterScope.LocalHost) return HostBusinessSyncState.UNAVAILABLE
         val key = resolveReachableRelayInstance(scope.id, scope.name)?.uuid ?: scope.id
+        // The host list flips to offline at the first dropped tunnel. Until the check ends that is not an answer.
+        if (health[key]?.reconnecting == true) return HostBusinessSyncState.RECONNECTING
+        if (!isLocalHostOnline(scope.id, scope.name)) return HostBusinessSyncState.UNAVAILABLE
         val snapshot = health[key] ?: return HostBusinessSyncState.SYNCING
         return when {
             snapshot.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
@@ -383,6 +389,23 @@ public data class ConnectionState(
                 snapshot.lastFailureReason == null && snapshot.lastTargetRpcSuccessAt == null -> HostBusinessSyncState.SYNCING
             else -> snapshot.syncState
         }
+    }
+
+    /** The state of the device that owns this conversation: the same one the header shows for that device. */
+    public fun displaySyncState(
+        summary: CascadeSummary,
+        health: Map<String, HostSyncHealth>,
+        verification: Boolean = false,
+    ): HostBusinessSyncState {
+        val origin = summary.originInstanceUuid?.trim().orEmpty()
+        val name = summary.originHostName?.trim().orEmpty()
+        val scope = when {
+            summary.isCloud -> AgentsHostFilterScope.AntigravityCloud
+            origin.isEmpty() && name.isEmpty() ->
+                AgentsHostFilterScope.LocalHost(activeHost?.instanceId.orEmpty(), activeHost?.hostname.orEmpty())
+            else -> AgentsHostFilterScope.LocalHost(origin, name)
+        }
+        return displaySyncState(scope, health, verification)
     }
 
     /**
@@ -1535,7 +1558,7 @@ public class ConnectionDomainStore(
                     connectGeneration = generation,
                 )
             } else {
-                hostSyncHealthTracker.recordTransportState(verifiedHost.instanceId, HostTransportState.OFFLINE)
+                hostSyncHealthTracker.recordHostListOfflineHint(verifiedHost.instanceId)
                 launchResumeTimeline.recordHandshakeTrace(
                     trace = handshake.handshakeTraceSummary ?: candidate.currentHandshakeDiagnostic(),
                     blockingDependency = handshake.targetVerificationSource,
@@ -1558,7 +1581,7 @@ public class ConnectionDomainStore(
                         hostSyncHealthTracker.recordHostListOnlineHint(inst.uuid)
                     }
                 } else {
-                    hostSyncHealthTracker.recordTransportState(inst.uuid, HostTransportState.OFFLINE)
+                    hostSyncHealthTracker.recordHostListOfflineHint(inst.uuid)
                 }
             }
             startNetworkMonitoring()
@@ -1929,6 +1952,8 @@ public class ConnectionDomainStore(
                     preferredTargetUuid = explicitTargetId ?: selectedLocalTargetId,
                     deadlineBudget = deadlineBudget,
                     prioritizeSelectedTargetOnly = prioritizeSelectedTargetOnly,
+                    // Asking about another host must not send the next message or approval there.
+                    keepsCurrentTarget = probeStartedHostId != (selectedLocalTargetId ?: stateAtStart.activeHost?.instanceId),
                 )
             }
         } catch (e: CancellationException) {
@@ -2011,6 +2036,8 @@ public class ConnectionDomainStore(
                 isConfirmedUnregistered = false,
             )
             recordDiagnosticEvent("soft-offline-pending", "Relay reported host offline; rechecking before UI flip")
+            (result.activeRelayInstance?.uuid ?: probeStartedHostId)?.takeIf { it.isNotBlank() }
+                ?.let(hostSyncHealthTracker::recordHostListOfflineHint)
             return result
         }
 
@@ -2100,6 +2127,7 @@ public class ConnectionDomainStore(
             if (wasOnline) {
                 recordDiagnosticEvent("probe-offline", "Host offline (e2e=$verifyEndToEnd)")
             }
+            targetHostIdResolved?.takeIf { it.isNotBlank() }?.let(hostSyncHealthTracker::recordHostListOfflineHint)
         }
         var hostsToPersist: List<RemoteHostInstance>? = null
         var rotatedHostToPersist: Pair<RelayInstanceInfo, String>? = null
@@ -2274,6 +2302,10 @@ public class ConnectionDomainStore(
                 lifecyclePhase = nextPhase,
                 nextReconnectAtEpochMs = if (isOnlineNow || !prev.isDeviceNetworkReachable) null else prev.nextReconnectAtEpochMs,
             )
+        }
+        // Ends "reconnecting", so it comes after the state above: that one may still call the host offline.
+        if (result.isSelectedHostOnline && result.targetVerified && result.targetVerificationSource != "fresh_evidence") {
+            probeTargetId?.let { hostSyncHealthTracker.recordHeartbeatProbeSuccess(it, nowMs = probeResolvedAtMs) }
         }
         rotatedScopeToPersist?.let { scope ->
             preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, "local:${scope.id}|${scope.name}")

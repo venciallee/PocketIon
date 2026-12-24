@@ -8,7 +8,7 @@ extension HostBusinessSyncState {
     func hostStatusSlot(cloud: Bool = false) -> PocketIonAccentSlot {
         switch self {
         case .unavailable: return .coral
-        case .stale, .degraded: return .amber
+        case .stale, .degraded, .reconnecting: return .amber
         case .fresh, .syncing, .unknown: return cloud ? .ionBlue : .emerald
         }
     }
@@ -20,6 +20,7 @@ extension HostBusinessSyncState {
     func hostStatusText(_ lang: AppLanguage) -> String {
         switch self {
         case .unavailable: return lang.t("Offline", "离线")
+        case .reconnecting: return lang.t("Reconnecting", "正在重连")
         case .stale, .degraded: return lang.t("Sync delayed", "同步延迟")
         case .syncing, .unknown: return lang.t("Syncing", "正在同步")
         case .fresh: return lang.t("Online", "在线")
@@ -35,7 +36,7 @@ extension AntigravitySessionStore {
         case .localHost(let id, let fallback):
             return resolvedHostName(forInstanceUuid: id, fallback: fallback)
         case .allHosts:
-            if isCloudOnlyConnected { return lang.t("Cloud Only", "仅云端") }
+            if showsCloudOnly { return lang.t("Cloud Only", "仅云端") }
             if hasPairedBackend && pairedLocalHosts.count > 1 { return lang.t("All Hosts", "全部主机") }
             return activeHost.hostname.isEmpty ? lang.t("Desktop", "桌面设备") : activeHost.hostname
         }
@@ -43,7 +44,7 @@ extension AntigravitySessionStore {
 
     var selectedDeviceStatusSlot: PocketIonAccentSlot {
         displaySyncState(for: selectedHostScope).hostStatusSlot(
-            cloud: selectedHostScope == .antigravityCloud || (selectedHostScope == .allHosts && isCloudOnlyConnected)
+            cloud: selectedHostScope == .antigravityCloud || (selectedHostScope == .allHosts && showsCloudOnly)
         )
     }
 }
@@ -203,6 +204,7 @@ public struct AgentsHomeViewController: View {
         if store.isVerificationMode || !store.hasPairedBackend {
             return true
         }
+        guard !store.displaySyncState(for: selectedHost).isConnectionLost else { return false }
         switch selectedHost {
         case .antigravityCloud:
             if store.activeHost.channel == .cloudRelay {
@@ -238,11 +240,11 @@ public struct AgentsHomeViewController: View {
         item: BatchApprovalItem?,
         failureReason: String?
     ) -> String {
-        if !store.isSummaryHostOnline(summary) {
-            return lang.t("Host offline", "主机离线")
+        if let connectionLost = store.connectionLostText(for: summary, lang) {
+            return connectionLost
         }
         if store.approvalNeedsCheck(summary.cascadeId) {
-            return lang.t("Approval unconfirmed", "审批结果待核对")
+            return store.approvalCheckProgress(summary.cascadeId).text(lang)
         }
         if let failureReason {
             return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
@@ -1050,12 +1052,15 @@ public struct AgentsHomeViewController: View {
         let failureReason = approval == nil ? presentation.failureReasons[cid] : nil
         // While an ask is on its way its row keeps the words it had at the tap.
         let picture = approval?.picture ?? approvalPicture(for: summary, failureReason: failureReason)
-        let isOnline = isCurrentHostOnline
+        let isConnectionLost = store.connectionLostText(for: summary, lang) != nil
         let tone: PocketIonAccentSlot = failureReason != nil || picture.isRisky ? .coral : .amber
         let trailing: HomeNeedsYouRow.Trailing = {
-            if approval != nil { return .chevron }
-            if store.approvalNeedsCheck(cid) { return .checkStatus }
-            return failureReason != nil && isOnline ? .retry : .chevron
+            // A host that is gone cannot be asked. It is checked by itself once it is back.
+            if approval != nil || isConnectionLost { return .chevron }
+            if store.approvalNeedsCheck(cid) {
+                return store.approvalCheckProgress(cid).isChecking ? .checking : .checkStatus
+            }
+            return failureReason != nil && isCurrentHostOnline ? .retry : .chevron
         }()
 
         return HomeNeedsYouRow(
@@ -1063,7 +1068,7 @@ public struct AgentsHomeViewController: View {
             subtitle: picture.subtitle,
             symbolName: picture.symbolName,
             color: tone.textColor,
-            subtitleColor: isOnline ? tone.textColor : AntigravityTheme.inkMuted,
+            subtitleColor: isConnectionLost && approval == nil ? AntigravityTheme.inkMuted : tone.textColor,
             approval: approval,
             trailing: trailing,
             isAnimated: isAnimated,
@@ -1071,7 +1076,7 @@ public struct AgentsHomeViewController: View {
             cascadeId: cid,
             openIdentifier: isFirst ? "banner-needs-approval" : "home-needs-you-\(cid)",
             onOpen: { triggerOpenConversation(cid) },
-            onCheck: { Task { await store.checkPendingApproval(cid) } },
+            onCheck: { Task { await store.requestApprovalCheck(cid) } },
             onRetry: { triggerRetrySingleApproval(summary) }
         )
     }
@@ -2099,13 +2104,13 @@ private struct HomeHostSwitcherMenuView: View {
         if store.hasPairedBackend && !store.isDeviceNetworkReachable { return lang.t("No Network", "无网络") }
         let name = selectedHostDisplayName
         if isConnectingToHost || activeTargetSyncState == .fresh { return name }
-        return "\(name) · \(activeTargetSyncState.hostStatusText(lang))"
+        return "\(name) · \(store.selectedHostStatusText(lang))"
     }
 
     private var hostSwitcherAccessibilityValue: String {
         if store.hasPairedBackend && !store.isDeviceNetworkReachable { return lang.t("No Network", "无网络") }
         if isConnectingToHost { return lang.t("Connecting", "连接中") }
-        return activeTargetSyncState.hostStatusText(lang)
+        return store.selectedHostStatusText(lang)
     }
 
     private var offlineMenuSummaryText: String? {

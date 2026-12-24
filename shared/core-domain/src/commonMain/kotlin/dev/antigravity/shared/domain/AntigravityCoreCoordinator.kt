@@ -731,6 +731,37 @@ public class AntigravityCoreCoordinator(
      */
     public fun currentConnectGeneration(): Long = connectionStore.currentConnectGeneration()
 
+    private val hostReconnectSupervisor = HostReconnectSupervisor(
+        scope = scope,
+        dispatcher = workDispatcher,
+        tracker = hostSyncHealthTracker,
+        canProbe = combine(connectionStore.state, isAppInForegroundState) { conn, isForeground ->
+            isForeground && conn.isDeviceNetworkReachable && !conn.isNetworkingSuspended
+        },
+        clockMs = { deadlineClockMs() },
+        probe = { hostId, budget ->
+            // A running handshake already asks the host, so this waits for its answer first.
+            withTimeoutOrNull(budget.remainingMs()) { connectionStore.state.first { !it.isConnecting } }
+            // A direct connection only knows its own computer, so its answer says nothing about another one.
+            val canAsk = connectionStore.state.value.activeHost?.let {
+                it.channel == RemoteConnectionChannel.CLOUD_RELAY || it.instanceId == hostId
+            } != false
+            if (canAsk && !budget.isExhausted() && hostSyncHealthTracker.snapshot(hostId).reconnecting) {
+                connectionStore.probeHostReachabilityInternal(
+                    allowCrossHostFallback = false,
+                    verifyEndToEnd = true,
+                    deferOfflineTransition = true,
+                    targetHostId = hostId,
+                    deadlineBudget = budget,
+                    prioritizeSelectedTargetOnly = true,
+                )
+            }
+        },
+    ).also { supervisor ->
+        hostSyncHealthTracker.onReconnectStarted = { hostId -> if (!isVerificationMode) supervisor.start(hostId) }
+        hostSyncHealthTracker.onHostReachable = { hostId -> recheckPendingApprovals(hostId) }
+    }
+
     public val conversationSyncStore: ConversationSyncStore = ConversationSyncStore(
         scope = scope,
         projectionStorage = projectionStorage,
@@ -9494,6 +9525,11 @@ public class AntigravityCoreCoordinator(
     public val pendingApprovalChecks: StateFlow<Map<String, PendingApprovalCheck>> = pendingChecks.asStateFlow()
     private val verificationPermits = Semaphore(2)
     private val verificationInFlight = MutableStateFlow<Set<String>>(emptySet())
+    private val checkRounds = MutableStateFlow<Map<String, Any>>(emptyMap())
+    private val checkProgress = MutableStateFlow<Map<String, ApprovalCheckProgress>>(emptyMap())
+
+    /** Progress of the read-only checks for [pendingApprovalChecks], by conversation. */
+    public val approvalCheckProgress: StateFlow<Map<String, ApprovalCheckProgress>> = checkProgress.asStateFlow()
 
     @Throws(Throwable::class)
     public suspend fun checkApprovalStep(
@@ -9579,6 +9615,15 @@ public class AntigravityCoreCoordinator(
                 )
             }
         }
+        val answeringHost = owner ?: if (isCloud) "cloud" else client.host.instanceId
+        hostSyncHealthTracker.recordTargetRpcSuccess(
+            TargetContext(
+                hostId = answeringHost,
+                generation = hostSyncHealthTracker.currentGeneration(answeringHost),
+                cascadeId = sourceCascadeId,
+                requestPurpose = RequestPurpose.APPROVAL_VERIFY,
+            ),
+        )
         val live = fetchedSteps.singleOrNull { it.stepIndex == index && it.cascadeId == sourceCascadeId }
             ?: return@withContext null
         if (connectionStore.activeClient() !== client || !live.hasDefinitiveApprovalState()) return@withContext null
@@ -9618,79 +9663,126 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun requestApprovalCheck(cascadeId: String) {
-        scheduleApprovalCheck(cascadeId, delayed = false)
+        scheduleApprovalCheck(cascadeId, ApprovalCheckTrigger.MANUAL)
     }
 
-    private fun scheduleApprovalCheck(cascadeId: String, delayed: Boolean) {
+    private fun PendingApprovalCheck.targetHostId(): String? =
+        host ?: if (cloud) "cloud" else connectionStore.state.value.activeHost?.instanceId
+
+    /** Asks a host that is reachable again what became of the decisions it did not acknowledge. */
+    private fun recheckPendingApprovals(hostId: String) {
+        if (!enableForegroundHeartbeatLoop || isVerificationMode) return
+        pendingChecks.value.filterValues { it.targetHostId() == hostId }.keys
+            .forEach { scheduleApprovalCheck(it, ApprovalCheckTrigger.HOST_RECOVERED) }
+    }
+
+    private suspend fun approvalCheckDelaysMs(trigger: ApprovalCheckTrigger): List<Long> {
+        val retries = if (connectionStore.activeClient()?.isWeakNetworkLink() == true) {
+            listOf(2_500L, 6_000L)
+        } else {
+            listOf(1_500L, 4_500L)
+        }
+        return when (trigger) {
+            ApprovalCheckTrigger.MANUAL -> listOf(0L)
+            ApprovalCheckTrigger.AFTER_SUBMIT -> retries
+            ApprovalCheckTrigger.HOST_RECOVERED -> listOf(0L) + retries
+        }
+    }
+
+    private fun scheduleApprovalCheck(cascadeId: String, trigger: ApprovalCheckTrigger) {
         val original = pendingChecks.value[cascadeId] ?: return
+        // One automatic round at a time per conversation: an older one stops at its next step.
+        val round = Any()
+        if (trigger != ApprovalCheckTrigger.MANUAL) checkRounds.update { it + (cascadeId to round) }
+        fun isSuperseded() = trigger != ApprovalCheckTrigger.MANUAL && checkRounds.value[cascadeId] !== round
+        fun isPending() = pendingChecks.value[cascadeId] === original
+        // An automatic round stays quiet, unless a reason from the user's own check is on screen: that one is kept up to date.
+        fun report(failure: ApprovalCheckFailure) {
+            if (!isPending()) return
+            checkProgress.update {
+                if (trigger == ApprovalCheckTrigger.MANUAL || it[cascadeId]?.failure != null) {
+                    it + (cascadeId to ApprovalCheckProgress(failure = failure))
+                } else {
+                    it
+                }
+            }
+        }
         scope.launch {
             try {
-                val isWeak = connectionStore.activeClient()?.isWeakNetworkLink() == true
-                val delaysMs = if (!delayed) {
-                    listOf(0L)
-                } else if (isWeak) {
-                    listOf(2_500L, 6_000L)
-                } else {
-                    listOf(1_500L, 4_500L)
-                }
-                for ((attemptIdx, baseDelayMs) in delaysMs.withIndex()) {
+                for (baseDelayMs in approvalCheckDelaysMs(trigger)) {
+                    if (baseDelayMs > 0L) delay(OperationBudgetPolicy.jitteredDelayMs(baseDelayMs))
+                    // A read that started before the host dropped may still be running. Its failure must not end this round.
+                    if (trigger != ApprovalCheckTrigger.MANUAL) {
+                        verificationInFlight.first { original.step.waitingInteractionKey !in it }
+                    }
+                    val conn = connectionStore.state.value
+                    if (!isPending() || isSuperseded() || !isAppInForegroundState.value || conn.isNetworkingSuspended) return@launch
+                    val hostId = original.targetHostId()
+                    // A host that dropped is asked again as soon as it answers. See [recheckPendingApprovals].
+                    if (!conn.isDeviceNetworkReachable || (hostId != null && hostSyncHealthTracker.snapshot(hostId).reconnecting)) {
+                        report(ApprovalCheckFailure.HOST_UNREACHABLE)
+                        return@launch
+                    }
+                    if (hostId != null && isHostCircuitOpenForTarget(hostId)) {
+                        report(ApprovalCheckFailure.HOST_UNREACHABLE)
+                        continue
+                    }
                     try {
-                        if (baseDelayMs > 0L) {
-                            delay(OperationBudgetPolicy.jitteredDelayMs(baseDelayMs))
-                        }
-                        val conn = connectionStore.state.value
-                        val hostForCircuit = original.host ?: if (original.cloud) "cloud" else conn.activeHost?.instanceId
-                        if (!isAppInForegroundState.value ||
-                            !conn.isDeviceNetworkReachable ||
-                            conn.isNetworkingSuspended ||
-                            pendingChecks.value[cascadeId] !== original ||
-                            (hostForCircuit != null && isHostCircuitOpenForTarget(hostForCircuit))
-                        ) {
-                            return@launch
-                        }
-                        checkPendingApproval(cascadeId)
-                        if (pendingChecks.value[cascadeId] !== original) {
-                            return@launch
-                        }
+                        val didAsk = runPendingApprovalCheck(cascadeId)
+                        if (!isPending()) return@launch
+                        if (didAsk) report(ApprovalCheckFailure.NO_RESULT)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Throwable) {
                         // Preserve the unresolved gate. Never start another write or an unbounded retry loop.
+                        report(error.toApprovalCheckFailure())
                         if (error is AntigravityRpcError.Unauthorized) {
                             chatStore.setStepLoadError(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
                             return@launch
                         }
-                        if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) ||
-                            attemptIdx + 1 >= delaysMs.size
-                        ) {
-                            return@launch
-                        }
+                        if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)) return@launch
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 // Keep unresolved gate safe on unexpected errors outside per-attempt loop.
+                report(ApprovalCheckFailure.OTHER)
             }
         }
     }
 
     @Throws(Throwable::class)
     public suspend fun checkPendingApproval(cascadeId: String) {
-        val pending = pendingChecks.value[cascadeId] ?: return
+        runPendingApprovalCheck(cascadeId)
+    }
+
+    /** Returns false when nothing was asked: no check is pending, or the same one is already running. */
+    private suspend fun runPendingApprovalCheck(cascadeId: String): Boolean {
+        val pending = pendingChecks.value[cascadeId] ?: return false
         val key = pending.step.waitingInteractionKey
         verificationInFlight.update {
-            if (key in it) return
+            if (key in it) return false
             it + key
         }
+        checkProgress.update { it + (cascadeId to ApprovalCheckProgress(isChecking = true, failure = it[cascadeId]?.failure)) }
         try {
             checkApprovalStep(
                 cascadeId, pending.step.effectiveApprovalTargetCascadeId,
                 pending.step.sourceStepIndex ?: pending.step.stepIndex, pending.host, pending.cloud,
             )
         } finally {
+            checkProgress.update {
+                val lastFailure = it[cascadeId]?.failure
+                if (lastFailure != null && pendingChecks.value[cascadeId] === pending) {
+                    it + (cascadeId to ApprovalCheckProgress(failure = lastFailure))
+                } else {
+                    it - cascadeId
+                }
+            }
             verificationInFlight.update { it - key }
         }
+        return true
     }
 
     /**
@@ -10246,8 +10338,9 @@ public class AntigravityCoreCoordinator(
                                 reason = if (error is AntigravityRpcError.HttpError) "http-${error.statusCode}" else "unconfirmed",
                             )
                             val check = PendingApprovalCheck(expected, resolvedOrigin?.takeIf { it.isNotBlank() }, resolvedCloud)
+                            checkProgress.update { it - targetCid }
                             pendingChecks.update { it + (targetCid to check) }
-                            if (enableForegroundHeartbeatLoop) scheduleApprovalCheck(targetCid, delayed = true)
+                            if (enableForegroundHeartbeatLoop) scheduleApprovalCheck(targetCid, ApprovalCheckTrigger.AFTER_SUBMIT)
                         } else {
                             approvalSyncCoordinator.markSubmissionFailedPreExecution(submissionIdentity, reason = "rejected")
                         }
@@ -14435,7 +14528,9 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun resyncActiveConversationAfterRecovery(forceLiveStreamRestart: Boolean) {
-        if (enableForegroundHeartbeatLoop) pendingChecks.value.keys.forEach(::requestApprovalCheck)
+        if (enableForegroundHeartbeatLoop) {
+            pendingChecks.value.keys.forEach { scheduleApprovalCheck(it, ApprovalCheckTrigger.HOST_RECOVERED) }
+        }
         val suspended = suspendedLiveChatTarget
         val streamEpochAtStart = liveChatStreamEpoch.value
         val streamedCidAtStart = activeLiveChatStreamCascadeId
@@ -14538,6 +14633,9 @@ public class AntigravityCoreCoordinator(
 
     private suspend fun disconnectAndClearCredentialsInternal() {
         pendingChecks.value = emptyMap()
+        checkProgress.value = emptyMap()
+        checkRounds.value = emptyMap()
+        hostReconnectSupervisor.stopAll()
         isVerificationMode = false
         hostSwitchGeneration += 1L
         lastRelayTopologyProbeAtMs = 0L
