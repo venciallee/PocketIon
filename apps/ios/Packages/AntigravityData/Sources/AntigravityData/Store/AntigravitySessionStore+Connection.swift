@@ -3120,7 +3120,7 @@ extension AntigravitySessionStore {
     }
 
     /// Demotes cached `.inProgress`/`.pending` summaries belonging to an offline/disconnected host
-    /// to `.unspecified` with honest `"Last synced while running"` copy.
+    /// to `.unspecified` with honest `"Last synced while running"` copy. Home keeps their rows.
     public func applyHostOfflineStaleRunningCopy(
         instanceUuid: String? = nil,
         hostname: String? = nil,
@@ -3152,6 +3152,7 @@ extension AntigravitySessionStore {
                 updated[idx].hasActivity = false
                 updated[idx].hasRunningSubagents = false
                 updated[idx].backgroundTaskCount = 0
+                updated[idx].wasRunningWhenHostWasLost = s.isEffectivelyRunning && !updated[idx].isEffectivelyRunning
                 if s.status != .pending {
                     updated[idx].statusSubtitle = Self.formatStaleRunningStatusSubtitle(
                         for: s,
@@ -4815,16 +4816,16 @@ extension AntigravitySessionStore {
             ? mergedIncomingSummaries.filter(\.isCloud).map(\.updatedAt).min()
             : nil
         let now = Date()
-        let preservedOfflineSummaries = existingSummariesBeforeConnect.filter { existing in
+        let preservedOfflineSummaries = existingSummariesBeforeConnect.compactMap { existing -> CascadeSummary? in
             if incomingSummaryIds.contains(existing.cascadeId) || matchedExistingIds.contains(existing.cascadeId) {
                 recentlyCreatedCascadeExpiryById.removeValue(forKey: existing.cascadeId)
-                return false
+                return nil
             }
             if shouldPreserveLocalSummaryDuringRefresh(existing, now: now) {
-                return true
+                return existing
             }
             if existing.isCloud, let oldestIncomingCloudDate, existing.updatedAt <= oldestIncomingCloudDate {
-                return true
+                return existing.withoutLostRun()
             }
             let key = Self.projectionHostKey(
                 isCloud: existing.isCloud,
@@ -4833,7 +4834,7 @@ extension AntigravitySessionStore {
                 fallbackHostId: updatedHost.instanceId,
                 fallbackHostName: updatedHost.hostname
             )
-            return !refreshedSummaryHostKeys.contains(key)
+            return refreshedSummaryHostKeys.contains(key) ? nil : existing
         }
         let preservedOfflineProjects = existingProjectsBeforeConnect.filter { existing in
             let key = Self.projectionHostKey(

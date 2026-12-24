@@ -228,6 +228,7 @@ import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.domain.defaultProject
+import dev.antigravity.shared.domain.homeRunningRowState
 import dev.antigravity.shared.domain.isListMissing
 import dev.antigravity.shared.domain.isReloadingLists
 import dev.antigravity.shared.model.AgentPermissionPreset
@@ -1178,6 +1179,9 @@ fun AgentsHomeScreen(
         )
     }
 
+    fun runningRowState(summary: CascadeSummary) =
+        connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode).homeRunningRowState()
+
     val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
         val activity by remember(coordinator, summary.cascadeId) {
             coordinator.chatState.map { state ->
@@ -1193,27 +1197,17 @@ fun AgentsHomeScreen(
         } else {
             summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
         }
-        val isStaleRunning = !coordinator.isVerificationMode &&
-            (activeTargetSyncState == HostBusinessSyncState.STALE ||
-                activeTargetSyncState == HostBusinessSyncState.DEGRADED)
-        val runningRowSubtitle = if (isStaleRunning) {
-            val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-            if (relTime.isNotBlank()) {
-                tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
-            } else {
-                tr("Syncing latest status", "正在恢复同步")
-            }
-        } else {
-            runningSubtitle(runtimePrefix, summary, activity.first)
-        }
+        val rowState = runningRowState(summary)
+        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
             menu = rowMenu,
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = runningRowSubtitle,
-            startedAt = activity.second?.takeUnless { isStaleRunning },
+            subtitle = rowState.subtitle(relTime, lang) ?: runningSubtitle(runtimePrefix, summary, activity.first),
+            startedAt = activity.second?.takeIf { rowState.showsElapsedTime },
+            isRingAnimated = rowState.isAnimated,
             isWaiting = false,
             waitingIcon = HomeRowGlyphs.Command,
             motion = homeMotion,
@@ -1335,7 +1329,7 @@ fun AgentsHomeScreen(
                                 size = 14.dp,
                                 strokeWidth = 1.8.dp,
                                 tint = colors.inkSecondary,
-                                animated = !coordinator.isVerificationMode,
+                                animated = !coordinator.isVerificationMode && more.rows.any { runningRowState(it).isAnimated },
                             )
                         }
                     }
@@ -3630,6 +3624,7 @@ private fun HomeNeedsYouSegmentedRow(
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
     startedAt: Long? = null,
+    isRingAnimated: Boolean = true,
     isOffline: Boolean = false,
     isRisky: Boolean = false,
     isChecking: Boolean = false,
@@ -3672,7 +3667,7 @@ private fun HomeNeedsYouSegmentedRow(
                 PocketIonBrandRingSpinner(
                     size = HomeRowRingSize,
                     strokeWidth = HomeRowRingStroke,
-                    animated = motion != HomeMotion.NONE,
+                    animated = isRingAnimated && motion != HomeMotion.NONE,
                 )
             }
         }

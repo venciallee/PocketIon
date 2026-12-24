@@ -1,5 +1,9 @@
 package dev.antigravity.android
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -8,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.roundToIntRect
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.CascadeChatScreen
 import dev.antigravity.android.ui.home.AgentsHomeScreen
@@ -21,6 +26,7 @@ import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandInteractionSpec
 import dev.antigravity.shared.model.RunCommandPayload
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.ConnectEnvelope
 import io.ktor.client.HttpClient
@@ -35,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,7 +50,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The header and the approval row name the same state while the relay drops, and neither needs a tap to recover. */
+/** The header and the rows of Home name the same state while the relay drops, and none needs a tap to recover. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -51,6 +58,8 @@ class RelayBlipStatusE2eTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    private lateinit var rootView: View
 
     private val hostId = "host-relay-blip"
     private val cid = "cas-relay-blip"
@@ -183,6 +192,71 @@ class RelayBlipStatusE2eTest {
             composeRule.waitUntil(20_000L) { cid !in coordinator.pendingApprovalChecks.value }
             composeRule.waitUntil(10_000L) { !has("home-check-approval-spinner-$cid") && !shows("Check status") }
             assertEquals("An unconfirmed approval must never be sent a second time", 1, writes.get())
+        } finally {
+            runBlocking { coordinator.close() }
+        }
+    }
+
+    /** Endless animations only run in a test that moves the clock itself. */
+    private fun advanceUntil(condition: () -> Boolean) = composeRule.waitUntil(10_000L) {
+        composeRule.mainClock.advanceTimeByFrame()
+        condition()
+    }
+
+    /** Draws the settled row now and a moment later. Only its ring can still move. */
+    private fun isRingTurning(row: String): Boolean {
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        val bounds = composeRule.onNodeWithTag(row).fetchSemanticsNode().boundsInRoot.roundToIntRect()
+        fun draw(): IntArray {
+            val screen = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+            composeRule.runOnUiThread { rootView.draw(Canvas(screen)) }
+            return IntArray(bounds.width * bounds.height).also {
+                screen.getPixels(it, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
+            }
+        }
+        val now = draw()
+        composeRule.mainClock.advanceTimeBy(300L)
+        return !now.contentEquals(draw())
+    }
+
+    @Test
+    fun aRunningRowStaysButStopsMovingWhileItsComputerIsLost() {
+        val coordinator = waitingCoordinator()
+        val row = "home-running-item-$cid"
+        try {
+            coordinator.conversationSyncStore.updateSummaries { rows ->
+                rows.map { it.copy(status = CortexStepStatus.IN_PROGRESS, statusSubtitle = "", relativeTimeLabel = "5m ago") }
+            }
+            coordinator.chatStore.applyLiveSteps(
+                cid,
+                listOf(
+                    CascadeStep(
+                        cascadeId = cid, stepIndex = 0, type = CortexStepType.USER_INPUT, status = CortexStepStatus.DONE,
+                        createdAtEpochMs = System.currentTimeMillis() - 7 * 60_000L,
+                    ),
+                    CascadeStep(cascadeId = cid, stepIndex = index, type = CortexStepType.RUN_COMMAND, status = CortexStepStatus.IN_PROGRESS),
+                ),
+            )
+            composeRule.mainClock.autoAdvance = false
+            composeRule.setContent {
+                rootView = LocalView.current
+                AntigravityTheme(darkTheme = false) {
+                    AgentsHomeScreen(coordinator = coordinator, onOpenSidebar = {}, onOpenConversation = {})
+                }
+            }
+            advanceUntil { has(row) && shows("Working…") && shows("7m") }
+            assertTrue(isRingTurning(row))
+
+            isTunnelUp = false
+            coordinator.hostSyncHealthTracker.recordHostListOfflineHint(hostId)
+            advanceUntil { shows("Updated 5m ago · Syncing") }
+            assertTrue(has(row) && !shows("Working…") && !shows("7m"))
+            assertFalse(isRingTurning(row))
+
+            coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+            advanceUntil { shows("Last synced while running") }
+            assertTrue(has(row) && !shows("Working…") && !shows("7m"))
+            assertFalse(isRingTurning(row))
         } finally {
             runBlocking { coordinator.close() }
         }

@@ -69,7 +69,10 @@ extension AntigravitySessionStore {
         if isSummaryCloudRuntime(summary) { return displaySyncState(for: .antigravityCloud) }
         let origin = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let name = summary.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return displaySyncState(for: .localHost(id: origin.isEmpty && name.isEmpty ? activeHost.instanceId : origin, name: name))
+        // A computer connected without the relay tags its conversations with its name only.
+        let isOfActiveHost = origin.isEmpty
+            && (name.isEmpty || name == activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines))
+        return displaySyncState(for: .localHost(id: isOfActiveHost ? activeHost.instanceId : origin, name: name))
     }
 
     /// Takes over the states of the shared engine and asks every host that is back about its unconfirmed approvals.

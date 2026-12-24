@@ -1499,7 +1499,7 @@ extension AntigravitySessionStore {
                         if !federated.cloudSucceeded {
                             mergedList.append(existing)
                         } else if let oldestReturnedCloudDate, existing.updatedAt <= oldestReturnedCloudDate {
-                            mergedList.append(existing)
+                            mergedList.append(existing.withoutLostRun())
                         }
                     }
                 } else if !isAuthoritativeReplacedLocal(

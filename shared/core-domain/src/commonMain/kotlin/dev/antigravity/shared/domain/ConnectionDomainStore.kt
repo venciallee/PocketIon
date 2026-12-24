@@ -399,9 +399,11 @@ public data class ConnectionState(
     ): HostBusinessSyncState {
         val origin = summary.originInstanceUuid?.trim().orEmpty()
         val name = summary.originHostName?.trim().orEmpty()
+        // A computer connected without the relay tags its conversations with its name only.
+        val isOfActiveHost = origin.isEmpty() && (name.isEmpty() || name == activeHost?.hostname?.trim())
         val scope = when {
             summary.isCloud -> AgentsHostFilterScope.AntigravityCloud
-            origin.isEmpty() && name.isEmpty() ->
+            isOfActiveHost ->
                 AgentsHostFilterScope.LocalHost(activeHost?.instanceId.orEmpty(), activeHost?.hostname.orEmpty())
             else -> AgentsHostFilterScope.LocalHost(origin, name)
         }

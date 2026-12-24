@@ -1335,7 +1335,10 @@ public struct AgentsHomeViewController: View {
                         // Counts up while asks go through, before their rows are here.
                         count: live.count - visibleRunning.count,
                         section: .running,
-                        order: live
+                        order: live,
+                        isRingAnimated: summaries.dropFirst(rowLimit).contains {
+                            store.homeRunningRowState(for: $0).isAnimated
+                        }
                     )
                     .transition(homeListTransition)
                     .accessibilityIdentifier("home-running-overflow")
@@ -1347,14 +1350,10 @@ public struct AgentsHomeViewController: View {
 
     private func homeRunningRow(_ summary: CascadeSummary, isAnimated: Bool) -> some View {
         let envLabel = homePlaceLabel(for: summary)
+        let rowState = store.homeRunningRowState(for: summary)
         let subtitle: String = {
-            if !store.isVerificationMode && store.isRunningConversationStale(summary) {
-                let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-                if rel.isEmpty {
-                    return lang.t("Syncing latest status", "正在恢复同步")
-                }
-                return lang.t("Updated \(rel) · Syncing", "上次更新 \(rel) · 正在恢复同步")
-            }
+            let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
+            if let known = rowState.subtitle(relativeTime: rel, language: lang) { return known }
             if summary.isBackgroundWorking {
                 let bgCount = summary.effectiveRunningBackgroundTaskCount
                 let bgLabel = bgCount == 1
@@ -1371,7 +1370,7 @@ public struct AgentsHomeViewController: View {
         }()
 
         let start: Date? = {
-            guard !store.isRunningConversationStale(summary),
+            guard rowState.showsElapsedTime,
                   let turn = store.stepsByCascadeId[summary.cascadeId]?.last(where: { $0.type == .userInput }),
                   !turn.isOptimisticLocal, !turn.isQueuedInOutbox,
                   turn.createdAt.timeIntervalSince1970 > 1_000_000_000, turn.createdAt <= Date.now else { return nil }
@@ -1392,7 +1391,10 @@ public struct AgentsHomeViewController: View {
                     subtitle: subtitle,
                     time: elapsed
                 ) {
-                    AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: HomeListMetrics.markSlot)
+                    AntigravityRunningArcIndicatorView(
+                        isAnimated: isAnimated && rowState.isAnimated,
+                        size: HomeListMetrics.markSlot
+                    )
                 }
             }
         }
@@ -1407,6 +1409,7 @@ public struct AgentsHomeViewController: View {
         section: HomeListSection,
         order: [CascadeSummary],
         hiddenApprovals: [HomeApprovalRow] = [],
+        isRingAnimated: Bool = true,
         isRead: Bool = false,
         index: Int = 0
     ) -> some View {
@@ -1439,7 +1442,7 @@ public struct AgentsHomeViewController: View {
                     HomeDotMark(color: PocketIonAccentSlot.emerald.swatchColor, isOut: isRead, index: index)
                 case .running:
                     AntigravityRunningArcIndicatorView(
-                        isAnimated: !store.isVerificationMode,
+                        isAnimated: isRingAnimated && !store.isVerificationMode,
                         size: 14,
                         tint: AntigravityTheme.inkSecondary
                     )
