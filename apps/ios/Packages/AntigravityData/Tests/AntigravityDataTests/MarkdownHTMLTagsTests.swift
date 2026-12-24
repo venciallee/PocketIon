@@ -405,11 +405,7 @@ final class MarkdownHTMLTagsTests: XCTestCase {
             XCTAssertEqual(AntigravityMarkdownParser.parse(markdown).count, count * 2)
             return Date().timeIntervalSince(start)
         }
-        _ = time(50)
-        let small = time(400)
-        let large = time(1600)
-        // Four times the text: about four times the time. Sixteen would be quadratic.
-        XCTAssertLessThan(large, max(small, 0.005) * 10)
+        XCTAssertLinearTime("a reply with tags", from: 400, time: time)
     }
 
     func testAPageOnOneLineAndTagsWithoutACloseStayLinear() {
@@ -427,10 +423,7 @@ final class MarkdownHTMLTagsTests: XCTestCase {
                 XCTAssertFalse(AntigravityMarkdownParser.parse(markdown).isEmpty)
                 return Date().timeIntervalSince(start)
             }
-            _ = time(50)
-            let small = time(500)
-            let large = time(2000)
-            XCTAssertLessThan(large, max(small, 0.005) * 10, start + sample)
+            XCTAssertLinearTime(start + sample, from: 500, time: time)
         }
     }
 }

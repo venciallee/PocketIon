@@ -185,9 +185,11 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("skill-row-go-testing").assertIsDisplayed()
         }
         launchVerifyScene("UE15_SETTINGS").use {
-            composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
             composeRule.onNodeWithTag("row-settings-language").assertIsDisplayed()
-            composeRule.onNodeWithTag("row-settings-hosts").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("row-settings-hosts").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
             composeRule.onNodeWithTag("row-settings-versions").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("row-settings-permissions").performScrollTo().performClick()
             composeRule.onNodeWithTag("settings-subpage-permissions").assertIsDisplayed()
