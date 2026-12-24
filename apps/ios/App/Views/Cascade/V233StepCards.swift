@@ -717,7 +717,8 @@ internal struct McpToolStepCardView: View {
                         ),
                         title: "\(mcp.serverName) · \(mcp.toolName)",
                         subtitle: subtitleText,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
+                        minHeight: PocketIonSpacing.streamCardMinHeight,
+                        trailingInset: PocketIonSpacing.rowTrailingInset
                     ) {
                         Text(mcp.isError ? lang.t("Failed", "失败") : lang.t("Done", "完成"))
                             .pocketIonFont(.caption1, maxPointSize: 14)
@@ -1111,7 +1112,8 @@ public struct StepInlineApprovalCardView: View {
                     subtitle: requested.askQuestion?.question
                         ?? requested.rawSummary
                         ?? lang.t("Tap to answer agent question", "点击回答 Agent 的问题"),
-                    minHeight: PocketIonSpacing.listRowHeightSubtitle
+                    minHeight: PocketIonSpacing.listRowHeightSubtitle,
+                    trailingInset: PocketIonSpacing.rowTrailingInset
                 ) {
                     Text(lang.t("Answer", "回答"))
                         .pocketIonFont(.footnoteSemibold, maxPointSize: 15)

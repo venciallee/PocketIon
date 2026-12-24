@@ -2549,6 +2549,13 @@ extension AntigravitySessionStore {
         automationsErrorText = nil
         let existing = automations.first(where: { $0.id == automationId })
         let originUuid = existing?.originInstanceUuid
+        // A cloud automation sends its project with the rest of the form.
+        let movesProject = existing.map {
+            originUuid != DirectOnePlatformCodec.cloudTriggerOriginUuid
+                && projectSlug != $0.projectSlug
+                && !projectSlug.isEmpty
+                && !AutomationListPresentation.namesNoProject(projectSlug)
+        } ?? false
         let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil
 
         if isLive, let client = rpcClient {
@@ -2563,6 +2570,7 @@ extension AntigravitySessionStore {
                     projectSlug: projectSlug,
                     projectId: projectId,
                     allProjects: allProjects,
+                    movesProject: movesProject,
                     modelArg: modelArg,
                     description: description,
                     instanceUuidOverride: originUuid
@@ -2575,7 +2583,11 @@ extension AntigravitySessionStore {
 
         if let idx = automations.firstIndex(where: { $0.id == automationId }) {
             let humanSched = AutomationScheduleCodec.humanReadableSchedule(from: trimmedCron)
-            let modelBadge = AutomationScheduleCodec.formatModelBadge(modelArg ?? automations[idx].modelLabel ?? "Flash")
+            // Without a model the computer uses its default; the cloud picks one itself, so its label stays.
+            let isCloud = originUuid == DirectOnePlatformCodec.cloudTriggerOriginUuid
+            let modelBadge = modelArg.map(AutomationScheduleCodec.formatModelBadge)
+                ?? (isCloud ? automations[idx].modelLabel : nil)
+                ?? "Flash"
             let slugLabel = projectSlug.isEmpty ? (allProjects ? "All projects" : "This Computer") : projectSlug
             automations[idx].title = trimmedName
             automations[idx].prompt = trimmedPrompt
@@ -2585,6 +2597,7 @@ extension AntigravitySessionStore {
             automations[idx].projectId = projectId
             automations[idx].allProjects = allProjects
             automations[idx].modelLabel = modelBadge
+            automations[idx].modelArg = modelArg
             automations[idx].scheduleSummary = "\(slugLabel) · \(humanSched) · \(modelBadge)"
             if automations[idx].section == .scheduled {
                 automations[idx].nextRunText = AutomationScheduleCodec.nextFireDescription(from: trimmedCron)

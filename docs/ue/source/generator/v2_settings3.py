@@ -2,8 +2,7 @@
 sections"): Preferences = how the app looks and talks to you; Agent = how the agent works; System = what it runs on.
 The PC ↔ phone version row lives in System and is the quiet home of the "PC newer than tested" note."""
 from v2common import *
-
-W, H = 390, 844
+from v2_pages import settings, W, H                        # the page itself is drawn with the other key pages
 
 
 def row(th, tn, g, title, value='', sub='', trail=None):
@@ -27,7 +26,7 @@ def version_status(th, kind):
     t = T[th]
     base = 'display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 600; white-space: nowrap;'
     if kind == 'ok':
-        return f'<span style="{base} color: {tone(th, "emerald", True)}">{ic("check", 14, tone(th, "emerald", True), 2.6)}Compatible</span>'
+        return f'<span style="font-size: 15px; color: {t["sec"]}; white-space: nowrap">Compatible</span>'
     if kind == 'pc_behind':
         return f'<span style="{base} color: {tone(th, "amber", True)}">{dot(tone(th, "amber"), 7)}Update PC</span>'
     if kind == 'pc_newer':
@@ -35,34 +34,8 @@ def version_status(th, kind):
     return f'<span style="{base} color: {t["sec"]}">Check versions</span>'
 
 
-VERSION_SUB = {'ok': 'Antigravity 2.42.0 · app 1.8.2', 'pc_behind': 'Antigravity 2.36.2 · needs 2.42.0',
-               'pc_newer': 'Antigravity 2.45.0 · newer than tested', 'unknown': 'Antigravity version unknown'}
-
-
-def settings(th, vkind='ok'):
-    t = T[th]
-    chev = ic('chev_r', 15, t['muted'], 2.2)
-    pref = group(th, 'Preferences', [row(th, 'neutral', 'gear', 'Appearance', 'System'), row(th, 'cyan', 'globe', 'Language', 'English'),
-                                     row(th, 'coral', 'bell', 'Notifications', 'On'), row(th, 'blue', 'mic', 'Voice', 'Dictation')])
-    agent = group(th, 'Agent', [row(th, 'violet', 'sparkle', 'Model', 'Gemini 4 Neon', sub='For new conversations · High'),
-                                row(th, 'blue', 'shield_check', 'Permissions', 'Auto'), row(th, 'neutral', 'queue', 'Mid-turn messages', 'Queue'),
-                                row(th, 'violet', 'clock', 'Automations', '3 on')])
-    ver = (f'<a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">{badge(th, "neutral", "info")}'
-           f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">Versions</span>'
-           f'<span style="font-size: 13px; color: {t["sec"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums">{VERSION_SUB[vkind]}</span></span>'
-           f'{version_status(th, vkind)}{chev}</a>')
-    system = group(th, 'System', [row(th, 'emerald', 'laptop', 'Hosts', sub='MacBook Pro · Online · LAN'), ver,
-                                  row(th, 'amber', 'bolt', 'Usage', 'Google AI Ultra'), row(th, 'neutral', 'copy', 'Diagnostics', sub='Copy for a bug report'),
-                                  row(th, 'neutral', 'help', 'Help & feedback', trail=ic('ext', 15, t['muted'], 2.2))])
-    head = (f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 12px; z-index: 3">'
-            f'{gbtn(th, ic("back", 20, sw=2.2), "Back")}<span style="font-size: 30px; font-weight: 700; letter-spacing: -0.01em">Settings</span></div>')
-    foot = f'<span style="text-align: center; font-size: 12px; color: {t["muted"]}">Independent client for Antigravity · not affiliated with Google</span>'
-    return (head + f'<div style="position: absolute; left: 16px; right: 16px; top: 116px; bottom: 0; display: flex; flex-direction: column; gap: 18px; overflow: hidden">'
-            f'{pref}{agent}{system}{foot}</div>')
-
-
-for th in ('dark', 'light'):
-    page('v2-ios-settings-3' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Settings · Preferences / Agent / System', settings(th), W, H, th)
+VERSION_SUB = {'ok': 'Antigravity 2.42.0', 'pc_behind': 'Antigravity 2.36.2',
+               'pc_newer': 'Antigravity 2.45.0', 'unknown': 'Antigravity version unknown'}
 
 
 # ---------------------------------------------------------------- spec board
@@ -94,14 +67,12 @@ def vrows(th):
 
 moves = [('Connection › Hosts & Connection', 'System › Hosts'), ('General › Appearance, Language', 'Preferences'),
          ('Agent & alerts › Notifications & live progress', 'Preferences › Notifications'), ('Agent & alerts › Permissions, Mid-turn messages', 'Agent'),
-         ('(new) Model for new conversations', 'Agent › Model'), ('(new) Automations', 'Agent › Automations'),
-         ('(new) Versions', 'System › Versions'), ('Help & about › Help, Feedback, Privacy, About', 'System › Help & feedback (About inside)'),
-         ('Model usage (in the Model sheet)', 'System › Usage (same page)')]
+         ('(new) Versions', 'System › Versions'), ('Help & about › Feedback, Rate, About', 'Help & about')]
 mt = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid {D["hair"]}; font-size: 13px"><span style="flex: 1; color: {D["sec"]}">{a}</span><span style="flex: 1">{b}</span></div>' for a, b in moves)
-rules = [('Three sections', 'Preferences (how the app looks and reaches you) · Agent (how the agent works) · System (what it runs on, versions, usage, diagnostics). Same names and order as desktop 2.42.0.'),
-         ('Versions row', 'Both versions, tabular. Trailing state: Compatible (emerald) · Update PC (amber, opens the How to update sheet) · Update app (store) · Check versions (Retry + Copy diagnostics). This is where “PC newer than tested, but working” is said — nowhere else.'),
-         ('Rows', '52 pt (58 with a subtitle), badge 34×28, title 16/600, value 15 sec. Section title 13/600 sec. Groups: 22 pt radius on the card surface; 18 pt between groups.'),
-         ('Not added', 'No search field (desktop has one; 13 rows don’t need it), no second Hosts entry, no Scan QR in the header (it lives in Hosts › Add).')]
+rules = [('Three sections', 'Preferences (how the app looks and reaches you) · Agent (how the agent works) · System (what it runs on, versions). Same names and order as desktop 2.42.0. Help & about closes the page.'),
+         ('Versions row', 'Antigravity’s version; the app’s own is in About. Trailing state: Compatible (grey, nothing to do) · Update PC (amber; which version it needs is in the How to update sheet) · Update app (store) · Check versions (Retry + Copy diagnostics). This is where “PC newer than tested, but working” is said — nowhere else.'),
+         ('Rows', '52 pt (58 with a subtitle), badge 34×28, title 16/600, value 15 sec. Section title 13/600 sec, on the card’s edge. Groups: 22 pt radius on the card surface; 18 pt between groups.'),
+         ('Not added', 'No search field (desktop has one; ten rows don’t need it), no second Hosts entry, no Scan QR in the header (it lives in Hosts & Connection).')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 130px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
 body = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 26px; color: {D["ink"]}">

@@ -67,6 +67,20 @@ object LineGlyphs {
             "M8.5 6h7A2.5 2.5 0 0 1 18 8.5v7a2.5 2.5 0 0 1 -2.5 2.5h-7A2.5 2.5 0 0 1 6 15.5v-7A2.5 2.5 0 0 1 8.5 6z",
         )
     }
+    /** Changed lines: a plus over a minus. */
+    val Changes: ImageVector by lazy { lineGlyph("Changes", LINE_STROKE, "M12 4v8M8 8h8M8 18.5h8") }
+    val Terminal: ImageVector by lazy {
+        lineGlyph(
+            "Terminal", LINE_STROKE,
+            "M5.5 4.5h13A2.5 2.5 0 0 1 21 7v10a2.5 2.5 0 0 1 -2.5 2.5h-13A2.5 2.5 0 0 1 3 17V7A2.5 2.5 0 0 1 5.5 4.5z",
+            "M7 10l3 2.5L7 15M12.5 15h4.5",
+        )
+    }
+    /** Mark as unread puts the dot into the ring, mark as read leaves the ring empty. */
+    val Unread: ImageVector by lazy {
+        lineGlyph("Unread", LINE_STROKE, RING, "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0")
+    }
+    val Read: ImageVector by lazy { lineGlyph("Read", LINE_STROKE, RING) }
     val Refresh: ImageVector by lazy {
         lineGlyph("Refresh", 2f, "M4.5 12a7.5 7.5 0 1 0 2.2 -5.3M4.5 4.5v3.7h3.7")
     }
@@ -80,6 +94,7 @@ object LineGlyphs {
         )
     }
 
+    private const val RING = "M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0"
     private const val CHEVRON_STROKE = 2.2f
     private const val LINE_STROKE = 1.9f
 }

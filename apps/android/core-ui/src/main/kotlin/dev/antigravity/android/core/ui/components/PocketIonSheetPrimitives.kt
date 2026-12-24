@@ -56,15 +56,24 @@ fun PocketIonSheetHeader(
     closeTestTag: String? = null,
     closeContentDescription: String = tr("Close", "关闭"),
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
+    /** Puts the title and the close glyph on the same lines as the cards below. */
+    alignToContentEdge: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val closeGlyphInset = (style.metrics.minTouchTarget - style.iconSizes.composer) / 2
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = spacing.s12),
+            .then(
+                if (alignToContentEdge) {
+                    Modifier.defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                } else {
+                    Modifier.padding(start = spacing.s12)
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
@@ -109,7 +118,9 @@ fun PocketIonSheetHeader(
                 contentDescription = closeContentDescription,
                 onClick = onClose,
                 iconSize = style.iconSizes.composer,
-                modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
+                modifier = Modifier
+                    .then(if (alignToContentEdge) Modifier.overhangEnd(closeGlyphInset) else Modifier)
+                    .then(if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier),
             )
         }
     }
@@ -170,6 +181,7 @@ fun PocketIonModalSheet(
     animated: Boolean = true,
     backdrop: (@Composable BoxScope.() -> Unit)? = null,
     headerTrailingContent: (@Composable RowScope.() -> Unit)? = null,
+    alignHeaderToContentEdge: Boolean = false,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -204,6 +216,7 @@ fun PocketIonModalSheet(
                 onClose = onDismiss,
                 closeTestTag = closeTestTag,
                 trailingContent = headerTrailingContent,
+                alignToContentEdge = alignHeaderToContentEdge,
             )
 
             content()

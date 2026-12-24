@@ -1410,22 +1410,22 @@
       "y": 15454
     },
     "v2-ios-automation-edit.dc.html": {
-      "h": 844,
+      "h": 874,
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
       "title": "iOS · 编辑自动化",
-      "w": 390,
+      "w": 402,
       "x": 984,
       "y": 15454
     },
     "v2-ios-automations.dc.html": {
-      "h": 844,
+      "h": 874,
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
       "title": "iOS · 自动化",
-      "w": 390,
+      "w": 402,
       "x": 0,
       "y": 15454
     },
@@ -1560,12 +1560,12 @@
       "y": 3959
     },
     "v2-ios-drawer.dc.html": {
-      "h": 844,
+      "h": 874,
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
       "title": "iOS · 抽屉 / Navigation drawer",
-      "w": 390,
+      "w": 402,
       "x": 984,
       "y": 3959
     },
@@ -1840,12 +1840,12 @@
       "y": 3959
     },
     "v2-ios-sheet-context.dc.html": {
-      "h": 844,
+      "h": 874,
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
       "title": "iOS · + 弹层（含模型 / 权限）",
-      "w": 390,
+      "w": 402,
       "x": 0,
       "y": 10856
     },
@@ -1890,12 +1890,12 @@
       "y": 10856
     },
     "v2-ios-sheet-search.dc.html": {
-      "h": 844,
+      "h": 874,
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
       "title": "iOS · Search",
-      "w": 390,
+      "w": 402,
       "x": 1476,
       "y": 3959
     },
@@ -2790,16 +2790,16 @@
       "page": "v2"
     },
     "v2-ios-settings-3.dc.html": {
-      "h": 844,
-      "w": 390,
+      "h": 874,
+      "w": 402,
       "x": 45230,
       "y": 2160,
       "title": "iOS · 设置三段式（深色）",
       "page": "v2"
     },
     "v2-ios-settings-3-light.dc.html": {
-      "h": 844,
-      "w": 390,
+      "h": 874,
+      "w": 402,
       "x": 45700,
       "y": 2160,
       "title": "iOS · 设置三段式（浅色）",
@@ -4094,6 +4094,122 @@
       "page": "v2",
       "radius": 52,
       "is_interactive": true
+    },
+    "v2-ds-pages.dc.html": {
+      "x": 94640,
+      "y": 0,
+      "w": 1720,
+      "h": 6460,
+      "title": "v5 · 九个关键页面：现状 → 新版（对齐线、规则、Android）",
+      "page": "v2"
+    },
+    "v2-ios-drawer-light.dc.html": {
+      "x": 96460,
+      "y": 0,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 抽屉（浅色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-automation-new-light.dc.html": {
+      "x": 96942,
+      "y": 0,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 新建自动化（浅色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-automations-light.dc.html": {
+      "x": 97424,
+      "y": 0,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 自动化（浅色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-plugins-light.dc.html": {
+      "x": 97906,
+      "y": 0,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 插件（浅色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-sheet-search-light.dc.html": {
+      "x": 98388,
+      "y": 0,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 搜索（浅色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-sheet-context-light.dc.html": {
+      "x": 98870,
+      "y": 0,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · Add Context（浅色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-chat-location-light.dc.html": {
+      "x": 99352,
+      "y": 0,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 会话跑在哪（浅色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-automation-new.dc.html": {
+      "x": 96460,
+      "y": 954,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 新建自动化（深色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-plugins.dc.html": {
+      "x": 96942,
+      "y": 954,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 插件（深色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-ios-chat-location.dc.html": {
+      "x": 97424,
+      "y": 954,
+      "w": 402,
+      "h": 874,
+      "title": "iOS · 会话跑在哪（深色）",
+      "page": "v2",
+      "radius": 52
+    },
+    "v2-and-automation-new.dc.html": {
+      "x": 97906,
+      "y": 954,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 新建自动化",
+      "page": "v2",
+      "radius": 36
+    },
+    "v2-and-plugins.dc.html": {
+      "x": 98388,
+      "y": 954,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 插件",
+      "page": "v2",
+      "radius": 36
     }
   },
   "createdOnFiles": {
@@ -4846,7 +4962,20 @@
     "v2-ds-home-actions.dc.html",
     "v2-ios-home-actions-motion.dc.html",
     "v2-ds-home-greeting.dc.html",
-    "v2-ios-home-greeting-motion.dc.html"
+    "v2-ios-home-greeting-motion.dc.html",
+    "v2-ds-pages.dc.html",
+    "v2-ios-drawer-light.dc.html",
+    "v2-ios-automation-new-light.dc.html",
+    "v2-ios-automations-light.dc.html",
+    "v2-ios-plugins-light.dc.html",
+    "v2-ios-sheet-search-light.dc.html",
+    "v2-ios-sheet-context-light.dc.html",
+    "v2-ios-chat-location-light.dc.html",
+    "v2-ios-automation-new.dc.html",
+    "v2-ios-plugins.dc.html",
+    "v2-ios-chat-location.dc.html",
+    "v2-and-automation-new.dc.html",
+    "v2-and-plugins.dc.html"
   ],
   "pages": [
     {

@@ -41,33 +41,36 @@ class ConversationMenuModelTest {
 
         assertEquals(
             listOf(
-                ConversationMenuGroupId.GO,
-                ConversationMenuGroupId.KEEP,
-                ConversationMenuGroupId.EDIT,
-                ConversationMenuGroupId.TOOLS,
-                ConversationMenuGroupId.LEAVE,
+                ConversationMenuGroupId.LOOK,
+                ConversationMenuGroupId.CHANGE,
+                ConversationMenuGroupId.PUT_AWAY,
             ),
             groups.map { it.id },
         )
 
-        assertEquals(listOf(ConversationMenuItemId.OVERVIEW), groups[0].items.map { it.id })
-        val artifacts = groups[0].items.first()
+        assertEquals(
+            listOf(ConversationMenuItemId.OVERVIEW, ConversationMenuItemId.BACKGROUND_TASKS),
+            groups[0].items.map { it.id },
+        )
+        val artifacts = groups[0].items[0]
         assertEquals("Artifacts", artifacts.labelEn)
         assertEquals("产物", artifacts.labelZh)
         assertEquals("+128 \u221214", artifacts.subtitle)
-
-        assertEquals(listOf(ConversationMenuItemId.PIN_TOGGLE), groups[1].items.map { it.id })
-        assertEquals("Pin", groups[1].items.first().labelEn)
-        assertEquals("置顶", groups[1].items.first().labelZh)
+        assertEquals("Background tasks", groups[0].items[1].labelEn)
+        assertEquals("后台任务", groups[0].items[1].labelZh)
 
         assertEquals(
             listOf(
+                ConversationMenuItemId.PIN_TOGGLE,
                 ConversationMenuItemId.RENAME,
                 ConversationMenuItemId.FORK,
+                ConversationMenuItemId.COPY_ID,
             ),
-            groups[2].items.map { it.id },
+            groups[1].items.map { it.id },
         )
-        val fork = groups[2].items[1]
+        assertEquals("Pin", groups[1].items.first().labelEn)
+        assertEquals("置顶", groups[1].items.first().labelZh)
+        val fork = groups[1].items[2]
         assertEquals(listOf("Current folder", "New Git worktree"), fork.submenu.map { it.labelEn })
         assertEquals(
             listOf(ForkConversationTarget.CURRENT_WORKSPACE, ForkConversationTarget.NEW_WORKTREE),
@@ -75,22 +78,12 @@ class ConversationMenuModelTest {
         )
 
         assertEquals(
-            listOf(
-                ConversationMenuItemId.BACKGROUND_TASKS,
-                ConversationMenuItemId.COPY_ID,
-            ),
-            groups[3].items.map { it.id },
-        )
-        assertEquals("Background tasks", groups[3].items[0].labelEn)
-        assertEquals("后台任务", groups[3].items[0].labelZh)
-
-        assertEquals(
             listOf(ConversationMenuItemId.ARCHIVE_TOGGLE, ConversationMenuItemId.DELETE),
-            groups[4].items.map { it.id },
+            groups[2].items.map { it.id },
         )
-        assertFalse(groups[4].items[0].isDestructive)
-        assertTrue(groups[4].items[1].isDestructive)
-        assertTrue(groups[4].items[1].needsConfirm)
+        assertFalse(groups[2].items[0].isDestructive)
+        assertTrue(groups[2].items[1].isDestructive)
+        assertTrue(groups[2].items[1].needsConfirm)
     }
 
     @Test
@@ -106,7 +99,7 @@ class ConversationMenuModelTest {
         assertFalse(ConversationMenuItemId.STOP in allIds)
         assertFalse(ConversationMenuItemId.FORK in allIds)
         assertFalse(ConversationMenuItemId.UNREAD_TOGGLE in allIds)
-        assertNull(groups.first { it.id == ConversationMenuGroupId.GO }.items.first().subtitle)
+        assertNull(groups.first { it.id == ConversationMenuGroupId.LOOK }.items.first().subtitle)
     }
 
     @Test
@@ -125,10 +118,8 @@ class ConversationMenuModelTest {
         assertEquals(
             listOf(
                 ConversationMenuGroupId.NOW,
-                ConversationMenuGroupId.KEEP,
-                ConversationMenuGroupId.EDIT,
-                ConversationMenuGroupId.TOOLS,
-                ConversationMenuGroupId.LEAVE,
+                ConversationMenuGroupId.CHANGE,
+                ConversationMenuGroupId.PUT_AWAY,
             ),
             runningGroups.map { it.id },
         )
@@ -139,12 +130,16 @@ class ConversationMenuModelTest {
         assertEquals("Mark as read", runningGroups[1].items[1].labelEn)
         assertEquals("标为已读", runningGroups[1].items[1].labelZh)
         assertEquals(
-            listOf(ConversationMenuItemId.RENAME),
-            runningGroups[2].items.map { it.id },
+            listOf(
+                ConversationMenuItemId.PIN_TOGGLE,
+                ConversationMenuItemId.UNREAD_TOGGLE,
+                ConversationMenuItemId.RENAME,
+                ConversationMenuItemId.COPY_ID,
+            ),
+            runningGroups[1].items.map { it.id },
         )
-        assertEquals(listOf(ConversationMenuItemId.COPY_ID), runningGroups[3].items.map { it.id })
-        assertEquals("Unarchive", runningGroups[4].items[0].labelEn)
-        assertEquals("取消归档", runningGroups[4].items[0].labelZh)
+        assertEquals("Unarchive", runningGroups[2].items[0].labelEn)
+        assertEquals("取消归档", runningGroups[2].items[0].labelZh)
 
         val idleGroups = ConversationMenuModel.build(
             surface = ConversationMenuSurface.LIST,
@@ -152,10 +147,8 @@ class ConversationMenuModelTest {
         )
         assertEquals(
             listOf(
-                ConversationMenuGroupId.KEEP,
-                ConversationMenuGroupId.EDIT,
-                ConversationMenuGroupId.TOOLS,
-                ConversationMenuGroupId.LEAVE,
+                ConversationMenuGroupId.CHANGE,
+                ConversationMenuGroupId.PUT_AWAY,
             ),
             idleGroups.map { it.id },
         )
@@ -170,7 +163,7 @@ class ConversationMenuModelTest {
             conversation = null,
             showOverview = false,
         )
-        assertEquals(listOf(ConversationMenuGroupId.TOOLS), groups.map { it.id })
+        assertEquals(listOf(ConversationMenuGroupId.LOOK), groups.map { it.id })
         assertEquals(listOf(ConversationMenuItemId.BACKGROUND_TASKS), groups.single().items.map { it.id })
         assertTrue(groups.all { it.items.isNotEmpty() })
     }

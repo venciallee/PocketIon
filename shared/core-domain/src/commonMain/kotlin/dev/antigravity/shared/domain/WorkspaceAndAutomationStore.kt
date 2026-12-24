@@ -1464,7 +1464,8 @@ public class WorkspaceAndAutomationStore(
         val summary = if (section == AutomationSectionKind.ALWAYS_ON) {
             "$projectSlug · Always On · $modelLabel"
         } else {
-            "$projectSlug · $repeatsLabel at $timeLabel · $modelLabel"
+            val schedule = if (timeLabel.isBlank()) repeatsLabel else "$repeatsLabel at $timeLabel"
+            "$projectSlug · $schedule · $modelLabel"
         }
         val previous = _state.value.automations
         _state.update { prev ->
@@ -1477,9 +1478,11 @@ public class WorkspaceAndAutomationStore(
                             projectSlug = projectSlug,
                             section = section,
                             scheduleSummary = summary,
-                            repeatsLabel = "$repeatsLabel · $timeLabel",
-                            timeLabel = timeLabel,
+                            repeatsLabel = if (timeLabel.isBlank()) repeatsLabel else "$repeatsLabel · $timeLabel",
+                            timeLabel = timeLabel.ifBlank { item.timeLabel },
                             modelLabel = modelLabel,
+                            modelArg = modelArg,
+                            cronExpression = cronExpression.ifBlank { item.cronExpression },
                             isScheduleBuiltin = section != AutomationSectionKind.ALWAYS_ON,
                         )
                     } else {

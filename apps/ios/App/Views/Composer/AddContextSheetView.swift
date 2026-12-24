@@ -135,6 +135,7 @@ public struct AddContextSheetView: View {
     @State private var directoryEntries: [WorkspaceFileSearchItem] = []
     @State private var liveSelectedIds: Set<String> = []
     @State private var liveSelectedCandidatesById: [String: ContextCandidateItem] = [:]
+    @State private var menuContentHeight: CGFloat = 0
 
     public var showHomeBackdrop: Bool
     public var isPresentedAsNativeSheet: Bool
@@ -148,6 +149,39 @@ public struct AddContextSheetView: View {
     private var hostDisplayName: String {
         let raw = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         return raw.isEmpty ? lang.t("Desktop", "桌面设备") : raw
+    }
+
+    /// The computer is online unless we know better; a missing one gets the amber dot, like in the top bar.
+    private var hostSlot: PocketIonAccentSlot {
+        store.isLocalHostOnline(
+            instanceId: instanceUuidOverride ?? store.activeHost.instanceId,
+            hostname: store.activeHost.hostname
+        ) ? .emerald : .amber
+    }
+
+    /// The menu is as tall as what it offers; browsing files needs the room.
+    private var sheetPresentation: PocketIonFittedSheetPresentation {
+        let needsRoom = store.isVerificationMode || liveWorkspaceDrilldown != nil
+        let menuHeight = menuContentHeight > 0 ? menuContentHeight : estimatedMenuHeight
+        return PocketIonFittedSheetPresentation(
+            contentHeight: Self.menuHeaderHeight + menuHeight,
+            expandedDetents: needsRoom ? [.fraction(0.80), .large] : nil
+        )
+    }
+
+    private static let menuHeaderHeight = PocketIonSpacing.s14 + PocketIonMetrics.GlassControl.iconButtonSize
+
+    /// Used for the first frame only, before the menu has been measured.
+    private var estimatedMenuHeight: CGFloat {
+        let hasTiles = onPickPhotos != nil || onPickDeviceFile != nil
+        let toolRows: CGFloat = isCloudSession ? 3 : (isGoogleDriveEnabled ? 6 : 5)
+        let sectionTitle: CGFloat = 26
+        return PocketIonSpacing.s16
+            + (hasTiles ? 52 + PocketIonSpacing.s16 : 0)
+            + (isCloudSession ? 0 : sectionTitle)
+            + toolRows * (PocketIonSpacing.listRowHeightSubtitle + 1)
+            + PocketIonSpacing.s16 + sectionTitle + PocketIonSpacing.streamCardMinHeight
+            + PocketIonSpacing.s20
     }
 
     private func localizedSectionTitle(_ section: String) -> String {
@@ -477,6 +511,15 @@ public struct AddContextSheetView: View {
     }
 
     public var body: some View {
+        if isPresentedAsNativeSheet {
+            modeBody.modifier(sheetPresentation)
+        } else {
+            modeBody
+        }
+    }
+
+    @ViewBuilder
+    private var modeBody: some View {
         if store.isVerificationMode {
             if !isExpandedToPicker {
                 anchoredAddContextPopover
@@ -488,7 +531,7 @@ public struct AddContextSheetView: View {
         }
     }
 
-    // MARK: - Live Mode: PocketIon v2 Floating Liquid Glass Sheet (Board 091)
+    // MARK: - Live Mode: PocketIon v2 Floating Liquid Glass Sheet (UE `v2-ios-sheet-context`)
 
     private var liveAdaptiveSheetBody: some View {
         VStack(spacing: 0) {
@@ -505,16 +548,16 @@ public struct AddContextSheetView: View {
                         .padding(.bottom, PocketIonSpacing.s4)
                 }
 
-                // 3-Column Header Bar (Back on workspace drilldown + Centered Title + 40pt Close)
+                // 3-Column Header Bar (Back on workspace drilldown + Centered Title + 44pt Close)
                 PocketIonSheetHeaderBar(
                     title: liveWorkspaceDrilldown?.localizedTitle(for: lang)
                         ?? lang.t("Add Context", "添加上下文"),
-                    horizontalPadding: PocketIonSpacing.s14,
+                    horizontalPadding: PocketIonSpacing.s16,
                     leading: {
                         if liveWorkspaceDrilldown != nil {
                             PocketIonSheetNestedIconButton(
                                 systemImage: "chevron.left",
-                                diameter: 40,
+                                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                                 iconSize: 15,
                                 iconWeight: .semibold,
                                 iconTint: AntigravityTheme.inkReading,
@@ -539,7 +582,7 @@ public struct AddContextSheetView: View {
                     trailing: {
                         PocketIonSheetNestedIconButton(
                             systemImage: "xmark",
-                            diameter: 40,
+                            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                             iconSize: 15,
                             iconWeight: .bold,
                             iconTint: AntigravityTheme.inkReading,
@@ -551,10 +594,10 @@ public struct AddContextSheetView: View {
                     }
                 )
                 .padding(.top, isPresentedAsNativeSheet ? PocketIonSpacing.s14 : PocketIonSpacing.s4)
-                .padding(.bottom, PocketIonSpacing.s8)
 
                 if let drilldown = liveWorkspaceDrilldown {
                     liveWorkspacePickerContent(for: drilldown)
+                        .padding(.top, PocketIonSpacing.s8)
                 } else {
                     liveMenuRootContent
                 }
@@ -565,6 +608,11 @@ public struct AddContextSheetView: View {
                     cornerRadius: isPresentedAsNativeSheet ? 0 : PocketIonRadii.sheet,
                     style: .continuous
                 )
+            )
+            // The menu runs to the bottom of the sheet: its own margin clears the home indicator.
+            .ignoresSafeArea(
+                .container,
+                edges: isPresentedAsNativeSheet && liveWorkspaceDrilldown == nil ? .bottom : []
             )
         }
         .antigravityLiquidGlassSheetSurface(isNativeSheet: isPresentedAsNativeSheet)
@@ -651,7 +699,7 @@ public struct AddContextSheetView: View {
 
     private var liveMenuRootContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
                 // 1. Mobile-Native Device Media & File Uploads (available in both Cloud & Remote Control)
                 if onPickPhotos != nil || onPickDeviceFile != nil {
                     HStack(spacing: PocketIonSpacing.s10) {
@@ -660,7 +708,6 @@ public struct AddContextSheetView: View {
                                 systemImage: "photo.fill",
                                 slot: .coral,
                                 title: lang.t("Photos", "相册"),
-                                subtitle: lang.t("Photo Library", "照片图库"),
                                 accessibilityIdentifier: PocketIonAccessibilityID.AddContext.pickPhotos,
                                 action: onPickPhotos
                             )
@@ -672,7 +719,6 @@ public struct AddContextSheetView: View {
                                 systemImage: "paperclip",
                                 slot: .cyan,
                                 title: lang.t("Device Files", "本地文件"),
-                                subtitle: lang.t("PDF, doc, media", "PDF、文档、媒体"),
                                 accessibilityIdentifier: PocketIonAccessibilityID.AddContext.attachDeviceFile,
                                 action: onPickDeviceFile
                             )
@@ -681,16 +727,11 @@ public struct AddContextSheetView: View {
                     }
                 }
 
-                // 2. Workspace & tools (Board 091)
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+                // 2. Workspace & tools
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     if !isCloudSession {
                         PocketIonSectionEyebrow(lang.t("Workspace & tools", "工作区与工具")) {
-                            PocketIonStatusChip(
-                                hostDisplayName,
-                                slot: .emerald,
-                                showsDot: true,
-                                isOutlinedNeutral: true
-                            )
+                            PocketIonHostLabel(hostDisplayName, slot: hostSlot)
                         }
                     }
 
@@ -704,9 +745,6 @@ public struct AddContextSheetView: View {
                                 slot: .violet,
                                 title: lang.t("Files", "文件"),
                                 subtitle: lang.t("Browse workspace files", "浏览工作区文件"),
-                                trailingPill: nil,
-                                trailingPillIsAttached: false,
-                                showsChevron: true,
                                 testId: PocketIonAccessibilityID.AddContext.files
                             ) {
                                 AntigravityHaptics.selection()
@@ -724,9 +762,6 @@ public struct AddContextSheetView: View {
                                 slot: .neutral,
                                 title: lang.t("Folder", "文件夹"),
                                 subtitle: lang.t("Attach a workspace directory", "附加工作区目录"),
-                                trailingPill: nil,
-                                trailingPillIsAttached: false,
-                                showsChevron: true,
                                 testId: PocketIonAccessibilityID.AddContext.folder
                             ) {
                                 AntigravityHaptics.selection()
@@ -747,9 +782,6 @@ public struct AddContextSheetView: View {
                             subtitle: isCloudSession
                                 ? lang.t("Rules & past conversations", "规则与历史对话")
                                 : lang.t("Rules, conversations & plugins", "规则、历史对话与插件"),
-                            trailingPill: nil,
-                            trailingPillIsAttached: false,
-                            showsChevron: true,
                             testId: PocketIonAccessibilityID.AddContext.mentions
                         ) {
                             AntigravityHaptics.selection()
@@ -773,9 +805,6 @@ public struct AddContextSheetView: View {
                             subtitle: isCloudSession
                                 ? lang.t("Commands & built-in skills", "指令与内置技能")
                                 : lang.t("Commands, skills & workflows", "指令、技能与工作流"),
-                            trailingPill: nil,
-                            trailingPillIsAttached: false,
-                            showsChevron: true,
                             testId: PocketIonAccessibilityID.AddContext.actions
                         ) {
                             AntigravityHaptics.selection()
@@ -796,10 +825,9 @@ public struct AddContextSheetView: View {
                             icon: "globe",
                             slot: .emerald,
                             title: lang.t("Browser", "浏览器"),
-                            subtitle: lang.t("Browser workflow agent", "浏览器工作流代理"),
-                            trailingPill: isBrowserAttached ? lang.t("✓ /browser", "✓ /browser") : "/browser",
-                            trailingPillIsAttached: isBrowserAttached,
-                            showsChevron: false,
+                            subtitle: lang.t("Adds /browser to your message", "在消息中添加 /browser"),
+                            opensPage: false,
+                            isAdded: isBrowserAttached,
                             testId: PocketIonAccessibilityID.AddContext.browser
                         ) {
                             AntigravityHaptics.selection()
@@ -819,9 +847,6 @@ public struct AddContextSheetView: View {
                                 slot: .violet,
                                 title: lang.t("Drive", "云端硬盘"),
                                 subtitle: lang.t("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
-                                trailingPill: nil,
-                                trailingPillIsAttached: false,
-                                showsChevron: true,
                                 testId: PocketIonAccessibilityID.AddContext.drive
                             ) {
                                 AntigravityHaptics.selection()
@@ -859,23 +884,25 @@ public struct AddContextSheetView: View {
                     }
                 )
             }
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.top, PocketIonSpacing.s6)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s16)
             .padding(.bottom, PocketIonSpacing.s20)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuContentHeight = $0 }
         }
+        .scrollBounceBehavior(.basedOnSize)
         .antigravitySoftVerticalScrollEdges()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PocketIonAccessibilityID.AddContext.liveMenu)
     }
 
+    /// `opensPage` rows end in an arrow. A row that adds something shows a check once it has.
     private func liveMenuActionRow(
         icon: String,
         slot: PocketIonAccentSlot,
         title: String,
         subtitle: String,
-        trailingPill: String?,
-        trailingPillIsAttached: Bool,
-        showsChevron: Bool,
+        opensPage: Bool = true,
+        isAdded: Bool = false,
         testId: String,
         action: @escaping () -> Void
     ) -> some View {
@@ -884,41 +911,18 @@ public struct AddContextSheetView: View {
                 leading: .badge(systemName: icon, slot: slot),
                 title: title,
                 subtitle: subtitle,
-                showsChevron: showsChevron,
-                minHeight: 58
+                showsChevron: opensPage
             ) {
-                if let trailingPill {
-                    Text(trailingPill)
-                        .pocketIonFont(.monoRegular, maxPointSize: 15)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(
-                            trailingPillIsAttached
-                                ? PocketIonAccentSlot.emerald.textColor
-                                : AntigravityTheme.inkReading
-                        )
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 11)
-                        .frame(height: PocketIonMetrics.AttachmentChip.height)
-                        .background(
-                            Capsule().fill(
-                                trailingPillIsAttached
-                                    ? PocketIonAccentSlot.emerald.softCarrierFill
-                                    : AntigravityTheme.surfaceWell
-                            )
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                trailingPillIsAttached
-                                    ? PocketIonAccentSlot.emerald.swatchColor.opacity(0.28)
-                                    : Color.clear,
-                                lineWidth: 1
-                            )
-                        )
+                if isAdded {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .accessibilityHidden(true)
                 }
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
+        .accessibilityValue(isAdded ? lang.t("Added", "已添加") : "")
         .accessibilityIdentifier(testId)
     }
 
@@ -1161,7 +1165,7 @@ public struct AddContextSheetView: View {
                         }
                     }
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.vertical, PocketIonSpacing.s12)
             }
             .antigravitySoftVerticalScrollEdges()
@@ -1745,14 +1749,10 @@ private struct AddContextConversationConfigCard: View {
                             slot: preset.semanticIcon.accentSlot
                         ),
                         title: lang.t("Permission", "权限"),
+                        trailingValue: preset.localizedTitle(for: lang),
                         showsChevron: true,
                         minHeight: PocketIonSpacing.streamCardMinHeight
-                    ) {
-                        Text(preset.localizedTitle(for: lang))
-                            .pocketIonFont(.subhead, maxPointSize: 17)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
+                    )
                 }
                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
                 .accessibilityIdentifier(PocketIonAccessibilityID.AddContext.permission)

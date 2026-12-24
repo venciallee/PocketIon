@@ -76,6 +76,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -106,6 +107,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.automations.AutomationDetailScreen
 import dev.antigravity.android.ui.automations.AutomationEditScreen
+import dev.antigravity.android.ui.automations.AutomationNewScreen
 import dev.antigravity.android.ui.automations.AutomationsScreen
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.AndroidChatSyncDeduplicator
@@ -156,7 +158,6 @@ import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.protocol.SapisidHashGenerator
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -173,6 +174,7 @@ private sealed interface AppRoute {
     data class Automations(val expandedMenuId: String? = null) : AppRoute
     data class AutomationDetail(val automationId: String) : AppRoute
     data class AutomationEdit(val automationId: String) : AppRoute
+    data object AutomationNew : AppRoute
     data class CascadeChat(val cascadeId: String) : AppRoute
     data class PermissionsPreset(val isRemote: Boolean = false) : AppRoute
     data object AddContext : AppRoute
@@ -192,6 +194,8 @@ private sealed interface AppRoute {
     data object Settings : AppRoute
     data object Pairing : AppRoute
     data class CloudRelaySignIn(val targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN) : AppRoute
+
+    val isAutomationForm: Boolean get() = this == AutomationNew || this is AutomationEdit
 }
 
 private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
@@ -220,6 +224,7 @@ enum class AndroidShowcaseScene(val rawValue: String) {
     WELCOME("UE00_WELCOME"),
     CONNECT_HOST("UE00B_CONNECT_HOST"),
     GLOBAL_SEARCH("UE01C_GLOBAL_SEARCH"),
+    AUTOMATION_NEW("UE06D_AUTOMATION_NEW"),
     CONVERSATION_OVERVIEW("UE07C_CONVERSATION_OVERVIEW"),
     MODEL_USAGE("UE09B_MODEL_USAGE"),
     LIVE_UPDATE_NOTIFICATION("UE13B_LIVE_UPDATE_NOTIFICATION"),
@@ -262,6 +267,7 @@ fun AntigravityAppRoot(
                         AndroidShowcaseScene.CONVERSATION_OVERVIEW,
                         AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> EsddVerifySceneCase.CHAT_AND_COMPOSER
                         AndroidShowcaseScene.MODEL_USAGE -> EsddVerifySceneCase.MODEL_AND_MODE
+                        AndroidShowcaseScene.AUTOMATION_NEW -> EsddVerifySceneCase.AUTOMATIONS
                         else -> EsddVerifySceneCase.AGENTS_HOME
                     }
                     EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, baseScene)
@@ -394,6 +400,15 @@ fun AntigravityAppRoot(
     var hasAutoOpenedCloudReauth by remember { mutableStateOf(false) }
     var stepSyncRetryNonce by remember { mutableStateOf(0) }
 
+    // An automation that is being written waits behind the sign-in page, and is forgotten once it is left for anything else.
+    var formBehindSignIn by remember { mutableStateOf<AppRoute?>(null) }
+    val automationForms = rememberSaveableStateHolder()
+    val openAutomationForm = (if (currentRoute is AppRoute.CloudRelaySignIn) formBehindSignIn else currentRoute)
+        ?.takeIf { it.isAutomationForm }
+    DisposableEffect(openAutomationForm) {
+        onDispose { openAutomationForm?.let { automationForms.removeState(it.toString()) } }
+    }
+
     LaunchedEffect(currentRoute) {
         val chatRoute = currentRoute as? AppRoute.CascadeChat
         if (chatRoute != null && chatRoute.cascadeId.isNotBlank()) {
@@ -423,6 +438,7 @@ fun AntigravityAppRoot(
                 ?.takeIf { it.startsWith("https://") }
                 ?: SapisidHashGenerator.DEFAULT_ORIGIN
             previousRoute = currentRoute
+            formBehindSignIn = currentRoute.takeIf { it.isAutomationForm }
             currentRoute = AppRoute.CloudRelaySignIn(relayUrl)
         }
     }
@@ -903,6 +919,9 @@ fun AntigravityAppRoot(
         } else if (destination == AppRoute.NewConversationHome) {
             userExplicitlyOpenedPairing = false
         }
+        if (destination is AppRoute.CloudRelaySignIn && currentRoute !is AppRoute.CloudRelaySignIn) {
+            formBehindSignIn = currentRoute.takeIf { it.isAutomationForm }
+        }
         currentRoute = destination
     }
 
@@ -1029,13 +1048,15 @@ fun AntigravityAppRoot(
 
             AppRoute.Settings -> if (isPairedOrVerifyMode) settingsOriginRoute else AppRoute.Pairing
 
-            is AppRoute.AutomationDetail -> AppRoute.Automations()
+            AppRoute.AutomationNew,
+            is AppRoute.AutomationDetail,
+            -> AppRoute.Automations()
 
             is AppRoute.AutomationEdit -> AppRoute.AutomationDetail(route.automationId)
 
             is AppRoute.RulesAndSkills -> rulesAndSkillsOriginRoute
 
-            is AppRoute.CloudRelaySignIn -> AppRoute.Pairing
+            is AppRoute.CloudRelaySignIn -> formBehindSignIn ?: AppRoute.Pairing
 
             is AppRoute.CascadeChat,
             AppRoute.StructuredQuestion,
@@ -1098,6 +1119,13 @@ fun AntigravityAppRoot(
             predictiveBackProgress = 0f
             throw e
         }
+    }
+
+    val openReSignIn: () -> Unit = {
+        val relayUrl = connectionState.activeHost?.endpointUrl
+            ?.takeIf { it.startsWith("https://") }
+            ?: SapisidHashGenerator.DEFAULT_ORIGIN
+        navigateTo(AppRoute.CloudRelaySignIn(relayUrl))
     }
 
     val canSwipeOpenDrawer = !isDrawerOpen && isPairedOrVerifyMode && when (currentRoute) {
@@ -1284,12 +1312,7 @@ fun AntigravityAppRoot(
                                     ),
                                 )
                             },
-                            onOpenReSignIn = {
-                                val relayUrl = connectionState.activeHost?.endpointUrl
-                                    ?.takeIf { it.startsWith("https://") }
-                                    ?: SapisidHashGenerator.DEFAULT_ORIGIN
-                                navigateTo(AppRoute.CloudRelaySignIn(relayUrl))
-                            },
+                            onOpenReSignIn = openReSignIn,
                             onExitDemoMode = {
                                 scope.launch {
                                     runCatching { coordinator.exitInteractiveDemoMode() }
@@ -1336,10 +1359,7 @@ fun AntigravityAppRoot(
                                 coordinator.workspaceStore.selectAutomation(automationId)
                                 navigateTo(AppRoute.AutomationDetail(automationId))
                             },
-                            onEditAutomation = { automationId ->
-                                coordinator.workspaceStore.selectAutomation(automationId)
-                                navigateTo(AppRoute.AutomationEdit(automationId))
-                            },
+                            onNewAutomation = { navigateTo(AppRoute.AutomationNew) },
                             onCreateWithPrompt = { seed ->
                                 coordinator.openAutomationPromptDraft(prompt = seed)
                                 navigateTo(AppRoute.CascadeChat(""))
@@ -1355,15 +1375,28 @@ fun AntigravityAppRoot(
                             onBack = { navigateBack() },
                             onEdit = { aid -> navigateTo(AppRoute.AutomationEdit(aid)) },
                             onOpenConversation = { cascadeId -> openConversation(cascadeId) },
+                            deleteScope = scope,
                         )
                     }
 
-                    is AppRoute.AutomationEdit -> {
+                    is AppRoute.AutomationEdit -> automationForms.SaveableStateProvider(route.toString()) {
                         AutomationEditScreen(
                             coordinator = coordinator,
                             automationId = route.automationId,
                             onDismiss = { navigateTo(AppRoute.AutomationDetail(route.automationId)) },
                             onDeleted = { navigateTo(AppRoute.Automations()) },
+                            onRequestSignIn = openReSignIn,
+                            saveScope = scope,
+                        )
+                    }
+
+                    AppRoute.AutomationNew -> automationForms.SaveableStateProvider(route.toString()) {
+                        AutomationNewScreen(
+                            coordinator = coordinator,
+                            onDismiss = { navigateTo(AppRoute.Automations()) },
+                            onCreated = { navigateTo(AppRoute.Automations()) },
+                            onRequestSignIn = openReSignIn,
+                            saveScope = scope,
                         )
                     }
 
@@ -1838,7 +1871,7 @@ fun AntigravityAppRoot(
                                     instanceId = parsedTarget?.instanceId,
                                 )
                                 userExplicitlyOpenedPairing = false
-                                navigateTo(AppRoute.NewConversationHome)
+                                navigateTo(formBehindSignIn ?: AppRoute.NewConversationHome)
                                 scope.launch {
                                     val result = runCatching {
                                         coordinator.connectCloudRelay(
@@ -1870,7 +1903,7 @@ fun AntigravityAppRoot(
                             },
                             onCancel = {
                                 if (isPairedOrVerifyMode) {
-                                    navigateTo(AppRoute.NewConversationHome)
+                                    navigateTo(formBehindSignIn ?: AppRoute.NewConversationHome)
                                 } else {
                                     navigateTo(AppRoute.Pairing)
                                 }
@@ -1926,7 +1959,7 @@ fun AntigravityAppRoot(
                             topEnd = style.radii.xxl28,
                             bottomEnd = style.radii.xxl28,
                         ),
-                        color = colors.surfaceElevated,
+                        color = colors.surfaceSubtleBox,
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp,
                     ) {
@@ -2268,6 +2301,7 @@ private fun routeForShowcaseScene(scene: AndroidShowcaseScene): AppRoute = when 
     AndroidShowcaseScene.CONVERSATION_OVERVIEW,
     AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> AppRoute.CascadeChat("cas-rate-limiter")
     AndroidShowcaseScene.MODEL_USAGE -> AppRoute.ModelAndMode
+    AndroidShowcaseScene.AUTOMATION_NEW -> AppRoute.AutomationNew
     AndroidShowcaseScene.STEPS_RAIL_RUNNING -> AppRoute.CascadeChat("steps-rail-running")
     AndroidShowcaseScene.STEPS_RAIL_DONE -> AppRoute.CascadeChat("steps-rail-done")
     AndroidShowcaseScene.STEPS_RAIL_OPEN -> AppRoute.CascadeChat("steps-rail-open")

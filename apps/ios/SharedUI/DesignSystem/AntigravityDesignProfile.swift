@@ -87,7 +87,7 @@ public struct AntigravityDesignProfile: Sendable, Equatable {
         0.0
     }
 
-    /// Standard iOS sidebar drawer width (`324pt` per Board 155).
+    /// Standard iOS sidebar drawer width (`320pt` per UE `v2-ios-drawer`).
     public var drawerWidthPt: CGFloat {
         PocketIonSpacing.drawerWidthPt
     }

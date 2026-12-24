@@ -269,10 +269,30 @@ class ExtendedDomainStoresTest {
             repeatsLabel = "Weekdays",
             timeLabel = "03:00",
             modelLabel = "Gemini 4 Neon",
+            cronExpression = "0 3 * * 1-5",
         )
         val updated = ws.state.value.automations.first { it.id == "auto-nightly-audit" }
         assertEquals("Nightly security & dependency audit", updated.title)
         assertEquals("Weekdays · 03:00", updated.repeatsLabel)
+        assertEquals("0 3 * * 1-5", updated.cronExpression, "reopening Edit must show the schedule that was just saved")
+        // A schedule without a time of day is not worded as "… at ".
+        ws.updateAutomation(
+            client = null,
+            automationId = "auto-nightly-audit",
+            title = updated.title,
+            prompt = updated.prompt,
+            projectSlug = "ledger-svc",
+            section = dev.antigravity.shared.model.AutomationSectionKind.SCHEDULED,
+            repeatsLabel = "Every 15 minutes",
+            timeLabel = "",
+            modelLabel = "house-model-7",
+            modelArg = "house-model-7",
+            cronExpression = "*/15 * * * *",
+        )
+        val often = ws.state.value.automations.first { it.id == "auto-nightly-audit" }
+        assertEquals("ledger-svc · Every 15 minutes · house-model-7", often.scheduleSummary)
+        assertEquals("Every 15 minutes", often.repeatsLabel)
+        assertEquals("house-model-7", often.modelArg)
         ws.deleteAutomation(client = null, automationId = "auto-bundle-size")
         assertFalse(ws.state.value.automations.any { it.id == "auto-bundle-size" })
     }

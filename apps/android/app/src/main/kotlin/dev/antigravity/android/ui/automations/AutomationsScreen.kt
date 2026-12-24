@@ -6,19 +6,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,26 +22,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -65,12 +52,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,14 +68,14 @@ import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonChip
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
-import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
-import dev.antigravity.android.core.ui.components.PocketIonGroupCaption
+import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonOutlinedField
+import dev.antigravity.android.core.ui.components.PocketIonMenuDivider
+import dev.antigravity.android.core.ui.components.PocketIonMenuItem
+import dev.antigravity.android.core.ui.components.PocketIonPageSection
+import dev.antigravity.android.core.ui.components.PocketIonPageSectionHeader
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
@@ -100,10 +85,9 @@ import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
-import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -112,32 +96,23 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
-import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
+import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val AUTOMATION_TIME_CHOICES = listOf(
-    "12:00 AM", "1:00 AM", "2:00 AM", "3:00 AM", "4:00 AM", "5:00 AM",
-    "6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
-    "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM",
-    "6:00 PM", "7:00 PM", "8:00 PM", "9:00 PM", "10:00 PM", "11:00 PM",
-)
-
 /**
- * PocketIon v2 Android Automations Hub (Board `130_Android_自动化.html` / `v2-and-automations.png`):
- * - Minimal TopAppBar (`Menu` left, `+` create right) + large display `Automations` title
- * - M3 FilterChip strip (`All`, `Scheduled`, `Always on`, `Paused`)
- * - Compact M3 `Create with Prompt` outlined text field + quick create pill
- * - Cloud Trigger OAuth consent / credential expiry / auth notice banners
- * - Android 16 M3 Expressive segmented card groups (`2dp` gap, `20/4dp` corners, `40×40 r12`
- *   Violet / Emerald / Neutral icon tiles) with compact inline Run, Overflow, and Emerald Switch controls.
+ * Automations (UE `v2-and-automations`): the list of what runs by itself. The bar names the page, `+` opens the New
+ * Automation form, and Create with Prompt is the one-line way to say the same. A row opens its automation; a long press
+ * offers Run now, Pause, Restart and Delete. The computer is named once, beside the first section title.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,7 +120,7 @@ fun AutomationsScreen(
     coordinator: AntigravityCoreCoordinator,
     onOpenSidebar: () -> Unit = {},
     onOpenAutomationDetail: (String) -> Unit = {},
-    onEditAutomation: (String) -> Unit = {},
+    onNewAutomation: () -> Unit = {},
     onCreateWithPrompt: (String) -> Unit = {},
     initialExpandedMenuAutomationId: String? = null,
     modifier: Modifier = Modifier,
@@ -233,57 +208,43 @@ fun AutomationsScreen(
 
     val activeHost = connectionState.activeHost
     val activeHostName = activeHost?.hostname?.takeIf { it.isNotBlank() }
+    val lang = LocalAppLanguage.current
     val pairedLocalHosts = remember(connectionState.availableRelayInstances, connectionState.knownHosts, activeHost) {
         coordinator.pairedLocalHosts()
     }
-    val showsHostScopeSwitcher = !coordinator.isVerificationMode && pairedLocalHosts.size > 1
-    var isHostScopeMenuExpanded by remember { mutableStateOf(false) }
     val selectedHostScope = connectionState.selectedHostScope
-    val activeHostScopeChipLabel = when (selectedHostScope) {
-        AgentsHostFilterScope.AllHosts -> tr("All hosts", "全部主机")
-        AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
-        is AgentsHostFilterScope.LocalHost -> selectedHostScope.name.takeIf { it.isNotBlank() } ?: tr("Host", "主机")
-    }
-    val onlineLocalCount = remember(
-        pairedLocalHosts,
-        connectionState.availableRelayInstances,
-        connectionState.knownHosts,
-        activeHost,
-    ) {
-        pairedLocalHosts.count { host ->
-            connectionState.isLocalHostOnline(host.instanceId, host.hostname)
-        }
-    }
-    val runningOnHostLabel: String? = when (selectedHostScope) {
-        is AgentsHostFilterScope.LocalHost -> {
-            val displayName = selectedHostScope.name.ifBlank { activeHostName ?: "Host" }
-            val isOnline = connectionState.isLocalHostOnline(selectedHostScope.id, displayName)
-            if (isOnline) tr("Running on $displayName", "运行主机：$displayName")
-            else tr("$displayName offline", "$displayName 已离线")
-        }
-        AgentsHostFilterScope.AllHosts -> {
-            if (pairedLocalHosts.size > 1) {
-                if (onlineLocalCount > 0) {
-                    tr("All hosts · $onlineLocalCount online", "全部主机 · $onlineLocalCount 台在线")
-                } else if (connectionState.isCloudOnline) {
-                    tr("Running on Cloud", "运行主机：云端")
-                } else {
-                    tr("All hosts offline", "全部主机已离线")
+    val hostLabel = automationHostLabel(connectionState, pairedLocalHosts, coordinator.isVerificationMode, lang::t)
+    val canSwitchHost = !coordinator.isVerificationMode && pairedLocalHosts.size > 1
+    val hostAccessory: @Composable () -> Unit = {
+        AutomationHostAccessory(
+            label = hostLabel,
+            pairedHosts = pairedLocalHosts,
+            selectedScope = selectedHostScope,
+            isOnline = { connectionState.isLocalHostOnline(it.instanceId, it.hostname) },
+            onSelectScope = if (canSwitchHost) {
+                { target ->
+                    coordinator.selectHostScope(
+                        targetScope = target,
+                        entryPoint = DeviceSwitchEntryPoint.AUTOMATIONS_PICKER,
+                        clickedAtMonotonicMs = coordinator.deviceSwitchTelemetry.nowMs(),
+                    )
                 }
             } else {
-                activeHostName?.let { tr("Running on $it", "运行主机：$it") }
-            }
-        }
-        AgentsHostFilterScope.AntigravityCloud -> {
-            if (pairedLocalHosts.size > 1 && onlineLocalCount > 0) {
-                tr("All hosts · $onlineLocalCount online", "全部主机 · $onlineLocalCount 台在线")
-            } else if (connectionState.isCloudOnline) {
-                tr("Running on Cloud", "运行主机：云端")
-            } else {
-                activeHostName?.let { tr("Running on $it", "运行主机：$it") }
-            }
-        }
+                null
+            },
+        )
     }
+
+    // Filters only name kinds that exist; when the picked kind runs out the page shows everything again.
+    val presentKinds = listOf(
+        AutomationSectionKind.SCHEDULED to scheduledItems,
+        AutomationSectionKind.ALWAYS_ON to alwaysOnItems,
+        AutomationSectionKind.PAUSED to pausedItems,
+    ).filter { (_, items) -> items.isNotEmpty() }
+    val showsFilters = AutomationListPresentation.showsFilters(scheduledItems.size, alwaysOnItems.size, pausedItems.size)
+    val activeFilter = sectionFilter?.takeIf { kind -> showsFilters && presentKinds.any { it.first == kind } }
+    val visibleSections = presentKinds.filter { (kind, _) -> activeFilter == null || activeFilter == kind }
+
     val cloudHostLabel = tr("Cloud", "云端")
     val hasMultiOriginAutomations = remember(automations, selectedHostScope, pairedLocalHosts) {
         val distinctOrigins = automations.mapNotNull { it.originInstanceUuid?.trim()?.takeIf { id -> id.isNotEmpty() } }.toSet()
@@ -298,11 +259,21 @@ fun AutomationsScreen(
         if (activeHost?.instanceId == origin && !activeHostName.isNullOrBlank()) return activeHostName
         return null
     }
-    fun appendHostSuffixIfMultiOrigin(base: String, item: AutomationItem): String {
-        if (!hasMultiOriginAutomations) return base
-        val hostName = hostDisplayNameFor(item)?.takeIf { it.isNotBlank() } ?: return base
-        return if (base.contains(hostName, ignoreCase = true)) base else "$base · $hostName"
+    fun mutate(action: suspend (AntigravityKmpRpcClient?) -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            action(if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient())
+        }
     }
+    fun actionsFor(item: AutomationItem) = AutomationRowActions(
+        onOpen = { onOpenAutomationDetail(item.id) },
+        onRunNow = {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { coordinator.runAutomationNow(automationId = item.id) }
+        },
+        onPause = { mutate { rpc -> coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = item.id) } },
+        onResume = { mutate { rpc -> coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id) } },
+        onRestart = { mutate { rpc -> coordinator.workspaceStore.restartAutomation(client = rpc, automationId = item.id) } },
+        onDelete = { deletingAutomation = item },
+    )
 
     fun submitQuickCreate() {
         val text = promptInput.trim()
@@ -367,16 +338,9 @@ fun AutomationsScreen(
                 .navigationBarsPadding()
                 .testTag("automations-pull-refresh"),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = spacing.s32),
-                verticalArrangement = Arrangement.spacedBy(spacing.s4),
-            ) {
-                // 1. Minimal Top Bar (Board 130: Hamburger left | + create right)
+            Column(modifier = Modifier.fillMaxSize()) {
                 PocketIonTopAppBar(
-                    title = "",
+                    title = tr("Automations", "自动化"),
                     navigationIcon = {
                         PocketIonTopBarIconButton(
                             icon = Icons.Rounded.Menu,
@@ -390,7 +354,7 @@ fun AutomationsScreen(
                         PocketIonTopBarIconButton(
                             icon = LineGlyphs.Plus,
                             contentDescription = tr("New automation", "新建自动化"),
-                            onClick = { onCreateWithPrompt("") },
+                            onClick = onNewAutomation,
                             tint = colors.inkReading,
                             modifier = Modifier.testTag("btn-new-automation"),
                         )
@@ -399,203 +363,30 @@ fun AutomationsScreen(
 
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s12),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8, bottom = spacing.s32),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s20),
                 ) {
-                    // 2. Large Display Heading (Board 130)
-                    Text(
-                        text = tr("Automations", "自动化"),
-                        style = style.typography.headlineLarge.wholeLines(),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = spacing.s16, end = spacing.s16, bottom = spacing.s6),
-                    )
-
-                    // 3. Single-line M3 FilterChip strip
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                    ) {
-                        AutomationFilterChip(
-                            label = tr("All", "全部"),
-                            selected = sectionFilter == null,
-                            onClick = { sectionFilter = null },
-                            modifier = Modifier.testTag("filter-auto-all"),
+                    if (showsFilters) {
+                        AutomationFilterStrip(
+                            selected = activeFilter,
+                            present = presentKinds.map { it.first },
+                            onSelect = { sectionFilter = it },
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
                         )
-                        AutomationFilterChip(
-                            label = tr("Scheduled", "定时"),
-                            selected = sectionFilter == AutomationSectionKind.SCHEDULED,
-                            onClick = { sectionFilter = AutomationSectionKind.SCHEDULED },
-                            modifier = Modifier.testTag("filter-auto-scheduled"),
-                        )
-                        if (coordinator.isVerificationMode || alwaysOnItems.isNotEmpty()) {
-                            AutomationFilterChip(
-                                label = tr("Always on", "持续运行"),
-                                selected = sectionFilter == AutomationSectionKind.ALWAYS_ON,
-                                onClick = { sectionFilter = AutomationSectionKind.ALWAYS_ON },
-                                modifier = Modifier.testTag("filter-auto-always-on"),
-                            )
-                        }
-                        AutomationFilterChip(
-                            label = tr("Paused", "已暂停"),
-                            selected = sectionFilter == AutomationSectionKind.PAUSED,
-                            onClick = { sectionFilter = AutomationSectionKind.PAUSED },
-                            modifier = Modifier.testTag("filter-auto-paused"),
-                        )
-                        if (showsHostScopeSwitcher) {
-                            Box {
-                                FilterChip(
-                                    selected = selectedHostScope !is AgentsHostFilterScope.AllHosts,
-                                    onClick = { isHostScopeMenuExpanded = true },
-                                    modifier = Modifier.testTag("automations-host-scope-picker"),
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LaptopMac,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        Icon(
-                                            imageVector = LineGlyphs.ChevronDown,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = activeHostScopeChipLabel,
-                                            style = style.typography.labelMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(radii.capsule),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = colors.surfaceElevated,
-                                        labelColor = colors.inkSecondary,
-                                        iconColor = colors.inkSecondary,
-                                        selectedContainerColor = colors.surfaceElevated,
-                                        selectedLabelColor = colors.inkReading,
-                                        selectedLeadingIconColor = colors.inkReading,
-                                        selectedTrailingIconColor = colors.inkReading,
-                                    ),
-                                    border = BorderStroke(1.dp, colors.cardBorder),
-                                )
-                                DropdownMenu(
-                                    expanded = isHostScopeMenuExpanded,
-                                    onDismissRequest = { isHostScopeMenuExpanded = false },
-                                    containerColor = colors.surfaceElevated,
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = tr("All hosts", "全部主机"),
-                                                style = style.typography.bodyMedium,
-                                                color = colors.inkReading,
-                                            )
-                                        },
-                                        trailingIcon = if (selectedHostScope is AgentsHostFilterScope.AllHosts) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = colors.slotIonBlue,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        onClick = {
-                                            val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
-                                            isHostScopeMenuExpanded = false
-                                            coordinator.selectHostScope(
-                                                targetScope = AgentsHostFilterScope.AllHosts,
-                                                entryPoint = DeviceSwitchEntryPoint.AUTOMATIONS_PICKER,
-                                                clickedAtMonotonicMs = clickedAt,
-                                            )
-                                        },
-                                    )
-                                    HorizontalDivider(color = colors.subtleDivider)
-                                    pairedLocalHosts.forEach { host ->
-                                        val isSelected = selectedHostScope is AgentsHostFilterScope.LocalHost &&
-                                            selectedHostScope.id == host.instanceId
-                                        val isOnline = connectionState.isLocalHostOnline(host.instanceId, host.hostname)
-                                        val suffix = if (isOnline) "" else tr(" (Offline)", "（离线）")
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = "${host.hostname}$suffix",
-                                                    style = style.typography.bodyMedium,
-                                                    color = if (isOnline) colors.inkReading else colors.inkMuted,
-                                                )
-                                            },
-                                            trailingIcon = if (isSelected) {
-                                                {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = colors.slotIonBlue,
-                                                        modifier = Modifier.size(16.dp),
-                                                    )
-                                                }
-                                            } else {
-                                                null
-                                            },
-                                            onClick = {
-                                                val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
-                                                isHostScopeMenuExpanded = false
-                                                coordinator.selectHostScope(
-                                                    targetScope = AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
-                                                    entryPoint = DeviceSwitchEntryPoint.AUTOMATIONS_PICKER,
-                                                    clickedAtMonotonicMs = clickedAt,
-                                                )
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
 
-                    // 4. Create with Prompt M3 OutlinedTextField (Board 130).
-                    // Hidden in live empty state so the empty card below owns the single primary CTA (atc60).
+                    // An empty list has one way to start, its own card (atc60).
                     if (coordinator.isVerificationMode || automations.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("automation-create-card"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                        ) {
-                            PocketIonOutlinedField(
-                                value = promptInput,
-                                onValueChange = { promptInput = it },
-                                label = tr("Create with Prompt", "通过提示词创建"),
-                                placeholder = tr("Every weekday at 9, summarize…", "每个工作日 9 点总结…"),
-                                onDone = ::submitQuickCreate,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("input-automation-prompt"),
-                            )
-
-                            PocketIonPrimaryButton(
-                                text = tr("Create", "创建"),
-                                onClick = ::submitQuickCreate,
-                                size = PocketIonButtonSize.SMALL_40,
-                                modifier = Modifier
-                                    .padding(top = spacing.s8)
-                                    .testTag("btn-create-automation"),
-                            )
-                        }
+                        AutomationPromptField(
+                            text = promptInput,
+                            onTextChange = { promptInput = it },
+                            onSubmit = ::submitQuickCreate,
+                        )
                     }
 
-                    // 5. Load error + Cloud Trigger OAuth / credential expiry / auth notice banners (live mode)
+                    // Load error + Cloud Trigger OAuth / credential expiry / auth notice banners (live mode)
                     if (!coordinator.isVerificationMode) {
                         val unavailableHosts = workspaceState.unavailableAutomationHostNames
                         val signInHosts = workspaceState.signInRequiredAutomationHostNames
@@ -713,12 +504,11 @@ fun AutomationsScreen(
                         }
                     }
 
-                    // 6. Non-blocking background sync indicator
+                    // Non-blocking background sync indicator
                     if (!coordinator.isVerificationMode && workspaceState.isLoadingAutomations && !isPullRefreshing) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = spacing.s12)
                                 .testTag("automations-syncing-indicator"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(spacing.s8),
@@ -731,262 +521,50 @@ fun AutomationsScreen(
                                 text = tr("Syncing automations…", "正在同步自动化任务…"),
                                 style = style.typography.labelMedium,
                                 color = colors.inkMuted,
+                                modifier = Modifier.weight(1f),
                             )
+                            // With nothing listed yet there is no section to carry it, and a slow computer needs a way out.
+                            if (visibleSections.isEmpty()) hostAccessory()
                         }
                     }
 
-                    // 7. Live Empty State (never overlap with active syncing indicator)
                     if (!coordinator.isVerificationMode && automations.isEmpty() && !workspaceState.isLoadingAutomations) {
-                        val offlineHosts = workspaceState.offlineAutomationHostNames
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("automations-empty-card"),
-                            shape = RoundedCornerShape(radii.xl20),
-                            color = colors.surfaceElevated,
+                        AutomationsEmptyState(
+                            hasLoaded = workspaceState.hasLoadedAutomations,
+                            isComplete = workspaceState.hasCompleteAutomationList,
+                            offlineHosts = workspaceState.offlineAutomationHostNames,
+                            // With an error, the banner above already offers a retry.
+                            offersRetry = !workspaceState.hasLoadedAutomations &&
+                                workspaceState.automationsLoadError == null && workspaceState.lastCapabilityError == null,
+                            onRetry = {
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    coordinator.refreshAutomations(silent = false)
+                                }
+                            },
+                            hostAccessory = hostAccessory,
+                            onCreateWithPrompt = {
+                                val seed = promptInput.trim()
+                                promptInput = ""
+                                onCreateWithPrompt(seed)
+                            },
+                        )
+                    }
+
+                    visibleSections.forEachIndexed { sectionIndex, (kind, items) ->
+                        PocketIonPageSection(
+                            title = automationSectionTitle(kind, items.size),
+                            trailing = if (sectionIndex == 0) hostAccessory else null,
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(spacing.s16),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                ) {
-                                    PocketIonLeadingIconBox(
-                                        icon = SolidGlyphs.Clock,
-                                        slot = PocketIonAccentSlot.VIOLET,
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                workspaceState.hasCompleteAutomationList -> tr("No automations yet", "暂无自动化任务")
-                                                workspaceState.hasLoadedAutomations -> tr("No automations to show", "暂无可显示的自动化任务")
-                                                else -> tr("Automations haven't loaded yet", "自动化任务尚未加载")
-                                            },
-                                            style = style.typography.rowTitle.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.inkReading,
-                                            modifier = Modifier.testTag("automations-empty-title"),
-                                        )
-                                        if (offlineHosts.isNotEmpty()) {
-                                            Text(
-                                                text = tr(
-                                                    "Can't read automations on ${offlineHosts.joinToString(", ")} while offline",
-                                                    "${offlineHosts.joinToString("、")} 离线，无法读取其自动化任务",
-                                                ),
-                                                style = style.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                                color = colors.slotAmberText,
-                                            )
-                                        } else if (activeHost != null && activeHostName != null) {
-                                            val activeOnline = connectionState.isLocalHostOnline(
-                                                instanceId = activeHost.instanceId,
-                                                hostname = activeHostName,
-                                            )
-                                            val fallbackOnline = if (activeOnline) {
-                                                null
-                                            } else {
-                                                coordinator.pairedLocalHosts().firstOrNull { host ->
-                                                    connectionState.isLocalHostOnline(host.instanceId, host.hostname)
-                                                }
-                                            }
-                                            val effectiveOnlineHost = if (activeOnline) activeHostName else fallbackOnline?.hostname
-                                            if (effectiveOnlineHost != null) {
-                                                Text(
-                                                    text = tr("Running on $effectiveOnlineHost", "运行主机：$effectiveOnlineHost"),
-                                                    style = style.typography.labelMedium,
-                                                    color = colors.inkMuted,
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = tr("$activeHostName is offline", "$activeHostName 已离线"),
-                                                    style = style.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                                    color = colors.slotAmberText,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    // With an error, the banner above already offers a retry.
-                                    val hasErrorBanner = workspaceState.automationsLoadError != null ||
-                                        workspaceState.lastCapabilityError != null
-                                    if (!workspaceState.hasLoadedAutomations && !hasErrorBanner) {
-                                        PocketIonTextActionButton(
-                                            text = tr("Retry", "重试"),
-                                            onClick = {
-                                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                    coordinator.refreshAutomations(silent = false)
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = tr(
-                                        "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
-                                        "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。",
-                                    ),
-                                    style = style.typography.secondary,
-                                    color = colors.inkSecondary,
-                                )
-                                PocketIonPrimaryButton(
-                                    text = tr("Create with Prompt", "用提示词创建"),
-                                    leadingIcon = SolidGlyphs.Sparkle,
-                                    size = PocketIonButtonSize.REGULAR_48,
-                                    onClick = {
-                                        val seed = promptInput.trim()
-                                        promptInput = ""
-                                        onCreateWithPrompt(seed)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("btn-empty-agent-automation"),
-                                )
-                            }
-                        }
-                    }
-
-                    // 8. Scheduled Section (Board 130: Violet 40×40 r12 clock boxes in M3 Segmented Group)
-                    if ((sectionFilter == null || sectionFilter == AutomationSectionKind.SCHEDULED) &&
-                        (coordinator.isVerificationMode || scheduledItems.isNotEmpty())
-                    ) {
-                        AutomationSectionHeader(
-                            title = tr("Scheduled · ${scheduledItems.size}", "定时运行 · ${scheduledItems.size}"),
-                            trailing = runningOnHostLabel,
-                        )
-                        if (scheduledItems.isNotEmpty()) {
                             PocketIonSegmentedGroup {
-                                scheduledItems.forEachIndexed { idx, item ->
-                                    val isStarting = item.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
-                                    val subtitleText = when {
-                                        item.isRunningNow && isStarting -> tr("Starting…", "正在启动…")
-                                        item.isRunningNow -> tr("Running now…", "正在运行…")
-                                        else -> appendHostSuffixIfMultiOrigin(item.listSummary, item)
-                                    }
-                                    AutomationSegmentedRow(
+                                items.forEachIndexed { index, item ->
+                                    AutomationRow(
                                         item = item,
-                                        subtitle = subtitleText,
-                                        subtitleColor = when {
-                                            item.isRunningNow -> colors.statusRunning
-                                            item.needsReview -> colors.slotAmberText
-                                            else -> colors.inkSecondary
-                                        },
-                                        iconSlot = PocketIonAccentSlot.VIOLET,
-                                        segmentPosition = PocketIonSegmentedPosition.forIndex(idx, scheduledItems.size),
-                                        showRunButton = true,
-                                        isEnabled = true,
-                                        showRestartAction = false,
+                                        hostSuffix = if (hasMultiOriginAutomations) hostDisplayNameFor(item) else null,
+                                        segmentPosition = PocketIonSegmentedPosition.forIndex(index, items.size),
                                         isMenuExpanded = expandedMenuAutomationId == item.id,
-                                        onOpenDetail = { onOpenAutomationDetail(item.id) },
-                                        onRunNow = {
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                coordinator.runAutomationNow(automationId = item.id)
-                                            }
-                                        },
-                                        onOpenOverflow = { expandedMenuAutomationId = item.id },
-                                        onDismissOverflow = { expandedMenuAutomationId = null },
-                                        onToggleEnabled = { enabled ->
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                if (enabled) {
-                                                    coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id)
-                                                } else {
-                                                    coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = item.id)
-                                                }
-                                            }
-                                        },
-                                        onRestart = {},
-                                        onRequestDelete = { deletingAutomation = item },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 9. Always on Section (preserved Always-On sidecars: Emerald/Amber badge)
-                    if ((sectionFilter == null || sectionFilter == AutomationSectionKind.ALWAYS_ON) &&
-                        (coordinator.isVerificationMode || alwaysOnItems.isNotEmpty())
-                    ) {
-                        AutomationSectionHeader(
-                            title = tr("Always on · ${alwaysOnItems.size}", "持续运行 · ${alwaysOnItems.size}"),
-                        )
-                        if (alwaysOnItems.isNotEmpty()) {
-                            PocketIonSegmentedGroup {
-                                alwaysOnItems.forEachIndexed { idx, item ->
-                                    AutomationSegmentedRow(
-                                        item = item,
-                                        subtitle = appendHostSuffixIfMultiOrigin(item.listSummary, item),
-                                        subtitleColor = if (item.needsReview) colors.slotAmberText else colors.inkSecondary,
-                                        iconSlot = if (item.needsReview) PocketIonAccentSlot.AMBER else PocketIonAccentSlot.EMERALD,
-                                        segmentPosition = PocketIonSegmentedPosition.forIndex(idx, alwaysOnItems.size),
-                                        showRunButton = false,
-                                        isEnabled = true,
-                                        showRestartAction = true,
-                                        isMenuExpanded = expandedMenuAutomationId == item.id,
-                                        onOpenDetail = { onOpenAutomationDetail(item.id) },
-                                        onRunNow = {},
-                                        onOpenOverflow = { expandedMenuAutomationId = item.id },
-                                        onDismissOverflow = { expandedMenuAutomationId = null },
-                                        onToggleEnabled = { enabled ->
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                if (enabled) {
-                                                    coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id)
-                                                } else {
-                                                    coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = item.id)
-                                                }
-                                            }
-                                        },
-                                        onRestart = {
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                coordinator.workspaceStore.restartAutomation(client = rpc, automationId = item.id)
-                                            }
-                                        },
-                                        onRequestDelete = { deletingAutomation = item },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 10. Paused Section (Board 130: Neutral 40×40 r12 clock boxes)
-                    if ((sectionFilter == null || sectionFilter == AutomationSectionKind.PAUSED) &&
-                        (coordinator.isVerificationMode || pausedItems.isNotEmpty())
-                    ) {
-                        AutomationSectionHeader(
-                            title = tr("Paused · ${pausedItems.size}", "已暂停 · ${pausedItems.size}"),
-                        )
-                        if (pausedItems.isNotEmpty()) {
-                            PocketIonSegmentedGroup {
-                                pausedItems.forEachIndexed { idx, item ->
-                                    AutomationSegmentedRow(
-                                        item = item,
-                                        subtitle = appendHostSuffixIfMultiOrigin(item.listSummary, item),
-                                        subtitleColor = colors.inkMuted,
-                                        iconSlot = PocketIonAccentSlot.NEUTRAL,
-                                        segmentPosition = PocketIonSegmentedPosition.forIndex(idx, pausedItems.size),
-                                        showRunButton = item.isScheduleBuiltin,
-                                        isEnabled = false,
-                                        showRestartAction = false,
-                                        isMenuExpanded = expandedMenuAutomationId == item.id,
-                                        onOpenDetail = { onOpenAutomationDetail(item.id) },
-                                        onRunNow = {},
-                                        onOpenOverflow = { expandedMenuAutomationId = item.id },
-                                        onDismissOverflow = { expandedMenuAutomationId = null },
-                                        onToggleEnabled = { enabled ->
-                                            if (enabled) {
-                                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                    val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                    coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = item.id)
-                                                }
-                                            }
-                                        },
-                                        onRestart = {},
-                                        onRequestDelete = { deletingAutomation = item },
+                                        onMenuExpandedChange = { expandedMenuAutomationId = if (it) item.id else null },
+                                        animated = !coordinator.isVerificationMode,
+                                        actions = actionsFor(item),
                                     )
                                 }
                             }
@@ -1021,120 +599,91 @@ fun AutomationsScreen(
 }
 
 @Composable
-private fun AutomationSectionHeader(
-    title: String,
-    trailing: String? = null,
-) {
-    val style = LocalPocketIonStyle.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = style.spacing.s16)
-            .padding(vertical = style.spacing.s4),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
-    ) {
-        Text(
-            text = title,
-            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
-            color = style.colors.inkSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (!trailing.isNullOrBlank()) {
-            Text(
-                text = trailing,
-                style = style.typography.bodyMedium,
-                color = style.colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+private fun automationSectionTitle(kind: AutomationSectionKind, count: Int): String = when (kind) {
+    AutomationSectionKind.SCHEDULED -> tr("Scheduled · $count", "定时运行 · $count")
+    AutomationSectionKind.ALWAYS_ON -> tr("Always on · $count", "持续运行 · $count")
+    AutomationSectionKind.PAUSED -> tr("Paused · $count", "已暂停 · $count")
 }
 
+/** Nothing to list: why that is, what an automation is, and the one way to make the first. */
 @Composable
-private fun AutomationSegmentedRow(
-    item: AutomationItem,
-    subtitle: String,
-    subtitleColor: Color,
-    iconSlot: PocketIonAccentSlot,
-    segmentPosition: PocketIonSegmentedPosition,
-    showRunButton: Boolean,
-    isEnabled: Boolean,
-    showRestartAction: Boolean,
-    isMenuExpanded: Boolean,
-    onOpenDetail: () -> Unit,
-    onRunNow: () -> Unit,
-    onOpenOverflow: () -> Unit,
-    onDismissOverflow: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit,
-    onRestart: () -> Unit,
-    onRequestDelete: () -> Unit,
+internal fun AutomationsEmptyState(
+    hasLoaded: Boolean,
+    isComplete: Boolean,
+    offlineHosts: List<String>,
+    offersRetry: Boolean,
+    onRetry: () -> Unit,
+    hostAccessory: @Composable () -> Unit,
+    onCreateWithPrompt: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-            .clip(pocketIonSegmentedShape(segmentPosition))
-            .background(colors.surfaceElevated)
-            .antigravityTactilePress(interactionSource = interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onOpenDetail,
-            )
-            .padding(start = spacing.androidRowLeadingInset, end = spacing.s12, top = spacing.s10, bottom = spacing.s10)
-            .testTag("automation-card-${item.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PocketIonLeadingIconBox(
-            icon = SolidGlyphs.Clock,
-            slot = iconSlot,
-        )
-
-        Column(
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
+        PocketIonPageSectionHeader(title = tr("Scheduled", "定时运行"), trailing = hostAccessory)
+        Surface(
             modifier = Modifier
-                .weight(1f)
-                .padding(start = spacing.s16, end = spacing.s4),
-            verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                .fillMaxWidth()
+                .testTag("automations-empty-card"),
+            shape = RoundedCornerShape(style.radii.xl20),
+            color = colors.surfaceElevated,
         ) {
-            Text(
-                text = item.title,
-                style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
-                color = if (isEnabled) colors.inkReading else colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = style.typography.rowSubtitle,
-                color = subtitleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(spacing.s16),
+                verticalArrangement = Arrangement.spacedBy(spacing.s12),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s16),
+                ) {
+                    PocketIonLeadingIconBox(icon = SolidGlyphs.Clock, slot = PocketIonAccentSlot.VIOLET)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
+                        Text(
+                            text = when {
+                                isComplete -> tr("No automations yet", "暂无自动化任务")
+                                hasLoaded -> tr("No automations to show", "暂无可显示的自动化任务")
+                                else -> tr("Automations haven't loaded yet", "自动化任务尚未加载")
+                            },
+                            style = style.typography.titleMedium,
+                            color = colors.inkReading,
+                            modifier = Modifier.testTag("automations-empty-title"),
+                        )
+                        if (offlineHosts.isNotEmpty()) {
+                            Text(
+                                text = tr(
+                                    "Can't read automations on ${offlineHosts.joinToString(", ")} while offline",
+                                    "${offlineHosts.joinToString("、")} 离线，无法读取其自动化任务",
+                                ),
+                                style = style.typography.bodyMedium,
+                                color = colors.slotAmberText,
+                            )
+                        }
+                    }
+                    if (offersRetry) {
+                        PocketIonTextActionButton(text = tr("Retry", "重试"), onClick = onRetry)
+                    }
+                }
+                Text(
+                    text = tr(
+                        "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
+                        "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。",
+                    ),
+                    style = style.typography.bodyMedium,
+                    color = colors.inkSecondary,
+                )
+                PocketIonPrimaryButton(
+                    text = tr("Create with Prompt", "用提示词创建"),
+                    leadingIcon = SolidGlyphs.Sparkle,
+                    size = PocketIonButtonSize.REGULAR_48,
+                    onClick = onCreateWithPrompt,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn-empty-agent-automation"),
+                )
+            }
         }
-
-        AutomationRowActionControls(
-            item = item,
-            showRunButton = showRunButton,
-            isEnabled = isEnabled,
-            showRestartAction = showRestartAction,
-            isMenuExpanded = isMenuExpanded,
-            onRunNow = onRunNow,
-            onOpenOverflow = onOpenOverflow,
-            onDismissOverflow = onDismissOverflow,
-            onToggleEnabled = onToggleEnabled,
-            onRestart = onRestart,
-            onRequestDelete = onRequestDelete,
-        )
     }
 }
 
@@ -1345,174 +894,7 @@ private fun CloudTriggerAuthNoticeBanner(
 }
 
 @Composable
-private fun AutomationFilterChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    PocketIonChip(
-        onClick = onClick,
-        selected = selected,
-        modifier = modifier.semantics { this.selected = selected },
-        contentPadding = PaddingValues(
-            start = if (selected) 9.dp else 13.dp,
-            end = 13.dp,
-        ),
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = LineGlyphs.Tick,
-                contentDescription = null,
-                modifier = Modifier.size(style.spacing.s16),
-            )
-        }
-        Text(
-            text = label,
-            style = style.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-}
-
-@Composable
-private fun AutomationRowActionControls(
-    item: AutomationItem,
-    showRunButton: Boolean,
-    isEnabled: Boolean,
-    showRestartAction: Boolean,
-    isMenuExpanded: Boolean,
-    onRunNow: () -> Unit,
-    onOpenOverflow: () -> Unit,
-    onDismissOverflow: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit,
-    onRestart: () -> Unit,
-    onRequestDelete: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s2),
-    ) {
-        if (showRunButton) {
-            val runDisabled = !isEnabled || item.isRunningNow
-            IconButton(
-                onClick = onRunNow,
-                enabled = !runDisabled,
-                modifier = Modifier
-                    .size(36.dp)
-                    .alpha(if (runDisabled && !item.isRunningNow) 0.35f else 1f)
-                    .testTag("btn-run-${item.id}"),
-            ) {
-                if (item.isRunningNow) {
-                    PocketIonBrandRingSpinner(
-                        size = style.iconSizes.badge,
-                        animated = true,
-                    )
-                } else {
-                    Icon(
-                        imageVector = LineGlyphs.Play,
-                        contentDescription = tr("Run ${item.title} now", "立即运行 ${item.title}"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.row),
-                    )
-                }
-            }
-        }
-
-        Box {
-            IconButton(
-                onClick = onOpenOverflow,
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(
-                        color = if (isMenuExpanded) colors.surfaceWell else Color.Transparent,
-                        shape = RoundedCornerShape(style.radii.sm8),
-                    )
-                    .testTag("btn-overflow-${item.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = tr("Actions", "更多操作"),
-                    tint = if (isMenuExpanded) colors.inkReading else colors.inkSecondary,
-                    modifier = Modifier.size(style.iconSizes.row),
-                )
-            }
-
-            DropdownMenu(
-                expanded = isMenuExpanded,
-                onDismissRequest = onDismissOverflow,
-                containerColor = colors.surfaceMenu,
-                shape = RoundedCornerShape(style.radii.md12),
-                modifier = Modifier
-                    .width(168.dp)
-                    .testTag("automation-overflow-menu"),
-            ) {
-                if (showRestartAction) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = tr("Restart", "重启"),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkReading,
-                                maxLines = 1,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                tint = colors.inkSecondary,
-                                modifier = Modifier.size(style.iconSizes.row),
-                            )
-                        },
-                        onClick = {
-                            onDismissOverflow()
-                            onRestart()
-                        },
-                        modifier = Modifier.testTag("menu-restart-automation"),
-                    )
-                    HorizontalDivider(color = colors.subtleDivider)
-                }
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = tr("Delete", "删除"),
-                            style = style.typography.bodyMedium,
-                            color = colors.destructiveForeground,
-                            maxLines = 1,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            tint = colors.destructiveForeground,
-                            modifier = Modifier.size(style.iconSizes.row),
-                        )
-                    },
-                    onClick = {
-                        onDismissOverflow()
-                        onRequestDelete()
-                    },
-                    modifier = Modifier.testTag("menu-delete-automation"),
-                )
-            }
-        }
-
-        PocketIonSwitch(
-            checked = isEnabled,
-            onCheckedChange = onToggleEnabled,
-            modifier = Modifier.testTag("toggle-automation-${item.id}"),
-        )
-    }
-}
-
-@Composable
-private fun DeleteAutomationConfirmDialog(
+internal fun DeleteAutomationConfirmDialog(
     title: String,
     animated: Boolean,
     onDismiss: () -> Unit,
@@ -1629,6 +1011,8 @@ fun AutomationDetailScreen(
     onBack: () -> Unit,
     onEdit: (String) -> Unit,
     onOpenConversation: (String) -> Unit = {},
+    /** Outlives the page, which closes while the automation is being deleted. */
+    deleteScope: CoroutineScope = rememberCoroutineScope(),
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -1746,32 +1130,31 @@ fun AutomationDetailScreen(
                             tint = colors.inkReading,
                             modifier = Modifier.testTag("btn-detail-overflow-automation"),
                         )
-                        DropdownMenu(
+                        PocketIonDropdownMenu(
                             expanded = detailMenuExpanded,
                             onDismissRequest = { detailMenuExpanded = false },
-                            containerColor = colors.surfaceMenu,
-                            shape = RoundedCornerShape(radii.md12),
-                            modifier = Modifier
-                                .width(168.dp)
-                                .testTag("automation-detail-overflow-menu"),
+                            width = 220.dp,
+                            modifier = Modifier.testTag("automation-detail-overflow-menu"),
                         ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = tr("Delete", "删除"),
-                                        style = style.typography.bodyMedium,
-                                        color = colors.destructiveForeground,
-                                        maxLines = 1,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = colors.destructiveForeground,
-                                        modifier = Modifier.size(style.iconSizes.row),
-                                    )
-                                },
+                            if (automation.section == AutomationSectionKind.ALWAYS_ON) {
+                                PocketIonMenuItem(
+                                    label = tr("Restart", "重启"),
+                                    icon = LineGlyphs.Refresh,
+                                    onClick = {
+                                        detailMenuExpanded = false
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+                                            coordinator.workspaceStore.restartAutomation(client = rpc, automationId = automation.id)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("menu-detail-restart-automation"),
+                                )
+                                PocketIonMenuDivider()
+                            }
+                            PocketIonMenuItem(
+                                label = tr("Delete", "删除"),
+                                icon = LineGlyphs.Trash,
+                                isDestructive = true,
                                 onClick = {
                                     detailMenuExpanded = false
                                     showDetailDeleteConfirm = true
@@ -1871,7 +1254,11 @@ fun AutomationDetailScreen(
                     )
                     PocketIonListRow(
                         title = "${automation.modelLabel} · $runsOnHostLabel",
-                        subtitle = tr("Agent · ${automation.projectSlug}", "代理 · ${automation.projectSlug}"),
+                        subtitle = if (AutomationListPresentation.namesNoProject(automation.projectSlug)) {
+                            tr("Agent", "代理")
+                        } else {
+                            tr("Agent · ${automation.projectSlug}", "代理 · ${automation.projectSlug}")
+                        },
                         segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                         showChevron = true,
                         leadingContent = {
@@ -2098,7 +1485,7 @@ fun AutomationDetailScreen(
                 onConfirm = {
                     showDetailDeleteConfirm = false
                     isLeavingAfterDelete = true
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    deleteScope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             coordinator.deleteAutomation(automationId = automation.id)
                         } catch (e: CancellationException) {
@@ -2109,601 +1496,6 @@ fun AutomationDetailScreen(
                     }
                     onBack()
                 },
-            )
-        }
-    }
-}
-
-/**
- * PocketIon v2 Android Edit Automation Modal Sheet (Board `132_Android_编辑自动化.html` / `v2-and-automation-edit.png`):
- * - Material 3 Expressive modal bottom sheet (`PocketIonModalSheet`, `r=28dp` top corners, `36×4dp` handle,
- *   `Edit Automation` title, `Save` action, `Close` button `btn-close-edit-automation`)
- * - Name `OutlinedTextField` (`input-edit-automation-name`)
- * - Nested 3-row `PocketIonSegmentedGroup` (`surfacePopover` on `surfaceSheetContainer`):
- *   read-only `This computer` host row (RPC cannot migrate hosts), dynamic `Model` dropdown (`picker-automation-model`),
- *   and `Project` dropdown
- * - `Trigger` card (`label-automation-trigger`) with inline cadence & full 24h time dropdown selectors
- * - `Instructions` multi-line `OutlinedTextField` (`input-edit-automation-prompt`)
- * - Unattended footer caption + confirmation-gated `Delete automation` destructive action (`btn-delete-automation`).
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun AutomationEditScreen(
-    coordinator: AntigravityCoreCoordinator,
-    automationId: String = "auto-nightly-audit",
-    onDismiss: () -> Unit,
-    onDeleted: () -> Unit = onDismiss,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val radii = style.radii
-    val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
-    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
-    val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-
-    val automation = remember(workspaceState.automations, automationId) {
-        workspaceState.automations.firstOrNull { it.id == automationId }
-            ?: workspaceState.automations.firstOrNull()
-    }
-    val isAlwaysOnAutomation = automation?.section == AutomationSectionKind.ALWAYS_ON
-    val preservedSection = automation?.section ?: AutomationSectionKind.SCHEDULED
-
-    val catalogModels = remember(settingsState.models) {
-        settingsState.models.ifEmpty { CascadeModelConfig.liveDefaultCatalog }
-    }
-    val enabledModels = remember(catalogModels) {
-        catalogModels.filter { !it.isDisabled }
-    }
-    val defaultModel = remember(catalogModels, enabledModels, settingsState.selectedModelId) {
-        catalogModels.firstOrNull { it.containsModelId(settingsState.selectedModelId) }
-            ?: enabledModels.firstOrNull()
-    }
-    val defaultModelDisplayName = defaultModel?.displayName ?: "Gemini 4 Neon"
-    val initialMatchedModel = remember(automationId, automation?.modelLabel, enabledModels) {
-        val raw = automation?.modelLabel?.trim().orEmpty()
-        if (raw.isEmpty()) {
-            null
-        } else {
-            enabledModels.firstOrNull {
-                it.modelId.equals(raw, ignoreCase = true) ||
-                    it.displayName.equals(raw, ignoreCase = true) ||
-                    it.canonicalDisplayName.equals(raw, ignoreCase = true)
-            }
-        }
-    }
-
-    val desktopFallback = tr("Desktop", "桌面端")
-    val boundHostName = remember(automation, connectionState, desktopFallback) {
-        val originUuid = automation?.originInstanceUuid?.trim().orEmpty()
-        val resolved = if (originUuid.isNotEmpty()) {
-            connectionState.availableRelayInstances
-                .firstOrNull { it.uuid == originUuid }?.name?.takeIf { it.isNotBlank() }
-                ?: connectionState.knownHosts
-                    .firstOrNull { it.instanceId == originUuid }?.hostname?.takeIf { it.isNotBlank() }
-        } else null
-        resolved
-            ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
-            ?: desktopFallback
-    }
-
-    var name by remember(automationId) { mutableStateOf(automation?.title ?: "") }
-    var prompt by remember(automationId) { mutableStateOf(automation?.prompt ?: "") }
-    var projectSlug by remember(automationId) { mutableStateOf(automation?.projectSlug ?: "") }
-    var projectMenuExpanded by remember { mutableStateOf(false) }
-    var repeatCadence by remember(automationId) { mutableStateOf("Every day") }
-    var cadenceMenuExpanded by remember { mutableStateOf(false) }
-    var timeLabel by remember(automationId) { mutableStateOf(automation?.timeLabel?.ifBlank { "2:00 AM" } ?: "2:00 AM") }
-    var timeMenuExpanded by remember { mutableStateOf(false) }
-    var selectedModelArg by remember(automationId) { mutableStateOf<String?>(initialMatchedModel?.modelId) }
-    var selectedModelLabel by remember(automationId) {
-        mutableStateOf(initialMatchedModel?.displayName ?: defaultModelDisplayName)
-    }
-    var modelMenuExpanded by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-
-    val projectChoices = remember(workspaceState.projects, projectSlug) {
-        val names = workspaceState.projects.map { it.name }.filter { it.isNotBlank() }.distinct()
-        when {
-            names.isEmpty() -> if (projectSlug.isNotBlank()) listOf(projectSlug) else emptyList()
-            projectSlug in names -> names
-            projectSlug.isBlank() -> names
-            else -> listOf(projectSlug) + names
-        }
-    }
-
-    val cadenceOptions = listOf(
-        "Every hour" to tr("Every hour", "每小时"),
-        "Every day" to tr("Every day", "每天"),
-        "Weekdays" to tr("Weekdays", "工作日"),
-        "Every week" to tr("Every week", "每周"),
-    )
-    val currentCadenceDisplay = cadenceOptions.firstOrNull { it.first == repeatCadence }?.second ?: repeatCadence
-
-    val timeChoices = remember(timeLabel) {
-        if (timeLabel in AUTOMATION_TIME_CHOICES) AUTOMATION_TIME_CHOICES else listOf(timeLabel) + AUTOMATION_TIME_CHOICES
-    }
-
-    fun computeCronExpression(): String {
-        val tzId = java.util.TimeZone.getDefault().id
-        val cleaned = timeLabel.trim().uppercase()
-        val isPm = cleaned.endsWith("PM")
-        val isAm = cleaned.endsWith("AM")
-        val parts = cleaned.removeSuffix("AM").removeSuffix("PM").trim().split(":")
-        var hour = parts.firstOrNull()?.toIntOrNull() ?: 2
-        val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
-        if (isPm && hour < 12) hour += 12
-        if (isAm && hour == 12) hour = 0
-        val clampedHour = hour.coerceIn(0, 23)
-        val clampedMinute = minute.coerceIn(0, 59)
-        return when (repeatCadence) {
-            "Every hour" -> "CRON_TZ=$tzId $clampedMinute * * * *"
-            "Weekdays" -> "CRON_TZ=$tzId $clampedMinute $clampedHour * * 1-5"
-            "Every week" -> "CRON_TZ=$tzId $clampedMinute $clampedHour * * 1"
-            else -> "CRON_TZ=$tzId $clampedMinute $clampedHour * * *"
-        }
-    }
-
-    fun saveAndDismiss() {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-            coordinator.workspaceStore.updateAutomation(
-                client = rpc,
-                automationId = automationId,
-                title = name,
-                prompt = prompt,
-                projectSlug = projectSlug,
-                section = preservedSection,
-                repeatsLabel = repeatCadence,
-                timeLabel = timeLabel,
-                modelLabel = selectedModelLabel,
-                modelArg = selectedModelArg,
-                cronExpression = computeCronExpression(),
-            )
-        }
-        onDismiss()
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
-        PocketIonModalSheet(
-            title = tr("Edit Automation", "编辑自动化"),
-            onDismiss = onDismiss,
-            showCloseButton = true,
-            closeTestTag = "btn-close-edit-automation",
-            animated = !coordinator.isVerificationMode,
-            sheetModifier = Modifier.fillMaxHeight(0.92f),
-            backdrop = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.canvasObsidian),
-                )
-            },
-            headerTrailingContent = {
-                PocketIonTextActionButton(
-                    text = tr("Save", "保存"),
-                    onClick = ::saveAndDismiss,
-                    tint = colors.slotIonBlueText,
-                    modifier = Modifier.testTag("btn-save-automation"),
-                )
-            },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(spacing.s14),
-            ) {
-                // 1. Name OutlinedTextField (Board 132)
-                PocketIonOutlinedField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = tr("Name", "名称"),
-                    modifier = Modifier
-                        .padding(top = spacing.s6)
-                        .testTag("input-edit-automation-name"),
-                )
-
-                // 2. Nested 3-Row Segmented Card (Board 132: This computer [read-only] | Model | Project)
-                PocketIonSegmentedGroup {
-                    // Row 1: Bound host — explicitly read-only (updateAutomation RPC cannot migrate triggers across hosts)
-                    PocketIonListRow(
-                        title = tr("This computer", "本机电脑"),
-                        trailingValue = boundHostName,
-                        segmentPosition = PocketIonSegmentedPosition.TOP,
-                        containerColor = colors.surfacePopover,
-                        leadingContent = {
-                            PocketIonLeadingIconBox(
-                                icon = SolidGlyphs.Laptop,
-                                slot = PocketIonAccentSlot.EMERALD,
-                            )
-                        },
-                    )
-
-                    // Row 2: Model selector
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        val modelDisplayText = if (selectedModelArg == null) {
-                            tr("$selectedModelLabel (Default)", "$selectedModelLabel（默认）")
-                        } else {
-                            selectedModelLabel
-                        }
-                        PocketIonListRow(
-                            title = tr("Model", "模型"),
-                            trailingValue = modelDisplayText,
-                            segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                            containerColor = colors.surfacePopover,
-                            showChevron = true,
-                            leadingContent = {
-                                PocketIonLeadingIconBox(
-                                    icon = SolidGlyphs.Sparkle,
-                                    slot = PocketIonAccentSlot.NEUTRAL,
-                                )
-                            },
-                            onClick = { modelMenuExpanded = true },
-                            modifier = Modifier.testTag("picker-automation-model"),
-                        )
-                        DropdownMenu(
-                            expanded = modelMenuExpanded,
-                            onDismissRequest = { modelMenuExpanded = false },
-                            containerColor = colors.surfaceMenu,
-                            shape = RoundedCornerShape(radii.md12),
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = tr("$defaultModelDisplayName (Default)", "$defaultModelDisplayName（默认）"),
-                                        style = style.typography.bodyMedium,
-                                        color = colors.inkReading,
-                                    )
-                                },
-                                trailingIcon = if (selectedModelArg == null) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = colors.slotIonBlue,
-                                            modifier = Modifier.size(style.iconSizes.row),
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    selectedModelArg = null
-                                    selectedModelLabel = defaultModelDisplayName
-                                    modelMenuExpanded = false
-                                },
-                                modifier = Modifier.testTag("model-option-default"),
-                            )
-                            HorizontalDivider(color = colors.subtleDivider)
-                            enabledModels.forEach { model ->
-                                val isSelected = selectedModelArg == model.modelId
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = model.displayName,
-                                            style = style.typography.bodyMedium,
-                                            color = colors.inkReading,
-                                        )
-                                    },
-                                    trailingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                tint = colors.slotIonBlue,
-                                                modifier = Modifier.size(style.iconSizes.row),
-                                            )
-                                        }
-                                    } else null,
-                                    onClick = {
-                                        selectedModelArg = model.modelId
-                                        selectedModelLabel = model.displayName
-                                        modelMenuExpanded = false
-                                    },
-                                    modifier = Modifier.testTag("model-option-${model.modelId}"),
-                                )
-                            }
-                        }
-                    }
-
-                    // Row 3: Project selector
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        PocketIonListRow(
-                            title = tr("Project", "项目"),
-                            trailingValue = projectSlug.ifBlank { tr("Select", "选择") },
-                            segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                            containerColor = colors.surfacePopover,
-                            showChevron = true,
-                            leadingContent = {
-                                PocketIonLeadingIconBox(
-                                    icon = SolidGlyphs.Folder,
-                                    slot = PocketIonAccentSlot.NEUTRAL,
-                                )
-                            },
-                            onClick = { projectMenuExpanded = true },
-                            modifier = Modifier.testTag("picker-automation-project"),
-                        )
-                        DropdownMenu(
-                            expanded = projectMenuExpanded,
-                            onDismissRequest = { projectMenuExpanded = false },
-                            containerColor = colors.surfaceMenu,
-                            shape = RoundedCornerShape(radii.md12),
-                        ) {
-                            projectChoices.forEach { slug ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = slug,
-                                            style = style.typography.bodyMedium,
-                                            color = colors.inkReading,
-                                        )
-                                    },
-                                    trailingIcon = if (slug == projectSlug) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                tint = colors.slotIonBlue,
-                                                modifier = Modifier.size(style.iconSizes.row),
-                                            )
-                                        }
-                                    } else null,
-                                    onClick = {
-                                        projectSlug = slug
-                                        projectMenuExpanded = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Helper caption under Environment/Model/Project card
-                Text(
-                    text = if (isAlwaysOnAutomation) {
-                        tr(
-                            "Runs continuously on $boundHostName with your local files and tools.",
-                            "在 $boundHostName 上持续运行，可使用本机文件与工具。",
-                        )
-                    } else {
-                        tr(
-                            "Uses your local files and tools on $boundHostName. Schedules only.",
-                            "在 $boundHostName 上使用本机文件与工具，仅支持定时触发。",
-                        )
-                    },
-                    style = style.typography.bodyMedium,
-                    color = colors.inkSecondary,
-                    modifier = Modifier.padding(horizontal = spacing.s4),
-                )
-
-                // 3. Trigger Section (Board 132: cadence + time inline dropdowns inside surfacePopover card)
-                PocketIonGroupCaption(tr("Trigger", "触发方式"))
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("label-automation-trigger"),
-                    shape = RoundedCornerShape(radii.lg16),
-                    color = colors.surfacePopover,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.s16, vertical = spacing.s14),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s12),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                        ) {
-                            Icon(
-                                imageVector = LineGlyphs.Clock,
-                                contentDescription = null,
-                                tint = colors.inkSecondary,
-                                modifier = Modifier.size(style.iconSizes.row),
-                            )
-                            Text(
-                                text = if (isAlwaysOnAutomation) tr("Always on", "常驻") else tr("Scheduled", "定时执行"),
-                                style = style.typography.rowTitle.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.inkReading,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = automation?.timezoneLabel ?: "GMT+8:00",
-                                style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).wholeLines(),
-                                color = colors.inkSecondary,
-                            )
-                        }
-
-                        if (!isAlwaysOnAutomation) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                            ) {
-                                // Cadence selector pill
-                                Box {
-                                    SchedulePickerPill(
-                                        label = currentCadenceDisplay,
-                                        onClick = { cadenceMenuExpanded = true },
-                                    )
-                                    DropdownMenu(
-                                        expanded = cadenceMenuExpanded,
-                                        onDismissRequest = { cadenceMenuExpanded = false },
-                                        containerColor = colors.surfaceElevated,
-                                        shape = RoundedCornerShape(radii.md12),
-                                    ) {
-                                        cadenceOptions.forEach { (option, displayLabel) ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = displayLabel,
-                                                        style = style.typography.bodyMedium,
-                                                        color = colors.inkReading,
-                                                    )
-                                                },
-                                                trailingIcon = if (repeatCadence == option) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.slotIonBlue,
-                                                            modifier = Modifier.size(style.iconSizes.row),
-                                                        )
-                                                    }
-                                                } else null,
-                                                onClick = {
-                                                    repeatCadence = option
-                                                    cadenceMenuExpanded = false
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = tr("at", "于"),
-                                    style = style.typography.bodyLarge,
-                                    color = colors.inkSecondary,
-                                )
-
-                                // Time selector pill (full 24h choices)
-                                Box {
-                                    SchedulePickerPill(
-                                        label = timeLabel,
-                                        onClick = { timeMenuExpanded = true },
-                                    )
-                                    DropdownMenu(
-                                        expanded = timeMenuExpanded,
-                                        onDismissRequest = { timeMenuExpanded = false },
-                                        containerColor = colors.surfaceElevated,
-                                        shape = RoundedCornerShape(radii.md12),
-                                    ) {
-                                        timeChoices.forEach { choice ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = choice,
-                                                        style = style.typography.bodyMedium,
-                                                        color = colors.inkReading,
-                                                    )
-                                                },
-                                                trailingIcon = if (choice == timeLabel) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.slotIonBlue,
-                                                            modifier = Modifier.size(style.iconSizes.row),
-                                                        )
-                                                    }
-                                                } else null,
-                                                onClick = {
-                                                    timeLabel = choice
-                                                    timeMenuExpanded = false
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. Instructions Multi-line OutlinedTextField (Board 132)
-                PocketIonOutlinedField(
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    label = tr("Instructions", "执行指令"),
-                    singleLine = false,
-                    minLines = 3,
-                    modifier = Modifier
-                        .padding(top = spacing.s6)
-                        .testTag("input-edit-automation-prompt"),
-                )
-
-                // 5. Footer Caption
-                Text(
-                    text = tr(
-                        "Each run opens a new conversation. Unattended runs deny approval gates automatically and mark the run as Needs review.",
-                        "每次运行都会创建新对话。无人值守模式下需要审批的操作将自动拒绝，并标记为「待审查」。",
-                    ),
-                    style = style.typography.bodyMedium,
-                    color = colors.inkSecondary,
-                    modifier = Modifier.padding(horizontal = spacing.s4),
-                )
-
-                // 6. Destructive Delete Action
-                PocketIonDestructiveButton(
-                    text = tr("Delete automation", "删除自动化"),
-                    textOnly = true,
-                    size = PocketIonButtonSize.SMALL_40,
-                    onClick = { showDeleteConfirm = true },
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .testTag("btn-delete-automation"),
-                )
-            }
-        }
-
-        if (showDeleteConfirm) {
-            DeleteAutomationConfirmDialog(
-                title = name.ifBlank { automation?.title.orEmpty() },
-                animated = !coordinator.isVerificationMode,
-                onDismiss = { showDeleteConfirm = false },
-                onConfirm = {
-                    showDeleteConfirm = false
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        try {
-                            coordinator.deleteAutomation(automationId = automationId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Rollback & error surfaced via coordinator.workspaceStore
-                        }
-                    }
-                    onDeleted()
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SchedulePickerPill(
-    label: String,
-    onClick: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(style.radii.sm8),
-        color = colors.tonalButtonBackground,
-    ) {
-        Row(
-            modifier = Modifier
-                .defaultMinSize(minHeight = 36.dp)
-                .padding(horizontal = spacing.s12, vertical = spacing.s4),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-        ) {
-            Text(
-                text = label,
-                style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.inkReading,
-                maxLines = 1,
-            )
-            Icon(
-                imageVector = LineGlyphs.ChevronDown,
-                contentDescription = null,
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(spacing.s16),
             )
         }
     }

@@ -92,6 +92,8 @@ fun PocketIonPrimaryButton(
     isLoading: Boolean = false,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
+    /** The room beside the label when a board asks for more than [size] gives. */
+    horizontalPadding: Dp? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -107,6 +109,7 @@ fun PocketIonPrimaryButton(
         isLoading = isLoading,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
+        horizontalPadding = horizontalPadding,
     )
 }
 
@@ -123,13 +126,16 @@ fun PocketIonSecondaryButton(
     isLoading: Boolean = false,
     leadingIcon: ImageVector? = null,
     contentDescription: String? = null,
+    containerColor: Color = LocalPocketIonStyle.current.colors.tonalButtonBackground,
+    /** The room beside the label when a board asks for more than [size] gives. */
+    horizontalPadding: Dp? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     PocketIonCapsuleButtonCore(
         text = text,
         onClick = onClick,
-        containerColor = colors.tonalButtonBackground,
+        containerColor = containerColor,
         contentColor = if (enabled) colors.tonalButtonForeground else colors.inkMuted,
         borderColor = Color.Transparent,
         modifier = modifier,
@@ -138,6 +144,7 @@ fun PocketIonSecondaryButton(
         isLoading = isLoading,
         leadingIcon = leadingIcon,
         contentDescription = contentDescription,
+        horizontalPadding = horizontalPadding,
     )
 }
 
@@ -217,6 +224,7 @@ private fun PocketIonCapsuleButtonCore(
     isLoading: Boolean,
     leadingIcon: ImageVector?,
     contentDescription: String?,
+    horizontalPadding: Dp? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val metrics = style.metrics
@@ -229,7 +237,7 @@ private fun PocketIonCapsuleButtonCore(
         PocketIonButtonSize.REGULAR_48 -> metrics.ctaHeight
         PocketIonButtonSize.SMALL_40 -> metrics.buttonSmallHeight
     }
-    val horizontalPadding = when (size) {
+    val sidePadding = horizontalPadding ?: when (size) {
         PocketIonButtonSize.MEDIUM_56 -> metrics.buttonMediumHorizontalPadding
         PocketIonButtonSize.REGULAR_48 -> metrics.ctaHorizontalPadding
         PocketIonButtonSize.SMALL_40 -> metrics.buttonSmallHorizontalPadding
@@ -272,7 +280,7 @@ private fun PocketIonCapsuleButtonCore(
         Row(
             modifier = Modifier
                 .defaultMinSize(minHeight = visualHeight)
-                .padding(horizontal = horizontalPadding),
+                .padding(horizontal = sidePadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
         ) {

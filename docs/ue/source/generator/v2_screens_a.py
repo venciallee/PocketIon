@@ -198,42 +198,7 @@ B({'id': 'folder-picker', 'name': 'Remote folder picker', 'kind': 'sheet', 'titl
    'bottom': [('note', 'MacBook Pro · ~/code/ledger-svc'), ('buttons', [('Use this folder', 'mono')])]})
 
 # ---------------------------------------------------------------- Automations
-auto_chips = lambda on: [('All', True), ('Scheduled', False), (on, False), ('Paused', False)]
-
-
-def prompt_field(plat):
-    """Describe it in one line and tap Create."""
-    ph = f'<span style="flex: 1; min-width: 0; color: {t["muted"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px">Every weekday at 9, summarize…</span>'
-    if plat == 'ios':
-        return (f'<div style="border-radius: 18px; background: {t["card"]}; border: 1px solid {t["hair"]}; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12.5px; color: {t["sec"]}">Create with Prompt</span>'
-                f'<span style="display: flex; align-items: center; gap: 8px">{ph}{btn("Create", "mono", plat, h=34, fs=13)}</span></div>')
-    return (f'<div style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; min-width: 0">{field("Create with Prompt", ph, plat)}</span>{btn("Create", "mono", plat, h=40, fs=14)}</div>')
-
-
-def run_trail(sw, sid, play=True):
-    """Android row: run now, more, on / off. iOS keeps a chevron: the same actions are in the long-press menu."""
-    b = lambda g, n, on=True: f'<button aria-label="{n}" style="width: 36px; height: 48px; display: flex; align-items: center; justify-content: center; color: {t["sec"]};{"" if on else " opacity: 0.4"}">{ic("play_o", 20) if g == "play" else ic(g, 20)}</button>'
-    return ('html', f'<span style="display: flex; align-items: center; margin: 0 -4px 0 -12px">{b("play", "Run now", sw) if play else ""}{b("more_v", "More")}<span style="margin-left: 4px">{m3_switch(th, sw, sid)}</span></span>')
-
-
-B({'id': 'automations', 'name': 'Automations', 'header': {'title': 'Automations', 'left': 'sidebar', 'actions': ['plus']}, 'plats': ('ios',),
-   'blocks': [('chips', auto_chips('Always On')), ('html', prompt_field),
-              ('eyebrow', 'Scheduled · 2', 'Running on MacBook Pro'),
-              ('group', [(('badge', 'violet', 'clock'), 'Nightly dependency audit', 'Daily at 2:00 AM · ledger-svc', 'chev'),
-                         (('badge', 'violet', 'clock'), 'Weekly flaky-test report', 'Mondays at 9:00 AM · ledger-svc', 'chev')]),
-              ('eyebrow', 'Always on · 1'),
-              ('group', [(('badge', 'emerald', 'bolt'), 'Triage new pull requests', 'On PR opened · web-console', 'chev')]),
-              ('eyebrow', 'Paused · 1'),
-              ('group', [(('badge', 'neutral', 'clock'), 'Bundle size watch', 'Weekdays at 8:00 AM · web-console', ('btn', 'Resume', 'tonal'))])]})
-B({'id': 'automations', 'name': 'Automations', 'header': {'title': 'Automations', 'left': 'sidebar', 'actions': ['plus']}, 'plats': ('and',),
-   'blocks': [('chips', auto_chips('Always on')), ('html', prompt_field),
-              ('eyebrow', 'Scheduled · 2', 'All hosts · 1 online'),
-              ('group', [(('badge', 'violet', 'clock'), 'Nightly dependency audit', 'Daily at 2:00 AM · ledger-svc', run_trail(True, 'au-1')),
-                         (('badge', 'violet', 'clock'), 'Weekly flaky-test report', f'<span style="color: {tone(th, "amber", True)}">Mondays at 9:00 AM · ledger-svc</span>', run_trail(True, 'au-2'))]),
-              ('eyebrow', 'Always on · 1'),
-              ('group', [(('badge', 'emerald', 'clock'), 'Triage new pull requests', 'On PR opened · web-console', run_trail(True, 'au-3', play=False))]),
-              ('eyebrow', 'Paused · 1'),
-              ('group', [(('badge', 'neutral', 'clock'), f'<span style="color: {t["sec"]}">Bundle size watch</span>', 'Weekdays at 8:00 AM · web-console', run_trail(False, 'au-4'))])]})
+# The list and the form (automations, automation-new, automation-edit) are drawn in v2_pages.py.
 
 def auto_actions(plat):
     sw = ios_switch(True, 'ad-on') if plat == 'ios' else m3_switch(th, True, 'ad-on')
@@ -267,39 +232,6 @@ B({'id': 'automation-detail', 'name': 'Automation detail', 'header': {'title': '
                          (('tint', 'coral', 'close'), 'Failed · 3d ago', 'Google sign-in expired', ('btn', 'Retry', 'tonal'))])]})
 
 
-def sched_card(plat):
-    pill = lambda txt: f'<span style="height: 36px; padding: 0 12px; border-radius: {18 if plat == "ios" else 8}px; background: {"rgba(255,255,255,0.08)" if plat == "ios" else "#2E3033"}; display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600">{txt}{ic("chev_d", 14, t["sec"], 2.4)}</span>'
-    bg = SHEET_CARD if plat == 'ios' else A_HI
-    tz = f'<span style="font-size: 13px; color: {t["sec"]}">{"GMT+8" if plat == "ios" else "GMT+8:00"}</span>'
-    return f'''<div style="border-radius: {22 if plat == 'ios' else 16}px; background: {bg}; {"border: 1px solid rgba(255,255,255,0.08);" if plat == 'ios' else ''} padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
-      <span style="display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600">{ic('clock', 18, sw=2)}<span style="flex: 1">Scheduled</span>{tz if plat == 'and' else ''}</span>
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">{pill('Every day')}<span style="color: {t['sec']}">at</span>{pill('2:00 AM')}{tz if plat == 'ios' else ''}</div></div>'''
-
-
-def del_auto(plat):
-    return f'<div style="display: flex; justify-content: center">{btn("Delete Automation" if plat == "ios" else "Delete automation", "danger" if plat == "ios" else "text", plat, h=44 if plat == "ios" else 40, fs=15).replace("color: " + t["ink"] + ";", "color: " + tone(th, "coral", True) + ";")}</div>'
-
-
-B({'id': 'automation-edit', 'name': 'Edit automation', 'kind': 'sheet', 'title_text': 'Edit Automation', 'plats': ('ios',),
-   'sheet': {'top': 64, 'left': 'txt:Cancel', 'right': 'txt:Save'},
-   'blocks': [('field', 'Name', 'Nightly dependency audit'),
-              ('group', [(('badge', 'emerald', 'laptop'), 'This computer', None, ('text', 'MacBook Pro')),
-                         (('badge', 'neutral', 'sparkle'), 'Model', None, ('textchev', 'Gemini 4 Neon (Default)')),
-                         (('badge', 'neutral', 'folder'), 'Project', None, ('textchev', 'ledger-svc'))]),
-              ('note', 'Uses your local files and tools. Schedules only.'),
-              ('eyebrow', 'Trigger'), ('html', sched_card),
-              ('field', 'Instructions', AUTO_TEXT, True, True),
-              ('note', 'Each run opens a new conversation.'), ('html', del_auto)]})
-B({'id': 'automation-edit', 'name': 'Edit automation', 'kind': 'sheet', 'title_text': 'Edit Automation', 'plats': ('and',),
-   'sheet': {'and_top': 48, 'and_right': f'<button style="height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500; color: {tone(th, "blue", True)}">Save</button>' + and_x()},
-   'blocks': [('spacer', 0), ('field', 'Name', 'Nightly dependency audit'),
-              ('group', [(('badge', 'emerald', 'laptop'), 'This computer', None, ('text', 'MacBook Pro')),
-                         (('badge', 'neutral', 'sparkle'), 'Model', None, ('textchev', 'Gemini 4 Neon (Default)')),
-                         (('badge', 'neutral', 'folder'), 'Project', None, ('textchev', 'ledger-svc'))]),
-              ('note', 'Uses your local files and tools on MacBook Pro. Schedules only.'),
-              ('eyebrow', 'Trigger'), ('html', sched_card), ('spacer', 0),
-              ('field', 'Instructions', AUTO_TEXT, True, True),
-              ('note', 'Each run opens a new conversation. Unattended runs deny approval gates automatically and mark the run as Needs review.'), ('html', del_auto)]})
 
 # ---------------------------------------------------------------- Settings (direction 3 · liquid-glass capsules)
 import v2_dsl as _D

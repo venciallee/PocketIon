@@ -1220,7 +1220,6 @@ public struct ChatComposerView: View {
                         activeModalSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .tallLarge)
 
             case .modelAndMode:
                 ModelAndModeSheetView(

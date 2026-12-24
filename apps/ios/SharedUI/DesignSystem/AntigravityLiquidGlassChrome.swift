@@ -395,23 +395,33 @@ public struct PocketIonGlassDiffPill: View {
 public struct AntigravityLiquidGlassSearchField: View {
     @Binding public var text: String
     public var placeholder: String
+    /// On a page the field is a solid field like the cards under it; on a glass sheet it is glass.
+    public var isOnPage: Bool
     public var inputAccessibilityIdentifier: String
     public var clearAccessibilityLabel: String
     public var dismissAccessibilityLabel: String?
     public var dismissAccessibilityIdentifier: String?
+    /// Tells the owner when the field is being typed in.
+    public var onFocusChange: ((Bool) -> Void)?
     public var onDismiss: (() -> Void)?
+
+    @FocusState private var isFocused: Bool
 
     public init(
         text: Binding<String>,
         placeholder: String,
+        isOnPage: Bool = false,
         inputAccessibilityIdentifier: String,
         clearAccessibilityLabel: String = "Clear search",
         dismissAccessibilityLabel: String? = nil,
         dismissAccessibilityIdentifier: String? = nil,
+        onFocusChange: ((Bool) -> Void)? = nil,
         onDismiss: (() -> Void)? = nil
     ) {
         self._text = text
         self.placeholder = placeholder
+        self.onFocusChange = onFocusChange
+        self.isOnPage = isOnPage
         self.inputAccessibilityIdentifier = inputAccessibilityIdentifier
         self.clearAccessibilityLabel = clearAccessibilityLabel
         self.dismissAccessibilityLabel = dismissAccessibilityLabel
@@ -422,18 +432,24 @@ public struct AntigravityLiquidGlassSearchField: View {
     public var body: some View {
         AntigravityGlassEffectGroup(spacing: 10) {
             HStack(spacing: 10) {
-                HStack(spacing: 9) {
+                HStack(spacing: PocketIonSpacing.s10) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 15.5, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
-                    TextField(placeholder, text: $text)
-                        .font(.system(size: 16))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                        .submitLabel(.search)
-                        .accessibilityIdentifier(inputAccessibilityIdentifier)
+                    TextField(
+                        placeholder,
+                        text: $text,
+                        prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
+                    )
+                    .font(.system(size: 16))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .submitLabel(.search)
+                    .focused($isFocused)
+                    .onChange(of: isFocused) { _, focused in onFocusChange?(focused) }
+                    .accessibilityIdentifier(inputAccessibilityIdentifier)
 
                     if !text.isEmpty {
                         Button {
@@ -451,13 +467,13 @@ public struct AntigravityLiquidGlassSearchField: View {
                 }
                 .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
                 .frame(height: PocketIonMetrics.GlassControl.iconButtonSize)
-                .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+                .modifier(SearchFieldSurface(isOnPage: isOnPage))
 
                 if let onDismiss {
                     AntigravityGlassIconButton(
                         systemImage: "xmark",
-                        diameter: 40,
-                        iconSize: 14.5,
+                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                        iconSize: 16,
                         iconWeight: .semibold,
                         iconTint: AntigravityTheme.inkReading,
                         accessibilityLabel: dismissAccessibilityLabel ?? "Close",
@@ -466,6 +482,18 @@ public struct AntigravityLiquidGlassSearchField: View {
                     )
                 }
             }
+        }
+    }
+}
+
+private struct SearchFieldSurface: ViewModifier {
+    let isOnPage: Bool
+
+    func body(content: Content) -> some View {
+        if isOnPage {
+            content.pocketIonGlassNestedSurface(.solidContentCard, in: Capsule())
+        } else {
+            content.antigravityLiquidGlass(in: Capsule(), isInteractive: true)
         }
     }
 }

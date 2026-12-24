@@ -81,61 +81,7 @@ def model(th):
     page('v2-ios-sheet-model' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Model sheet', backdrop(th, offline=True) + sheet(th, 108, inner, 'Model'), W, H, th)
 
 
-# --------------------------------------------------------------- Add Context
-def context(th='dark'):
-    t = T[th]
-
-    def tile(tn, g, title, sub):
-        return f'<button style="flex: 1; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 0 12px; border-radius: 22px; {lg_card(th)}; box-sizing: border-box">{badge(th, tn, g)}<span style="display: flex; flex-direction: column; line-height: 1.25"><span style="font-size: 15px; font-weight: 600">{title}</span><span style="font-size: 12.5px; color: {t["sec"]}">{sub}</span></span></button>'
-
-    def row(tn, g, title, sub, trail=None):
-        tr = trail or ic('chev_r', 16, t['muted'], 2.2)
-        return f'<a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 14px 0 16px; text-decoration: none">{badge(th, tn, g)}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">{title}</span><span style="font-size: 13px; color: {t["sec"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{sub}</span></span>{tr}</a>'
-
-    def row(tn, g, title, sub, trail=None, href='#'):
-        tr = trail or ic('chev_r', 16, t['muted'], 2.2)
-        sb = f'<span style="font-size: 13px; color: {t["sec"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{sub}</span>' if sub else ''
-        return f'<a href="{href}" style="display: flex; align-items: center; gap: 12px; min-height: {58 if sub else 52}px; padding: 0 14px 0 16px; text-decoration: none">{badge(th, tn, g)}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">{title}</span>{sb}</span>{tr}</a>'
-
-    val = lambda v: f'<span style="display: flex; align-items: center; gap: 4px; font-size: 14px; color: {t["sec"]}; white-space: nowrap">{v}{ic("chev_r", 16, t["muted"], 2.2)}</span>'
-    conv_rows = [row('blue', 'shield_check', 'Permission', '', val('Auto'), 'v2-ios-sheet-permissions.dc.html')]  # Model lives in the composer chip
-    rows = [row('violet', 'doc', 'Files', 'Browse workspace files'), div(th),
-            row('neutral', 'folder', 'Folder', 'Attach a workspace directory'), div(th),
-            row('blue', 'at', 'Mentions', 'Rules, conversations & plugins'), div(th),
-            row('cyan', 'slash', 'Actions', 'Commands, skills & workflows'), div(th),
-            row('emerald', 'globe', 'Browser', 'Browser workflow agent', f'<span style="height: 30px; padding: 0 11px; border-radius: 15px; background: {t["well"]}; font-size: 13px; font-weight: 600; display: flex; align-items: center; {MONO}">/browser</span>'), div(th),
-            row('violet', 'drive', 'Drive', 'Search Google Drive with @drive:')]
-    inner = header(th, 'Add Context', '', gbtn(th, ic('close', 18, sw=2.4), 'Close', size=40, nested=True)) + f'''
-    <div style="display: flex; gap: 10px">{tile('coral', 'photo', 'Photos', 'Photo Library')}{tile('cyan', 'clip', 'Device Files', 'PDF, doc, media')}</div>
-    <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 4px"><span style="font-size: 13px; font-weight: 600; color: {t['sec']}">Workspace &amp; tools</span><span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid {t['hair2']}; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: {t['sec']}">{dot(tone(th, 'emerald'), 7)}MacBook Pro</span></div>
-    {card(th, rows)}
-    <div style="padding: 0 4px; font-size: 13px; font-weight: 600; color: {t['sec']}">This conversation</div>
-    {card(th, conv_rows)}'''
-    page('v2-ios-sheet-context', 'PocketIon v2 · Add Context', backdrop(th) + sheet(th, 150, inner, 'Add Context'), W, H, th)
-
-
-# --------------------------------------------------------------- Search
-def search(th='dark'):
-    t = T[th]
-    items = [('run', 'Add rate limiter to /transfers', 'ledger-svc · Needs approval', 'now'),
-             ('run', 'Dark mode for settings page', 'web-console · Cloud · 2 of 5 done', 'now'),
-             ('new', 'Fix flaky TestSettlementBatch', 'ledger-svc · New reply', '1m'),
-             ('idle', 'Upgrade to Go 1.25', 'ledger-svc · Idle', '27m'),
-             ('idle', 'Bundle size regression', 'web-console · Idle', '28m'),
-             ('idle', 'Migrate to Vite 7', 'web-console · Idle', '37m')]
-    rows = []
-    for i, (k, title, sub, tm) in enumerate(items):
-        lead = arc(th, 15) if k == 'run' else (dot(tone(th, 'emerald'), 9, 'New reply') if k == 'new' else ic('chat_o', 17, t['muted']))
-        if i:
-            rows.append(div(th, 46))
-        rows.append(f'<a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 18px; display: flex; justify-content: center; flex: none">{lead}</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span><span style="font-size: 13px; color: {t["sec"]}">{sub}</span></span><span style="font-size: 13px; color: {t["sec"]}">{tm}</span></a>')
-    inner = f'''<div style="display: flex; align-items: center; gap: 10px">
-      <label style="flex: 1; min-width: 0; height: 48px; border-radius: 24px; display: flex; align-items: center; gap: 10px; padding: 0 16px; box-sizing: border-box; {glass_in(th)}">{ic('search', 19, t['sec'])}<input aria-label="Search conversations and projects" placeholder="Search chats &amp; projects" style="flex: 1; min-width: 0; background: none; border: 0; outline: none; font-size: 16px; color: {t['ink']}"></label>
-      <button aria-label="Close search" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {glass_in(th)}">{ic('close', 18, sw=2.4)}</button>
-    </div>
-    {eyebrow(th, 'Recent')}
-    {card(th, rows)}'''
-    page('v2-ios-sheet-search', 'PocketIon v2 · Search', backdrop(th) + sheet(th, 380, inner, 'Search'), W, H, th)
+# Add Context and Search are drawn in v2_pages.py.
 
 
 # --------------------------------------------------------------- Permissions (sheet, light — matches the accepted "方案 A")
@@ -165,8 +111,6 @@ def permissions_sheet(th='light'):
 
 model('dark')
 model('light')
-context()
-search()
 permissions_sheet('light')
 permissions_sheet('dark')
 print('sheets ok')

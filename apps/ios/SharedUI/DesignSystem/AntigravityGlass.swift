@@ -304,12 +304,13 @@ public struct PocketIonGlassNestedSurfaceModifier<SurfaceShape: InsettableShape>
                 )
 
         case .solidContentCard:
+            // A focused field gets a stronger edge in the text colour; the blue stays with the cursor.
             let border = isHighlighted
-                ? AntigravityTheme.accentPeriwinkle.opacity(isDark ? 0.50 : 0.55)
+                ? AntigravityTheme.inkReading.opacity(0.28)
                 : AntigravityTheme.cardBorder
             content
                 .background(shape.fill(AntigravityTheme.surfaceCard))
-                .overlay(shape.strokeBorder(border, lineWidth: isHighlighted ? 1.5 : 1))
+                .overlay(shape.strokeBorder(border, lineWidth: 1))
         }
     }
 }

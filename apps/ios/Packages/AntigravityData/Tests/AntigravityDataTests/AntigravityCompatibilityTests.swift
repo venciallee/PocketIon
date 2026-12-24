@@ -4908,6 +4908,20 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertEqual(counter.count(forSuffix: "/ProxyCommand"), 0)
         XCTAssertEqual(counter.count(forSuffix: "/StreamProxyCommand"), 0)
 
+        // A computer's project of the same name is not the cloud's: with that computer offline, creating fails.
+        for (localProjectId, computer) in [("local-p1", nil), (nil, "offline-mac-mini")] as [(String?, String?)] {
+            let created = try? await client.createAutomation(
+                displayName: "Nightly",
+                prompt: "Run nightly checks",
+                cronExpression: "0 9 * * *",
+                projectSlug: "PocketAntigravity",
+                projectId: localProjectId,
+                instanceUuidOverride: computer
+            )
+            XCTAssertNil(created, "Must not be created in the cloud instead")
+        }
+        XCTAssertEqual(tracker.snapshot().methods.filter { $0 == "CreateTrigger" }.count, 1)
+
         // Verify PbStreamFrameParser split-byte framing & model enum round-trip
         XCTAssertEqual(ProtobufStepCodec.modelEnumNumber(for: "MODEL_PLACEHOLDER_M37"), 1037)
         XCTAssertEqual(ProtobufStepCodec.modelEnumName(fromProtoInt: 1037), "MODEL_PLACEHOLDER_M37")

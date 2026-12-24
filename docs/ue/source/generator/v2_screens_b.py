@@ -254,40 +254,7 @@ def command_detail(plat):
 
 
 # ================================================================== 4 · Android drawer + typing (iOS boards already exist)
-def and_drawer(plat):
-    """Everything starts at 28, a conversation's text at 64; rows are 48 with 2 between."""
-    def nav(tn, g, label, count):
-        return f'<a href="#" style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; border-radius: 28px; text-decoration: none; color: {t["ink"]}">{fi(g, 22, tone(th, tn))}<span style="flex: 1; font-size: 15px; font-weight: 600">{label}</span><span style="font-size: 13px; color: {t["sec"]}">{count}</span></a>'
-
-    def conv(title, trail, active=False, unread=False, inset=52):
-        bg = 'background: #2E3545; color: #D6E3FF;' if active else f'color: {t["ink"] if unread else t["body"]};'
-        return f'<a href="v2-and-chat.dc.html" style="display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px 0 {inset}px; border-radius: 24px; text-decoration: none; {bg}"><span style="flex: 1; min-width: 0; font-size: 15px; {"font-weight: 500; " if unread else ""}white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{trail}</a>'
-    act = lambda g, label, size=20: A.icon_btn(ic(g, size, t['sec']), label)
-    ago = lambda x: f'<span style="font-size: 12.5px; color: {t["sec"]}">{x}</span>'
-    # A project shows where it runs (a computer or the cloud), folds, and takes a new conversation.
-    proj = lambda n, g, c: f'<div style="display: flex; align-items: center; height: 48px; padding: 0 4px 0 16px; font-size: 16px; font-weight: 500; color: {t["ink"]}">{fi(g, 20, c)}<span style="flex: 1; padding-left: 12px">{n}</span>{act("chev_d", "Fold " + n, 18)}{act("plus", "New conversation in " + n)}</div>'
-    sect = lambda n, acts: f'<div style="display: flex; align-items: center; height: 48px; padding: 0 4px 0 16px; font-size: 14px; font-weight: 600; color: {t["sec"]}"><span style="flex: 1">{n}</span>{acts}</div>'
-    return f'''<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.55)"></div>
-      <nav aria-label="Navigation drawer" style="position: absolute; left: 0; top: 0; bottom: 0; width: 336px; background: {A_CONT}; border-radius: 0 28px 28px 0; padding: 48px 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
-        <div style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 8px 0 16px">{app_icon(th, 32, 9)}<span style="flex: 1; font-size: 22px">PocketIon</span>{A.icon_btn(ic('search', 22), 'Search')}</div>
-        <button style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px; margin: 6px 4px 10px; border-radius: 16px; background: {A_HI}; font-size: 15px; font-weight: 600; width: fit-content">{ic('edit', 20, sw=2)}New conversation</button>
-        {nav('violet', 'clock', 'Automations', '4')}{nav('cyan', 'puzzle', 'Rules & skills', '9')}
-        <div style="height: 1px; background: {A_OUT}; margin: 6px 16px 2px; flex: none"></div>
-        {sect('Pinned', act('chev_d', 'Fold Pinned', 18))}
-        {conv('Release checklist v2.3', ago('1h'), inset=16)}
-        {sect('Projects', act('filter', 'Display options') + act('plus', 'New project'))}
-        {proj('ledger-svc', 'laptop', t["sec"])}
-        {conv('Add rate limiter to /transfers', ring(18, 4/7, SILVER, TRK, dot_color=AM), active=True, unread=True)}
-        {conv('Fix flaky TestSettlementBatch', dot(EM, 8), unread=True)}
-        {conv('Upgrade to Go 1.25', ago('4h'))}
-        {conv('Idempotency keys for payouts', ago('1d'))}
-        {proj('acme/web-console', 'cloud', BL)}
-        {conv('Dark mode for settings page', ring(18, 2/5, SILVER, TRK))}
-        <div style="margin-top: auto; display: flex; align-items: center; gap: 12px; height: 56px; flex: none; padding: 0 8px 0 16px; border-radius: 28px">{dot(EM, 9)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">All Hosts</span><span style="font-size: 12.5px; color: {t['sec']}">Online · Desktop</span></span>{A.icon_btn(fi('gear', 22, t['sec']), 'Settings')}</div>
-      </nav>'''
-
-
-B({'id': 'drawer', 'name': 'Navigation drawer', 'plats': ('and',), 'custom': and_drawer})
+# The Android drawer is drawn in v2_pages.py.
 
 
 def and_typing(plat):

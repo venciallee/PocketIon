@@ -39,17 +39,15 @@ GLYPH = {
 # The one list. (group, id, label, zh, icon, where: c = chat •••, l = Home row, note)
 ACTIONS = [
     ('Now', 'stop', 'Stop', '停止', 'stop', 'l', 'Only while it runs. In chat, Stop is the composer’s button.'),
-    ('Go', 'overview', 'Overview', '概览', 'overview', 'c', 'Opens Conversation Overview; subtitle = the turn’s +/− lines.'),
-    ('Keep', 'pin', 'Pin / Unpin', '置顶 / 取消置顶', 'pin', 'cl', 'Toast “Pinned to the top” / “Unpinned”.'),
-    ('Keep', 'unread', 'Mark as unread / read', '标为未读 / 已读', 'unread', 'l', 'The row’s dot changes in place — no toast.'),
-    ('Edit', 'rename', 'Rename', '重命名', 'rename', 'cl', 'System alert with a text field; the title changes in place.'),
-    ('Edit', 'fork', 'Fork ›', '分叉对话 ›', 'fork', 'c', 'Submenu: Current folder / New Git worktree. Opens the new conversation.'),
-    ('Edit', 'export', 'Export summary', '导出摘要', 'export', 'cl', 'System share sheet.'),
-    ('Tools', 'sync', 'Sync latest messages', '同步最新消息', 'sync', 'c', 'Toast “Syncing…” → “Up to date”.'),
-    ('Tools', 'tasks', 'Background tasks', '后台任务', 'tasks', 'c', 'Opens the Tasks sheet (subagents inside).'),
-    ('Tools', 'copy', 'Copy ID', '复制 ID', 'copy', 'cl', 'Toast “ID copied”.'),
-    ('Leave', 'archive', 'Archive / Unarchive', '归档 / 取消归档', 'archive', 'cl', 'Toast “Archived” + Undo.'),
-    ('Leave', 'delete', 'Delete', '删除', 'delete', 'cl', 'Red, always last, confirm dialog (exists). Leaves the chat after.'),
+    ('Look', 'overview', 'Artifacts', '产物', 'overview', 'c', 'Opens the Artifacts sheet; subtitle = the +/− lines when there are any.'),
+    ('Look', 'tasks', 'Background tasks', '后台任务', 'tasks', 'c', 'Opens the Tasks sheet (subagents inside).'),
+    ('Change', 'pin', 'Pin / Unpin', '置顶 / 取消置顶', 'pin', 'cl', 'Toast “Pinned to the top” / “Unpinned”.'),
+    ('Change', 'unread', 'Mark as unread / read', '标为未读 / 已读', 'unread', 'l', 'The row’s dot changes in place — no toast.'),
+    ('Change', 'rename', 'Rename', '重命名', 'rename', 'cl', 'System alert with a text field; the title changes in place.'),
+    ('Change', 'fork', 'Fork ›', '分叉对话 ›', 'fork', 'c', 'Submenu: Current folder / New Git worktree. Opens the new conversation.'),
+    ('Change', 'copy', 'Copy ID', '复制 ID', 'copy', 'cl', 'Toast “ID copied”.'),
+    ('Put away', 'archive', 'Archive / Unarchive', '归档 / 取消归档', 'archive', 'cl', 'Toast “Archived” + Undo.'),
+    ('Put away', 'delete', 'Delete', '删除', 'delete', 'cl', 'Red, always last, confirm dialog (exists). Leaves the chat after.'),
 ]
 
 
@@ -245,13 +243,13 @@ take_html = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; bord
 rules = [('Trigger', 'iOS: the 44 pt Liquid Glass circle with “ellipsis” 17 pt medium — identical to the left button, no fill while open. Rows: long-press. Android: the 48 dp ⋮ icon button; rows: long-press.'),
          ('Presentation', 'iOS: native Menu / contextMenu — it grows from the trigger, no arrow. Android: M3 DropdownMenu anchored to the trigger (or the pressed row). No custom popovers: chat ••• is the only one today (.popover arrowEdge .top + attachmentChipFill overlay).'),
          ('One list', 'Conversation actions live in one shared model (ConversationMenuModel, KMP core-model): groups → items with id, en/zh labels per state, icon key, subtitle, isDestructive, needsConfirm, submenu, surfaces. iOS and Android render it; a parity test keeps them equal.'),
-         ('Order', 'Now (Stop) · Go (Overview) · Keep (Pin, Mark as unread) · Edit (Rename, Fork, Export summary) · Tools (Sync latest messages, Background tasks, Copy ID) · Leave (Archive, Delete). A surface shows only what applies; empty groups vanish.'),
-         ('Rows', 'Leading 21 pt line icon, 17 pt label in sentence case, 46 pt rows. A subtitle only for a count (Overview: +128 −14). A chevron only for a submenu (Fork). Labels wrap, never truncate.'),
+         ('Order', 'Now (Stop) · Look (Artifacts, Background tasks) · Change (Pin, Mark as unread, Rename, Fork, Copy ID) · Put away (Archive, Delete). Three groups in chat, none with a single action. A surface shows only what applies; empty groups vanish.'),
+         ('Rows', 'Leading 21 pt line icon, 17 pt label in sentence case, 46 pt rows. A subtitle only for a count (Artifacts: +128 −14). A chevron only for a submenu (Fork). Labels wrap, never truncate.'),
          ('Toggles', 'The label says what the tap will do: Pin ↔ Unpin, Mark as unread ↔ Mark as read, Archive ↔ Unarchive; the icon follows.'),
          ('Red', 'Only when data is lost (Delete), always last, with the confirm dialog that exists. Archive is not red.'),
          ('Then', 'The menu closes, then the action runs (drop the 140 ms sleeps). If the result isn’t on screen, one toast says it (v2-ios-menu-pinned / -archived / -failed): one app-level host — iOS overlay in the shell, Android SnackbarHost in the root scaffold — fed by store.postActionFeedback(…), so Home, chat and sheets behave the same.'),
-         ('Everywhere', 'Automation, artifact, project and queued-message ••• menus use the same trigger, presentation and toast host; their own actions follow the same group idea (go · keep · edit · tools · leave).'),
-         ('Merged away', 'Android Home’s bottom sheet becomes the dropdown at the row. Its “Copy ›” (name / ID / project) becomes Copy ID; “Pin entire project” lives on the project header menu, as on iOS. “Artifacts” is named Overview, the sheet it opens. “Background Tasks & Swarm” → Background tasks.'),
+         ('Everywhere', 'Automation, artifact, project and queued-message ••• menus use the same trigger, presentation and toast host; their own actions follow the same group idea (look · change · put away).'),
+         ('Merged away', 'Android Home’s bottom sheet becomes the dropdown at the row. Its “Copy ›” (name / ID / project) becomes Copy ID; “Pin entire project” lives on the project header menu, as on iOS. “Background Tasks & Swarm” → Background tasks. Export summary and Sync latest messages are gone: the app has neither.'),
          ('Not added', 'No arrows, no pressed discs, no icon-only rows, no header pin glyph, no confirmation for Pin or Archive.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 120px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
 
