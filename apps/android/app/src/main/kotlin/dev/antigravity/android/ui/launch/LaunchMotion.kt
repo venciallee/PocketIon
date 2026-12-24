@@ -415,8 +415,10 @@ internal class LaunchGate {
     private var isClaimed = false
 
     /** [isForPage]: the process was started for a page and not for a service, a widget or a notification. */
+    @Synchronized
     fun processStarted(isForPage: Boolean) {
         startedInBackground = !isForPage
+        isClaimed = false
     }
 
     /** True for the first page only. */

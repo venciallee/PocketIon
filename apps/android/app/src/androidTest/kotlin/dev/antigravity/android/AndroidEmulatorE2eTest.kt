@@ -43,6 +43,29 @@ class AndroidEmulatorE2eTest {
         return ActivityScenario.launch(intent)
     }
 
+    /** The process of the tests runs already, so it is told that it has just started for this page. */
+    @Test
+    fun emulatorStartFromTheIconOpensThePageUnderTheLaunchPictureAndOnlyOnce() {
+        val fromIcon = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+        fun isShown(tag: String): Boolean =
+            composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+        AppGraph.launchGate.processStarted(isForPage = true)
+        composeRule.mainClock.autoAdvance = false
+        ActivityScenario.launch<MainActivity>(fromIcon).use {
+            assertTrue("The first picture is the launch picture", isShown("launch-overlay"))
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitUntil(20_000) { !isShown("launch-overlay") }
+            assertTrue("Home or Welcome is there", isShown("btn-sidebar") || isShown("welcome-pairing-screen"))
+        }
+        composeRule.mainClock.autoAdvance = false
+        ActivityScenario.launch<MainActivity>(fromIcon).use {
+            assertTrue("Coming back shows the page at once", !isShown("launch-overlay"))
+        }
+    }
+
     @Test
     fun emulatorLaunchNewConversationHomeAndOpenSidebarDrawer() {
         launchVerifyScene("UE01_AGENTS_HOME").use {

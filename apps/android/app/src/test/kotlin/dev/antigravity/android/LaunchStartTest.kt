@@ -15,7 +15,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
-import dev.antigravity.android.ui.launch.LaunchGate
 import dev.antigravity.android.ui.launch.launchPictureOf
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.HostProjectionShard
@@ -140,11 +139,7 @@ class LaunchStartTest {
 
     // ---------------------------------------------------------------- the real page
 
-    /** The gate of the process, as it is when the process has just started. */
-    private fun freshProcess(isForPage: Boolean = true) {
-        LaunchGate::class.java.getDeclaredField("isClaimed").apply { isAccessible = true }.setBoolean(AppGraph.launchGate, false)
-        AppGraph.launchGate.processStarted(isForPage)
-    }
+    private fun freshProcess(isForPage: Boolean = true) = AppGraph.launchGate.processStarted(isForPage)
 
     private val fromIcon = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(context, MAIN)
 
