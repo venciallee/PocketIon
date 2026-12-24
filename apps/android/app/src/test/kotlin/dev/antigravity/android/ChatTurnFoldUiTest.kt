@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.CHAT_TOP_STATUS_SLOT_KEY
 import dev.antigravity.android.ui.chat.CascadeChatScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.CascadeStep
@@ -24,6 +26,9 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.PlannerResponsePayload
 import dev.antigravity.shared.model.RunCommandPayload
+import dev.antigravity.shared.model.StepPlanItem
+import dev.antigravity.shared.model.StepPlanPayload
+import dev.antigravity.shared.model.StepPlanStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -126,6 +131,9 @@ class ChatTurnFoldUiTest {
     private fun top(text: String): Dp =
         composeRule.onNodeWithText(text, substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot().top
 
+    private fun left(text: String): Dp =
+        composeRule.onNodeWithText(text, substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot().left
+
     private fun assertNear(expected: Dp, actual: Dp) =
         assertTrue("expected $expected, was $actual", (expected - actual).value in -1f..1f)
 
@@ -201,6 +209,68 @@ class ChatTurnFoldUiTest {
         settle()
         assertNear(line, lines()[0].getUnclippedBoundsInRoot().top)
         assertNear(answerBefore, top("Fixed, and the branch"))
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun theStatusOfAShortConversationStaysAtTheTop() {
+        val coordinator = open(work + answer, isRunning = false)
+        val list = composeRule.onNodeWithTag("chat-steps-list").getUnclippedBoundsInRoot()
+        val slot = composeRule.onNodeWithTag(CHAT_TOP_STATUS_SLOT_KEY).getUnclippedBoundsInRoot()
+        assertNear(list.top + 6.dp, slot.top)
+        assertTrue("the messages are not at the input box", top("Fix the race") > slot.bottom + 100.dp)
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun theToDoListIsUnderTheStepsWhileTheTurnRunsAndAfterIt() {
+        val plan = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Find the race", StepPlanStatus.DONE),
+                StepPlanItem("Add a test", StepPlanStatus.IN_PROGRESS),
+            ),
+        )
+        val steps = listOf(
+            user(24, "Fix the race"),
+            command(26, "make"),
+            step(27, CortexStepType.EPHEMERAL_MESSAGE).copy(stepPlan = plan),
+        )
+        val coordinator = open(steps, isRunning = true)
+        // The running line may name the current item; the finished one is only in the list.
+        composeRule.onNodeWithText("Find the race", useUnmergedTree = true).assertDoesNotExist()
+
+        lines()[0].performClick()
+        settle()
+        composeRule.onNodeWithText("Find the race", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue("the list is above the line", top("Find the race") > lines()[0].getUnclippedBoundsInRoot().top)
+        val inset = left("Find the race")
+
+        composeRule.runOnIdle { coordinator.show(steps + answer, isRunning = false) }
+        settle()
+        if (composeRule.onAllNodesWithText("Find the race", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+            lines()[0].performClick()
+            settle()
+        }
+        composeRule.onNodeWithText("Find the race", useUnmergedTree = true).assertIsDisplayed()
+        assertNear(inset, left("Find the race"))
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun aToDoListWithoutStepsOpensFromTheLiveLineToo() {
+        val plan = StepPlanPayload(steps = listOf(StepPlanItem("Find the race", StepPlanStatus.PENDING)))
+        val coordinator = open(
+            listOf(user(24, "Fix the race"), step(25, CortexStepType.EPHEMERAL_MESSAGE).copy(stepPlan = plan)),
+            isRunning = true,
+        )
+        assertEquals(1, lines().fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Find the race", useUnmergedTree = true).assertDoesNotExist()
+        lines()[0].performClick()
+        settle()
+        composeRule.onNodeWithText("Find the race", useUnmergedTree = true).assertIsDisplayed()
+        lines()[0].performClick()
+        settle()
+        composeRule.onNodeWithText("Find the race", useUnmergedTree = true).assertDoesNotExist()
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 

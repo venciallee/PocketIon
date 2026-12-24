@@ -15,10 +15,14 @@ import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlin.test.Test
@@ -441,6 +445,63 @@ class HistoryPaginationTopStateMachineTest {
                     engine.close()
                 }
             }
+        }
+    }
+
+    @Test
+    fun testAPageThatNeverComesEndsInARetryInsteadOfLoadingForever() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val clock = { testScheduler.currentTime }
+        val engine = ChatHistoryScrollPagingEngine(
+            policy = ChatHistoryPagingPolicy(monotonicClockMs = clock),
+            monotonicClockMs = clock,
+            dispatcher = dispatcher,
+            readCoordinator = ReadRequestCoordinator(monotonicClockMs = clock, dispatcher = dispatcher),
+            taskScheduler = UnifiedTaskNetworkScheduler(clockMs = clock),
+        )
+        try {
+            val cid = "cas-stuck-page"
+            var isStuck = true
+            val transport = RecordingPagingTransport(
+                scope = defaultScope(cascadeId = cid),
+                env = healthyWifiEnv(pageSteps = 50),
+                initialVisible = makeSteps(cid, 200 until 250),
+            ) { interval, _ ->
+                if (isStuck) awaitCancellation()
+                makeSteps(cid, interval.startIndex until interval.endIndexExclusive)
+            }
+            fun page(source: ChatHistoryTriggerSource) = ChatHistoryPageRequest(
+                cascadeId = cid,
+                beforeStepIndex = 200,
+                pageSize = 50,
+                knownStepCount = 250,
+                triggerSource = source,
+                applyToVisibleTimeline = source == ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
+            )
+
+            // A silent prefetch that never got its turn leaves nothing behind.
+            assertFailsWith<AntigravityRpcError.HttpError> {
+                engine.requestEarlierHistoryPage(page(ChatHistoryTriggerSource.SCROLL_PROGRESS), transport)
+            }
+            assertEquals(HistoryPaginationPhase.IDLE, transport.topStateEvents.last().phase)
+
+            val startedAtMs = testScheduler.currentTime
+            val error = assertFailsWith<AntigravityRpcError.HttpError> {
+                engine.requestEarlierHistoryPage(page(ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY), transport)
+            }
+            assertEquals(504, error.statusCode)
+            assertEquals(ChatHistoryPagingConstants.PAGE_WAIT_DEADLINE_MS, testScheduler.currentTime - startedAtMs)
+            assertEquals(HistoryPaginationPhase.RETRYABLE_ERROR, transport.topStateEvents.last().phase)
+            assertEquals(false, transport.explicitLoadingEvents.last())
+
+            // By the time the user taps retry, the stuck request is gone.
+            delay(1_000L)
+            isStuck = false
+            val retried = engine.requestEarlierHistoryPage(page(ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY), transport)
+            assertTrue(retried.appliedToVisibleTimeline)
+            assertEquals(HistoryPaginationPhase.IDLE, transport.topStateEvents.last().phase)
+        } finally {
+            engine.close()
         }
     }
 

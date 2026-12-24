@@ -273,20 +273,20 @@ def anatomy():
 
 # ---------------------------------------------------------------- the plan's marks
 def plan_mark(th, plat, state, live=False):
-    """One step of the plan. state: done / now / failed / skipped / todo. live: the box above the live line; otherwise the
-    list in the opened work line, where the turn is over and a step that was in progress is one that isn't done."""
-    t, s = T[th], 16 if live else 15
-    mut, coral, sw = t['muted'], tone(th, 'coral', True), 1.4 if live else 1.5
+    """One step of the plan. state: done / now / failed / skipped / todo. live: the turn still runs; once it is over, a
+    step that was in progress is one that isn't done."""
+    t, s = T[th], 15
+    mut, coral, sw = t['muted'], tone(th, 'coral', True), 1.5
     ring_ = lambda c, inner='': (f'<span style="width: {s}px; height: {s}px; border-radius: 50%; border: {sw}px solid {c}; box-sizing: border-box; {"display: flex; align-items: center; justify-content: center; " if inner else ""}flex: none">{inner}</span>')
     line = lambda d, c, n=9: f'<svg width="{n}" height="{n}" viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="4" stroke-linecap="round" aria-hidden="true" style="flex: none"><path d="{d}"/></svg>'
     if state == 'done':
-        return ring_(mut, ic('check', 10, mut, 3)) if live else (
+        return (
             f'<span style="width: 15px; height: 15px; border-radius: 50%; background: {rgba(t["ink"], .1)}; display: flex; align-items: center; justify-content: center; flex: none">{ic("check", 9, t["sec"], 3.2)}</span>')
     if state == 'now' and live:
         if plat == 'and':
-            return arc(th, 16, 1.8, t['ink'])
+            return arc(th, 15, 1.8, t['ink'])
         d = f'<span style="width: 3.2px; height: 3.2px; border-radius: 50%; background: {t["ink"]}"></span>'
-        return f'<span style="width: 16px; height: 16px; display: grid; grid-template-columns: 3.2px 3.2px; gap: 2.6px; place-content: center; flex: none">{d * 4}</span>'
+        return f'<span style="width: 15px; height: 15px; display: grid; grid-template-columns: 3.2px 3.2px; gap: 2.6px; place-content: center; flex: none">{d * 4}</span>'
     if state == 'failed':
         if plat == 'and':
             return f'<svg width="{s}" height="{s}" viewBox="2 2 20 20" fill="none" stroke="{coral}" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="flex: none"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.6M12 16h.01"/></svg>'
@@ -301,13 +301,12 @@ PLAN = [('done', 'Done', 'Find the race'), ('now', 'In progress', 'Fix it, with 
 
 def plan_list(th, plat, live):
     t, coral = T[th], tone(th, 'coral', True)
-    fs = (13 if plat == 'ios' else 14) if live else SZ[plat]['fs']
-    col = lambda s: coral if s == 'failed' else (t['ink'] if s == 'now' else t['muted']) if live else (t['muted'] if s in ('done', 'skipped') else t['body'])
-    rows = ''.join(f'<span style="display: flex; align-items: center; gap: {10 if live else 8}px; height: 28px; font-size: {fs}px; color: {col(s)}; {"text-decoration: line-through;" if s == "skipped" else ""}">'
+    fs = SZ[plat]['fs']
+    col = lambda s: coral if s == 'failed' else t['muted'] if s in ('done', 'skipped') else t['ink'] if s == 'now' and live else t['body']
+    rows = ''.join(f'<span style="display: flex; align-items: center; gap: 8px; height: 28px; font-size: {fs}px; color: {col(s)}; {"text-decoration: line-through;" if s == "skipped" else ""}">'
                    f'{plan_mark(th, plat, s, live)}{x}</span>' for s, _, x in PLAN)
     fam = 'Inter, system-ui, sans-serif' if plat == 'ios' else 'Roboto, Inter, system-ui, sans-serif'
-    box = f'border: 1px solid {t["hair2"]}; border-radius: 14px; padding: 6px 12px' if live else 'padding: 7px 0 7px 3px'
-    return f'<div style="flex: 1; min-width: 0; box-sizing: border-box; {box}; font-family: {fam}; display: flex; flex-direction: column">{rows}</div>'
+    return f'<div style="flex: 1; min-width: 0; box-sizing: border-box; padding: 7px 0 7px 3px; font-family: {fam}; display: flex; flex-direction: column">{rows}</div>'
 
 
 def plan_block():
@@ -318,8 +317,8 @@ def plan_block():
                                      f'<div style="display: flex; gap: 20px"><span style="width: 92px; flex: none"></span>{cap("iPhone")}{cap("Android")}</div>'
                                      f'<div style="display: flex; gap: 20px">{lab}{plan_list("dark", "ios", live)}{plan_list("dark", "and", live)}</div></div>')
     return (f'<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 24px"><div style="font-size: 13px; font-weight: 700; margin-bottom: -14px">Plan marks</div>'
-            + part('While the turn runs:', 'one box right above the live line. The step in progress is the one bright line.', True)
-            + part('When the turn is over:', 'the same steps without a box, in the opened “Worked for …”. A step that was still in progress shows as not done.', False) + '</div>')
+            + part('While the turn runs:', 'first under the live line once that is tapped, no box. The step in progress is the one bright line.', True)
+            + part('When the turn is over:', 'the same list in the same place, under “Worked for …”. A step that was still in progress shows as not done.', False) + '</div>')
 
 
 rules = [('One line', 'Every row is one line (lineLimit 1). Long objects truncate in the middle (bucket_ref…test.go) so the extension stays; the sentence never wraps under the rail.'),

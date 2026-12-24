@@ -2966,7 +2966,7 @@ class AndroidInteractiveE2eTest {
                             thinkingDurationSeconds = 4.0,
                         ),
                     ),
-                    // Turn 2 (Active running): expanded TODO card + live focus row
+                    // Turn 2 (Active running): a live focus line that opens the to-do list
                     CascadeStep(
                         cascadeId = cid,
                         stepIndex = 7,
@@ -3047,9 +3047,16 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("$ ./gradlew test", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Active Turn 2 (UE v3 Simple): hairline Plan box + live line (no top status strip)
+        // Active Turn 2: one live line (no top status strip). The to-do list waits inside, as in a finished turn.
         if (listExists) {
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("card-step-plan-$cid-group-8"))
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$cid-group-8"))
+        }
+        composeRule.onNodeWithTag("card-step-plan-$cid-group-8", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Watch CI checks", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("row-worked-for-$cid-group-8", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        if (listExists) {
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Watch CI checks"))
         }
         composeRule.onNodeWithTag("card-step-plan-$cid-group-8", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Watch CI checks", useUnmergedTree = true).assertIsDisplayed()

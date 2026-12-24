@@ -1382,6 +1382,7 @@ public struct CascadeChatViewController: View {
         hiddenPrefixCount: Int,
         bufferedCachedSteps: Int,
         showExplicitLoadEarlierPill: Bool,
+        isSlow: Bool,
         scrollProxy: ScrollViewProxy,
         allItemIds: [String],
         firstRenderedItemId: String?
@@ -1405,7 +1406,7 @@ public struct CascadeChatViewController: View {
                 .accessibilityIdentifier("chat-beginning-of-conversation")
 
             case .loadingLocalDelayed, .loadingRemote:
-                let loadingLabel: String = (topState.phase == .loadingRemote && isHistoryPageLoadSlow)
+                let loadingLabel: String = (topState.phase == .loadingRemote && isSlow)
                     ? lang.t("Slow network · Loading earlier messages...", "网络较慢，正在加载更早消息...")
                     : lang.t("Loading earlier messages...", "正在加载更早消息...")
                 let accessibilityId = (topState.phase == .loadingLocalDelayed)
@@ -1623,7 +1624,10 @@ public struct CascadeChatViewController: View {
                     hiddenPrefixCount: hiddenPrefixCount,
                     bufferedCachedSteps: bufferedCachedSteps,
                     earlierCount: firstStepIdx,
-                    showExplicitLoadEarlierPill: showExplicitLoadEarlierPill
+                    showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
+                    isSlow: isHistoryPageLoadSlow,
+                    isPinnedToTop: !isTimelineContentScrollable
+                        && (resolvedTopPaginationState.phase != .idle || showExplicitLoadEarlierPill)
                 )
             )
         }
@@ -1691,12 +1695,17 @@ public struct CascadeChatViewController: View {
                 // Waiting turns are paused for user approval: keep prior steps folded behind the
                 // "Worked for" header directly above the amber "Waiting for you" row (Android parity).
                 let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreamingForDisplay && !isTurnWaitingForApproval
+                var headerMetadata = metadata
+                if isActivelyStreamingTrailing, currentStep == nil, headerMetadata.latestFocus == nil {
+                    // A plan and no step yet: the turn's focus came with an earlier group.
+                    headerMetadata.latestFocus = store.activeTurnLatestFocus
+                }
                 entries.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
                         stepCount: stepCount,
                         hasActiveStep: hasActiveStep,
-                        metadata: metadata,
+                        metadata: headerMetadata,
                         currentStep: currentStep,
                         resolvedOutcome: resolvedEvidenceOutcome(
                             metadata: metadata,
@@ -1704,7 +1713,7 @@ public struct CascadeChatViewController: View {
                         ),
                         isExpanded: isExpanded,
                         isTrailingItem: isTrailingItem,
-                        isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
+                        isOpen: store.expandedEvidenceGroupIds.contains(groupId),
                         isActivelyStreamingTrailing: isActivelyStreamingTrailing
                     )
                 )
@@ -1858,6 +1867,8 @@ public struct CascadeChatViewController: View {
         hasher.combine(hasUnloadedServerHistoryPrefix)
         hasher.combine(showExplicitLoadEarlierPill)
         hasher.combine(resolvedTopPaginationState)
+        hasher.combine(isHistoryPageLoadSlow)
+        hasher.combine(isTimelineContentScrollable)
         hasher.combine(activeEarlierHistoryFailure?.message)
         hasher.combine(renderedRowsCount)
         hasher.combine(store.isCascadeStreamingForDisplay)
@@ -1880,7 +1891,6 @@ public struct CascadeChatViewController: View {
         hasher.combine(store.expandedEvidenceGroupIds.count)
         hasher.combine(store.collapsedLiveEvidenceGroupIds.count)
         hasher.combine(store.additionalEvidenceStepsByGroup)
-        hasher.combine(store.expandedStepPlanGroupIds.count)
         hasher.combine(backgroundCount)
         hasher.combine(store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0)
         hasher.combine(store.activeSummary?.hasRunningSubagents == true)
@@ -1910,9 +1920,10 @@ public struct CascadeChatViewController: View {
             case .evidenceLiveStatusRow, .evidenceWaitingRow, .trailingLiveRunning:
                 return true
             case .evidenceGroupHeader(
-                _, _, _, _, let currentStep, _, _, let isTrailing, _, let isActivelyStreamingTrailing
+                _, _, _, let metadata, let currentStep, _, _, let isTrailing, _, let isActivelyStreamingTrailing
             ):
-                return isTrailing && isActivelyStreamingTrailing && currentStep != nil
+                let hasPlan = !(metadata.stepPlan?.steps.isEmpty ?? true)
+                return isTrailing && isActivelyStreamingTrailing && (currentStep != nil || hasPlan)
             default:
                 return false
             }
@@ -2031,6 +2042,45 @@ public struct CascadeChatViewController: View {
             }
         )
         .antigravitySoftTopScrollEdge(fadeHeight: 24)
+        .overlay(alignment: .top) {
+            pinnedHistoryTopStatus(
+                timelineEntries.first,
+                topInset: effectiveTopInset,
+                scrollProxy: scrollProxy,
+                allItemIds: allItemIds,
+                firstRenderedItemId: firstRenderedItemId
+            )
+        }
+    }
+
+    /// The status about earlier messages, right under the header, while the messages themselves are too few to reach it.
+    @ViewBuilder
+    private func pinnedHistoryTopStatus(
+        _ entry: ChatTimelineEntry?,
+        topInset: CGFloat,
+        scrollProxy: ScrollViewProxy,
+        allItemIds: [String],
+        firstRenderedItemId: String?
+    ) -> some View {
+        // A pull shows its own indicator in the same place.
+        if !isPullRefreshing,
+           case .historyTopStatusSlot(
+               let topState, let hiddenPrefix, let bufferedCached, _, let showExplicitPill, let isSlow, isPinnedToTop: true
+           ) = entry {
+            historyTopStatusSlotView(
+                topState: topState,
+                hiddenPrefixCount: hiddenPrefix,
+                bufferedCachedSteps: bufferedCached,
+                showExplicitLoadEarlierPill: showExplicitPill,
+                isSlow: isSlow,
+                scrollProxy: scrollProxy,
+                allItemIds: allItemIds,
+                firstRenderedItemId: firstRenderedItemId
+            )
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .antigravityReadableContentWidth()
+            .padding(.top, topInset)
+        }
     }
     #endif
 
@@ -2080,12 +2130,18 @@ public struct CascadeChatViewController: View {
         firstRenderedItemId: String?
     ) -> some View {
         switch entry {
-        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill):
+        case .historyTopStatusSlot(_, _, _, _, _, _, isPinnedToTop: true):
+            // Drawn over the list instead (`pinnedHistoryTopStatus`); the row keeps its height.
+            Color.clear
+                .frame(height: Self.topStatusSlotHeight)
+                .accessibilityHidden(true)
+        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill, let isSlow, _):
             historyTopStatusSlotView(
                 topState: topState,
                 hiddenPrefixCount: slotHiddenPrefix,
                 bufferedCachedSteps: slotBufferedCached,
                 showExplicitLoadEarlierPill: slotShowExplicitPill,
+                isSlow: isSlow,
                 scrollProxy: scrollProxy,
                 allItemIds: allItemIds,
                 firstRenderedItemId: firstRenderedItemId
@@ -2262,7 +2318,7 @@ public struct CascadeChatViewController: View {
             let resolvedOutcome,
             let isExpanded,
             let isTrailingItem,
-            let isPlanExpanded,
+            let isOpen,
             let isActivelyStreamingTrailing
         ):
             let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
@@ -2274,7 +2330,7 @@ public struct CascadeChatViewController: View {
                 currentStep: currentStep,
                 resolvedOutcome: resolvedOutcome,
                 isExpanded: isExpanded,
-                isPlanExpanded: isPlanExpanded,
+                isOpen: isOpen,
                 isTrailingItem: isTrailingItem,
                 isCascadeStreaming: isActivelyStreamingTrailing,
                 shouldAnimateLive: shouldAnimateLive,
@@ -2284,10 +2340,6 @@ public struct CascadeChatViewController: View {
                 onToggleExpanded: {
                     scrollBookkeeping.timelineController?.holdTappedRow(groupId)
                     store.toggleEvidenceGroupExpanded(groupId: groupId)
-                },
-                onTogglePlanExpanded: {
-                    scrollBookkeeping.timelineController?.holdTappedRow(groupId)
-                    store.toggleStepPlanExpanded(groupId: groupId)
                 },
                 onOpenPlanReview: {
                     store.currentRoute = .planReview
@@ -2566,7 +2618,8 @@ public struct CascadeChatViewController: View {
             }
             guard isTrailingItem && store.isCascadeStreamingForDisplay else { return false }
             let hasFocus = !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            return currentStep != nil || hasFocus || hasActiveStep
+            let hasPlan = !(metadata.stepPlan?.steps.isEmpty ?? true)
+            return currentStep != nil || hasFocus || hasActiveStep || hasPlan
         }()
         let hasQueuedOutbox = store.activeSteps.contains(where: \.isQueuedInOutbox)
         guard let liveStatus = CascadeDisplayItem.resolveTrailingLiveStatus(
@@ -2928,7 +2981,8 @@ public struct CascadeChatViewController: View {
                             .antigravityReadableContentWidth()
                             .background(
                                 ChatScrollViewPullToRefreshBridge(
-                                    isEnabled: pullToRefreshPolicy.isRefreshControlEnabled
+                                    isEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
+                                    contentTop: effectiveTopInset
                                 ) {
                                     await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
                                 }
@@ -5922,6 +5976,8 @@ private struct CascadeAutocompleteOverlay: View {
 /// (never resetting scroll position) and without showing a phantom spinner while loading.
 private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
     let isEnabled: Bool
+    /// The header lies over the list, and the content starts below it.
+    let contentTop: CGFloat
     var onAttachScrollView: ((UIScrollView?) -> Void)? = nil
     let action: @MainActor () async -> Void
 
@@ -6042,6 +6098,7 @@ private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
         context.coordinator.isEnabled = isEnabled
         context.coordinator.onAttachScrollView = onAttachScrollView
         context.coordinator.action = action
+        context.coordinator.refreshControl.contentTop = contentTop
         context.coordinator.sync(from: uiView)
     }
 
@@ -6070,7 +6127,10 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         hiddenPrefixCount: Int,
         bufferedCachedSteps: Int,
         earlierCount: Int,
-        showExplicitLoadEarlierPill: Bool = false
+        showExplicitLoadEarlierPill: Bool = false,
+        isSlow: Bool = false,
+        /// A short conversation: the messages are down at the input box, the status stays under the header.
+        isPinnedToTop: Bool = false
     )
     case singleStep(
         step: CascadeStep,
@@ -6096,7 +6156,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         resolvedOutcome: CascadeEvidenceGroupOutcome,
         isExpanded: Bool,
         isTrailingItem: Bool,
-        isPlanExpanded: Bool,
+        isOpen: Bool,
         isActivelyStreamingTrailing: Bool
     )
     case toolGroup(String, ToolGroupSummary, Bool, EvidenceRowPosition)
@@ -6587,6 +6647,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         if abs(collectionView.verticalScrollIndicatorInsets.top - topContentInset) > 0.5 {
             collectionView.verticalScrollIndicatorInsets.top = topContentInset
         }
+        refreshControlInstance?.visibleTopInset = topContentInset + safeTopInset
         let minY = -(top + safeTopInset)
         guard !isRefreshing, !isAdjustingContentOffset, !collectionView.isTracking, !collectionView.isDecelerating,
               room > topContentInset || collectionView.contentOffset.y < minY,
@@ -7575,6 +7636,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         guard let collectionView else { return }
         self.canSupportPullToRefresh = canSupport
         self.isPullToRefreshEnabled = isEnabled
+        defer {
+            // A pull that would refresh nothing shows nothing.
+            refreshControlInstance?.isOrbSuppressed = !isEnabled && !isPerformingRefresh
+        }
         if canSupport {
             if refreshControlInstance == nil {
                 let rc = AntigravityRefreshControl()
@@ -7729,9 +7794,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 onOcclusionChanged?(occluded)
             }
         }
+        // From the header down, not from the current inset: that one also holds the room above a short conversation
+        // and the height of a running refresh.
         let visibleViewportHeight = max(
             1,
-            collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom
+            collectionView.bounds.height - topContentInset - safeTopInset - collectionView.adjustedContentInset.bottom
         )
         let scrollable = collectionView.contentSize.height > visibleViewportHeight + 2
         if lastReportedScrollable != scrollable {

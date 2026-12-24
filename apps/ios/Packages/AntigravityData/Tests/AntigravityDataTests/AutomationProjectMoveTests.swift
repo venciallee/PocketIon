@@ -12,21 +12,21 @@ final class AutomationProjectMoveTests: XCTestCase {
         super.tearDown()
     }
 
+    /// A new store for each save: a save reads the list again in the background, and this computer answers with an
+    /// empty one. Read before the next save, it would take the automation away.
     func testTheProjectIsSentOnlyWhenItChanged() async throws {
-        let store = makeStore()
-
-        let didSave = await save(in: store, projectSlug: "ledger-svc", projectId: "p1")
+        let didSave = await save(in: makeStore(), projectSlug: "ledger-svc", projectId: "p1")
         XCTAssertTrue(didSave)
         XCTAssertEqual(ProjectMoveMockURLProtocol.host.actions, ["SIDECAR_ACTION_UPDATE"])
 
         ProjectMoveMockURLProtocol.host.reset()
-        let didMove = await save(in: store, projectSlug: "web-console", projectId: "p2")
+        let didMove = await save(in: makeStore(), projectSlug: "web-console", projectId: "p2")
         XCTAssertTrue(didMove)
         XCTAssertEqual(ProjectMoveMockURLProtocol.host.actions, ["SIDECAR_ACTION_UPDATE", "SIDECAR_ACTION_SET_PROJECT"])
         XCTAssertEqual(ProjectMoveMockURLProtocol.host.lastProjectId, "p2")
 
         ProjectMoveMockURLProtocol.host.reset()
-        let didWiden = await save(in: store, projectSlug: "All projects", projectId: nil, allProjects: true)
+        let didWiden = await save(in: makeStore(), projectSlug: "All projects", projectId: nil, allProjects: true)
         XCTAssertTrue(didWiden)
         XCTAssertEqual(
             ProjectMoveMockURLProtocol.host.actions,

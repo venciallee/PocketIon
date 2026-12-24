@@ -5546,7 +5546,7 @@ extension AntigravitySessionStore {
         earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
         let scope = currentPagingScopeKey(for: cascadeId)
         historyPagingEngine.clearFailureBoundary(scope: scope)
-        setHistoryPaginationTopState(historyPagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+        setHistoryPaginationTopState(historyPagingEngine.topStateFor(scope: scope), for: cascadeId)
     }
 
     /// Cancels any in-flight speculative prefetch waiter task without cancelling explicit P1 user loads
@@ -5571,7 +5571,7 @@ extension AntigravitySessionStore {
             let scope = currentPagingScopeKey(for: cancelledCid)
             let tier = currentNetworkBudget().tier
             historyPagingEngine.markRemoteRequestCancelled(scope: scope, range: nil, networkTier: tier)
-            setHistoryPaginationTopState(historyPagingEngine.topStateFor(cascadeId: cancelledCid), for: cancelledCid)
+            setHistoryPaginationTopState(historyPagingEngine.topStateFor(scope: scope), for: cancelledCid)
             kmpEngine?.cancelSpeculativeHistoryPrefetch(cascadeId: cancelledCid, reason: reason)
         }
     }
@@ -5672,6 +5672,7 @@ extension AntigravitySessionStore {
             processOnlyInitialBackfillAttemptedKeys.insert(dedupKey)
             if processOnlyInitialBackfillAttemptedKeys.count > 64 {
                 processOnlyInitialBackfillAttemptedKeys.removeAll(keepingCapacity: true)
+                processOnlyInitialBackfillRestartedKeys.removeAll(keepingCapacity: true)
                 processOnlyInitialBackfillAttemptedKeys.insert(dedupKey)
             }
             processOnlyInitialBackfillTask?.cancel()
@@ -5713,8 +5714,19 @@ extension AntigravitySessionStore {
                     let updatedSteps = self.stepsByCascadeId[cascadeId] ?? []
                     if (updatedSteps.first?.stepIndex ?? effectiveBoundary) >= effectiveBoundary,
                        self.earlierHistoryLoadFailureByCascadeId[cascadeId] == nil {
-                        // The page was cancelled (chat exit, background), not answered: let the next open try again.
-                        self.processOnlyInitialBackfillAttemptedKeys.remove(dedupKey)
+                        // The page was cancelled or dropped, not answered. After the user left (another chat, background)
+                        // the next open tries again. With the chat still open every live update asks for this backfill,
+                        // so it runs one more time only: "Load earlier messages" is there to go on by hand.
+                        let didLeaveChat = Task.isCancelled
+                            || self.activeCascadeId != cascadeId
+                            || !self.isAppInForegroundForPaging
+                            || self.isNetworkingSuspended
+                        if didLeaveChat {
+                            self.processOnlyInitialBackfillRestartedKeys.remove(dedupKey)
+                            self.processOnlyInitialBackfillAttemptedKeys.remove(dedupKey)
+                        } else if self.processOnlyInitialBackfillRestartedKeys.insert(dedupKey).inserted {
+                            self.processOnlyInitialBackfillAttemptedKeys.remove(dedupKey)
+                        }
                     }
                     guard !Task.isCancelled, self.activeCascadeId == cascadeId else { break }
                     guard StepWindowMetrics.needsProcessOnlyInitialBackfill(updatedSteps) else { break }
@@ -5995,7 +6007,7 @@ extension AntigravitySessionStore {
             triggerSource: triggerSource,
             oldestLoadedStepIndex: oldestLoadedIndex
         )
-        setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+        setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
         let startedMs = pagingEngine.nowMonotonicMs()
         let capturedHostGen = hostSwitchGeneration
         let capturedDataVersion = scope.dataVersion
@@ -6009,7 +6021,10 @@ extension AntigravitySessionStore {
                 : store.speculativeHistoryPrefetchTaskToken != taskToken
             guard !isSuperseded else { return }
             pagingEngine.markRemoteRequestCancelled(scope: scope, range: requestedInterval, networkTier: networkTier)
-            store.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+            store.setHistoryPaginationTopState(
+                pagingEngine.topStateFor(scope: store.currentPagingScopeKey(for: cascadeId)),
+                for: cascadeId
+            )
         }
 
         let task = Task { @MainActor [weak self] in
@@ -6196,7 +6211,7 @@ extension AntigravitySessionStore {
                             message: "No earlier messages returned."
                         )
                     }
-                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
                     return
                 }
                 let estimatedBytes = Int64(fetchedPage.count) * self.adaptiveNetworkTracker.currentEwmaBytesPerStep(cascadeId: cascadeId)
@@ -6230,7 +6245,7 @@ extension AntigravitySessionStore {
                             message: "No earlier messages returned."
                         )
                     }
-                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
                     return
                 }
 
@@ -6272,7 +6287,7 @@ extension AntigravitySessionStore {
                         estimatedBytes: estimatedBytes,
                         revealedImmediately: false
                     )
-                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
                     // When multi-page lead (`depth >= 2`) is active on idle entry, silently chain page 2
                     // into the range cache once this task's defer clears `speculativeHistoryPrefetchTask`.
                     if triggerSource == .postEntryIdle,
@@ -6366,7 +6381,7 @@ extension AntigravitySessionStore {
                             message: "Could not safely merge earlier messages. Tap to retry."
                         )
                     }
-                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
                     return
                 }
 
@@ -6398,7 +6413,7 @@ extension AntigravitySessionStore {
                             message: "No earlier messages returned."
                         )
                     }
-                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
                     return
                 }
 
@@ -6439,7 +6454,7 @@ extension AntigravitySessionStore {
                     failedBoundary: nil
                 ) && postDisplayCount > 0
                     ? HistoryPaginationTopState(phase: .exhaustedEarliest, isAtTopBoundary: true)
-                    : pagingEngine.topStateFor(cascadeId: cascadeId)
+                    : pagingEngine.topStateFor(scope: scope)
                 self.setHistoryPaginationTopState(postTopState, for: cascadeId)
                 // Conveyor-belt replenish: after an explicit page lands while the user is scrolled up
                 // browsing history, silently buffer the next lead page ahead so further upward scroll hits 0ms cache.
@@ -6512,7 +6527,7 @@ extension AntigravitySessionStore {
                         message: formatted
                     )
                 }
-                self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+                self.setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
             }
         }
 
