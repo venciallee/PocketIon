@@ -13,6 +13,7 @@ hand and says what to write instead. Which words, times and parts it looks for i
     python3 verification/verify_ui_standard.py --self-test
 
 The baseline only goes down: a file may not gain a hand-written value, and `--update` refuses to raise a count.
+The token files themselves have no baseline: the names in TOKENS take their value from the data, or the check fails.
 Escape hatch for a real exception: `// ui-standard-allow: <rule-id> <why>` on the line or the one above it.
 """
 
@@ -74,6 +75,38 @@ AND_POPUP_USE = {"AntigravityMaterialSheetContainer": "PocketIonModalSheet", "Mo
 DP_RE = re.compile(NUM + r"\.dp")
 
 SPACE = (2, 4, 6, 8, 12, 16, 20, 24, 32)
+
+# Names the pages use whose value comes from the data, so that one number changes in one file: file → where → names.
+_MODES = ("Dark", "Light")
+_FADES = ("Sheet", "Navigation", "LiveUpdate", "Disclosure", "Composer", "Voice", "ModelSwitch")
+TOKENS: dict[str, dict[str, tuple[str, ...]]] = {
+    "apps/ios/SharedUI/DesignSystem/PocketIonTokens.swift": {
+        "PocketIonPalette": tuple(n + m for n in ("canvas", "card", "bubble", "well", "code", "ink", "body", "secondary", "muted", "ionBlue") for m in _MODES)
+        + ("amberDark", "amberLightSwatch", "amberLightText", "emeraldDark", "emeraldLightSwatch", "emeraldLightText")
+        + ("coralDarkSwatch", "coralDarkGlyph", "coralLightSwatch", "coralLightText"),
+        "PocketIonSpacing": ("screenHorizontalPadding", "rowLeadingInset", "rowTrailingInset", "rowLeadToTextGap", "sectionGap", "rowLeadSlotWidth", "listRowHeightSingle", "listRowHeightSubtitle"),
+        "PocketIonRadii": ("card", "groupInSheet", "codeBlock", "inlineChip", "sheet"),
+        "IconSize": ("inline", "badge", "row", "toolbar"),
+        "Button": ("fullWidthHeight", "regularHeight", "compactHeight"),
+        "FilterPill": ("height",),
+    },
+    "apps/ios/SharedUI/DesignSystem/AntigravityMotion.swift": {
+        "PocketIonMotionSpec": tuple(f"{n}Spring{v}" for n in ("press", "expandHeight", "collapseHeight", "composerHeight") for v in ("Response", "Damping"))
+        + ("reduceMotionCrossfadeDuration", "sheetReduceMotionFadeDuration", "pageReduceMotionFadeDuration", "expandReduceMotionFadeDuration")
+        + ("loadingShowDelaySeconds", "loadingMinVisibleSeconds"),
+    },
+    "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/theme/PocketIonStyleTokens.kt": {
+        "PocketIonSpacing": ("screenHorizontal", "cardInnerPadding", "sectionGap", "androidRowLeadToTextGap", "androidRowLeadSlotWidth", "androidRowSingleLineHeight", "androidRowTwoLineHeight"),
+        "PocketIonRadii": ("card", "codeBlock", "xs4", "sheet"),
+        "PocketIonComponentMetrics": ("buttonMediumHeight", "minTouchTarget", "buttonSmallHeight", "filterPillHeight"),
+    },
+    "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/motion/AntigravityMotion.kt": {
+        "Loading": ("SHOW_DELAY_MS", "MIN_VISIBLE_MS"),
+        **{where: ("REDUCED_MOTION_FADE_MS",) for where in _FADES},
+    },
+}
+# Under Reduce Motion everything takes the same fade: a length typed right after the question is a second one. 0 and 1 ms are no fade.
+OTHER_FADE_RE = re.compile(r"\breduced?Motion\b\)?\s*(?:\?|->|\{)?\s*(?:return\s+)?(?:\.?\w+\(\s*)?(?:\w+\s*[:=]\s*)?(\d+(?:\.\d+)?)")
 
 
 def _ios_text(size: float, weight: str | None) -> str:
@@ -295,6 +328,47 @@ def check_parts(rel: str, text: str) -> list[Finding]:
     return out
 
 
+def _from_data(body: str, name: str) -> tuple[bool, str]:
+    """Does this name take its value from the data, itself or through another name of the same place? And what it says."""
+    seen: set[str] = set()
+    said = "missing"
+    while name not in seen:
+        seen.add(name)
+        m = re.search(r"\b(?:let|val)\s+" + name + r"\b[^=\n]*=\s*([^\n]+)", body)
+        if not m:
+            return False, said
+        said = m.group(1).rstrip(" ,") if said == "missing" else said
+        if re.search(r"\b(?:PocketIonSpec|UeSpec)\.", m.group(1)):
+            return True, said
+        other = re.match(r"([A-Za-z_]\w*)\s*,?\s*(?://.*)?$", m.group(1))
+        if not other:
+            return False, said
+        name = other.group(1)
+    return False, said
+
+
+def check_tokens(rel: str, text: str, places: dict[str, tuple[str, ...]]) -> list[Finding]:
+    out: list[Finding] = []
+    rule = "ios-token" if rel.endswith(".swift") else "android-token"
+    for where, names in places.items():
+        start = re.search(r"\b(?:enum|class|object)\s+" + where + r"\b", text)
+        body = text[start.start():] if start else ""
+        for name in names:
+            ok, said = _from_data(body, name)
+            if not ok:
+                out.append(Finding(rule, rel, 0, f"{where}.{name} = {said}", "its value in specs/ue/ue-spec.json, through PocketIonSpec or UeSpec"))
+    if "/motion/" in rel or rel.endswith("Motion.swift"):
+        code = "\n".join(_code(line) for line in text.splitlines())
+        for m in OTHER_FADE_RE.finditer(code):
+            if float(m.group(1)) not in (0, 1):
+                out.append(Finding(rule, rel, code.count("\n", 0, m.start(1)) + 1, f"a fade of {m.group(1)} under Reduce Motion", "motion.base.fade, the one fade there is"))
+    return out
+
+
+def scan_tokens(root: Path) -> list[Finding]:
+    return [f for rel, places in TOKENS.items() for f in check_tokens(rel, (root / rel).read_text(encoding="utf-8"), places)]
+
+
 def scan(root: Path) -> list[Finding]:
     out: list[Finding] = []
     for base, ext in WORD_ROOTS:
@@ -393,6 +467,31 @@ def self_test() -> int:
     assert got == ["sessions", "会话", "$n min ago"], got
     got = [f.value for f in check_parts("x.swift", "ProgressView()\nProgressView(value: 0.5)\nprivate var topBar: some View {\nvar emptyStateCard: some View {")]
     assert got == ["ProgressView()", "var topBar", "var emptyStateCard"], got
+    tokens = '''
+        enum Radii {
+            static let card: CGFloat = PocketIonSpec.Corner.box
+            static let group: CGFloat = card
+            static let sheet: CGFloat = 44
+        }
+        enum Button { static let height: CGFloat = PocketIonSpec.Button.chip }
+        reduceMotion
+            ? .easeOut(duration: 0.15)
+            : .spring(response: 0.3)
+        .easeOut(duration: reduceMotion ? 0.12 : Spec.long)
+        reduceMotion ? .easeOut(duration: Spec.fade) : .easeOut(duration: 0.18)
+        .easeOut(duration: reduceMotion ? Spec.reduceMotionFade : 0.18)
+    '''
+    got = [f.value for f in check_tokens("Motion.swift", tokens, {"Radii": ("card", "group", "sheet", "gone"), "Button": ("height",)})]
+    assert got == ["Radii.sheet = 44", "Radii.gone = missing", "a fade of 0.15 under Reduce Motion", "a fade of 0.12 under Reduce Motion"], got
+    tokens = '''
+        data class Radii(val card: Dp = UeSpec.Corner.BOX.dp, val sheet: Dp = 28.dp)
+        reducedMotion -> tween(REDUCED_MOTION_FADE_MS)
+        reducedMotion -> tween(durationMillis = 150)
+        if (reducedMotion) tween(0) else tween(120)
+        tween(durationMillis = if (reducedMotion) 100 else 300)
+    '''
+    got = [f.value for f in check_tokens("ui/motion/x.kt", tokens.replace(", val", ",\n val"), {"Radii": ("card", "sheet")})]
+    assert got == ["Radii.sheet = 28.dp)", "a fade of 150 under Reduce Motion", "a fade of 100 under Reduce Motion"], got
     print("verify_ui_standard self-test passed")
     return 0
 
@@ -408,6 +507,14 @@ def main() -> int:
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+
+    # Not counted against the baseline: a token that types its number again is wrong at once
+    typed = scan_tokens(args.root)
+    if typed:
+        print("✗ A token has its own number again, so changing the data no longer changes the app:")
+        for f in typed:
+            print(f"  {f.file}{f':{f.line}' if f.line else ''}: {f.value} → {f.use}")
+        return 1
 
     found = [f for f in scan(args.root) if args.file in f.file]
     if args.list:
