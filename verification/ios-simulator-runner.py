@@ -454,6 +454,9 @@ def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_sta
         else:
             screens = [s.strip() for s in s_val.split(",") if s.strip()]
 
+    if args.skip_watch:
+        run_watchos_sim = False
+
     if args.skip_live_rpc:
         run_live_rpc = False
     elif args.run_live_rpc:
@@ -591,6 +594,9 @@ def main() -> None:
     parser.add_argument("--screens", default=None, help="Comma-separated UE state IDs, 'all', or 'none'")
     parser.add_argument("--skip-live-rpc", action="store_true", help="Skip Step 4 Live Connect-RPC App Handshake")
     parser.add_argument("--run-live-rpc", action="store_true", help="Force Step 4 Live Connect-RPC App Handshake")
+    parser.add_argument(
+        "--skip-watch", action="store_true", help="Skip the Apple Watch suite (CI runs it in its own job)"
+    )
     parser.add_argument("--base", default=None, help="Git base ref when using --mode auto")
     parser.add_argument("--head", default=None, help="Git head ref when using --mode auto")
     args = parser.parse_args()

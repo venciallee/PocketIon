@@ -199,6 +199,7 @@ def classify_file(path: str) -> dict[str, Any]:
         ".github/workflows/test-gap-guard.yml",
         ".github/workflows/macos-xcode-verify.yml",
         ".github/workflows/batch-e2e.yml",
+        ".github/workflows/watchos-e2e.yml",
         ".github/workflows/ios-duo-e2e.yml",
         ".github/workflows/ios-kmp-cache.yml",
         ".github/workflows/ios-kmp-cache-retry.yml",

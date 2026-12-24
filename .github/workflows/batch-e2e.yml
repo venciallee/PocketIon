@@ -212,9 +212,7 @@ jobs:
     runs-on: xcode-27
     # One full pass (KMP iOS tests ~15m + app/UI-test build ~22m + 15 XCUITests ~29m + device
     # build) already takes ~75m, so the old 75m ceiling cancelled every run before the XCUITest
-    # retry pass or Gate 3b could finish. The first run that got past the XCUITests (Batch on
-    # 64599d44) reached the Apple Watch suite at ~80m and needs ~30m more for the Watch boot,
-    # build, 11 Watch XCUITests with retries and screenshots, plus Gate 3b after that.
+    # retry pass or Gate 3b could finish. The Apple Watch suite runs in its own job below.
     # A green run still takes only as long as it needs.
     timeout-minutes: 150
     permissions:
@@ -312,14 +310,14 @@ jobs:
           fi
           python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
 
-      - name: "[Gate 3-5] Full Real iOS Simulator XCUITest + Live App RPC + Native Screenshots (+ WatchOS)"
+      - name: "[Gate 3-5] Full Real iOS Simulator XCUITest + Live App RPC + Native Screenshots"
         if: needs.adaptive-gatekeeper.outputs.run_ios_e2e == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true'
         run: |
           set -euo pipefail
           mkdir -p verification/output/real-simulator
           cp verification/output/batch-plan.json verification/output/real-simulator/batch-plan.json
           PYTHONUNBUFFERED=1 python3 verification/ios-simulator-runner.py \
-            --plan verification/output/batch-plan.json 2>&1 | tee verification/output/real-simulator/simulator-runner.log
+            --plan verification/output/batch-plan.json --skip-watch 2>&1 | tee verification/output/real-simulator/simulator-runner.log
 
       - name: "[Gate 3b] Verify iOS Device (iphoneos arm64) Compile & Link (CODE_SIGNING_ALLOWED=NO)"
         if: needs.adaptive-gatekeeper.outputs.run_ios_e2e == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true'
@@ -344,6 +342,14 @@ jobs:
           path: verification/output/real-simulator/
           if-no-files-found: warn
           retention-days: 14
+
+  batch-watchos-e2e:
+    name: Full Apple Watch E2E
+    needs: adaptive-gatekeeper
+    if: needs.adaptive-gatekeeper.outputs.should_run == 'true' && needs.adaptive-gatekeeper.outputs.run_watchos_sim == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/watchos-e2e.yml
 
   batch-android-e2e:
     name: Full Android R8 Release + 16KB + Roborazzi + KVM Emulator E2E
@@ -432,7 +438,7 @@ jobs:
 
   batch-verdict-and-issue-sync:
     name: Record Green Baseline Marker & Sync Regression Issue
-    needs: [adaptive-gatekeeper, batch-fast-and-esdd-e2e, batch-ios-kmp-e2e, batch-android-e2e]
+    needs: [adaptive-gatekeeper, batch-fast-and-esdd-e2e, batch-ios-kmp-e2e, batch-watchos-e2e, batch-android-e2e]
     if: always() && needs.adaptive-gatekeeper.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -452,6 +458,7 @@ jobs:
         env:
           FAST_RESULT: ${{ needs.batch-fast-and-esdd-e2e.result }}
           IOS_RESULT: ${{ needs.batch-ios-kmp-e2e.result }}
+          WATCH_RESULT: ${{ needs.batch-watchos-e2e.result }}
           ANDROID_RESULT: ${{ needs.batch-android-e2e.result }}
           HEAD_SHA: ${{ needs.adaptive-gatekeeper.outputs.head_sha }}
           IS_RELEASE: ${{ needs.adaptive-gatekeeper.outputs.is_release }}
@@ -460,7 +467,7 @@ jobs:
         run: |
           set -euo pipefail
           FAILED_JOBS=()
-          for pair in "batch-fast-and-esdd-e2e:${FAST_RESULT}" "batch-ios-kmp-e2e:${IOS_RESULT}" "batch-android-e2e:${ANDROID_RESULT}"; do
+          for pair in "batch-fast-and-esdd-e2e:${FAST_RESULT}" "batch-ios-kmp-e2e:${IOS_RESULT}" "batch-watchos-e2e:${WATCH_RESULT}" "batch-android-e2e:${ANDROID_RESULT}"; do
             job="${pair%%:*}"
             res="${pair##*:}"
             if [ "${res}" != "success" ] && [ "${res}" != "skipped" ]; then
