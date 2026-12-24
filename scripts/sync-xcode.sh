@@ -13,7 +13,8 @@
 #   bash scripts/sync-xcode.sh --clean --open   # Wipe stale .xcodeproj & DerivedData, then sync & open (keeps local signing)
 #   bash scripts/sync-xcode.sh --swift-only     # Fast Xcode sync without JDK/Gradle (pure-Swift fallback)
 #   bash scripts/sync-xcode.sh --rebuild-kmp    # Force rebuild of KMP AntigravityShared.xcframework
-#   bash scripts/sync-xcode.sh --install-hooks  # Auto-sync Xcode project after every `git pull`
+#   bash scripts/sync-xcode.sh --defer-kmp      # Regenerate .xcodeproj only; the next Xcode build refreshes the KMP XCFramework
+#   bash scripts/sync-xcode.sh --install-hooks  # Auto-sync Xcode project after `git pull` / branch switches (never runs Gradle)
 #   bash scripts/sync-xcode.sh --self-test      # Run offline unit checks (Linux & macOS)
 # ==============================================================================
 set -euo pipefail
@@ -43,6 +44,7 @@ OPEN_XCODE=0
 REBUILD_KMP=0
 RELEASE_KMP=0
 SWIFT_ONLY=0
+DEFER_KMP=0
 REQUIRE_KMP=0
 CLEAN_PROJECT=0
 INSTALL_HOOKS=0
@@ -66,6 +68,7 @@ Options:
   --rebuild-kmp                  Force rebuild of KMP AntigravityShared.xcframework (debug by default, or release with --release-kmp)
   --release-kmp                  Build and link Release KMP XCFramework (shared/umbrella/build/XCFrameworks/release/AntigravityShared.xcframework) for App Store/TestFlight archives
   --swift-only                   Skip Gradle KMP XCFramework build and generate a pure-Swift Xcode project
+  --defer-kmp                    Regenerate the Xcode project only; the KMP XCFramework is built by the next Xcode build (used by git hooks)
   --require-kmp                  Fail instead of falling back to --swift-only if JDK/Gradle cannot build the XCFramework
   --install-hooks                Configure git core.hooksPath=.githooks (Xcode auto-sync + pre-push history & test-gap guard)
   --ensure-kmp-for-xcode [path]  Xcode scheme pre-action: auto-rebuild STALE/MISSING linked KMP XCFramework before ProcessXCFramework
@@ -82,6 +85,7 @@ while [[ $# -gt 0 ]]; do
     --rebuild-kmp) REBUILD_KMP=1 ;;
     --release-kmp) RELEASE_KMP=1 ;;
     --swift-only) SWIFT_ONLY=1 ;;
+    --defer-kmp) DEFER_KMP=1 ;;
     --require-kmp) REQUIRE_KMP=1 ;;
     --clean) CLEAN_PROJECT=1 ;;
     --install-hooks) INSTALL_HOOKS=1 ;;
@@ -753,12 +757,13 @@ java_major_version() {
   local java_bin="$1"
   [[ -x "$java_bin" ]] || return 1
   local raw
-  raw="$("$java_bin" -version 2>&1 | head -n 1 || true)"
+  # Read all lines: inside Xcode, runtime warnings can precede the version line.
+  raw="$("$java_bin" -version 2>&1 || true)"
   python3 - "$raw" <<'PY'
 import re
 import sys
 
-m = re.search(r'"(\d+)(?:\.(\d+))?', sys.argv[1])
+m = re.search(r'version "(\d+)(?:\.(\d+))?', sys.argv[1])
 if not m:
     sys.exit(1)
 major = int(m.group(1))
@@ -852,6 +857,13 @@ decide_kmp_xcf_fallback() {
     return 0
   fi
   echo "SWIFT_ONLY"
+}
+
+is_pure_swift_pbxproj() {
+  local pbxproj="$1"
+  [[ -f "$pbxproj" ]] || return 1
+  if detect_stale_pbxproj "$pbxproj" >/dev/null 2>&1; then return 1; fi
+  ! grep -q "AntigravityShared\.xcframework" "$pbxproj"
 }
 
 ensure_kmp_for_xcode_build() {
@@ -1180,6 +1192,65 @@ post_rewrite = Path(sys.argv[2])
 assert post_rewrite.is_file(), ".githooks/post-rewrite must exist for git pull --rebase / rebase auto-sync"
 PY
 
+  # 7b-2. Xcode's build environment makes `java -version` print runtime warnings before the version line
+  local fake_java="$tmp_dir/fake-java"
+  cat >"$fake_java" <<'EOF'
+#!/bin/sh
+echo 'Warning: unknown environment variable SWIFT_DEBUG_INFORMATION_FORMAT' >&2
+echo 'openjdk version "21.0.4" 2024-07-16 LTS' >&2
+EOF
+  chmod +x "$fake_java"
+  [[ "$(java_major_version "$fake_java" || true)" == "21" ]] || {
+    echo "[FAIL] java_major_version must skip warnings printed before the version line" >&2
+    exit 1
+  }
+
+  # 7c. --defer-kmp (git hooks) regenerates the project without Gradle and keeps its engine (KMP or pure Swift)
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    local defer_repo="$tmp_dir/defer-repo" engine linked
+    local defer_pbxproj="$defer_repo/PocketIon.xcodeproj/project.pbxproj"
+    mkdir -p "$defer_repo/scripts" "$defer_repo/bin" "$defer_repo/PocketIon.xcodeproj"
+    cp "$ROOT_DIR/scripts/sync-xcode.sh" "$defer_repo/scripts/"
+    cp "$ROOT_DIR/project.yml" "$defer_repo/"
+    printf '#!/bin/sh\ntouch "%s/gradle-ran"\n' "$defer_repo" >"$defer_repo/gradlew"
+    # XcodeGen stub, called as: generate --spec <spec> --project <dir>
+    cat >"$defer_repo/bin/xcodegen" <<'EOF'
+#!/bin/sh
+{
+  echo 'relativePath = apps/ios/Packages/AntigravityData; path = apps/ios/Config/LocalSigning.xcconfig;'
+  grep 'AntigravityShared\.xcframework' "$3" || true
+} >"$5/PocketIon.xcodeproj/project.pbxproj"
+EOF
+    chmod +x "$defer_repo/gradlew" "$defer_repo/bin/xcodegen"
+    for engine in kmp swift; do
+      echo 'relativePath = apps/ios/Packages/AntigravityData;' >"$defer_pbxproj"
+      [[ "$engine" == "swift" ]] || echo "path = $XCF_DEBUG_REL;" >>"$defer_pbxproj"
+      PATH="$defer_repo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" DEVELOPMENT_TEAM=ABCDE12345 \
+        bash "$defer_repo/scripts/sync-xcode.sh" --defer-kmp >"$tmp_dir/defer.log" 2>&1 || {
+        echo "[FAIL] --defer-kmp failed for a $engine project:" >&2
+        cat "$tmp_dir/defer.log" >&2
+        exit 1
+      }
+      linked="swift"
+      if grep -q "AntigravityShared\.xcframework" "$defer_pbxproj"; then linked="kmp"; fi
+      [[ "$linked" == "$engine" ]] || {
+        echo "[FAIL] --defer-kmp switched a $engine project to $linked" >&2
+        exit 1
+      }
+      [[ ! -e "$defer_repo/gradle-ran" ]] || {
+        echo "[FAIL] --defer-kmp must not run Gradle ($engine project)" >&2
+        exit 1
+      }
+    done
+  fi
+  local hook
+  for hook in post-checkout post-merge post-rewrite; do
+    grep -q 'scripts/sync-xcode\.sh" --defer-kmp' "$ROOT_DIR/.githooks/$hook" || {
+      echo "[FAIL] .githooks/$hook must pass --defer-kmp so git commands never wait for a Gradle build" >&2
+      exit 1
+    }
+  done
+
   # 8. Tracked base LocalSigning.xcconfig sets default prefix & optionally includes gitignored local.signing.xcconfig
   python3 - "$ROOT_DIR/apps/ios/Config/LocalSigning.xcconfig" "$ROOT_DIR/.gitignore" "$ROOT_DIR/project.yml" <<'PY'
 import sys
@@ -1269,6 +1340,11 @@ if [[ "$RELEASE_KMP" -eq 1 ]]; then
   XCF_PATH="$ROOT_DIR/$XCF_REL"
 fi
 
+if [[ "$DEFER_KMP" -eq 1 && ( "$REBUILD_KMP" -eq 1 || "$REQUIRE_KMP" -eq 1 ) ]]; then
+  echo "[!] --defer-kmp never builds KMP; it cannot be combined with --rebuild-kmp or --require-kmp." >&2
+  exit 2
+fi
+
 if [[ "$SELF_TEST" -eq 1 ]]; then
   run_self_test
   exit 0
@@ -1319,6 +1395,12 @@ EXPLICIT_TEAM="${CLI_TEAM_ID:-${DEVELOPMENT_TEAM:-${TEAM_ID:-}}}"
 EXPLICIT_PREFIX="${CLI_BUNDLE_PREFIX:-${ANTIGRAVITY_BUNDLE_PREFIX:-${BUNDLE_PREFIX:-}}}"
 sync_local_signing_config "$EXISTING_PBXPROJ" "$LOCAL_SIGNING_XCCONFIG" "$EXPLICIT_TEAM" "$EXPLICIT_PREFIX" "1"
 
+# 0c. --defer-kmp keeps the project's current engine (KMP or pure Swift); read it before step 1 may wipe the project
+KEEP_PURE_SWIFT=0
+if [[ "$DEFER_KMP" -eq 1 ]] && is_pure_swift_pbxproj "$EXISTING_PBXPROJ"; then
+  KEEP_PURE_SWIFT=1
+fi
+
 # 1. Detect & wipe legacy PocketAntigravity.xcodeproj / iOSAntigravity.xcodeproj or stale pre-monorepo Xcode project / DerivedData
 LEGACY_DETECTED=0
 if [[ -d "$LEGACY_XCODEPROJ_PATH" ]]; then
@@ -1354,6 +1436,15 @@ USE_KMP_XCF=0
 if [[ "$SWIFT_ONLY" -eq 1 ]]; then
   echo "[*] --swift-only requested: skipping KMP AntigravityShared.xcframework build (using pure-Swift AntigravityData fallback)."
   USE_KMP_XCF=0
+elif [[ "$KEEP_PURE_SWIFT" -eq 1 ]]; then
+  echo "[*] Keeping the pure-Swift Xcode project (to link KMP: bash scripts/sync-xcode.sh)."
+elif [[ "$DEFER_KMP" -eq 1 ]]; then
+  # Never run Gradle here: the scheme pre-action (--ensure-kmp-for-xcode) rebuilds, or fails the Xcode build with the reason.
+  USE_KMP_XCF=1
+  XCF_STATE="$(check_kmp_xcframework_freshness "$ROOT_DIR" "$XCF_PATH")"
+  if [[ "$XCF_STATE" != "FRESH" ]]; then
+    echo "[*] KMP AntigravityShared.xcframework is ${XCF_STATE}; the next Xcode build rebuilds it (to build it now: bash scripts/sync-xcode.sh)."
+  fi
 else
   XCF_STATE="$(check_kmp_xcframework_freshness "$ROOT_DIR" "$XCF_PATH")"
   if [[ "$REBUILD_KMP" -eq 1 || "$XCF_STATE" != "FRESH" ]]; then
