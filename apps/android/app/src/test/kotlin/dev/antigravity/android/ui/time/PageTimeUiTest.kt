@@ -3,6 +3,7 @@ package dev.antigravity.android.ui.time
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,6 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -25,13 +27,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
@@ -104,13 +108,22 @@ class PageTimeUiTest {
         updatedAtEpochMs = updatedAtMs,
     )
 
-    private fun assertOnOneLineAndWhole(node: SemanticsNodeInteraction) {
+    private fun layoutOf(node: SemanticsNodeInteraction): TextLayoutResult {
         val layouts = mutableListOf<TextLayoutResult>()
-        node.assertIsDisplayed()
         composeRule.runOnIdle { node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) }
-        val layout = layouts.single()
-        assertEquals(1, layout.lineCount)
-        assertFalse("cut off", layout.hasVisualOverflow)
+        return layouts.single()
+    }
+
+    /** Compose's own `hasVisualOverflow` is no help: it compares with the width of the row, so it is true for every short text. */
+    private fun isWhole(node: SemanticsNodeInteraction): Boolean {
+        val layout = layoutOf(node)
+        return layout.lineCount == 1 && !layout.didOverflowHeight &&
+            layout.getLineEnd(0) == layout.layoutInput.text.length && layout.getLineRight(0) <= layout.size.width
+    }
+
+    private fun assertOnOneLineAndWhole(node: SemanticsNodeInteraction) {
+        node.assertIsDisplayed()
+        assertTrue("cut off", isWhole(node))
         val bounds = node.getUnclippedBoundsInRoot()
         assertTrue("$bounds", bounds.right.value <= 412f)
     }
@@ -222,6 +235,36 @@ class PageTimeUiTest {
         }
         time().assertTextEquals("8月19日")
         assertOnOneLineAndWhole(time())
+    }
+
+    @Test
+    fun largeTextGivesATimeBetweenWordsASecondLineInsteadOfCuttingIt() {
+        val coordinator = home(summary(startMs - 8 * 60_000, CortexStepStatus.WAITING))
+        show(fontScale = 2f) { AgentsHomeScreen(coordinator = coordinator, onOpenSidebar = {}, onOpenConversation = {}) }
+        val layout = layoutOf(composeRule.onNodeWithText("Review request · 8m ago", useUnmergedTree = true).assertIsDisplayed())
+        assertFalse(layout.didOverflowHeight)
+        val lines = (0 until layout.lineCount).map { layout.layoutInput.text.substring(layout.getLineStart(it), layout.getLineEnd(it)) }
+        assertEquals(2, lines.size)
+        assertTrue("$lines", lines.last().endsWith("8m ago"))
+    }
+
+    @Test
+    fun atTheUsualSizeATimeBetweenWordsStaysOnOneLine() {
+        val words = "Review a request with a very long name that never fits beside anything"
+        show { TimedLine("$words · 8m ago", spoken = "$words · 8 minutes ago", style = TextStyle(), color = Color.White, modifier = Modifier.testTag("line")) }
+        assertEquals(1, layoutOf(composeRule.onNodeWithTag("line")).lineCount)
+    }
+
+    @Test
+    fun theCheckForAWholeTimeSeesOneThatIsCut() {
+        show(AppLanguage.ZH_HANS, fontScale = 2f) {
+            Column {
+                Row(Modifier.width(60.dp)) { RowTime("narrow", at("2025-12-19T08:00:00Z")) }
+                Row(Modifier.fillMaxWidth()) { RowTime("wide", at("2025-12-19T08:00:00Z")) }
+            }
+        }
+        assertFalse(isWhole(time("narrow")))
+        assertTrue(isWhole(time("wide")))
     }
 
     @Test

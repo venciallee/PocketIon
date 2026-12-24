@@ -181,6 +181,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
@@ -228,7 +229,6 @@ import dev.antigravity.android.ui.time.RowTime
 import dev.antigravity.android.ui.time.RunningClock
 import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.android.ui.time.rowTimeTag
-import dev.antigravity.android.ui.time.spokenAs
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.HomeRunningRowState
@@ -1149,7 +1149,7 @@ fun AgentsHomeScreen(
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
             subtitle = subtitleText(UeTime.Style.LINE),
-            spokenSubtitle = subtitleText(UeTime.Style.VOICE),
+            spokenSubtitle = if (connectionLostText == null && !isCheckPending && failedText == null) subtitleText(UeTime.Style.VOICE) else null,
             isWaiting = true,
             waitingIcon = waitingIconForSummary(summary),
             motion = homeMotion,
@@ -3628,6 +3628,7 @@ private fun HomeNeedsYouSegmentedRow(
     motion: HomeMotion,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    /** Only for a subtitle with a time in it. */
     spokenSubtitle: String? = null,
     seconds: PageSeconds? = null,
     startedAt: Long? = null,
@@ -3757,13 +3758,17 @@ private fun HomeNeedsYouSegmentedRow(
 
 @Composable
 private fun HomeRowSubtitle(text: String, color: Color, spoken: String? = null) {
+    val textStyle = LocalPocketIonStyle.current.typography.rowSubtitle
+    if (spoken != null) {
+        TimedLine(text = text, spoken = spoken, style = textStyle, color = color)
+        return
+    }
     Text(
         text = text,
-        style = LocalPocketIonStyle.current.typography.rowSubtitle,
+        style = textStyle,
         color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.spokenAs(text, spoken),
     )
 }
 

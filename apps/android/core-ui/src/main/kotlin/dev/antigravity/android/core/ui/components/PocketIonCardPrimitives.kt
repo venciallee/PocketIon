@@ -41,7 +41,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -254,9 +253,6 @@ enum class PocketIonRowRhythm {
     COMPACT_CAPSULE,
 }
 
-private fun Modifier.spokenAs(spoken: String?): Modifier =
-    if (spoken == null) this else semantics { contentDescription = spoken }
-
 /**
  * Unified PocketIon v2 list row enforcing Board 005 vertical text-edge alignment and exact M3 heights:
  * - Guarantees a single lead slot width down an entire stack (`40dp` Android M3 or `34dp` compact capsule)
@@ -288,7 +284,7 @@ fun PocketIonListRow(
     subtitleContent: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
-    /** What TalkBack says for a title or a subtitle that shows a short time: `5 minutes ago` for `5m ago`. */
+    /** For a title or a subtitle with a time in it, what TalkBack says: `5 minutes ago` for `5m ago`. See [TimedLine]. */
     titleSpoken: String? = null,
     subtitleSpoken: String? = null,
 ) {
@@ -394,22 +390,34 @@ fun PocketIonListRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
         ) {
-            Text(
-                text = title,
-                style = style.typography.rowTitle.copy(
-                    fontWeight = titleWeight ?: if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
-                        FontWeight.SemiBold
-                    } else {
-                        FontWeight.Medium
-                    },
-                ),
-                color = titleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.spokenAs(titleSpoken?.takeIf { it != title }),
+            val titleStyle = style.typography.rowTitle.copy(
+                fontWeight = titleWeight ?: if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
+                    FontWeight.SemiBold
+                } else {
+                    FontWeight.Medium
+                },
             )
+            if (titleSpoken != null) {
+                TimedLine(text = title, spoken = titleSpoken, style = titleStyle, color = titleColor)
+            } else {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (subtitleContent != null) {
                 subtitleContent()
+            } else if (hasSubtitle && subtitleSpoken != null) {
+                TimedLine(
+                    text = subtitle.orEmpty(),
+                    spoken = subtitleSpoken,
+                    style = style.typography.rowSubtitle,
+                    color = colors.inkSecondary,
+                    maxLines = subtitleMaxLines,
+                )
             } else if (hasSubtitle) {
                 Text(
                     text = subtitle.orEmpty(),
@@ -417,7 +425,6 @@ fun PocketIonListRow(
                     color = colors.inkSecondary,
                     maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.spokenAs(subtitleSpoken?.takeIf { it != subtitle }),
                 )
             }
         }

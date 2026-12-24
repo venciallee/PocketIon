@@ -354,7 +354,7 @@ internal fun AutomationRow(
             title = item.title,
             titleWeight = FontWeight.Normal,
             subtitle = automationRowSubtitle(item, hostSuffix, UeTime.Style.LINE),
-            subtitleSpoken = automationRowSubtitle(item, hostSuffix, UeTime.Style.VOICE),
+            subtitleSpoken = if (item.saysLastRun) automationRowSubtitle(item, hostSuffix, UeTime.Style.VOICE) else null,
             subtitleMaxLines = 1,
             segmentPosition = segmentPosition,
             leadingContent = { AutomationRowIcon(item, animated) },
@@ -382,13 +382,17 @@ internal fun AutomationRow(
     }
 }
 
+/** The row says how the last run went and when, in place of the schedule. */
+private val AutomationItem.saysLastRun: Boolean
+    get() = !isRunningNow && needsReview && section != AutomationSectionKind.SCHEDULED && lastRunText.isNotBlank()
+
 @Composable
 private fun automationRowSubtitle(item: AutomationItem, hostSuffix: String?, timeStyle: UeTime.Style): String {
     if (item.isRunningNow) {
         val isStarting = item.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
         return if (isStarting) tr("Starting…", "正在启动…") else tr("Running now…", "正在运行…")
     }
-    if (item.needsReview && item.section != AutomationSectionKind.SCHEDULED && item.lastRunText.isNotBlank()) {
+    if (item.saysLastRun) {
         return automationLastRun(item, LocalPageNow.current, LocalAppLanguage.current, timeStyle)
     }
     val schedule = AutomationListPresentation.rowSubtitle(item.scheduleSummary, item.projectSlug)

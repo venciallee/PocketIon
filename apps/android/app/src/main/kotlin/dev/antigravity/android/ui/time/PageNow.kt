@@ -13,11 +13,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
@@ -117,7 +116,3 @@ internal fun TimeLabel(text: String, spoken: String?, modifier: Modifier = Modif
         modifier = modifier.spokenAs(text, spoken),
     )
 }
-
-/** TalkBack says [spoken] where the page shows the shorter [shown]. */
-internal fun Modifier.spokenAs(shown: String, spoken: String?): Modifier =
-    if (spoken == null || spoken == shown) this else semantics { contentDescription = spoken }

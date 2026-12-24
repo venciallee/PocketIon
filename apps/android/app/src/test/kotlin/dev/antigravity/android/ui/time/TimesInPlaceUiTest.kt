@@ -5,21 +5,32 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.ui.chat.CascadeStepItemView
 import dev.antigravity.android.ui.chat.CommandOutputFullScreenDialog
 import dev.antigravity.android.ui.chat.CommandOutputFullScreenPreview
 import dev.antigravity.android.ui.chat.SwarmPostTime
 import dev.antigravity.android.ui.feedback.FeedbackIssueSheet
 import dev.antigravity.android.ui.review.ArtifactVersionCaption
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.FeedbackEnvironmentSnapshot
+import dev.antigravity.shared.model.PlannerResponsePayload
+import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.SwarmBoardPost
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +70,49 @@ class TimesInPlaceUiTest {
         post = post.copy(timestampLabel = "")
         composeRule.waitForIdle()
         time.assertDoesNotExist()
+    }
+
+    private fun showStep(step: () -> CascadeStep, language: AppLanguage = AppLanguage.ENGLISH) = show(language) {
+        CascadeStepItemView(
+            step = step(), isThinkingExpanded = false, onToggleThinking = {}, onOpenPlanReview = {}, onOpenSwarmBoard = {},
+            onApproveCommand = {}, onDenyCommand = {}, onStopSubagent = {}, isSessionStreaming = false, showFooterActions = true,
+        )
+    }
+
+    @Test
+    fun aReplySaysHowOldItIs() {
+        var step by mutableStateOf(
+            CascadeStep(
+                cascadeId = "cas-1", stepIndex = 3, type = CortexStepType.PLANNER_RESPONSE, status = CortexStepStatus.DONE,
+                createdAtEpochMs = now.nowMs - 120_000, plannerResponse = PlannerResponsePayload(response = "Tests pass."),
+            ),
+        )
+        showStep({ step })
+        val time = composeRule.onNodeWithTag("reply-time-3", useUnmergedTree = true)
+        time.assertTextEquals("2m ago").assertContentDescriptionEquals("2 minutes ago")
+
+        step = step.copy(createdAtEpochMs = 0L)
+        composeRule.waitForIdle()
+        time.assertDoesNotExist()
+        composeRule.onNodeWithText("Tests pass.", substring = true, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun anAnsweredRequestSaysWhenOrOnlyTheAnswer() {
+        var step by mutableStateOf(
+            CascadeStep(
+                cascadeId = "cas-1", stepIndex = 4, type = CortexStepType.GENERIC, status = CortexStepStatus.DONE,
+                createdAtEpochMs = now.nowMs - 120_000,
+                requestedInteraction = RequestedInteraction(kind = RequestedInteraction.MemberKind.APPROVAL_INTERACTION),
+            ),
+        )
+        showStep({ step }, AppLanguage.ZH_HANS)
+        val row = composeRule.onNodeWithTag("row-ask-history-4", useUnmergedTree = true).onChildren().onFirst()
+        row.assertTextContains(" · 2 分钟前", substring = true)
+
+        step = step.copy(createdAtEpochMs = 0L)
+        composeRule.waitForIdle()
+        row.assert(!hasText("·", substring = true))
     }
 
     @Test

@@ -67,6 +67,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -80,7 +81,6 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.time.LocalPageNow
-import dev.antigravity.android.ui.time.spokenAs
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComposerAttachmentChip
@@ -1472,14 +1472,22 @@ private fun ContextCandidateSubtitle(item: ContextCandidateItem) {
     val lang = LocalAppLanguage.current
     val shown = item.subtitleText(now.nowMs, now.utcOffsetSeconds, lang)
     if (shown.isBlank()) return
-    Text(
-        text = shown,
-        style = style.typography.secondary,
-        color = style.colors.inkSecondary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.spokenAs(shown, now.after(item.subtitle, item.updatedAtEpochMs, lang, UeTime.Style.VOICE)),
-    )
+    if (now.ago(item.updatedAtEpochMs, lang) == null) {
+        Text(
+            text = shown,
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    } else {
+        TimedLine(
+            text = shown,
+            spoken = now.after(item.subtitle, item.updatedAtEpochMs, lang, UeTime.Style.VOICE),
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+        )
+    }
 }
 
 private data class WorkspaceDirectoryBreadcrumb(

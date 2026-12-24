@@ -152,6 +152,8 @@ import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.StepMediaThumbnailTile
+import dev.antigravity.android.core.ui.components.TimedLine
+import dev.antigravity.android.core.ui.components.spokenAs
 import dev.antigravity.android.core.ui.components.statusColorFor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -169,7 +171,6 @@ import dev.antigravity.shared.model.ApprovalDisplayFormatter
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.TimeText
-import dev.antigravity.android.ui.time.spokenAs
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -4874,6 +4875,7 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
 private fun ProcessLayerStepRow(
     text: String,
     modifier: Modifier = Modifier,
+    /** Only for a text with a time in it. */
     spokenText: String? = null,
     showChevron: Boolean = false,
     textColor: Color = LocalPocketIonStyle.current.colors.inkSecondary,
@@ -4896,17 +4898,22 @@ private fun ProcessLayerStepRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-            ),
-            color = textColor,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).spokenAs(text, spokenText),
+        val textStyle = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
         )
+        if (spokenText != null) {
+            TimedLine(text = text, spoken = spokenText, style = textStyle, color = textColor, modifier = Modifier.weight(1f), maxLines = 2)
+        } else {
+            Text(
+                text = text,
+                style = textStyle,
+                color = textColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
         if (showChevron) {
             Icon(
                 imageVector = LineGlyphs.ChevronRight,
