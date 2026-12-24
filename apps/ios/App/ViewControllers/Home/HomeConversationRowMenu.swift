@@ -8,7 +8,7 @@ import UIKit
 /// its run ends or it is read, and would take an open dialog with it.
 enum HomeConversationDialog: Equatable {
     case rename(cascadeId: String, title: String)
-    case delete(cascadeId: String, title: String)
+    case delete(cascadeId: String)
 }
 
 /// Long-press on a Home row (UE `v2-ios-menu-home`): a preview of the conversation and the shared menu under it.
@@ -64,7 +64,7 @@ struct HomeConversationRowMenu: ViewModifier {
                 store.notifyConversationIdCopied(cascadeId)
             },
             onArchiveToggle: { store.setCascadeArchived(cascadeId, isArchived: !summary.isArchived) },
-            onDelete: { dialog = .delete(cascadeId: cascadeId, title: title) }
+            onDelete: { dialog = .delete(cascadeId: cascadeId) }
         )
     }
 }
@@ -85,9 +85,9 @@ struct HomeConversationDialogs: ViewModifier {
         return cascadeId
     }
 
-    private var deleteTarget: (cascadeId: String, title: String)? {
-        guard isFront, case .delete(let cascadeId, let title) = dialog else { return nil }
-        return (cascadeId, title)
+    private var deleteTarget: String? {
+        guard isFront, case .delete(let cascadeId) = dialog else { return nil }
+        return cascadeId
     }
 
     func body(content: Content) -> some View {
@@ -108,19 +108,11 @@ struct HomeConversationDialogs: ViewModifier {
                 }
                 .disabled(trimmedDraft.isEmpty)
             }
-            .alert(
-                lang.t("Delete Conversation?", "删除此会话？"),
-                isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { dialog = nil } }),
-                presenting: deleteTarget
-            ) { target in
-                Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                Button(lang.t("Delete", "删除"), role: .destructive) {
-                    store.deleteCascade(target.cascadeId)
-                }
-            } message: { target in
-                Text(
-                    lang.t("\"\(target.title)\" will be permanently deleted.", "“\(target.title)”将被永久删除，无法恢复。")
-                )
-            }
+            .pocketIonAlert(
+                Binding(get: { deleteTarget }, set: { if $0 == nil { dialog = nil } }),
+                language: lang,
+                words: { _ in .deleteConversation(lang) },
+                onConfirm: { store.deleteCascade($0) }
+            )
     }
 }

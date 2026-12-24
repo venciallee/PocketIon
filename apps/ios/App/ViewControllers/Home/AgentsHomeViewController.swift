@@ -4101,31 +4101,12 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert(
-            lang.t("Delete Conversation?", "删除此会话？"),
-            isPresented: Binding(
-                get: { deleteTargetRow != nil },
-                set: { presented in
-                    if !presented { deleteTargetRow = nil }
-                }
-            ),
-            presenting: deleteTargetRow
-        ) { target in
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
-                deleteTargetRow = nil
-            }
-            Button(lang.t("Delete", "删除"), role: .destructive) {
-                store.deleteCascade(target.id)
-                deleteTargetRow = nil
-            }
-        } message: { target in
-            Text(
-                lang.t(
-                    "\"\(target.title)\" will be permanently deleted.",
-                    "“\(target.title)”将被永久删除，无法恢复。"
-                )
-            )
-        }
+        .pocketIonAlert(
+            $deleteTargetRow,
+            language: lang,
+            words: { _ in .deleteConversation(lang) },
+            onConfirm: { store.deleteCascade($0.id) }
+        )
         .onAppear {
             if isVisible {
                 scheduleDrawerOpenSideEffects(includeOfflineRecovery: store.isSidebarPresented)

@@ -234,27 +234,15 @@ public struct UserPromptContextBubbleView: View {
             base
         } else {
             base
-                .alert(
-                    lang.t("Revert conversation to this message?", "回退对话到此消息？"),
-                    isPresented: $isConfirmingRevert
-                ) {
-                    Button(lang.t("Cancel", "取消"), role: .cancel) {}
-                    Button(lang.t("Revert", "回退"), role: .destructive) {
-                        if let stepIndex {
-                            store?.revertConversationToStep(
-                                stepIndex - 1,
-                                conversationOnly: false,
-                                restoredDraftText: promptText,
-                                restoredUserInputItems: userInputItems,
-                                longTextLimit: LongTextDeviceThreshold.lineLimit
-                            )
-                        }
-                    }
-                } message: {
-                    Text(lang.t(
-                        "This message and subsequent steps will be removed, and its text will return to the composer.",
-                        "此消息及之后的步骤将被移除，原消息会回填到输入框以便重新编辑。"
-                    ))
+                .pocketIonAlert(.revertConversation(lang), isPresented: $isConfirmingRevert, language: lang) {
+                    guard let stepIndex else { return }
+                    store?.revertConversationToStep(
+                        stepIndex - 1,
+                        conversationOnly: false,
+                        restoredDraftText: promptText,
+                        restoredUserInputItems: userInputItems,
+                        longTextLimit: LongTextDeviceThreshold.lineLimit
+                    )
                 }
                 .background {
                     // Isolate fullScreenCover/image-preview modal host onto a dedicated sibling anchor
