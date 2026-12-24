@@ -1,10 +1,13 @@
 package dev.antigravity.android
 
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.pairing.PairingScannerActions
 import dev.antigravity.android.ui.pairing.PairingScannerPage
@@ -34,6 +38,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.PairingScan
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +57,7 @@ class PairingScannerTest {
     val composeRule = createComposeRule()
 
     private val submitted = mutableListOf<String>()
+    private lateinit var pageView: View
     private var isNetworkReachable by mutableStateOf(true)
 
     private fun showPage(
@@ -59,9 +65,11 @@ class PairingScannerTest {
         actions: PairingScannerActions = PairingScannerActions(),
         language: AppLanguage = AppLanguage.ENGLISH,
         textScale: Float = 1f,
+        reducedMotion: Boolean = true,
     ) {
         composeRule.setContent {
-            AntigravityTheme(language = language, reducedMotionOverride = true) {
+            pageView = LocalView.current
+            AntigravityTheme(language = language, reducedMotionOverride = reducedMotion) {
                 CompositionLocalProvider(
                     LocalDensity provides Density(LocalDensity.current.density, textScale),
                 ) {
@@ -245,6 +253,37 @@ class PairingScannerTest {
         composeRule.onNodeWithTag("input-remote-control-link").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-submit-remote-link").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("btn-enable-qr-camera").performScrollTo().assertHasClickAction()
+    }
+
+    // endregion
+
+    // region Motion
+
+    /** Whether the page looks different half a second later. It has come in by then. */
+    private fun somethingMoves(reducedMotion: Boolean, scan: PairingScan = PairingScan()): Boolean {
+        // A clock that runs by itself skips every animation without an end.
+        composeRule.mainClock.autoAdvance = false
+        showPage(PairingScannerState(scan = scan), reducedMotion = reducedMotion)
+        composeRule.mainClock.advanceTimeBy(2_000)
+        val before = drawPage()
+        composeRule.mainClock.advanceTimeBy(500)
+        return !before.sameAs(drawPage())
+    }
+
+    private fun drawPage() = composeRule.runOnIdle {
+        createBitmap(pageView.width, pageView.height).also { pageView.draw(Canvas(it)) }
+    }
+
+    @Test
+    fun `the finder's line moves while the camera looks`() = assertTrue(somethingMoves(reducedMotion = false))
+
+    @Test
+    fun `the finder's line stands still with animations off`() = assertFalse(somethingMoves(reducedMotion = true))
+
+    @Test
+    fun `the finder's line stands still while a code is kept`() {
+        val kept = PairingScan().reading(LINK, isNetworkReachable = false)
+        assertFalse(somethingMoves(reducedMotion = false, scan = kept))
     }
 
     // endregion
