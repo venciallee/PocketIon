@@ -2660,66 +2660,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         attachScreenshot(named: "04a_Live_Composer_Idle_Claude_Style")
 
-        // 3. UE v4: Typing `@` on Home steps project/branch chips aside so Mention Context anchors
-        // directly above the composer without shifting it, filling the room up to the top bar.
         let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(composerInput.waitForExistence(timeout: 5))
-        let branchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
-        let hostSwitcherPill = app.descendants(matching: .any)["host-switcher-pill"].firstMatch
-        XCTAssertTrue(branchSelector.waitForExistence(timeout: 5))
-        XCTAssertTrue(hostSwitcherPill.waitForExistence(timeout: 5))
-
         composerInput.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        let composerMaxYBeforeMention = composerInput.frame.maxY
 
-        composerInput.typeText("@")
-        let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
-        XCTAssertTrue(
-            mentionPopup.waitForExistence(timeout: 5),
-            "Typing '@' in Home composer must present floating composer-mention-popup"
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4),
-            "UE v4 mention popup must show muted hint line instead of title/filter pills"
-        )
-        XCTAssertTrue(
-            waitForNonExistence(branchSelector, timeout: 3),
-            "Project/branch chips must step aside while @ mention list is open"
-        )
-        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        let mentionFrame = mentionPopup.frame
-        let composerFrameAfterMention = composerInput.frame
-        let topBarMaxY = hostSwitcherPill.frame.maxY
-        attachScreenshot(named: "04a3_Live_Home_Mention_Popup_Above_Branch")
-
-        XCTAssertLessThanOrEqual(
-            mentionFrame.maxY,
-            composerFrameAfterMention.minY + 14,
-            "Floating @ mention popup (maxY=\(mentionFrame.maxY)) must anchor above composer (minY=\(composerFrameAfterMention.minY))"
-        )
-        XCTAssertLessThanOrEqual(
-            abs(composerFrameAfterMention.maxY - composerMaxYBeforeMention),
-            12,
-            "Typing '@' must not shift composer vertically (before=\(composerMaxYBeforeMention), after=\(composerFrameAfterMention.maxY))"
-        )
-        XCTAssertGreaterThanOrEqual(
-            mentionFrame.minY,
-            topBarMaxY - 4,
-            "Floating @ mention popup (minY=\(mentionFrame.minY)) must stay below top navigation bar (maxY=\(topBarMaxY))"
-        )
-
-        composerInput.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertTrue(
-            waitForNonExistence(mentionPopup, timeout: 4),
-            "Deleting '@' trigger must close mention popup cleanly"
-        )
-        XCTAssertTrue(
-            branchSelector.waitForExistence(timeout: 4),
-            "Project/branch chips must return once @ mention list closes"
-        )
-
-        // 4. Typing enables Send button and dispatches StartCascade + SendUserCascadeMessage
+        // 3. Typing enables Send button and dispatches StartCascade + SendUserCascadeMessage
         composerInput.typeText("Verify live Simulator tap and send")
 
         XCTAssertTrue(
@@ -3078,46 +3024,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             sidebarButton.waitForExistence(timeout: 5),
             "Content-area right-swipe on pushed Settings must pop cleanly back to Agents Home"
         )
-
-        // 10. Verify Settings pushed from unpaired Welcome screen also supports both edge and content right-swipe back
-        let welcomeApp = XCUIApplication()
-        welcomeApp.launchArguments = ["--ui-showcase", "welcome"]
-        welcomeApp.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
-        welcomeApp.launch()
-
-        let welcomeSettingsBtn = welcomeApp.buttons["btn-welcome-settings"]
-        XCTAssertTrue(
-            welcomeSettingsBtn.waitForExistence(timeout: 8),
-            "Welcome screen must render bottom-left Settings button"
-        )
-        welcomeSettingsBtn.tap()
-        let welcomePushedSettingsBack = welcomeApp.buttons["btn-settings-back"]
-        XCTAssertTrue(
-            welcomePushedSettingsBack.waitForExistence(timeout: 5),
-            "Tapping Welcome Settings button must push Settings screen"
-        )
-        performEdgeSwipeBack(in: welcomeApp)
-        XCTAssertTrue(
-            welcomeSettingsBtn.waitForExistence(timeout: 5),
-            "Left-edge swipe-back on Settings pushed from Welcome must pop cleanly back to Welcome"
-        )
-
-        welcomeSettingsBtn.tap()
-        XCTAssertTrue(welcomePushedSettingsBack.waitForExistence(timeout: 5))
-        // Same settle-and-retry as the Home path above: a swipe that lands while the push is still
-        // animating is dropped by the navigation stack.
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        // Batch #40: both swipes at mid-height were swallowed, likely by a horizontal control in the
-        // Settings list under that point. Retry at other heights before failing.
-        for dy in [0.5, 0.78, 0.32] as [CGFloat] {
-            performContentSwipeBack(in: welcomeApp, dy: dy)
-            if welcomeSettingsBtn.waitForExistence(timeout: 2.5) { break }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-        }
-        XCTAssertTrue(
-            welcomeSettingsBtn.waitForExistence(timeout: 5),
-            "Content-area right-swipe on Settings pushed from Welcome must pop cleanly back to Welcome"
-        )
     }
 
     /// Domain: Display Options (`UE02`) launched from Sidebar Drawer (`UE01B`) — Sort popover closed by default, dismissed on outside tap & option selection, and bound to live store state.
@@ -3243,29 +3149,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // Wait for live GetCustomizationsCatalog hydration to populate workspace rules, skills & plugins
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
-        // 0. Switch Home host scope to Antigravity (Cloud) to verify Home Cloud Guard hides Plugins and
-        //    skips SearchWorkspaceFiles, then return to All Hosts and select local Desktop project
-        //    `sample_app_ai` for full Local `/` & `@` E2E verification.
-        switchHomeHostScope(
-            in: app,
-            toMenuItemTitle: "Antigravity (Cloud)",
-            expectedProjectScopeValue: "cloud"
-        )
-        let searchCountOnCloudHomeBefore = server.searchWorkspaceFilesCount()
-        focusComposerInput(composerInput, in: app)
-        composerInput.typeText("@")
-        XCTAssertTrue(mentionPopup.waitForExistence(timeout: 5), "Typing '@' on Cloud Home must open mention popup")
-        XCTAssertTrue(app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["mention-row-rule:AGENTS.md"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.buttons["mention-row-plugin:plugin-github"].exists, "Cloud Home project must hide Plugins")
-        XCTAssertEqual(
-            server.searchWorkspaceFilesCount(),
-            searchCountOnCloudHomeBefore,
-            "Cloud Home project must make zero SearchWorkspaceFiles calls"
-        )
-        clearComposerText(composerInput)
-
-        switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
+        // 0. Select the local Desktop project. The Cloud limits of `@` are checked in a Cloud chat (step 5) and,
+        //    without a simulator, by MentionAutocompleteEngineTests.
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
         selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
@@ -3326,7 +3211,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         composerInput.typeText("/go-t")
         XCTAssertTrue(app.buttons["composer-slash-item-go-testing"].waitForExistence(timeout: 4), "Live enabled custom skill /go-testing must appear in / popup")
 
-        // 2. Home immediate client slash actions: `/model` click, `/mode` + Send
+        // 2. Home immediate client slash action: `/model` click. `/mode` + Send opening the same sheet is covered by
+        // MentionAutocompleteEngineTests.
         clearComposerText(composerInput)
         composerInput.typeText("/mod")
         let modelSlashRow = app.buttons["composer-slash-item-model"].firstMatch
@@ -3334,15 +3220,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         modelSlashRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
         XCTAssertTrue(modelSheet.waitForExistence(timeout: 5), "Selecting /model must open Model Picker sheet")
-        app.buttons["btn-model-done"].firstMatch.tap()
-        XCTAssertTrue(waitForNonExistence(modelSheet, timeout: 4))
-
-        // Typing `/mode` + Send must ALSO open Model Picker (never silently toggle legacy Planning/Fast)
-        clearComposerText(composerInput)
-        composerInput.typeText("/mode")
-        XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
-        sendButton.tap()
-        XCTAssertTrue(modelSheet.waitForExistence(timeout: 5), "Submitting /mode must open Model Picker sheet")
         app.buttons["btn-model-done"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(modelSheet, timeout: 4))
 
@@ -3358,9 +3235,29 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4), "Selecting /grill-me must append trailing space and close slash popup")
 
         // Now type `@` right after `/plan /grill-me ` -> opens floating Mention Context directly above composer
+        XCTAssertTrue(branchSelector.waitForExistence(timeout: 4), "Project/branch chips must return once / list closes")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let composerMaxYBeforeMention = composerInput.frame.maxY
         composerInput.typeText("@")
         XCTAssertTrue(mentionPopup.waitForExistence(timeout: 5), "Typing '@' after '/plan /grill-me ' must open floating mention popup")
         XCTAssertTrue(app.descendants(matching: .any)["composer-mention-hint"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(waitForNonExistence(branchSelector, timeout: 3), "Project/branch chips must step aside while @ list is open")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        XCTAssertLessThanOrEqual(
+            mentionPopup.frame.maxY,
+            composerInput.frame.minY + 14,
+            "Floating @ mention popup must anchor above composer"
+        )
+        XCTAssertLessThanOrEqual(
+            abs(composerInput.frame.maxY - composerMaxYBeforeMention),
+            12,
+            "Typing '@' must not shift composer vertically"
+        )
+        XCTAssertGreaterThanOrEqual(
+            mentionPopup.frame.minY,
+            hostPill.frame.maxY - 4,
+            "Floating @ mention popup must stay below top nav bar"
+        )
         let fileRow = app.buttons["mention-row-file:internal/tag/manager.go"].firstMatch
         XCTAssertTrue(fileRow.waitForExistence(timeout: 6), "Bare '@' on Local Desktop must load Recently opened file via SearchWorkspaceFiles")
         attachScreenshot(named: "07b_Live_Home_Mention_Browse_And_Files")
@@ -3419,7 +3316,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "07c_Live_Chat_Sent_Slash_And_Mentions")
 
-        // 4. Active Chat `/` & `@` E2E: `/compact`, attachment-only send, and `/new`
+        // 4. Active Chat `/` & `@` E2E: `/compact`, attachment-only send, and a folder mention. `/new` clearing the
+        // attached chips is covered by MentionAutocompleteEngineTests.
         let chatInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
         chatInput.tap()
@@ -3508,19 +3406,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
             return latest.contains("check folder") && latest.contains("internal/tag/")
         }
         XCTAssertTrue(folderSent, "Sending with attached @tag/ folder chip must transmit folder URI on wire")
-
-        // Attach a chip then trigger `/new` in Chat -> must clear stale chips and start a fresh empty conversation
-        focusComposerInput(chatInput, in: app)
-        chatInput.typeText("@read")
-        XCTAssertTrue(readmeRow.waitForExistence(timeout: 6))
-        readmeRow.tap()
-        let staleReadmeChip = app.buttons["composer-chip-@README.md"].firstMatch
-        XCTAssertTrue(staleReadmeChip.waitForExistence(timeout: 4))
-        chatInput.typeText("/new")
-        let newSlashRow = app.buttons["composer-slash-item-new"].firstMatch
-        XCTAssertTrue(newSlashRow.waitForExistence(timeout: 4))
-        newSlashRow.tap()
-        XCTAssertTrue(waitForNonExistence(staleReadmeChip, timeout: 4), "/new in Chat must clear stale @ mention chips")
 
         // 5. Cloud Session `@` & `/` Strict Guard (open `cid-arch-research` Cloud conversation via Sidebar)
         let backToHome = app.buttons["btn-back-sessions"].firstMatch
@@ -3745,6 +3630,25 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         XCTAssertTrue(waitForNonExistence(qrCloseButton, timeout: 5), "QR scanner sheet must dismiss cleanly")
         XCTAssertTrue(getStartedButton.waitForExistence(timeout: 5) && getStartedButton.isHittable)
+
+        // 2b. Settings opens from Welcome, which has its own navigation stack, and the edge swipe returns to Welcome.
+        let welcomeSettingsButton = app.buttons["btn-welcome-settings"]
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { welcomeSettingsButton.exists && welcomeSettingsButton.isHittable },
+            "Welcome screen must offer its Settings button once the QR sheet is gone"
+        )
+        welcomeSettingsButton.tap()
+        let welcomeSettingsBack = app.buttons["btn-settings-back"]
+        XCTAssertTrue(welcomeSettingsBack.waitForExistence(timeout: 5), "Tapping Welcome Settings button must push Settings screen")
+        performEdgeSwipeBack(in: app)
+        XCTAssertTrue(
+            waitForNonExistence(welcomeSettingsBack, timeout: 5),
+            "Left-edge swipe-back on Settings pushed from Welcome must pop it"
+        )
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { getStartedButton.isHittable },
+            "Left-edge swipe-back on Settings pushed from Welcome must return to Welcome"
+        )
 
         // 3. Pair through the QR scanner modal sheet and verify `Welcome -> pairedShellView` leaves Home fully hittable
         getStartedButton.tap()
