@@ -244,4 +244,45 @@ class RecoveryResyncViewedChatTest {
         assertEquals(CHAT_A, readChat)
         assertViewedAndStreamed(CHAT_B)
     }
+
+    @Test
+    fun iosResumeResyncsTheChatOpenedWithoutASyncOrAStream() = recoveryTest(kmpOwnsForegroundLoop = false) {
+        coordinator.syncSteps(CHAT_A, knownStepCount = 2)
+        coordinator.startLiveChatStream(CHAT_A)
+        // Swift shows a large idle chat from its cache and leaves its stream off, so the stream of the
+        // previous chat is still running when the app goes to the background.
+        coordinator.markChatOpened(CHAT_B)
+        coordinator.onBackground()
+
+        val readChat = recoverWhile(recovery = { coordinator.onForeground() }) {}
+
+        assertEquals(CHAT_B, readChat)
+        assertViewedAndStreamed(CHAT_B)
+    }
+
+    @Test
+    fun iosResumeStartsNoStreamForAChatTheUserLeftForACachedOne() = recoveryTest(kmpOwnsForegroundLoop = false) {
+        coordinator.syncSteps(CHAT_A, knownStepCount = 2)
+        coordinator.startLiveChatStream(CHAT_A)
+        coordinator.onBackground()
+
+        val readChat = recoverWhile(recovery = { coordinator.onForeground() }) {
+            coordinator.markChatOpened(CHAT_B)
+        }
+
+        assertEquals(CHAT_A, readChat)
+        assertEquals(CHAT_B, coordinator.chatState.value.activeCascadeId)
+        assertNull(coordinator.activeLiveChatStreamCascadeId)
+    }
+
+    @Test
+    fun openingAChatWithoutAServerIdKeepsTheViewedChat() = recoveryTest(kmpOwnsForegroundLoop = false) {
+        coordinator.markChatOpened(CHAT_A)
+
+        coordinator.markChatOpened("")
+        coordinator.markChatOpened("cascade-new-local-draft")
+
+        assertEquals(CHAT_A, coordinator.chatState.value.activeCascadeId)
+        assertNull(coordinator.activeLiveChatStreamCascadeId)
+    }
 }
