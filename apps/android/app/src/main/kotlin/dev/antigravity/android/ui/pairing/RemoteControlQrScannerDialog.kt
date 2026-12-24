@@ -1,8 +1,12 @@
 package dev.antigravity.android.ui.pairing
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
+import android.util.Log
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -18,7 +22,6 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -33,34 +36,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -68,7 +52,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,43 +76,31 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
-import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
-import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.PairingScan
+import dev.antigravity.shared.model.UeSpec
+import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -140,409 +111,152 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val PAIRING_SCANNER_LOG_TAG = "PairingScanner"
+
 /**
- * PocketIon v2 Android QR Scanner Bottom Sheet (UE Board 016):
- * - Tall M3 edge-to-edge modal sheet (`Pair via QR Code` + trailing `48dp` Close)
- * - `330dp r28` CameraX + ML Kit viewfinder with crisp `200dp` 4-corner white brackets,
- *   animated horizontal scanline (Reduce Motion aware), native tap-to-focus & pinch-to-zoom,
- *   and bottom floating `40dp` glass Torch (BL) & Choose from Photos (BR) controls
- * - Left-aligned instruction copy, `72dp r20` Android 16 `"Paste link instead"` action card
- *   (expanding inline manual URL entry on tap, auto-expanded when camera is unavailable), and
- *   honest device-only credentials footer
- * - Gallery QR bitmap loading dispatched off the Main Thread (`Dispatchers.IO`).
+ * Pairs with the QR code Antigravity shows on the computer, from the camera (CameraX and ML Kit), a picture or a pasted
+ * link. [PairingScannerPage] draws it, [PairingScan] decides what happens with what was read: a code of ours goes to
+ * [onSubmitLink], or is kept until there is a network.
  */
 @Composable
 fun RemoteControlQrScannerDialog(
+    isNetworkReachable: Boolean,
     initialValue: String = "",
     onSubmitLink: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val radii = style.radii
-    val reducedMotion = style.reducedMotion
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val isChinese = LocalAppLanguage.current.isChinese
+    val camera = rememberScannerCamera()
 
-    var linkText by rememberSaveable { mutableStateOf(initialValue) }
-    var scannerErrorMessage by remember { mutableStateOf<String?>(null) }
+    var link by rememberSaveable { mutableStateOf(initialValue) }
+    var isLinkExpanded by rememberSaveable(camera.isAvailable) { mutableStateOf(!camera.isAvailable) }
+    var scan by remember { mutableStateOf(PairingScan()) }
+    var isAboutLink by remember { mutableStateOf(false) }
+    var hasTorch by remember { mutableStateOf(false) }
+    var isTorchOn by remember { mutableStateOf(false) }
 
-    val hasCameraFeature = remember(context) {
-        runCatching {
-            context.packageManager?.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) == true
-        }.getOrDefault(false)
-    }
-    var cameraPermissionGranted by remember {
-        mutableStateOf(
-            hasCameraFeature && ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CAMERA,
-            ) == PackageManager.PERMISSION_GRANTED,
-        )
-    }
-    var cameraUnavailableReason by remember { mutableStateOf<String?>(null) }
-    var didRequestCameraPermission by remember { mutableStateOf(false) }
+    // From callbacks that were made earlier: the picker and the camera.
+    val latestReachable by rememberUpdatedState(isNetworkReachable)
 
-    var hasFlashUnit by remember { mutableStateOf(false) }
-    var isTorchEnabled by remember { mutableStateOf(false) }
-
-    var lastRejectedValue by remember { mutableStateOf<String?>(null) }
-    var lastRejectedAtMs by remember { mutableLongStateOf(0L) }
-    var didEmitQr by remember { mutableStateOf(false) }
-
-    fun handleDetectedQr(rawValue: String): Boolean {
-        if (didEmitQr) return true
-        val trimmed = rawValue.trim()
-        if (trimmed.isEmpty()) return false
-        val now = System.currentTimeMillis()
-        if (lastRejectedValue == trimmed && now - lastRejectedAtMs < 1500L) {
-            return false
-        }
-        return if (isRecognizedAntigravityQrPayload(trimmed)) {
-            didEmitQr = true
-            scannerErrorMessage = null
+    fun take(next: PairingScan, fromLink: Boolean) {
+        isAboutLink = fromLink
+        scan = next
+        next.codeToPair?.let { code ->
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            onSubmitLink(trimmed)
-            true
-        } else {
-            lastRejectedValue = trimmed
-            lastRejectedAtMs = now
-            val singleLine = trimmed.replace('\n', ' ')
-            val preview = if (singleLine.length <= 44) singleLine else "${singleLine.take(41)}..."
-            scannerErrorMessage = if (isChinese) {
-                "无法识别二维码内容（\"$preview\"）。请对准 Antigravity 桌面端的远程控制二维码或粘贴链接。"
-            } else {
-                "Unrecognized QR content (\"$preview\"). Point at Antigravity Desktop's Remote Control QR or paste the link."
-            }
-            false
+            onSubmitLink(code)
         }
     }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        cameraPermissionGranted = granted
-        if (!granted) {
-            cameraUnavailableReason = if (isChinese) {
-                "未授予相机权限，请从相册选择二维码截图或粘贴链接。"
-            } else {
-                "Camera permission denied. Choose a QR screenshot from Photos or paste the link below."
-            }
-        } else {
-            cameraUnavailableReason = null
-        }
-    }
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
+    val picturePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val inputImage = withContext(Dispatchers.IO) {
-                runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
-            }
-            if (inputImage == null) {
-                scannerErrorMessage = if (isChinese) {
-                    "无法读取所选图片中的二维码。"
-                } else {
-                    "Could not decode QR code from the selected image."
-                }
-                return@launch
-            }
-            decodeQrFromInputImage(
-                inputImage = inputImage,
-                onDecoded = { payloads ->
-                    val matching = payloads.firstOrNull(::isRecognizedAntigravityQrPayload)
-                    val target = matching ?: payloads.firstOrNull()
-                    if (target != null) {
-                        handleDetectedQr(target)
-                    } else {
-                        scannerErrorMessage = if (isChinese) {
-                            "所选图片中未检测到二维码。"
-                        } else {
-                            "No QR code found in the selected image."
-                        }
-                    }
-                },
-                onError = {
-                    scannerErrorMessage = if (isChinese) {
-                        "无法读取所选图片中的二维码。"
-                    } else {
-                        "Could not decode QR code from the selected image."
-                    }
-                },
+            val next = readCodes(context, uri).fold(
+                onSuccess = { scan.reading(it, latestReachable) },
+                onFailure = { PairingScan(notice = PairingScan.Notice.PICTURE_UNREADABLE) },
             )
+            take(next, fromLink = false)
         }
     }
 
-    LaunchedEffect(hasCameraFeature, cameraPermissionGranted) {
-        if (hasCameraFeature && !cameraPermissionGranted && !didRequestCameraPermission) {
-            didRequestCameraPermission = true
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    val isCameraActive = hasCameraFeature && cameraPermissionGranted && cameraUnavailableReason == null
-    var showManualLinkInput by rememberSaveable(isCameraActive) { mutableStateOf(!isCameraActive) }
-
-    val instructionCopy = if (isChinese) {
-        buildAnnotatedString {
-            append("在电脑上打开 Antigravity → ")
-            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkReading)) {
-                append("远程控制")
-            }
-            append("，将相机对准二维码。")
-        }
-    } else {
-        buildAnnotatedString {
-            append("On your computer, open Antigravity → ")
-            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkReading)) {
-                append("Remote Control")
-            }
-            append(" and point the camera at its QR code.")
-        }
-    }
-
-    PocketIonModalSheet(
-        title = tr("Pair via QR Code", "扫码配对"),
-        onDismiss = onDismiss,
-        sheetModifier = Modifier
-            .fillMaxHeight(0.93f)
-            .testTag("dialog-remote-control-link"),
-        showCloseButton = true,
-        contentPadding = PaddingValues(
-            start = spacing.s12,
-            end = spacing.s12,
-            bottom = spacing.s24,
+    PairingScannerPage(
+        state = PairingScannerState(
+            scan = scan,
+            isAboutLink = isAboutLink,
+            hasCamera = camera.isAvailable,
+            hasTorch = hasTorch,
+            isTorchOn = isTorchOn,
+            isLinkExpanded = isLinkExpanded,
+            link = link,
         ),
-        footer = {
-            Text(
-                text = tr(
-                    "Pairing stores credentials on this device only. You can revoke access from Remote Control.",
-                    "配对凭据仅保存在本机，可随时在电脑端远程控制中撤销。",
-                ),
-                style = style.typography.secondary,
-                color = colors.inkSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.s8),
-            )
-        },
+        actions = PairingScannerActions(
+            onClose = onDismiss,
+            onRetry = { take(scan.retrying(isNetworkReachable), isAboutLink) },
+            onToggleTorch = { isTorchOn = !isTorchOn },
+            onPickPicture = {
+                picturePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onToggleLink = { isLinkExpanded = !isLinkExpanded },
+            onLinkChange = { link = it },
+            onConnect = { take(scan.reading(link, isNetworkReachable), fromLink = true) },
+            onOpenSettings = { openAppSettings(context) },
+        ),
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(spacing.s14),
-        ) {
-            // Board 016: 330dp r28 Viewfinder Card (live CameraX OR clean radial fallback)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (isCameraActive) 330.dp else 210.dp)
-                    .clip(RoundedCornerShape(radii.xxl28))
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(colors.surfacePopover, colors.surfaceCodeBlock),
-                        ),
-                    )
-                    .testTag("qr-camera-viewfinder"),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isCameraActive) {
-                    CameraXQrPreviewView(
-                        isTorchEnabled = isTorchEnabled,
-                        onQrDetected = { raw -> handleDetectedQr(raw) },
-                        onCameraUnavailable = { reason ->
-                            cameraUnavailableReason = reason
-                            isTorchEnabled = false
-                            hasFlashUnit = false
-                        },
-                        onCapabilitiesChanged = { _, _, flashAvailable ->
-                            hasFlashUnit = flashAvailable
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    QrViewfinderReticle(
-                        animated = !reducedMotion,
-                        modifier = Modifier.size(200.dp),
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .padding(horizontal = spacing.s20)
-                            .padding(bottom = spacing.s24),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.s6),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.QrCodeScanner,
-                            contentDescription = null,
-                            tint = colors.inkReading,
-                            modifier = Modifier.size(spacing.s32),
-                        )
-                        Text(
-                            text = tr("Camera preview unavailable", "相机预览不可用"),
-                            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = cameraUnavailableReason ?: tr(
-                                "Grant camera access to scan directly, pick a QR screenshot from Photos, or paste the link below.",
-                                "授予相机权限即可直接扫码，或从相册选择二维码截图、在下方粘贴链接。",
-                            ),
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (hasCameraFeature && !cameraPermissionGranted) {
-                            PocketIonTextActionButton(
-                                text = tr("Enable Camera", "启用相机"),
-                                onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
-                                tint = colors.slotIonBlueText,
-                                modifier = Modifier.testTag("btn-enable-qr-camera"),
-                            )
-                        }
-                    }
-                }
-
-                // Floating Bottom-Left Torch & Bottom-Right Photos Glass Controls (Board 016)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(spacing.s12),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    if (isCameraActive && hasFlashUnit) {
-                        QrViewfinderGlassButton(
-                            icon = if (isTorchEnabled) Icons.Rounded.FlashlightOn else Icons.Rounded.Bolt,
-                            contentDescription = tr("Toggle flashlight", "开关手电筒"),
-                            active = isTorchEnabled,
-                            onClick = { isTorchEnabled = !isTorchEnabled },
-                            modifier = Modifier.testTag("btn-qr-torch-toggle"),
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
-                    }
-
-                    QrViewfinderGlassButton(
-                        icon = Icons.Rounded.PhotoLibrary,
-                        contentDescription = tr("Choose from Photos", "从相册选择"),
-                        active = false,
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                        modifier = Modifier.testTag("btn-qr-pick-photo"),
-                    )
-                }
-            }
-
-            // Board 016: Left-aligned instructional copy with bold Remote Control
-            Text(
-                text = instructionCopy,
-                style = style.typography.bodyMedium.copy(
-                    fontSize = 14.5.sp,
-                    lineHeight = 21.sp,
-                ),
-                color = colors.inkBody,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.s4),
-            )
-
-            val displayError = scannerErrorMessage
-            if (!displayError.isNullOrBlank()) {
-                Text(
-                    text = displayError,
-                    style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = colors.slotAmberText,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s4),
-                )
-            }
-
-            // Board 016 + Board 005: 72dp r20 M3 "Paste link instead" action card
-            PocketIonListRow(
-                title = tr("Paste link instead", "改为粘贴链接"),
-                subtitle = "antigravity.google/r/…",
-                rhythm = PocketIonRowRhythm.ANDROID_M3,
-                segmentPosition = PocketIonSegmentedPosition.SINGLE,
-                containerColor = if (colors.isDark) colors.surfacePopover else colors.surfaceCard,
-                showChevron = !showManualLinkInput,
-                onClick = { showManualLinkInput = !showManualLinkInput },
-                leadingContent = {
-                    PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Link,
-                        slot = PocketIonAccentSlot.NEUTRAL,
-                    )
+        if (camera.isAllowed) {
+            CameraXQrPreviewView(
+                isTorchEnabled = isTorchOn,
+                onQrDetected = { raw ->
+                    // While a code is kept the camera has nothing to add.
+                    if (scan.code == null) take(scan.reading(raw, latestReachable), fromLink = false)
+                    scan.code != null
                 },
+                onCameraUnavailable = { reason ->
+                    Log.w(PAIRING_SCANNER_LOG_TAG, "No camera: $reason")
+                    camera.onUnavailable()
+                    isTorchOn = false
+                    hasTorch = false
+                },
+                onCapabilitiesChanged = { _, _, flashAvailable -> hasTorch = flashAvailable },
+                modifier = Modifier.fillMaxSize(),
             )
-
-            // Expandable inline link entry (auto-expanded when camera is unavailable)
-            AnimatedVisibility(
-                visible = showManualLinkInput,
-                enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, reducedMotion),
-                exit = AntigravityMotion.Disclosure.collapseExitTransition(reducedMotion),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s2),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
-                ) {
-                    OutlinedTextField(
-                        value = linkText,
-                        onValueChange = { linkText = it },
-                        label = { Text(tr("Remote Control URL or Pairing URI", "远程控制 URL 或配对链接")) },
-                        placeholder = { Text("https://antigravity.google.com/r/...") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input-remote-control-link"),
-                        textStyle = style.typography.mono.copy(color = colors.inkReading),
-                        shape = RoundedCornerShape(radii.lg16),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colors.surfaceInput,
-                            unfocusedContainerColor = colors.surfaceInput,
-                            focusedBorderColor = colors.slotIonBlue,
-                            unfocusedBorderColor = colors.cardBorder,
-                            focusedTextColor = colors.inkReading,
-                            unfocusedTextColor = colors.inkReading,
-                        ),
-                    )
-
-                    PocketIonPrimaryButton(
-                        text = tr("Connect", "连接"),
-                        onClick = { onSubmitLink(linkText.trim()) },
-                        enabled = linkText.trim().isNotEmpty(),
-                        size = PocketIonButtonSize.REGULAR_48,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn-submit-remote-link"),
-                    )
-                }
-            }
         }
     }
 }
 
-/**
- * Crisp 4-corner white reticle (`200dp`, `38dp` arms, `4dp` stroke, `r16`) with subtle horizontal
- * scanline sweep matching Board 016 (static centered line under Reduce Motion).
- */
+/** Whether there is a camera and we may use it. Until the question is answered the page keeps room for the picture. */
+private class ScannerCamera(
+    val isAvailable: Boolean,
+    val isAllowed: Boolean,
+    val onUnavailable: () -> Unit,
+)
+
 @Composable
-private fun QrViewfinderReticle(
+private fun rememberScannerCamera(): ScannerCamera {
+    val context = LocalContext.current
+    val exists = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    var isAllowed by remember { mutableStateOf(exists && isCameraAllowed(context)) }
+    var isAsking by remember { mutableStateOf(exists && !isAllowed) }
+    var hasFailed by remember { mutableStateOf(false) }
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        isAllowed = granted
+        isAsking = false
+    }
+    LaunchedEffect(Unit) {
+        if (isAsking) permission.launch(Manifest.permission.CAMERA)
+    }
+    // Back from the system settings, where it can have been allowed.
+    LifecycleResumeEffect(exists) {
+        if (exists && !isAsking) isAllowed = isCameraAllowed(context)
+        onPauseOrDispose { }
+    }
+    return ScannerCamera(
+        isAvailable = exists && !hasFailed && (isAllowed || isAsking),
+        isAllowed = isAllowed && !hasFailed,
+        onUnavailable = { hasFailed = true },
+    )
+}
+
+private fun isCameraAllowed(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+private fun openAppSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+        .onFailure { Log.w(PAIRING_SCANNER_LOG_TAG, "Settings didn't open", it) }
+}
+
+/** Behind the camera's picture, dark in both themes: the finder on it is white. */
+internal val QrPictureShades = AntigravityDesignTokens.extendedColors(darkTheme = true)
+    .let { listOf(it.surfacePopover, it.surfaceCodeBlock) }
+
+/** Four corners and a line that goes up and down while the camera looks. The line stands still with Reduce Motion. */
+@Composable
+internal fun QrViewfinderReticle(
     animated: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -574,7 +288,7 @@ private fun QrViewfinderReticle(
         val w = size.width
         val h = size.height
         val stroke = Stroke(
-            width = 4.dp.toPx(),
+            width = UeSpec.Scanner.FINDER_LINE.dp.toPx(),
             cap = StrokeCap.Round,
             join = StrokeJoin.Round,
         )
@@ -621,12 +335,9 @@ private fun QrViewfinderReticle(
     }
 }
 
-/**
- * `40dp` circular floating glass viewfinder button (`48dp` interactive target) for Torch & Photos
- * matching Board 016.
- */
+/** A round glass button on the camera's picture. The picture is dark in both themes, so the button is too. */
 @Composable
-private fun QrViewfinderGlassButton(
+internal fun QrViewfinderGlassButton(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean,
@@ -634,8 +345,8 @@ private fun QrViewfinderGlassButton(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val glass = style.glass
+    val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
+    val glass = AntigravityDesignTokens.glassTokens(darkTheme = true)
     val interactionSource = remember { MutableInteractionSource() }
 
     val backgroundModifier = if (active) {
@@ -952,34 +663,25 @@ private fun CameraXQrPreviewView(
     }
 }
 
-private fun decodeQrFromInputImage(
-    inputImage: InputImage,
-    onDecoded: (List<String>) -> Unit,
-    onError: () -> Unit,
-) {
-    val scanner = BarcodeScanning.getClient(
-        BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .build(),
-    )
-    scanner.process(inputImage)
-        .addOnSuccessListener { barcodes ->
-            val payloads = barcodes.mapNotNull { it.rawValue?.trim() }.filter { it.isNotEmpty() }
-            onDecoded(payloads)
+private suspend fun readCodes(context: Context, picture: Uri): Result<List<String>> = withContext(Dispatchers.IO) {
+    try {
+        val image = InputImage.fromFilePath(context, picture)
+        val options = BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        BarcodeScanning.getClient(options).use { scanner ->
+            Result.success(Tasks.await(scanner.process(image)).mapNotNull { it.rawValue })
         }
-        .addOnFailureListener {
-            onError()
-        }
-        .addOnCompleteListener {
-            runCatching { scanner.close() }
-        }
+    } catch (error: IOException) {
+        pictureNotRead(error)
+    } catch (error: ExecutionException) {
+        pictureNotRead(error)
+    } catch (error: SecurityException) {
+        pictureNotRead(error)
+    }
 }
 
-internal fun isRecognizedAntigravityQrPayload(raw: String): Boolean {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return false
-    return RemoteHostInstance.parseRemoteControlTarget(trimmed) != null ||
-        RemoteHostInstance.isDirectLanPairingUri(trimmed)
+private fun pictureNotRead(error: Exception): Result<List<String>> {
+    Log.w(PAIRING_SCANNER_LOG_TAG, "Picture not read", error)
+    return Result.failure(error)
 }
 
 internal fun computeSuggestedQrZoomRatio(

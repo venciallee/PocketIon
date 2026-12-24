@@ -67,6 +67,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLocalizationFormatter
+import dev.antigravity.shared.model.RemoteControlPairingGuide
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -383,10 +384,7 @@ fun WelcomeAndPairingScreen(
                                 "请重新登录 Google，或扫描新的配对二维码。",
                             )
                         } else {
-                            tr(
-                                "Open Antigravity → Remote Control on your computer and scan its QR code.",
-                                "在电脑上打开 Antigravity → 远程控制，扫描配对二维码。",
-                            )
+                            RemoteControlPairingGuide.welcome(LocalAppLanguage.current)
                         },
                         style = style.typography.bodyMedium.copy(
                             fontSize = 14.5.sp,

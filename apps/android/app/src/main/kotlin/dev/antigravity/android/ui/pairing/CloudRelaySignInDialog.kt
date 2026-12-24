@@ -88,6 +88,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import java.util.concurrent.Executors
@@ -844,10 +845,7 @@ fun RemoteControlLinkDialog(
         },
         body = {
             Text(
-                text = tr(
-                    "Paste the link from Antigravity Desktop → Remote Control (or scan its QR code with your Android Camera app to open PocketIon directly).",
-                    "粘贴来自 Antigravity Desktop → 远程控制 的链接（或使用系统相机扫描二维码直接打开 PocketIon）。",
-                ),
+                text = RemoteControlPairingGuide.pasteLink(LocalAppLanguage.current),
                 style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
             )

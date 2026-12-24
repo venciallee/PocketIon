@@ -2213,6 +2213,7 @@ fun AntigravityAppRoot(
 
                 if (showRemoteLinkDialog) {
                     RemoteControlQrScannerDialog(
+                        isNetworkReachable = connectionState.isDeviceNetworkReachable,
                         onSubmitLink = { rawLink ->
                             showRemoteLinkDialog = false
                             val trimmed = rawLink.trim()
