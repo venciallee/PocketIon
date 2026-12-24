@@ -7,53 +7,82 @@ import UIKit
 // MARK: - Native Matte Obsidian Universal Markdown + Rich Embed Renderer (`AntigravityMarkdownView`)
 
 public enum MarkdownRenderVariant: Sendable, Equatable {
+    /// The agent's reply.
     case assistant
+    /// Your own message, in its bubble.
     case userBubble
+    /// What the agent thought.
     case thought
+    /// What the agent said between two steps: the size of the step lines around it.
+    case note
+    /// Inside a quote.
     case blockquote
 
-    var baseFontSize: CGFloat {
+    internal var textStyle: MarkdownTextStyle {
         switch self {
-        case .assistant: return 15.0
-        case .userBubble: return 15.0
-        case .thought: return 13.0
-        case .blockquote: return 14.0
+        case .assistant, .blockquote: return .body
+        case .userBubble: return .bubble
+        case .thought, .note: return .cell
         }
     }
+
+    /// At the default text size. Views read `textStyle.metrics(at:)`, which follows the reader's own.
+    var baseFontSize: CGFloat { textStyle.pointSize }
+
+    @MainActor
+    var lineSpacing: CGFloat { textStyle.metrics(at: .large).lineSpacing }
 
     var textColor: Color {
         switch self {
-        case .assistant:
-            return AntigravityTheme.inkLabel
-        case .userBubble:
-            return AntigravityTheme.inkReading
-        case .thought:
-            return AntigravityTheme.inkSecondary
-        case .blockquote:
-            return AntigravityTheme.inkLabel
+        case .assistant, .note: return AntigravityTheme.inkLabel
+        case .userBubble: return AntigravityTheme.inkReading
+        case .thought, .blockquote: return AntigravityTheme.inkSecondary
         }
     }
 
-    var lineSpacing: CGFloat {
+    /// Bold is in ink; in quiet text it only gets heavier.
+    var strongColor: Color {
         switch self {
-        case .assistant: return 4.5
-        case .userBubble: return 3.0
-        case .thought: return 3.0
-        case .blockquote: return 4.0
+        case .assistant, .note, .userBubble: return AntigravityTheme.inkReading
+        case .thought, .blockquote: return AntigravityTheme.inkSecondary
         }
     }
 
-    var blockSpacing: CGFloat {
+    /// Bubbles, thoughts and notes are short: the same steps, tighter.
+    private var isCompact: Bool {
         switch self {
-        case .assistant: return 10.0
-        case .userBubble: return 6.0
-        case .thought: return 6.0
-        case .blockquote: return 6.0
+        case .assistant, .blockquote: return false
+        case .userBubble, .thought, .note: return true
         }
     }
+
+    var blockSpacing: CGFloat { isCompact ? 10 : MarkdownSpacing.block }
+    var listItemSpacing: CGFloat { isCompact ? 6 : MarkdownSpacing.listItem }
+    var aboveHeadingSpacing: CGFloat { isCompact ? 14 : MarkdownSpacing.aboveHeading }
+    var belowHeadingSpacing: CGFloat { isCompact ? 4 : MarkdownSpacing.belowHeading }
 
     var expandsParagraphWidth: Bool {
         self != .userBubble
+    }
+
+    /// How a quote inside this text looks.
+    var quoted: MarkdownRenderVariant {
+        switch self {
+        case .assistant, .blockquote: return .blockquote
+        case .thought, .note: return .thought
+        case .userBubble: return .userBubble
+        }
+    }
+
+    internal func headingStyle(level: Int) -> MarkdownTextStyle {
+        if isCompact {
+            return self == .userBubble && level <= 2 ? .headline : .label
+        }
+        switch level {
+        case 1: return .title2
+        case 2: return .title3
+        default: return .headline
+        }
     }
 }
 
@@ -212,26 +241,20 @@ public struct AntigravityMarkdownView: View {
 
     private var markdownBody: some View {
         let blocks = MarkdownASTCache.parse(markdown)
-        let effectiveTextColor = foregroundOpacity < 0.999
-            ? variant.textColor.opacity(foregroundOpacity)
-            : variant.textColor
         return VStack(alignment: .leading, spacing: 6) {
-            if blocks.isEmpty {
-                SafeChunkedPlainTextView(
-                    text: markdown,
-                    font: .system(size: variant.baseFontSize),
-                    color: effectiveTextColor,
-                    lineSpacing: variant.lineSpacing,
-                    allowsTextSelection: inlineTextSelectionEnabled
-                )
-            } else {
-                AntigravityMarkdownBlocksView(
-                    blocks: blocks,
-                    variant: variant,
-                    store: store,
-                    foregroundOpacity: foregroundOpacity
-                )
+            Group {
+                if blocks.isEmpty {
+                    SafeChunkedPlainTextView(
+                        text: markdown,
+                        style: variant.textStyle,
+                        color: variant.textColor,
+                        allowsTextSelection: inlineTextSelectionEnabled
+                    )
+                } else {
+                    AntigravityMarkdownBlocksView(blocks: blocks, variant: variant, store: store)
+                }
             }
+            .opacity(foregroundOpacity < 0.999 ? foregroundOpacity : 1)
 
             if let copiedRefLabel {
                 HStack(spacing: 6) {
@@ -245,12 +268,7 @@ public struct AntigravityMarkdownView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(AntigravityTheme.surfaceElevated)
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
-                )
-                .clipShape(Capsule())
+                .background(AntigravityTheme.surfaceElevated, in: Capsule())
                 .transition(.opacity)
             }
         }
@@ -313,163 +331,184 @@ internal struct AntigravityMarkdownBlocksView: View {
     let blocks: [MarkdownBlock]
     let variant: MarkdownRenderVariant
     let store: AntigravitySessionStore?
-    var foregroundOpacity: Double = 1.0
-    @Environment(\.appLanguage) private var lang
-
-    private var effectiveTextColor: Color {
-        foregroundOpacity < 0.999 ? variant.textColor.opacity(foregroundOpacity) : variant.textColor
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                blockView(for: block)
-                    .padding(.top, index == 0 ? 0 : topSpacing(for: block, after: blocks[index - 1]))
-            }
-        }
-    }
-
-    private func topSpacing(for current: MarkdownBlock, after previous: MarkdownBlock) -> CGFloat {
-        switch (previous, current) {
-        case (.listItem, .listItem):
-            return variant == .assistant ? 5.5 : 4.0
-        case (.heading, _):
-            return variant == .assistant ? 6.0 : 4.5
-        case (_, .heading(_, let level, _)):
-            return level <= 2 ? variant.blockSpacing + 6.0 : variant.blockSpacing + 3.0
-        default:
-            return variant.blockSpacing
-        }
-    }
-
-    @ViewBuilder
-    private func blockView(for block: MarkdownBlock) -> some View {
-        switch block {
-        case .frontmatter(_, let entries):
-            VStack(alignment: .leading, spacing: 4) {
-                Text("FRONTMATTER")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                ForEach(entries) { entry in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(entry.key)
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(entry.value)
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
+                if !isUndrawnBreak(at: index), !isGathered(at: index) {
+                    blockView(for: block, at: index)
+                        .padding(.top, topSpacing(at: index))
                 }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(AntigravityTheme.glassHairline, lineWidth: 1))
+        }
+    }
+
+    // MARK: Space
+
+    /// A heading makes its own break, so a rule right before one isn't drawn.
+    private func isUndrawnBreak(at index: Int) -> Bool {
+        guard case .thematicBreak = blocks[index], index + 1 < blocks.count else { return false }
+        switch blocks[index + 1] {
+        case .heading, .thematicBreak: return true
+        default: return false
+        }
+    }
+
+    private func topSpacing(at index: Int) -> CGFloat {
+        var above = index - 1
+        while above >= 0, isUndrawnBreak(at: above) { above -= 1 }
+        guard above >= 0 else { return 0 }
+        switch (blocks[above], blocks[index]) {
+        case (.listItem, .listItem): return variant.listItemSpacing
+        case (.heading, _): return variant.belowHeadingSpacing
+        case (_, .heading): return variant.aboveHeadingSpacing
+        default: return variant.blockSpacing
+        }
+    }
+
+    // MARK: Neighbours drawn as one
+
+    /// Files one after another are rows of one surface, pictures one after another a strip. The first one draws them all.
+    private func isGathered(at index: Int) -> Bool {
+        index > 0 && joins(index, index - 1)
+    }
+
+    private func joins(_ index: Int, _ other: Int) -> Bool {
+        switch (blocks[index], blocks[other]) {
+        case (.agentEmbed, .agentEmbed): return file(at: index) != nil && file(at: other) != nil
+        case (.image, .image): return picture(at: index) != nil && picture(at: other) != nil
+        default: return false
+        }
+    }
+
+    private func neighbours<Item>(from index: Int, _ item: (Int) -> Item?) -> [Item] {
+        var found: [Item] = []
+        var next = index
+        while next < blocks.count, let one = item(next) {
+            found.append(one)
+            next += 1
+        }
+        return found
+    }
+
+    private func file(at index: Int) -> MarkdownFileGroupView.File? {
+        guard case .agentEmbed(_, let src, let title, let kind, _, let isStreamingIncomplete) = blocks[index],
+              MarkdownAgentEmbedCardView.isFile(src: src, title: title, kind: kind)
+        else { return nil }
+        return MarkdownFileGroupView.File(
+            src: src,
+            title: title,
+            kind: kind,
+            isStreamingIncomplete: isStreamingIncomplete
+        )
+    }
+
+    private func picture(at index: Int) -> MarkdownPicture? {
+        guard case .image(_, let alt, let src, let title) = blocks[index],
+              src.suffix(4).lowercased() != ".svg", !src.addressHead.hasPrefix("data:image/svg")
+        else { return nil }
+        return MarkdownPicture(alt: alt, src: src, title: title)
+    }
+
+    /// The words over a table are its name on a full screen.
+    private func headingAbove(_ index: Int) -> String? {
+        for block in blocks[..<index].suffix(12).reversed() {
+            if case .heading(_, _, let inlines) = block { return inlines.map(\.plainText).joined() }
+        }
+        return nil
+    }
+
+    // MARK: Blocks
+
+    @ViewBuilder
+    private func blockView(for block: MarkdownBlock, at index: Int) -> some View {
+        switch block {
+        case .frontmatter(_, let entries):
+            MarkdownPropertiesView(entries: entries)
 
         case .heading(_, let level, let inlines):
-            let size = headingFontSize(for: level)
-            let weight: Font.Weight = level <= 3 ? .bold : .semibold
-            let baseColor = level <= 4 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel
-            let color = foregroundOpacity < 0.999 ? baseColor.opacity(foregroundOpacity) : baseColor
             RichMarkdownInlineBlockView(
                 inlines: inlines,
-                baseSize: size,
-                baseWeight: weight,
-                defaultColor: color,
-                lineSpacing: 2.5,
+                style: variant.headingStyle(level: level),
+                color: variant.strongColor,
+                strongColor: variant.strongColor,
                 expandsToProposedWidth: variant.expandsParagraphWidth
             )
             .equatable()
+            .accessibilityAddTraits(.isHeader)
 
         case .paragraph(_, let inlines):
             RichMarkdownInlineBlockView(
                 inlines: inlines,
-                baseSize: variant.baseFontSize,
-                baseWeight: .regular,
-                defaultColor: effectiveTextColor,
-                lineSpacing: variant.lineSpacing,
+                style: variant.textStyle,
+                color: variant.textColor,
+                strongColor: variant.strongColor,
                 expandsToProposedWidth: variant.expandsParagraphWidth
             )
             .equatable()
 
         case .listItem(_, let indentLevel, let marker, let inlines):
-            let clampedIndent = min(max(0, indentLevel), 5)
-            let firstLineHeight = ceil(variant.baseFontSize * 1.38)
-            let itemColor = isCompletedTask(marker)
-                ? (foregroundOpacity < 0.999 ? AntigravityTheme.inkSecondary.opacity(foregroundOpacity) : AntigravityTheme.inkSecondary)
-                : effectiveTextColor
-            HStack(alignment: .top, spacing: 8) {
-                listMarkerView(marker: marker, indentLevel: clampedIndent)
-                    .frame(height: firstLineHeight, alignment: .center)
-                    .fixedSize()
-                    .layoutPriority(1)
-                RichMarkdownInlineBlockView(
-                    inlines: inlines,
-                    baseSize: variant.baseFontSize,
-                    baseWeight: .regular,
-                    defaultColor: itemColor,
-                    lineSpacing: max(3.0, variant.lineSpacing - 0.5),
-                    expandsToProposedWidth: variant.expandsParagraphWidth
-                )
-                .equatable()
-            }
-            .padding(.leading, CGFloat(clampedIndent) * 16)
+            MarkdownListItemView(
+                indentLevel: indentLevel,
+                marker: marker,
+                digits: orderedDigits(at: index),
+                inlines: inlines,
+                variant: variant
+            )
+            .equatable()
 
         case .codeBlock(_, let language, let code):
-            VStack(alignment: .leading, spacing: 4) {
-                if block.isSVGDiagram {
-                    HStack(spacing: 6) {
-                        Image(systemName: "scribble.variable")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(lang.t("SVG Graphic", "SVG 矢量图"))
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(AntigravityTheme.accentPeriwinkle.opacity(0.14), in: Capsule())
-                }
-                MarkdownCodeBlockCardView(language: language, code: code)
-            }
+            MarkdownCodeBlockCardView(language: language, code: code)
 
         case .blockquote(_, let alert, let innerBlocks):
-            MarkdownBlockquoteCardView(alert: alert, innerBlocks: innerBlocks, store: store)
+            MarkdownBlockquoteCardView(alert: alert, innerBlocks: innerBlocks, variant: variant, store: store)
 
         case .table(_, let headers, let alignments, let rows):
-            MarkdownTableCardView(headers: headers, alignments: alignments, rows: rows)
+            MarkdownTableCardView(headers: headers, alignments: alignments, rows: rows, title: headingAbove(index))
 
         case .thematicBreak:
             Rectangle()
-                .fill(AntigravityTheme.subtleDivider)
+                .fill(AntigravityTheme.glassHairline)
                 .frame(height: 1)
-                .padding(.vertical, 4)
+                .padding(.vertical, 8)
+                .accessibilityHidden(true)
 
         case .mathBlock(_, let latex):
             MarkdownMathBlockCardView(latex: latex)
 
         case .agentEmbed(_, let src, let title, let kind, _, let isStreamingIncomplete):
-            MarkdownAgentEmbedCardView(
-                src: src,
-                explicitTitle: title,
-                kind: kind,
-                isStreamingIncomplete: isStreamingIncomplete,
-                store: store
-            )
+            if file(at: index) != nil {
+                MarkdownFileGroupView(files: neighbours(from: index, file(at:)), store: store)
+            } else {
+                MarkdownAgentEmbedCardView(
+                    src: src,
+                    explicitTitle: title,
+                    kind: kind,
+                    isStreamingIncomplete: isStreamingIncomplete,
+                    store: store
+                )
+            }
 
         case .pluginCard(_, let catalogId, let title):
-            MarkdownPluginCardView(catalogId: catalogId, explicitTitle: title)
+            MarkdownPluginCardView(catalogId: catalogId, explicitTitle: title, store: store)
 
         case .credentialCard(_, let data):
             MarkdownCredentialCardView(data: data)
 
         case .image(_, let alt, let src, let title):
-            MarkdownImageBlockView(alt: alt, src: src, title: title, store: store)
+            let pictures = neighbours(from: index, picture(at:))
+            if pictures.count > 1 {
+                MarkdownPictureStripView(pictures: pictures, store: store)
+            } else {
+                MarkdownImageBlockView(alt: alt, src: src, title: title, store: store)
+            }
 
         case .details(_, let summary, let innerBlocks, let isOpenByDefault):
             MarkdownDetailsCardView(
                 summary: summary,
                 innerBlocks: innerBlocks,
                 isOpenByDefault: isOpenByDefault,
+                variant: variant,
                 store: store
             )
 
@@ -484,139 +523,173 @@ internal struct AntigravityMarkdownBlocksView: View {
         }
     }
 
-    private func headingFontSize(for level: Int) -> CGFloat {
-        switch level {
-        case 1: return variant == .thought ? 15.5 : 20.0
-        case 2: return variant == .thought ? 14.5 : 18.0
-        case 3: return variant == .thought ? 14.0 : 17.0
-        case 4: return variant == .thought ? 13.5 : 15.2
-        default: return variant == .thought ? 13.0 : 14.5
+    /// Digits of the longest number in this item's list, so the text of 9 and 10 starts at one edge. It looks at most
+    /// 99 items away: past that the number itself has three digits.
+    private func orderedDigits(at index: Int) -> Int {
+        guard case .listItem(_, let level, .ordered(let number), _) = blocks[index] else { return 0 }
+        var longest = number
+        var next = index + 1
+        while next < blocks.count, next - index < 100, longest < 100,
+              case .listItem(_, let otherLevel, let marker, _) = blocks[next], otherLevel >= level {
+            if otherLevel == level {
+                guard case .ordered(let other) = marker, other > longest else { break }
+                longest = other
+            }
+            next += 1
         }
+        return String(longest).count
+    }
+}
+
+// MARK: - List item
+
+private struct MarkdownListItemView: View, Equatable {
+    let indentLevel: Int
+    let marker: MarkdownListMarker
+    let digits: Int
+    let inlines: [MarkdownInline]
+    let variant: MarkdownRenderVariant
+
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.appLanguage) private var lang
+
+    nonisolated static func == (lhs: MarkdownListItemView, rhs: MarkdownListItemView) -> Bool {
+        lhs.indentLevel == rhs.indentLevel
+            && lhs.digits == rhs.digits
+            && lhs.variant == rhs.variant
+            && lhs.marker == rhs.marker
+            && lhs.inlines == rhs.inlines
     }
 
-    private func isCompletedTask(_ marker: MarkdownListMarker) -> Bool {
-        if case .task(let checked) = marker {
-            return checked
-        }
+    private var isDone: Bool {
+        if case .task(let checked) = marker { return checked }
         return false
     }
 
+    /// Where the text starts: 24 after a bullet or a number, 30 after a task's circle, more only for long numbers.
+    private func markerColumn(_ metrics: MarkdownTextMetrics) -> CGFloat {
+        switch marker {
+        case .bullet:
+            return MarkdownSpacing.listTextEdge
+        case .task, .taskInProgress:
+            return MarkdownSpacing.taskTextEdge * max(1, min(metrics.scale, 1.6))
+        case .ordered:
+            // Digits are 0.62 em wide, the point 0.28 em.
+            let number = (CGFloat(digits) * 0.62 + 0.28) * metrics.pointSize
+            return max(MarkdownSpacing.listTextEdge, ceil(number) + 5)
+        }
+    }
+
+    var body: some View {
+        let metrics = variant.textStyle.metrics(at: textSize)
+        HStack(alignment: .top, spacing: 0) {
+            markerView(metrics)
+                .frame(width: markerColumn(metrics), height: metrics.lineHeight, alignment: .leading)
+            RichMarkdownInlineBlockView(
+                inlines: inlines,
+                style: variant.textStyle,
+                color: isDone ? AntigravityTheme.inkMuted : variant.textColor,
+                strongColor: isDone ? AntigravityTheme.inkMuted : variant.strongColor,
+                expandsToProposedWidth: variant.expandsParagraphWidth
+            )
+            .equatable()
+        }
+        .padding(.leading, CGFloat(min(max(0, indentLevel), 4)) * MarkdownSpacing.listTextEdge)
+    }
+
     @ViewBuilder
-    private func listMarkerView(marker: MarkdownListMarker, indentLevel: Int) -> some View {
+    private func markerView(_ metrics: MarkdownTextMetrics) -> some View {
         switch marker {
         case .bullet:
             Group {
-                if indentLevel == 0 {
-                    Circle()
-                        .fill(AntigravityTheme.accentPeriwinkle)
-                        .frame(width: 5.5, height: 5.5)
-                } else if indentLevel == 1 {
-                    Circle()
-                        .strokeBorder(AntigravityTheme.inkSecondary, lineWidth: 1.35)
-                        .frame(width: 5.5, height: 5.5)
+                if indentLevel <= 0 {
+                    Circle().fill(AntigravityTheme.inkListBullet)
                 } else {
-                    RoundedRectangle(cornerRadius: 1.0, style: .continuous)
-                        .fill(AntigravityTheme.inkSecondary)
-                        .frame(width: 4.5, height: 4.5)
+                    Circle().strokeBorder(AntigravityTheme.inkListBullet, lineWidth: 1.3)
                 }
             }
-            .frame(width: 12, alignment: .center)
-            .accessibilityLabel("•")
+            .frame(width: 5, height: 5)
+            .padding(.leading, 4)
+            .accessibilityHidden(true)
 
         case .ordered(let number):
-            Text("\(number).")
-                .font(.system(size: max(13.5, variant.baseFontSize - 0.5), weight: .semibold).monospacedDigit())
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                .frame(minWidth: 20, alignment: .trailing)
+            Text(verbatim: "\(number).")
+                .font(.system(size: metrics.pointSize).monospacedDigit())
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .lineLimit(1)
+                .fixedSize()
 
         case .task(let checked):
-            Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .font(.system(size: max(13.0, variant.baseFontSize - 1.5), weight: .medium))
-                .foregroundStyle(checked ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
-                .frame(width: 16, alignment: .center)
+            taskCircle(metrics) { side in
+                if checked {
+                    ZStack {
+                        Circle().fill(AntigravityTheme.surfaceTaskDone)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: side * 0.5, weight: .bold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    }
+                } else {
+                    Circle().strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.6)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel(checked ? lang.t("Done", "已完成") : lang.t("To do", "待办"))
 
         case .taskInProgress:
-            Image(systemName: "circle.lefthalf.filled")
-                .font(.system(size: max(13.0, variant.baseFontSize - 1.5), weight: .medium))
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                .frame(width: 16, alignment: .center)
-                .accessibilityLabel("In progress")
+            // Still: a reply keeps saying "in progress" long after the work ended, and nothing would ever stop the spin.
+            taskCircle(metrics) { side in
+                AntigravityRunningArcIndicatorView(
+                    isAnimated: false,
+                    size: side * 17 / 19,
+                    tint: AntigravityTheme.inkSecondary
+                )
+            }
+            .accessibilityElement()
+            .accessibilityLabel(lang.t("In progress", "进行中"))
+        }
+    }
+
+    private func taskCircle<Mark: View>(
+        _ metrics: MarkdownTextMetrics,
+        @ViewBuilder mark: (CGFloat) -> Mark
+    ) -> some View {
+        let side = 19 * max(1, min(metrics.scale, 1.6))
+        return mark(side).frame(width: side, height: side)
+    }
+}
+
+// MARK: - Properties at the top of a file
+
+private struct MarkdownPropertiesView: View {
+    let entries: [MarkdownFrontmatterEntry]
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let scale = MarkdownTextStyle.cell.metrics(at: textSize).scale
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(entries) { entry in
+                HStack(alignment: .top, spacing: 16) {
+                    Text(verbatim: entry.key)
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .frame(width: 72 * max(1, min(scale, 1.6)), alignment: .leading)
+                    Text(verbatim: entry.value)
+                        .foregroundStyle(AntigravityTheme.inkLabel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .markdownText(.cell)
+                .padding(.vertical, 3)
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 }
 
-
-// MARK: - SwiftUI `AttributedString` Fallback Builder (Zero `\u{200A}` Orphan Spaces)
+// MARK: - Sentences without a chip
 
 internal enum MarkdownInlineBuilder {
-    struct StyleState {
-        var isBold: Bool = false
-        var isItalic: Bool = false
-        var isStrikethrough: Bool = false
-        var isUnderline: Bool = false
-        var isHighlight: Bool = false
-        var isCode: Bool = false
-        var isKeyboardKey: Bool = false
-        var isMath: Bool = false
-        var baseWeight: Font.Weight = .regular
-        var linkDestination: String? = nil
-        var linkLabel: String? = nil
-
-        func resolvedFont(baseSize: CGFloat) -> Font {
-            if isKeyboardKey {
-                return Font.system(size: max(11.0, baseSize - 2.5), weight: .semibold, design: .monospaced)
-            }
-            if isCode {
-                let codeSize = max(11.5, baseSize - 1.7)
-                let codeWeight: Font.Weight = isBold ? .semibold : .medium
-                return Font.system(size: codeSize, weight: codeWeight, design: .monospaced)
-            }
-            if isMath {
-                let mathFont = Font.system(size: max(12.5, baseSize - 0.5), weight: isBold ? .semibold : .regular, design: .serif)
-                return mathFont.italic()
-            }
-            let weight: Font.Weight = isBold ? .semibold : baseWeight
-            let font = Font.system(size: baseSize, weight: weight, design: .default)
-            return isItalic ? font.italic() : font
-        }
-
-        func resolvedForeground(defaultColor: Color) -> Color {
-            if linkDestination != nil {
-                return AntigravityTheme.accentPeriwinkle
-            }
-            if isCode || isMath || isKeyboardKey {
-                return AntigravityTheme.inkInlineCode
-            }
-            if isHighlight {
-                return AntigravityTheme.inkMarkHighlight
-            }
-            return defaultColor
-        }
-
-        var resolvedBackground: Color? {
-            if isCode || isKeyboardKey {
-                if linkDestination != nil {
-                    return AntigravityTheme.accentPeriwinkle.opacity(0.14)
-                }
-                return isKeyboardKey ? AntigravityTheme.surfaceKbd : AntigravityTheme.surfaceInlineCode
-            }
-            if isHighlight {
-                return AntigravityTheme.surfaceMarkHighlight
-            }
-            return nil
-        }
-
-        var resolvedLinkURL: URL? {
-            guard let dest = linkDestination else { return nil }
-            return MarkdownLinkFormatting.resolvedActionURL(for: dest, label: linkLabel)
-        }
-    }
-
     private struct CacheKey: Hashable {
         let nodes: [MarkdownInline]
-        let baseSizeTenths: Int
-        let weightTag: Int
-        let defaultColor: Color
+        let look: MarkdownInlineLook
     }
 
     @MainActor
@@ -631,37 +704,13 @@ internal enum MarkdownInlineBuilder {
         cacheOrder.removeAll()
     }
 
-    private static func weightTag(_ weight: Font.Weight) -> Int {
-        switch weight {
-        case .ultraLight: return 1
-        case .thin: return 2
-        case .light: return 3
-        case .medium: return 5
-        case .semibold: return 6
-        case .bold: return 7
-        case .heavy: return 8
-        case .black: return 9
-        default: return 4
-        }
-    }
-
     @MainActor
-    static func buildCached(
-        _ nodes: [MarkdownInline],
-        baseSize: CGFloat,
-        baseWeight: Font.Weight,
-        defaultColor: Color
-    ) -> AttributedString {
-        let key = CacheKey(
-            nodes: nodes,
-            baseSizeTenths: Int((baseSize * 10).rounded()),
-            weightTag: weightTag(baseWeight),
-            defaultColor: defaultColor
-        )
+    static func buildCached(_ nodes: [MarkdownInline], look: MarkdownInlineLook) -> AttributedString {
+        let key = CacheKey(nodes: nodes, look: look)
         if let hit = cache[key] {
             return hit
         }
-        let built = build(nodes, baseSize: baseSize, baseWeight: baseWeight, defaultColor: defaultColor)
+        let built = build(nodes, look: look)
         cache[key] = built
         cacheOrder.append(key)
         if cacheOrder.count > cacheCapacity {
@@ -671,115 +720,36 @@ internal enum MarkdownInlineBuilder {
         return built
     }
 
-    static func build(
-        _ nodes: [MarkdownInline],
-        baseSize: CGFloat,
-        baseWeight: Font.Weight,
-        defaultColor: Color
-    ) -> AttributedString {
+    static func build(_ nodes: [MarkdownInline], look: MarkdownInlineLook) -> AttributedString {
         var output = AttributedString()
-        let initial = StyleState(baseWeight: baseWeight)
-        appendNodes(nodes, style: initial, baseSize: baseSize, defaultColor: defaultColor, into: &output)
+        for run in MarkdownInlineRuns.make(nodes) {
+            output.append(segment(run, look: look))
+        }
         return output
     }
 
-    private static func appendNodes(
-        _ nodes: [MarkdownInline],
-        style: StyleState,
-        baseSize: CGFloat,
-        defaultColor: Color,
-        into output: inout AttributedString
-    ) {
-        for node in nodes {
-            switch node {
-            case .text(let s):
-                output.append(makeSegment(s, style: style, baseSize: baseSize, defaultColor: defaultColor))
-            case .softBreak:
-                output.append(makeSegment("\n", style: style, baseSize: baseSize, defaultColor: defaultColor))
-            case .code(let codeText):
-                var codeStyle = style
-                codeStyle.isCode = true
-                output.append(makeSegment(codeText, style: codeStyle, baseSize: baseSize, defaultColor: defaultColor))
-            case .keyboardKey(let keyText):
-                var kbdStyle = style
-                kbdStyle.isKeyboardKey = true
-                output.append(makeSegment(keyText, style: kbdStyle, baseSize: baseSize, defaultColor: defaultColor))
-            case .strong(let children):
-                var boldStyle = style
-                boldStyle.isBold = true
-                appendNodes(children, style: boldStyle, baseSize: baseSize, defaultColor: defaultColor, into: &output)
-            case .emphasis(let children):
-                var italicStyle = style
-                italicStyle.isItalic = true
-                appendNodes(children, style: italicStyle, baseSize: baseSize, defaultColor: defaultColor, into: &output)
-            case .strikethrough(let children):
-                var strikeStyle = style
-                strikeStyle.isStrikethrough = true
-                appendNodes(children, style: strikeStyle, baseSize: baseSize, defaultColor: defaultColor, into: &output)
-            case .underline(let children):
-                var underStyle = style
-                underStyle.isUnderline = true
-                appendNodes(children, style: underStyle, baseSize: baseSize, defaultColor: defaultColor, into: &output)
-            case .highlight(let children):
-                var hiStyle = style
-                hiStyle.isHighlight = true
-                appendNodes(children, style: hiStyle, baseSize: baseSize, defaultColor: defaultColor, into: &output)
-            case .superscript(let text):
-                output.append(makeSegment(MarkdownMathNormalizer.toSuperscript(text), style: style, baseSize: baseSize, defaultColor: defaultColor))
-            case .subscriptText(let text):
-                output.append(makeSegment(MarkdownMathNormalizer.toSubscript(text), style: style, baseSize: baseSize, defaultColor: defaultColor))
-            case .link(let labelNodes, let destination):
-                var linkStyle = style
-                linkStyle.linkDestination = destination
-                linkStyle.linkLabel = labelNodes.map(\.plainText).joined()
-                appendNodes(labelNodes, style: linkStyle, baseSize: baseSize, defaultColor: defaultColor, into: &output)
-            case .inlineMath(let latex):
-                var mathStyle = style
-                mathStyle.isMath = true
-                output.append(makeSegment(MarkdownMathNormalizer.prettify(latex), style: mathStyle, baseSize: baseSize, defaultColor: defaultColor))
-            case .inlineImage(let alt, let src):
-                var imgStyle = style
-                imgStyle.linkDestination = src
-                let label = alt.isEmpty ? MarkdownLinkFormatting.shortFileBadge(src) : alt
-                output.append(makeSegment("🖼 \(label)", style: imgStyle, baseSize: baseSize, defaultColor: defaultColor))
-            case .footnoteRef(let label):
-                var fnSeg = AttributedString(label)
-                fnSeg.swiftUI.font = .system(size: max(10, baseSize * 0.72), weight: .semibold)
-                fnSeg.swiftUI.foregroundColor = PocketIonAccentSlot.ionBlue.textColor
-                fnSeg.swiftUI.baselineOffset = baseSize * 0.28
-                output.append(fnSeg)
-            case .chatMention(let handle, let raw):
-                let text = (raw?.isEmpty == false) ? raw! : (handle.hasPrefix("@") ? handle : "@\(handle)")
-                var mentionSeg = AttributedString(text)
-                mentionSeg.swiftUI.font = .system(size: baseSize, weight: .semibold)
-                mentionSeg.swiftUI.foregroundColor = AntigravityTheme.accentPeriwinkle
-                output.append(mentionSeg)
-            }
-        }
-    }
-
-    private static func makeSegment(
-        _ string: String,
-        style: StyleState,
-        baseSize: CGFloat,
-        defaultColor: Color
-    ) -> AttributedString {
-        var seg = AttributedString(string)
-        seg.swiftUI.font = style.resolvedFont(baseSize: baseSize)
-        seg.swiftUI.foregroundColor = style.resolvedForeground(defaultColor: defaultColor)
-        if let bg = style.resolvedBackground {
-            seg.swiftUI.backgroundColor = bg
+    static func segment(_ run: MarkdownInlineRun, look: MarkdownInlineLook) -> AttributedString {
+        let style = run.style
+        var segment = AttributedString(run.text)
+        segment.swiftUI.font = style.font(look)
+        segment.swiftUI.foregroundColor = style.color(look)
+        let baselineOffset = style.baselineOffset(look)
+        if baselineOffset != 0 {
+            segment.swiftUI.baselineOffset = baselineOffset
         }
         if style.isStrikethrough {
-            seg.swiftUI.strikethroughStyle = Text.LineStyle.single
+            segment.swiftUI.strikethroughStyle = Text.LineStyle.single
         }
         if style.isUnderline {
-            seg.swiftUI.underlineStyle = Text.LineStyle.single
+            segment.swiftUI.underlineStyle = Text.LineStyle.single
         }
-        if let url = style.resolvedLinkURL {
-            seg.link = url
+        if let url = style.linkURL {
+            segment.link = url
         }
-        return seg
+        if run.trailingKern > 0, let last = segment.characters.indices.last {
+            segment[last..<segment.endIndex].swiftUI.kern = run.trailingKern
+        }
+        return segment
     }
 }
 

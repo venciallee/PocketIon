@@ -17,7 +17,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 
 W, H, AW, AH = 390, 844, 412, 915
 SZ = {'ios': dict(fs=15, row=34, gut=22, dot=5, spin=12, meta=12.5, mono=13.5),
-      'and': dict(fs=15, row=40, gut=24, dot=6, spin=14, meta=13, mono=14)}
+      'and': dict(fs=14, row=40, gut=24, dot=6, spin=14, meta=12, mono=12.5)}
 
 
 # ---------------------------------------------------------------- the rail
@@ -84,7 +84,7 @@ def fold_line(th, text, open_=False, plat='ios', fail=0):
     t = T[th]
     f_ = f'<span style="color: {tone(th, "coral", True)}"> · {fail} failed</span>' if fail else ''
     return (f'<button aria-expanded="{str(open_).lower()}" style="display: flex; align-items: center; gap: 5px; height: {SZ[plat]["row"]}px; font-size: {SZ[plat]["fs"]}px; '
-            f'font-weight: 500; color: {t["sec"]}; white-space: nowrap; max-width: 100%"><span style="overflow: hidden; text-overflow: ellipsis">{text}{f_}</span>'
+            f'font-weight: 400; color: {t["sec"]}; white-space: nowrap; max-width: 100%"><span style="overflow: hidden; text-overflow: ellipsis">{text}{f_}</span>'
             f'{ic("chev_d" if open_ else "chev_r", 11, t["muted"], 2.4)}</button>')
 
 
@@ -196,9 +196,7 @@ def ios_before(th='light'):
 # ---------------------------------------------------------------- Android (dark)
 def and_page(items):
     t = T['dark']
-    hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">'
-           f'{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 22px">Add rate limiter</span>'
-           f'<span style="font-size: 14px; color: {t["sec"]}">ledger-svc · main</span></div>{A.icon_btn(ic("more_v", 22), "More options")}</div>')
+    hdr = A.chat_bar()
     return hdr + (f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 104px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
                   + A.input_bar('Queue for after this turn…', running=True))
 
@@ -208,7 +206,7 @@ def and_running():
                      rail('dark', running_items('dark', 'and'), 'and')])
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-steps-rail-running-light', 'PocketIon v4 · Steps on a rail · running (light)', ios_running('light'), W, H, 'light')
 page('v2-ios-steps-rail-running', 'PocketIon v4 · Steps on a rail · running', ios_running('dark'), W, H, 'dark')
 page('v2-ios-steps-rail-done-light', 'PocketIon v4 · Steps · finished, folded (light)', ios_done('light'), W, H, 'light')
@@ -264,13 +262,64 @@ def anatomy():
     """One done row and the live row at 1.6x, with the measurements listed beside them."""
     inner = rail('dark', [('done', sentence('dark', 'Edited', 'bucket.go') + diffm('dark', 8, 2), {}),
                           ('live', sentence('dark', 'Reading', 'bucket_test.go', live=True) + clock('dark', '32:10'), {'chev': None})])
-    specs = ['Rail 22pt gutter · 1px line · 4pt gap around each mark', 'Dot 5pt = done · spinner 12pt = now', 'Verb grey 400 · 15pt · one line',
+    specs = ['Rail 22pt gutter · 1px line · 4pt gap around each mark', 'Dot 5pt = done · spinner 12pt = now', 'Verb grey 400 · 15pt (Android 14sp) · one line',
              'Object one step brighter, 500', 'Meta muted · diff in mono · chevron 11pt right after the text', 'Row 34pt (Android 40dp)',
              'Live row: body colour 500 + tabular clock']
     li = ''.join(f'<li style="margin: 0 0 4px">{x}</li>' for x in specs)
     return (f'<div style="display: flex; gap: 28px; align-items: flex-start">'
             f'<div style="width: 420px; height: 110px; flex: none"><div style="width: 260px; transform: scale(1.6); transform-origin: 0 0">{inner}</div></div>'
             f'<ul style="margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.45; color: {D["body"]}">{li}</ul></div>')
+
+
+# ---------------------------------------------------------------- the plan's marks
+def plan_mark(th, plat, state, live=False):
+    """One step of the plan. state: done / now / failed / skipped / todo. live: the box above the live line; otherwise the
+    list in the opened work line, where the turn is over and a step that was in progress is one that isn't done."""
+    t, s = T[th], 16 if live else 15
+    mut, coral, sw = t['muted'], tone(th, 'coral', True), 1.4 if live else 1.5
+    ring_ = lambda c, inner='': (f'<span style="width: {s}px; height: {s}px; border-radius: 50%; border: {sw}px solid {c}; box-sizing: border-box; {"display: flex; align-items: center; justify-content: center; " if inner else ""}flex: none">{inner}</span>')
+    line = lambda d, c, n=9: f'<svg width="{n}" height="{n}" viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="4" stroke-linecap="round" aria-hidden="true" style="flex: none"><path d="{d}"/></svg>'
+    if state == 'done':
+        return ring_(mut, ic('check', 10, mut, 3)) if live else (
+            f'<span style="width: 15px; height: 15px; border-radius: 50%; background: {rgba(t["ink"], .1)}; display: flex; align-items: center; justify-content: center; flex: none">{ic("check", 9, t["sec"], 3.2)}</span>')
+    if state == 'now' and live:
+        if plat == 'and':
+            return arc(th, 16, 1.8, t['ink'])
+        d = f'<span style="width: 3.2px; height: 3.2px; border-radius: 50%; background: {t["ink"]}"></span>'
+        return f'<span style="width: 16px; height: 16px; display: grid; grid-template-columns: 3.2px 3.2px; gap: 2.6px; place-content: center; flex: none">{d * 4}</span>'
+    if state == 'failed':
+        if plat == 'and':
+            return f'<svg width="{s}" height="{s}" viewBox="2 2 20 20" fill="none" stroke="{coral}" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="flex: none"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.6M12 16h.01"/></svg>'
+        return ring_(coral, line('M6 6l12 12M18 6 6 18', coral, 8))
+    if state == 'skipped' and plat == 'ios':
+        return ring_(mut, line('M5 12h14', mut, 8))
+    return ring_(mut)
+
+
+PLAN = [('done', 'Done', 'Find the race'), ('now', 'In progress', 'Fix it, with a test'), ('failed', 'Failed', 'Run the load test'), ('skipped', 'Skipped', 'Update the docs'), ('todo', 'Waiting', 'Open the PR')]
+
+
+def plan_list(th, plat, live):
+    t, coral = T[th], tone(th, 'coral', True)
+    fs = (13 if plat == 'ios' else 14) if live else SZ[plat]['fs']
+    col = lambda s: coral if s == 'failed' else (t['ink'] if s == 'now' else t['muted']) if live else (t['muted'] if s in ('done', 'skipped') else t['body'])
+    rows = ''.join(f'<span style="display: flex; align-items: center; gap: {10 if live else 8}px; height: 28px; font-size: {fs}px; color: {col(s)}; {"text-decoration: line-through;" if s == "skipped" else ""}">'
+                   f'{plan_mark(th, plat, s, live)}{x}</span>' for s, _, x in PLAN)
+    fam = 'Inter, system-ui, sans-serif' if plat == 'ios' else 'Roboto, Inter, system-ui, sans-serif'
+    box = f'border: 1px solid {t["hair2"]}; border-radius: 14px; padding: 6px 12px' if live else 'padding: 7px 0 7px 3px'
+    return f'<div style="flex: 1; min-width: 0; box-sizing: border-box; {box}; font-family: {fam}; display: flex; flex-direction: column">{rows}</div>'
+
+
+def plan_block():
+    names = ''.join(f'<span style="height: 28px; display: flex; align-items: center; font-size: 13px; font-weight: 600">{n}</span>' for _, n, _ in PLAN)
+    lab = f'<div style="width: 92px; flex: none; padding-top: 7px; display: flex; flex-direction: column">{names}</div>'
+    cap = lambda x: f'<span style="flex: 1; font-size: 12px; font-weight: 600; color: {D["sec"]}">{x}</span>'
+    part = lambda title, see, live: (f'<div style="display: flex; flex-direction: column; gap: 8px"><span style="font-size: 13px; line-height: 1.45; color: {D["body"]}"><b style="color: {D["ink"]}">{title}</b> {see}</span>'
+                                     f'<div style="display: flex; gap: 20px"><span style="width: 92px; flex: none"></span>{cap("iPhone")}{cap("Android")}</div>'
+                                     f'<div style="display: flex; gap: 20px">{lab}{plan_list("dark", "ios", live)}{plan_list("dark", "and", live)}</div></div>')
+    return (f'<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 24px"><div style="font-size: 13px; font-weight: 700; margin-bottom: -14px">Plan marks</div>'
+            + part('While the turn runs:', 'one box right above the live line. The step in progress is the one bright line.', True)
+            + part('When the turn is over:', 'the same steps without a box, in the opened “Worked for …”. A step that was still in progress shows as not done.', False) + '</div>')
 
 
 rules = [('One line', 'Every row is one line (lineLimit 1). Long objects truncate in the middle (bucket_ref…test.go) so the extension stays; the sentence never wraps under the rail.'),
@@ -280,7 +329,7 @@ rules = [('One line', 'Every row is one line (lineLimit 1). Long objects truncat
          ('Weight', 'Verb grey 400, object one step brighter at 500, meta muted. The live row: body colour 500 + the turn’s clock. Colour only for state: coral failed, amber waiting, green/coral diff counts.'),
          ('Rail', '22pt gutter, 1px line, 4pt gap around each mark. Marks: dot done · spinner now · coral dot failed · amber dot waiting on you · dashed ring skipped · hollow ring = the fold of earlier steps. No per-row icons.'),
          ('Chevron', 'Right after the text, 11pt muted. Points right when it opens something, down when its detail is open in place. Never pinned to the screen edge.'),
-         ('Fold line', 'Finished turns fold to “Worked for 1h 30m · 6 edits, 12 commands”: the two biggest kinds (files edited and commands run before files read), “· 1 failed” in coral; zh “工作了 1 小时 30 分 · 编辑 6 个文件，运行 12 条命令”. The reply sits outside the fold.'),
+         ('Fold line', 'A finished turn folds to one line, “Worked for 1h 30m · 6 edits, 12 commands”: the two biggest kinds (files edited and commands run before files read), regular weight, grey; zh “工作了 1 小时 30 分 · 编辑 6 个文件，运行 12 条命令”. Notes the agent wrote on the way fold with it, failed steps keep their coral mark inside, the reply sits outside: v2-ds-chat-type.'),
          ('Kept from v3', 'Newest 8 steps in view while running; older ones are the rail’s first item (“76 earlier steps ›”, 30 more per tap). Host notices are not steps. Process rows are never blue.'),
          ('Not added', 'No output cards in the stream (Overview already gathers changes, artifacts and PRs, like Antigravity’s panel). No icons per row, no per-row timestamps.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
@@ -296,7 +345,8 @@ body = f'''
   </div>
   <div style="display: flex; gap: 40px; align-items: flex-start">
     <div style="width: 640px; flex: none"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Anatomy</div>{anatomy()}</div>
-    {mini('A', 'Android', 'Same rail, 40dp rows, 15sp.', and_running(), S=0.5, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16)}
+    {mini('A', 'Android', 'Same rail, 40dp rows, 14sp.', and_running(), S=0.5, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)}
+    {plan_block()}
   </div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''

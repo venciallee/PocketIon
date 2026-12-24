@@ -40,7 +40,7 @@ public object UserGreetingFormatter {
 
     /**
      * Normalizes a raw display name (with optional email fallback) into a concise, friendly
-     * greeting name suitable for `"Welcome back, <name>."`, or `null` if no usable name exists.
+     * greeting name suitable for `"Welcome back, <name>"`, or `null` if no usable name exists.
      */
     public fun formatGreetingName(
         rawName: String?,
@@ -60,15 +60,15 @@ public object UserGreetingFormatter {
         val clean = formatGreetingName(displayName)
         if (language.isChinese) {
             return if (clean != null) {
-                "欢迎回来，$clean。"
+                "欢迎回来，$clean"
             } else {
-                "欢迎回来。"
+                "欢迎回来"
             }
         }
         return if (clean != null) {
-            "Welcome back, $clean."
+            "Welcome back, $clean"
         } else {
-            "Welcome back."
+            "Welcome back"
         }
     }
 
@@ -97,21 +97,7 @@ public object UserGreetingFormatter {
     public fun compactBackdropGreeting(
         displayName: String?,
         language: AppLanguage = AppLanguage.ENGLISH,
-    ): String {
-        val clean = formatGreetingName(displayName)
-        if (language.isChinese) {
-            return if (clean != null) {
-                "欢迎回来，$clean。"
-            } else {
-                "欢迎回来。"
-            }
-        }
-        return if (clean != null) {
-            "Welcome back, $clean."
-        } else {
-            "Welcome back."
-        }
-    }
+    ): String = homeHeroGreeting(displayName = displayName, language = language)
 
     private fun normalizeCandidate(raw: String?): String? {
         val trimmed = raw?.trim().orEmpty()

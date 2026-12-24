@@ -4014,6 +4014,8 @@ extension AntigravitySessionStore {
             flushPendingStepsPersistence(for: activeCascadeId)
         }
         activeCascadeId = cascadeId
+        isAutoScrollPinnedToBottom = true
+        openTurnFold(for: cascadeId)
         if (stepsByCascadeId[cascadeId] ?? []).isEmpty,
            let peekedSteps = projectionStore.peekCachedSteps(cascadeId: cascadeId),
            !peekedSteps.isEmpty {

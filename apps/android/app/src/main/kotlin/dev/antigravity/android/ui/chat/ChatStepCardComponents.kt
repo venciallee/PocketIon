@@ -46,26 +46,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
@@ -75,12 +65,8 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -93,7 +79,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -127,6 +115,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag as semanticsTestTag
 import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
@@ -135,6 +124,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -144,6 +134,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -166,6 +158,7 @@ import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonStyleConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.FailedSendRequest
@@ -306,7 +299,7 @@ internal fun CascadeStepItemView(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 10.dp),
+                        .padding(top = StepsRailStandaloneTopSpacing, bottom = StepsRailStandaloneBottomSpacing),
                 ) {
                     ExpandableCommandRowContent(
                         command = executedCmd,
@@ -563,7 +556,7 @@ internal fun CascadeStepItemView(
                         }
                     }
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = LineGlyphs.ChevronRight,
                         contentDescription = null,
                         tint = colors.inkMuted,
                         modifier = Modifier.size(16.dp),
@@ -784,7 +777,7 @@ internal fun UserInputStepView(
     val bubbleBorder = if (isFailed) {
         BorderStroke(1.dp, PocketIonAccentSlot.CORAL.fillColor(colors).copy(alpha = 0.55f))
     } else {
-        BorderStroke(1.dp, colors.cardBorder)
+        null
     }
     val bubbleShape = RoundedCornerShape(
         topStart = 20.dp,
@@ -796,7 +789,6 @@ internal fun UserInputStepView(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp)
             .testTag("step-user-${step.stepIndex}"),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -958,6 +950,7 @@ internal fun UserInputStepView(
                                     border = bubbleBorder,
                                     shadowElevation = 0.dp,
                                     modifier = Modifier
+                                        .widthIn(max = UserBubbleMaxWidth)
                                         .clip(bubbleShape)
                                         .pointerInput(isQueued, copyableText, canRevert) {
                                             detectTapGestures(
@@ -972,7 +965,7 @@ internal fun UserInputStepView(
                                         },
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         if (parsedPrompt.hasInlineCapsules) {
@@ -983,7 +976,7 @@ internal fun UserInputStepView(
                                         } else if (!remainingPromptText.isNullOrBlank()) {
                                             Text(
                                                 text = remainingPromptText,
-                                                style = style.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                                                style = style.typography.bodyLarge.copy(lineHeightStyle = ChatWholeLines),
                                                 color = effectiveTextColor,
                                             )
                                         }
@@ -1028,7 +1021,7 @@ internal fun UserInputStepView(
                                         PocketIonBrandRingSpinner(size = 11.dp)
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Rounded.Schedule,
+                                            imageVector = SolidGlyphs.Clock,
                                             contentDescription = null,
                                             tint = colors.statusWaiting,
                                             modifier = Modifier.size(12.dp),
@@ -1086,7 +1079,7 @@ internal fun UserInputStepView(
                             DropdownMenu(
                                 expanded = userMenuExpanded,
                                 onDismissRequest = { userMenuExpanded = false },
-                                containerColor = colors.surfacePopover,
+                                containerColor = colors.surfaceMenu,
                                 shape = RoundedCornerShape(style.radii.card),
                                 border = BorderStroke(1.dp, colors.cardBorder),
                             ) {
@@ -1124,7 +1117,7 @@ internal fun UserInputStepView(
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.Edit,
+                                            imageVector = LineGlyphs.Edit,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(16.dp),
@@ -1254,11 +1247,13 @@ private val StepsRailGutterWidth = 24.dp
 private val StepsRailRowHeight = 40.dp
 private val StepsRailMarkGapRadius = 8.dp
 private val StepsRailTextLeadingFromGutter = 4.dp
-private val StepsRailFontSize = 15.sp
-private val StepsRailMonoFontSize = 14.sp
-private val StepsRailDiffFontSize = 12.3.sp
+private val StepsRailFontSize = 14.sp
+private val StepsRailLineHeight = 20.sp
+private val StepsRailMonoFontSize = 12.5.sp
+private val StepsRailDiffFontSize = 11.5.sp
 private val StepsRailChevronSize = 11.dp
 private val StepsRailChevronGap = 5.dp
+private val StepsRailLineWidth = 1.dp
 private val StepsRailDiffGap = 6.dp
 private val StepsRailDoneDotSize = 6.dp
 private val StepsRailStatusDotSize = 7.dp
@@ -1267,12 +1262,31 @@ private val StepsRailSkipRingSize = 9.dp
 private val StepsRailSpinnerSize = 14.dp
 private val StepsRailSpinnerStroke = 1.8.dp
 private val StepsRailRingStroke = 1.5.dp
-internal val StepsRailProcessTopSpacing = 6.dp
-internal val StepsRailProcessBottomSpacing = 10.dp
+private val StepsRailLiveMetaGap = 8.dp
 
-private val EvidenceStepIndent = StepsRailGutterWidth + StepsRailTextLeadingFromGutter
-private val EvidenceSummaryMinHeight = StepsRailRowHeight
+/** The work line and the live line (`v2-ds-chat-type`): 20 above, 12 below, all of it the button. */
+private val StepsRailProcessTopSpacing = ChatRowSpacingPolicy.WORK_LINE_TOP_DP.dp
+private val StepsRailProcessBottomSpacing = ChatRowSpacingPolicy.WORK_LINE_BOTTOM_DP.dp
+
+/** The same line drawn as a rail row of its own, which has 10 above and below its text already. */
+private val StepsRailStandaloneTopSpacing = 10.dp
+private val StepsRailStandaloneBottomSpacing = 2.dp
+
+/** The live line and the background tasks: the ring, then the words. */
+private val StepsRailLineSpinnerSize = 13.dp
+private val StepsRailLineSpinnerGap = 8.dp
+
+/**
+ * Compose trims the space off the first and the last line of a text, which would make every gap around it smaller than
+ * the design says. Here a line keeps its whole height.
+ */
+internal val ChatWholeLines = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
 private val EvidenceStepRowMinHeight = StepsRailRowHeight
+private val UserBubbleMaxWidth = 300.dp
 
 internal enum class StepsRailMarkKind {
     DONE,
@@ -1320,7 +1334,7 @@ private fun StepsRailRowContainer(
                 val centerX = StepsRailGutterWidth.toPx() / 2f
                 val centerY = StepsRailRowHeight.toPx() / 2f
                 val gapR = StepsRailMarkGapRadius.toPx()
-                val lineStrokePx = 1f
+                val lineStrokePx = StepsRailLineWidth.toPx()
 
                 if (hasTopLine) {
                     val topEnd = (centerY - gapR).coerceAtLeast(0f)
@@ -1440,7 +1454,7 @@ private fun StepsRailRowContainer(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(StepsRailRowHeight)
+                    .heightIn(min = StepsRailRowHeight)
                     .padding(start = StepsRailTextLeadingFromGutter),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -1452,7 +1466,7 @@ private fun StepsRailRowContainer(
 }
 
 /**
- * One-line Steps v4 sentence (`15sp`): verb 400 (`inkSecondary`), object 500 (`inkBody`; mono `14sp`
+ * One-line Steps v4 sentence (`14sp`): verb 400 (`inkSecondary`), object 500 (`inkBody`; mono `12.5sp`
  * only for command fallback), live body 500 + object `inkReading` 500 + tabular clock, middle-truncating
  * ONLY the object so file extensions stay visible, with the 11dp muted chevron immediately after text.
  */
@@ -1462,6 +1476,8 @@ private fun StepsRailSentenceLine(
     isLive: Boolean = false,
     isFailed: Boolean = false,
     isSkipped: Boolean = false,
+    /** What to say in coral after the sentence; "· failed" when only [isFailed] is known. */
+    failedText: String? = null,
     diffAdditions: Int = 0,
     diffDeletions: Int = 0,
     chevron: StepsRailChevronDirection? = null,
@@ -1479,14 +1495,17 @@ private fun StepsRailSentenceLine(
     val monoFamily = style.typography.mono.fontFamily ?: FontFamily.Monospace
     val baseStyle = MaterialTheme.typography.bodyMedium.copy(
         fontSize = StepsRailFontSize,
-        lineHeight = 20.sp,
+        lineHeight = StepsRailLineHeight,
+        lineHeightStyle = ChatWholeLines,
     )
     val obj = sentence.objectText
     val usesSplitParts = !isSkipped && !obj.isNullOrEmpty()
-    val failedSuffix = if (isFailed && !isSkipped) {
-        if (isChinese) " · 失败" else " · failed"
-    } else {
-        ""
+    val failedSuffix = when {
+        isSkipped -> ""
+        failedText != null -> failedText
+        !isFailed -> ""
+        isChinese -> " · 失败"
+        else -> " · failed"
     }
     val combinedSentenceText = remember(sentence.text, failedSuffix) {
         sentence.text + failedSuffix
@@ -1576,10 +1595,10 @@ private fun StepsRailSentenceLine(
             }
         }
 
-        if (isFailed && !isSkipped) {
+        if (failedSuffix.isNotEmpty()) {
             Text(
-                text = tr(" · failed", " · 失败"),
-                style = baseStyle.copy(fontWeight = FontWeight.Medium),
+                text = failedSuffix,
+                style = baseStyle.copy(fontWeight = FontWeight.Normal),
                 color = colors.slotCoralText,
                 maxLines = 1,
                 softWrap = false,
@@ -1624,21 +1643,21 @@ private fun StepsRailSentenceLine(
                 startedAtEpochMs = turnStartedAtEpochMs,
                 animated = animated,
                 staticFallback = staticElapsedFallback,
-                prefixSpaces = "  ",
+                modifier = Modifier.padding(start = StepsRailLiveMetaGap),
             )
         }
 
         if (chevron != null && !isSkipped) {
-            Spacer(Modifier.width(StepsRailChevronGap))
+            Spacer(Modifier.width(if (isLive) StepsRailLiveMetaGap else StepsRailChevronGap))
             Icon(
                 imageVector = if (chevron == StepsRailChevronDirection.DOWN) {
-                    Icons.Rounded.ExpandMore
+                    ChatGlyphs.ChevronDown
                 } else {
-                    Icons.Rounded.ChevronRight
+                    ChatGlyphs.ChevronRight
                 },
                 contentDescription = null,
                 tint = colors.inkMuted,
-                modifier = Modifier.size(if (chevron == StepsRailChevronDirection.DOWN) 14.dp else 13.dp),
+                modifier = Modifier.size(StepsRailChevronSize),
             )
         }
     }
@@ -1651,14 +1670,12 @@ internal fun StepsRailToolGroupRow(
     onToggle: () -> Unit,
 ) {
     val isChinese = LocalAppLanguage.current.isChinese
-    val isLast = row.position == EvidenceRowPosition.LAST || row.position == EvidenceRowPosition.ONLY
     val label = remember(row, isChinese) { row.formatTitle(isChinese = isChinese) }
     StepsRailRowContainer(
         mark = if (row.isLive) StepsRailMarkKind.LIVE else StepsRailMarkKind.DONE,
         position = row.position,
         animated = animated,
         modifier = Modifier
-            .padding(bottom = if (isLast) 10.dp else 0.dp)
             .clickable(role = Role.Button, onClick = onToggle)
             .testTag(row.id),
     ) {
@@ -1680,15 +1697,12 @@ internal fun StepsRailLiveStatusRow(
     staticElapsedFallback: String? = null,
     animated: Boolean = true,
 ) {
-    val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
     val text = label?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Working…", "执行中…")
     StepsRailRowContainer(
         mark = StepsRailMarkKind.LIVE,
         position = position,
         animated = animated,
-        modifier = Modifier
-            .padding(bottom = if (isLast) 10.dp else 0.dp)
-            .testTag("row-running-step-$groupId"),
+        modifier = Modifier.testTag("row-running-step-$groupId"),
     ) {
         StepsRailSentenceLine(
             sentence = StepSentence(text = text),
@@ -1720,9 +1734,7 @@ internal fun StepsRailWaitingRow(
         mark = StepsRailMarkKind.WAIT,
         position = position,
         animated = false,
-        modifier = Modifier
-            .padding(bottom = 10.dp)
-            .testTag("row-waiting-rail-${step.stepIndex}"),
+        modifier = Modifier.testTag("row-waiting-rail-${step.stepIndex}"),
     ) {
         StepsRailSentenceLine(
             sentence = sentence,
@@ -1752,7 +1764,6 @@ private fun TurnElapsedClockText(
     startedAtEpochMs: Long?,
     animated: Boolean,
     staticFallback: String? = null,
-    prefixSpaces: String = "",
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPocketIonStyle.current.colors
@@ -1785,9 +1796,11 @@ private fun TurnElapsedClockText(
     }
 
     Text(
-        text = "$prefixSpaces$label",
+        text = label,
         style = MaterialTheme.typography.bodyMedium.copy(
             fontSize = StepsRailFontSize,
+            lineHeight = StepsRailLineHeight,
+            lineHeightStyle = ChatWholeLines,
             fontWeight = FontWeight.Normal,
             fontFeatureSettings = "tnum",
         ),
@@ -1799,8 +1812,8 @@ private fun TurnElapsedClockText(
 }
 
 /**
- * Standalone live running line (when no tool rail exists yet):
- * `[14dp spinner in 24dp rail gutter]  <Agent's summary sentence>  <muted host-anchored turn clock>`.
+ * The live line at the end of a running turn: `[13dp ring]  <what the agent is doing>  <muted turn clock>`, on the
+ * text's own margin. 20 above and 12 below like the work line it becomes, so nothing moves when the turn ends.
  */
 @Composable
 internal fun LiveTurnRunningLine(
@@ -1813,7 +1826,6 @@ internal fun LiveTurnRunningLine(
     offlineStatusSubtitle: String? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    disclosureRotation: Float = 0f,
     chevron: StepsRailChevronDirection? = null,
 ) {
     val colors = LocalPocketIonStyle.current.colors
@@ -1823,14 +1835,17 @@ internal fun LiveTurnRunningLine(
         Modifier
     }
     Column(
-        modifier = modifier.fillMaxWidth().then(clickMod),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(clickMod)
+            .padding(top = StepsRailProcessTopSpacing, bottom = StepsRailProcessBottomSpacing),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        StepsRailRowContainer(
-            mark = StepsRailMarkKind.LIVE,
-            position = EvidenceRowPosition.ONLY,
-            animated = animated,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(StepsRailLineSpinnerGap),
         ) {
+            StepsRailLineSpinner(animated = animated)
             StepsRailSentenceLine(
                 sentence = StepSentence(text = title),
                 isLive = true,
@@ -1850,7 +1865,149 @@ internal fun LiveTurnRunningLine(
                 color = colors.inkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = EvidenceStepIndent),
+                modifier = Modifier.padding(start = StepsRailLineSpinnerSize + StepsRailLineSpinnerGap),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StepsRailLineSpinner(animated: Boolean) {
+    val ink = LocalPocketIonStyle.current.colors.inkSecondary
+    PocketIonBrandRingSpinner(
+        size = StepsRailLineSpinnerSize,
+        strokeWidth = StepsRailSpinnerStroke,
+        tint = ink,
+        trackColor = ink.copy(alpha = 0.16f),
+        animated = animated,
+    )
+}
+
+/**
+ * Background tasks: the live line's twin, always the last thing in the conversation. Grey like everything that isn't the
+ * agent speaking; it opens Tasks.
+ *
+ * @param isUnderLiveLine the live line is right above and leaves 12 already. The two together (52 + 32) are then as high
+ *   as the actions row and this line (40 + 44), so the answer stays where it is when the turn ends.
+ */
+@Composable
+internal fun BackgroundTasksLine(
+    count: Int,
+    isUnderLiveLine: Boolean,
+    animated: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                role = Role.Button,
+                onClickLabel = tr("Open Tasks", "打开任务"),
+                onClick = onClick,
+            )
+            // 44 or 32 high as drawn; Compose widens the touch area of anything clickable to 48.
+            .padding(top = if (isUnderLiveLine) 0.dp else 12.dp, bottom = StepsRailProcessBottomSpacing),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StepsRailLineSpinner(animated = animated)
+        Spacer(Modifier.width(StepsRailLineSpinnerGap))
+        Text(
+            text = tr(
+                if (count == 1) "1 task running" else "$count tasks running",
+                "$count 个后台任务运行中",
+            ),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = StepsRailFontSize,
+                lineHeight = StepsRailLineHeight,
+                lineHeightStyle = ChatWholeLines,
+                fontWeight = FontWeight.Normal,
+            ),
+            color = colors.inkMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(Modifier.width(StepsRailChevronGap))
+        Icon(
+            imageVector = ChatGlyphs.ChevronRight,
+            contentDescription = null,
+            tint = colors.inkMuted,
+            modifier = Modifier.size(StepsRailChevronSize),
+        )
+    }
+}
+
+/** One stretch of work inside an open turn: `"Edited 1 file, ran 2 commands"`. It opens its steps under itself. */
+@Composable
+internal fun EvidenceWorkSegmentRow(
+    row: CascadeTimelineRow.EvidenceWorkRow,
+    onToggle: () -> Unit,
+) {
+    val isChinese = LocalAppLanguage.current.isChinese
+    val sentence = remember(row, isChinese) { StepSentence(text = row.formatTitle(isChinese = isChinese)) }
+    val failedText = remember(row.failed, isChinese) { row.formatFailedSuffix(isChinese = isChinese) }
+    val openState = if (row.expanded) tr("Expanded", "已展开") else tr("Collapsed", "已收起")
+    StepsRailRowContainer(
+        mark = if (row.failed > 0) StepsRailMarkKind.FAIL else StepsRailMarkKind.DONE,
+        position = row.position,
+        animated = false,
+        modifier = Modifier
+            .clickable(role = Role.Button, onClick = onToggle)
+            .semantics { stateDescription = openState }
+            .testTag("row-evidence-${row.key}"),
+    ) {
+        StepsRailSentenceLine(
+            sentence = sentence,
+            failedText = failedText,
+            chevron = if (row.expanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
+        )
+    }
+}
+
+/** The reply's own Markdown one size down, for [EvidenceNoteSegmentRow]. Make it once for a conversation, not per row. */
+internal fun evidenceNoteStyle(style: PocketIonStyleConfig): PocketIonStyleConfig {
+    val noteText = style.typography.bodyMedium.copy(lineHeight = 22.sp, lineHeightStyle = ChatWholeLines)
+    return style.copy(
+        colors = style.colors.copy(inkReading = style.colors.inkBody),
+        typography = style.typography.copy(body = noteText, bodyLarge = noteText),
+    )
+}
+
+/**
+ * A note the agent wrote between two stretches of work, inside an open turn: its own words, whole, in the body colour.
+ * It has no mark; the rail runs on beside it.
+ *
+ * @param noteStyle from [evidenceNoteStyle].
+ */
+@Composable
+internal fun EvidenceNoteSegmentRow(
+    step: CascadeStep,
+    noteStyle: PocketIonStyleConfig,
+    onLinkClick: (String) -> Unit,
+) {
+    val lineColor = noteStyle.colors.stepsRailLine
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val centerX = StepsRailGutterWidth.toPx() / 2f
+                drawLine(
+                    color = lineColor,
+                    start = Offset(centerX, 0f),
+                    end = Offset(centerX, size.height),
+                    strokeWidth = StepsRailLineWidth.toPx(),
+                )
+            }
+            .padding(start = StepsRailGutterWidth + StepsRailTextLeadingFromGutter, top = 5.dp, bottom = 5.dp)
+            .testTag("row-evidence-note-${step.stepIndex}"),
+    ) {
+        CompositionLocalProvider(LocalPocketIonStyle provides noteStyle) {
+            PocketIonMarkdownContentView(
+                markdown = step.plannerResponse?.response.orEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+                onLinkClick = onLinkClick,
             )
         }
     }
@@ -2402,7 +2559,7 @@ internal fun EvidenceGroupHeaderRow(
     val colors = style.colors
     val isChinese = LocalAppLanguage.current.isChinese
     val isRunning = isTrailingItem && isSessionStreaming
-    val canExpandActions = item.steps.isNotEmpty()
+    val canExpandActions = item.hasExpandableRows
     val plan = item.stepPlan?.takeIf { it.steps.isNotEmpty() }
     val canExpandRow = canExpandActions || plan != null
     val currentStep = item.currentStep
@@ -2437,12 +2594,6 @@ internal fun EvidenceGroupHeaderRow(
         item.resolveWorkedDurationSeconds()
     }
     val isSummaryExpanded = if (canExpandActions) expanded else planExpanded
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (isSummaryExpanded) 90f else 0f,
-        animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
-        label = "evidence-chevron-${item.id}",
-    )
-
     val hasLiveContent = currentStep != null ||
         trimmedFocus != null ||
         activePlanTitle != null ||
@@ -2454,22 +2605,15 @@ internal fun EvidenceGroupHeaderRow(
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                top = StepsRailProcessTopSpacing,
-                bottom = if (isSummaryExpanded) 2.dp else StepsRailProcessBottomSpacing,
-            ),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    // The lines below bring their own space, so all of it is their touch target.
+    Column(modifier = Modifier.fillMaxWidth()) {
         if (isRunning && plan != null) {
             StepPlanCard(
                 plan = plan,
-                isLive = true,
                 isAnimated = !isVerificationMode,
                 groupId = item.id,
                 onOpenPlanReview = onOpenPlanReview,
+                modifier = Modifier.padding(top = StepsRailProcessTopSpacing),
             )
         }
 
@@ -2499,7 +2643,6 @@ internal fun EvidenceGroupHeaderRow(
                             animated = !isVerificationMode,
                             offlineStatusSubtitle = offlineStatusSubtitle,
                             onClick = if (canExpandActions) onToggle else null,
-                            disclosureRotation = chevronRotation,
                             chevron = liveChevron,
                             modifier = Modifier.testTag(rowTag),
                         )
@@ -2520,7 +2663,6 @@ internal fun EvidenceGroupHeaderRow(
                             animated = !isVerificationMode,
                             titleIsPath = liveDisplay.titleIsPath,
                             onClick = if (canExpandActions) onToggle else null,
-                            disclosureRotation = chevronRotation,
                             chevron = liveChevron,
                             modifier = Modifier.testTag(rowTag),
                         )
@@ -2533,82 +2675,17 @@ internal fun EvidenceGroupHeaderRow(
                             isChinese = isChinese,
                         )
                     }
-                    val failedSuffix = remember(item.failedStepsCount, isChinese) {
-                        item.formatFoldFailedSuffix(isChinese = isChinese)
-                    }
-                    val planMeta = plan?.let {
-                        tr(
-                            "Plan ${it.completedCount}/${it.totalCount}",
-                            "计划 ${it.completedCount}/${it.totalCount}",
-                        )
-                    }
-                    val summaryAnnotated = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                color = colors.inkSecondary,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        ) {
-                            append(summaryTitle)
-                        }
-                        if (failedSuffix != null) {
-                            withStyle(
-                                SpanStyle(
-                                    color = colors.slotCoralText,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                            ) {
-                                append(failedSuffix)
-                            }
-                        }
-                        if (planMeta != null) {
-                            withStyle(
-                                SpanStyle(
-                                    color = colors.inkMuted,
-                                    fontWeight = FontWeight.Normal,
-                                ),
-                            ) {
-                                append(" · ")
-                                append(planMeta)
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .height(StepsRailRowHeight)
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(
-                                when {
-                                    canExpandActions -> Modifier.clickable(role = Role.Button, onClick = onToggle)
-                                    plan != null -> Modifier.clickable(role = Role.Button, onClick = onTogglePlan)
-                                    else -> Modifier
-                                },
-                            )
-                            .testTag("row-worked-for-${item.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(StepsRailChevronGap),
-                    ) {
-                        Text(
-                            text = summaryAnnotated,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = StepsRailFontSize,
-                                fontWeight = FontWeight.Medium,
-                                lineHeight = 20.sp,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (canExpandRow) {
-                            Icon(
-                                imageVector = if (isSummaryExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(if (isSummaryExpanded) 14.dp else 13.dp),
-                            )
-                        }
-                    }
+                    WorkLine(
+                        title = summaryTitle,
+                        isFailed = resolvedOutcome == CascadeDisplayItem.EvidenceGroupOutcome.FAILED,
+                        isOpen = isSummaryExpanded,
+                        onClick = when {
+                            canExpandActions -> onToggle
+                            canExpandRow -> onTogglePlan
+                            else -> null
+                        },
+                        modifier = Modifier.testTag("row-worked-for-${item.id}"),
+                    )
                 }
             }
         }
@@ -2619,14 +2696,68 @@ internal fun EvidenceGroupHeaderRow(
                 enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
                 exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
             ) {
-                StepPlanCard(
+                FinishedStepPlan(
                     plan = plan,
-                    isLive = false,
-                    isAnimated = false,
                     groupId = item.id,
                     onOpenPlanReview = onOpenPlanReview,
+                    // The rail goes on 6 below; without one the next message is 16 away.
+                    modifier = Modifier.padding(bottom = if (canExpandActions) 6.dp else ChatRowSpacingPolicy.MESSAGE_DP.dp),
                 )
             }
+        }
+    }
+}
+
+/**
+ * The work line: one grey line for a finished turn's work, `"Worked for 6m 40s · 1 edit, 14 commands ›"`. The whole
+ * row, with the space above and below the words, is the button. Coral only when the turn itself failed.
+ */
+@Composable
+private fun WorkLine(
+    title: String,
+    isFailed: Boolean,
+    isOpen: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    val openState = if (isOpen) tr("Expanded", "已展开") else tr("Collapsed", "已收起")
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(role = Role.Button, onClick = onClick)
+                        .semantics { stateDescription = openState }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(top = StepsRailProcessTopSpacing, bottom = StepsRailProcessBottomSpacing),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = StepsRailFontSize,
+                lineHeight = StepsRailLineHeight,
+                lineHeightStyle = ChatWholeLines,
+                fontWeight = FontWeight.Normal,
+            ),
+            color = if (isFailed) colors.slotCoralText else colors.inkMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (onClick != null) {
+            Spacer(Modifier.width(StepsRailChevronGap))
+            Icon(
+                imageVector = if (isOpen) ChatGlyphs.ChevronDown else ChatGlyphs.ChevronRight,
+                contentDescription = null,
+                tint = colors.inkMuted,
+                modifier = Modifier.size(StepsRailChevronSize),
+            )
         }
     }
 }
@@ -2645,7 +2776,6 @@ internal fun EvidenceShowMoreVirtualizedRow(
             onShowMore()
         }
     }
-    val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
     val label = tr("$remainingCount earlier steps", "前面还有 $remainingCount 步")
 
     StepsRailRowContainer(
@@ -2653,7 +2783,6 @@ internal fun EvidenceShowMoreVirtualizedRow(
         position = position,
         animated = true,
         modifier = Modifier
-            .padding(bottom = if (isLast) 10.dp else 0.dp)
             .clickable(enabled = !revealing, role = Role.Button) { revealing = true }
             .testTag("row-worked-for-show-more-$groupId"),
     ) {
@@ -2715,7 +2844,6 @@ internal fun EvidenceStepVirtualizedRow(
     val colors = style.colors
     val isChinese = LocalAppLanguage.current.isChinese
     val uriHandler = LocalUriHandler.current
-    val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
     val ev = step
     val isStepLive = isLiveTail || ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
     val isSkipped = ev.isSkippedStep
@@ -2738,11 +2866,7 @@ internal fun EvidenceStepVirtualizedRow(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = if (isLast) 10.dp else 0.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
         val ca = ev.codeAction
         val vf = ev.viewFile
         when {
@@ -3043,18 +3167,115 @@ private fun StepPlanStatusIcon(
     }
 }
 
+/** The plan of a finished turn, as it opens with the work line: no box, a mark and a line of text for each step. */
+@Composable
+private fun FinishedStepPlan(
+    plan: StepPlanPayload,
+    groupId: String,
+    onOpenPlanReview: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (onOpenPlanReview != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onOpenPlanReview)
+                } else {
+                    Modifier
+                },
+            )
+            .testTag("card-step-plan-$groupId")
+            .padding(start = 3.dp),
+    ) {
+        plan.steps.forEach { stepItem ->
+            val isOver = stepItem.status == StepPlanStatus.DONE || stepItem.status == StepPlanStatus.SKIPPED
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FinishedStepPlanMark(status = stepItem.status)
+                Text(
+                    text = stepItem.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = StepsRailFontSize,
+                        lineHeight = StepsRailLineHeight,
+                        lineHeightStyle = ChatWholeLines,
+                        textDecoration = if (stepItem.status == StepPlanStatus.SKIPPED) {
+                            TextDecoration.LineThrough
+                        } else {
+                            TextDecoration.None
+                        },
+                    ),
+                    color = when {
+                        stepItem.status == StepPlanStatus.FAILED -> colors.slotCoralText
+                        isOver -> colors.inkMuted
+                        else -> colors.inkBody
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinishedStepPlanMark(status: StepPlanStatus) {
+    val colors = LocalPocketIonStyle.current.colors
+    when (status) {
+        StepPlanStatus.DONE -> Box(
+            modifier = Modifier
+                .size(StepPlanMarkSize)
+                .background(color = colors.inkReading.copy(alpha = 0.10f), shape = CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = ChatGlyphs.PlanCheck,
+                contentDescription = tr("Done", "已完成"),
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(9.dp),
+            )
+        }
+        StepPlanStatus.FAILED -> Icon(
+            imageVector = Icons.Rounded.ErrorOutline,
+            contentDescription = tr("Failed", "失败"),
+            tint = colors.slotCoralText,
+            modifier = Modifier.size(StepPlanMarkSize),
+        )
+        // The turn is over: a step that was in progress is one that isn't done.
+        StepPlanStatus.IN_PROGRESS, StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> {
+            val label = if (status == StepPlanStatus.SKIPPED) tr("Skipped", "已跳过") else tr("Not done", "未完成")
+            Box(
+                modifier = Modifier
+                    .size(StepPlanMarkSize)
+                    .border(width = StepsRailRingStroke, color = colors.inkMuted, shape = CircleShape)
+                    .semantics { contentDescription = label },
+            )
+        }
+    }
+}
+
+private val StepPlanMarkSize = 15.dp
+
+/** The plan of the turn that is running, in its hairline box right above the live line. */
 @Composable
 private fun StepPlanCard(
     plan: StepPlanPayload,
-    isLive: Boolean,
-    isAnimated: Boolean = isLive,
+    isAnimated: Boolean,
     groupId: String,
     onOpenPlanReview: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val shape = RoundedCornerShape(14.dp)
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .then(
@@ -3703,7 +3924,7 @@ private fun CollapsibleApprovalCommandWell(
                     color = colors.inkSecondary,
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = null,
                     tint = colors.inkSecondary,
                     modifier = Modifier
@@ -3774,7 +3995,7 @@ private fun PlannerResponseStepView(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Collapsible Thought disclosure (Board 087 / UE07 ESDD row-thought-14s)
         if (isVerificationMode && seconds == 14 && !planner.thinking.isNullOrBlank()) {
@@ -3825,7 +4046,7 @@ private fun PlannerResponseStepView(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
+                        imageVector = LineGlyphs.ChevronDown,
                         contentDescription = null,
                         tint = colors.inkMuted,
                         modifier = Modifier
@@ -3908,13 +4129,13 @@ private fun PlannerResponseStepView(
                         DropdownMenu(
                             expanded = olderReplyMenuExpanded,
                             onDismissRequest = { olderReplyMenuExpanded = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(style.radii.card),
                             border = BorderStroke(1.dp, colors.cardBorder),
                         ) {
                         DropdownMenuItem(
                             text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                            leadingIcon = { Icon(ChatGlyphs.Copy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 olderReplyMenuExpanded = false
                                 val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
@@ -3925,7 +4146,7 @@ private fun PlannerResponseStepView(
                         if (forkTargets.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(Icons.Rounded.ForkLeft, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                leadingIcon = { Icon(ChatGlyphs.Branch, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     olderReplyMenuExpanded = false
                                     onForkConversation(forkTargets.first())
@@ -3936,7 +4157,7 @@ private fun PlannerResponseStepView(
                         if (showFooterActions) {
                             DropdownMenuItem(
                                 text = { Text(tr("Good", "赞"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(Icons.Outlined.ThumbUp, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                leadingIcon = { Icon(ChatGlyphs.ThumbUp, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     olderReplyMenuExpanded = false
                                     onSelectFeedback(MessageFeedbackKind.POSITIVE)
@@ -3945,7 +4166,7 @@ private fun PlannerResponseStepView(
                             )
                             DropdownMenuItem(
                                 text = { Text(tr("Bad", "踩"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(Icons.Outlined.ThumbDown, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                leadingIcon = { Icon(ChatGlyphs.ThumbDown, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     olderReplyMenuExpanded = false
                                     onSelectFeedback(MessageFeedbackKind.NEGATIVE)
@@ -3976,8 +4197,12 @@ private fun PlannerResponseStepView(
                     }
                 }
 
+                // Round, and not clipped: the touch area of each 32dp button reaches out to 48dp.
+                val actionRipple = ripple(bounded = false, radius = 16.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
+                        // The first glyph sits on the text's margin, not its 32dp button.
+                        modifier = Modifier.offset(x = (-7).dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -3985,8 +4210,11 @@ private fun PlannerResponseStepView(
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
-                                .clip(CircleShape)
-                                .clickable {
+                                .clickable(
+                                    interactionSource = null,
+                                    indication = actionRipple,
+                                    role = Role.Button,
+                                ) {
                                     val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                     mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", planner.response))
                                     didCopyProse = true
@@ -3999,10 +4227,10 @@ private fun PlannerResponseStepView(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (didCopyProse) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                imageVector = if (didCopyProse) Icons.Rounded.Check else ChatGlyphs.Copy,
                                 contentDescription = if (didCopyProse) tr("Copied", "已复制") else tr("Copy", "复制"),
                                 tint = if (didCopyProse) colors.statusDone else colors.inkSecondary,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
 
@@ -4012,8 +4240,12 @@ private fun PlannerResponseStepView(
                                 Box(
                                     modifier = Modifier
                                         .size(32.dp)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = !isForkingConversation) {
+                                        .clickable(
+                                            interactionSource = null,
+                                            indication = actionRipple,
+                                            enabled = !isForkingConversation,
+                                            role = Role.Button,
+                                        ) {
                                             forkMenuExpanded = true
                                         }
                                         .testTag("btn-assistant-fork-${step.stepIndex}"),
@@ -4023,17 +4255,17 @@ private fun PlannerResponseStepView(
                                         PocketIonBrandRingSpinner(size = 14.dp)
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Rounded.ForkLeft,
+                                            imageVector = ChatGlyphs.Branch,
                                             contentDescription = tr("Fork Conversation", "分叉对话"),
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(17.dp),
                                         )
                                     }
                                 }
                                 DropdownMenu(
                                     expanded = forkMenuExpanded && !isForkingConversation,
                                     onDismissRequest = { forkMenuExpanded = false },
-                                    containerColor = colors.surfacePopover,
+                                    containerColor = colors.surfaceMenu,
                                     shape = RoundedCornerShape(style.radii.card),
                                     border = BorderStroke(1.dp, colors.cardBorder),
                                 ) {
@@ -4068,7 +4300,7 @@ private fun PlannerResponseStepView(
                                                 ),
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = if (isWorktree) Icons.Rounded.ForkLeft else Icons.Rounded.Folder,
+                                                    imageVector = if (isWorktree) ChatGlyphs.Branch else SolidGlyphs.Folder,
                                                     contentDescription = null,
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(18.dp),
@@ -4106,23 +4338,26 @@ private fun PlannerResponseStepView(
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
-                                .clip(CircleShape)
-                                .background(if (isPositive) colors.surfaceWell else Color.Transparent)
+                                .background(if (isPositive) colors.surfaceWell else Color.Transparent, CircleShape)
                                 .border(
                                     width = if (isPositive) 1.dp else 0.dp,
                                     color = if (isPositive) colors.cardBorder else Color.Transparent,
                                     shape = CircleShape,
                                 )
-                                .clickable { handleThumbTap(MessageFeedbackKind.POSITIVE) }
+                                .clickable(
+                                    interactionSource = null,
+                                    indication = actionRipple,
+                                    role = Role.Button,
+                                ) { handleThumbTap(MessageFeedbackKind.POSITIVE) }
                                 .semantics { selected = isPositive }
                                 .testTag("btn-assistant-thumbs-up-${step.stepIndex}"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (isPositive) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
+                                imageVector = if (isPositive) ChatGlyphs.ThumbUpFilled else ChatGlyphs.ThumbUp,
                                 contentDescription = tr("Good response", "赞"),
                                 tint = if (isPositive) colors.inkReading else colors.inkSecondary,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
 
@@ -4131,23 +4366,26 @@ private fun PlannerResponseStepView(
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
-                                .clip(CircleShape)
-                                .background(if (isNegative) colors.surfaceWell else Color.Transparent)
+                                .background(if (isNegative) colors.surfaceWell else Color.Transparent, CircleShape)
                                 .border(
                                     width = if (isNegative) 1.dp else 0.dp,
                                     color = if (isNegative) colors.cardBorder else Color.Transparent,
                                     shape = CircleShape,
                                 )
-                                .clickable { handleThumbTap(MessageFeedbackKind.NEGATIVE) }
+                                .clickable(
+                                    interactionSource = null,
+                                    indication = actionRipple,
+                                    role = Role.Button,
+                                ) { handleThumbTap(MessageFeedbackKind.NEGATIVE) }
                                 .semantics { selected = isNegative }
                                 .testTag("btn-assistant-thumbs-down-${step.stepIndex}"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (isNegative) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
+                                imageVector = if (isNegative) ChatGlyphs.ThumbDownFilled else ChatGlyphs.ThumbDown,
                                 contentDescription = tr("Bad response", "踩"),
                                 tint = if (isNegative) colors.inkReading else colors.inkSecondary,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
 
@@ -4191,6 +4429,7 @@ private fun PlannerResponseStepView(
         if (planner.referencedFiles.any { it.contains("plan", ignoreCase = true) }) {
             Surface(
                 modifier = Modifier
+                    .padding(top = 2.dp)
                     .fillMaxWidth()
                     .testTag("card-artifact-plan"),
                 shape = RoundedCornerShape(style.radii.card),
@@ -4226,7 +4465,7 @@ private fun PlannerResponseStepView(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = LineGlyphs.ChevronRight,
                         contentDescription = tr("Open Plan Review", "打开计划审查"),
                         tint = colors.inkMuted,
                         modifier = Modifier.size(18.dp),
@@ -4336,7 +4575,7 @@ private fun ErrorMessageStepCard(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = LineGlyphs.ChevronRight,
                     contentDescription = null,
                     tint = colors.inkMuted,
                     modifier = Modifier
@@ -4555,7 +4794,7 @@ private fun ErrorDetailDisclosureSection(
                 color = colors.inkSecondary,
             )
             Icon(
-                imageVector = Icons.Rounded.ExpandMore,
+                imageVector = LineGlyphs.ChevronDown,
                 contentDescription = null,
                 tint = colors.inkMuted,
                 modifier = Modifier
@@ -4786,7 +5025,7 @@ private fun ProcessLayerStepRow(
         )
         if (showChevron) {
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = LineGlyphs.ChevronRight,
                 contentDescription = null,
                 tint = colors.inkMuted,
                 modifier = Modifier.size(14.dp),
@@ -5141,7 +5380,7 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
+                    imageVector = LineGlyphs.ChevronDown,
                     contentDescription = null,
                     tint = colors.inkMuted,
                     modifier = Modifier
@@ -5299,7 +5538,7 @@ private fun ChatApprovalActionRow(
                 DropdownMenu(
                     expanded = allowMenuExpanded && enabled && !isAllowLoading,
                     onDismissRequest = { allowMenuExpanded = false },
-                    containerColor = colors.surfacePopover,
+                    containerColor = colors.surfaceMenu,
                     shape = RoundedCornerShape(style.radii.card),
                     border = BorderStroke(1.dp, colors.cardBorder),
                 ) {

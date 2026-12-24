@@ -88,4 +88,24 @@ final class MermaidDocumentBuilderTests: XCTestCase {
         XCTAssertTrue(html.contains("finishPinchIfNeeded"))
         XCTAssertTrue(html.contains("window.scrollBy"))
     }
+
+    func testBuildHtmlDocumentLetsThePageScrollAndShowsWholeArrowLabels() {
+        for mode in [MermaidRenderMode.inlineReadablePan, .fullscreenInteractive] {
+            let html = MermaidDocumentBuilder.buildHtmlDocument(
+                source: "flowchart LR\n  A -->|yes| B",
+                isDarkMode: false,
+                mode: mode
+            )
+            func rule(_ selector: String) -> String {
+                guard let start = html.range(of: selector + " {"),
+                      let end = html[start.upperBound...].firstIndex(of: "}") else { return "" }
+                return String(html[start.upperBound..<end])
+            }
+            // The script follows the page's scrolling, so the body must not scroll by itself.
+            XCTAssertFalse(rule("html, body").contains("overflow"))
+            XCTAssertTrue(rule("\n    html").contains("overflow-x: auto"))
+            XCTAssertTrue(rule(".edgeLabel foreignObject").contains("overflow: visible"))
+            XCTAssertTrue(rule("span.edgeLabel").contains("display: inline-block"))
+        }
+    }
 }

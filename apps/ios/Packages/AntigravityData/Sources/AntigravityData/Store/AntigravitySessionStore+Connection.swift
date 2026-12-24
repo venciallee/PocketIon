@@ -1900,6 +1900,7 @@ extension AntigravitySessionStore {
         inFlightSendCountByChainKey.removeAll()
         syncObservedInFlightSendCascadeIds()
         displayItemsCacheByCascadeId.removeAll()
+        foldedTimelineByCascadeId.removeAll()
         stepsStreamingDigestCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()
         migratedSourceCascadeIdByNewId.removeAll()

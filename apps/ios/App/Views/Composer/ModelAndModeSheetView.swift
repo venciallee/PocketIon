@@ -195,7 +195,7 @@ public struct ModelAndModeSheetView: View {
                 let partitioned = partitionedModels
                 let lockedModels = disabledModels
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                         if isLivePairedMode {
                             ModelPickerSyncStatusBanner(store: store, lang: lang)
                         }
@@ -209,6 +209,7 @@ public struct ModelAndModeSheetView: View {
                                 reduceMotion: reduceMotion,
                                 onSelectModel: { selectModelOption($0) }
                             )
+                            PocketIonSectionEyebrow(lang.t("Models", "模型"))
                         }
                         ModelPickerListSection(
                             store: store,
@@ -259,7 +260,7 @@ public struct ModelAndModeSheetView: View {
     // MARK: - Unavailable Models & Third-Party Info Sheet
 
     private func disabledModelsCard(locked: [CascadeModelConfig]) -> some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(
                 OfficialGoogleSubscriptionLinks.paidModelsSectionHeader(language: lang),
                 horizontalPadding: PocketIonSpacing.s4
@@ -662,12 +663,12 @@ private struct ModelPickerOrchestratorSection: View {
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             } else {
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkMuted)
                             }
                         }
                         .padding(.horizontal, PocketIonSpacing.s16)
-                        .padding(.vertical, PocketIonSpacing.s14)
+                        .padding(.vertical, PocketIonSpacing.s12)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.90))
@@ -692,7 +693,7 @@ private struct ModelPickerOrchestratorSection: View {
                                         )
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.82)
-                                        .frame(maxWidth: .infinity, minHeight: 34)
+                                        .frame(maxWidth: .infinity, minHeight: 32)
                                         .background {
                                             if isPresetSelected {
                                                 Capsule()
@@ -767,7 +768,7 @@ private struct ModelPickerListSection: View {
             hasExtras: !extras.isEmpty
         )
 
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             ForEach(segments) { segment in
                 switch segment {
                 case .selected(let model):
@@ -922,7 +923,7 @@ private struct ModelPickerSelectedCardView: View, Equatable {
             return tag
         }()
 
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             Button(action: onSelectModel) {
                 HStack(spacing: PocketIonSpacing.s8) {
                     Text(cleanName)
@@ -950,7 +951,7 @@ private struct ModelPickerSelectedCardView: View, Equatable {
             .accessibilityAddTraits([.isSelected])
 
             if supportsEfforts {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                     HStack(spacing: PocketIonSpacing.s8) {
                         Text(lang.t("Thinking", "思考深度"))
                             .pocketIonFont(.footnote, maxPointSize: 15)
@@ -961,7 +962,7 @@ private struct ModelPickerSelectedCardView: View, Equatable {
                         if let hint = effortQuotaHint(selectedEffort) {
                             Text(hint)
                                 .pocketIonFont(.footnote, maxPointSize: 15)
-                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                         }
                     }
@@ -982,7 +983,7 @@ private struct ModelPickerSelectedCardView: View, Equatable {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.80)
                                     .padding(.horizontal, PocketIonSpacing.s6)
-                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .frame(maxWidth: .infinity, minHeight: 32)
                                     .background {
                                         if isEffortSelected {
                                             Capsule()
@@ -1012,7 +1013,7 @@ private struct ModelPickerSelectedCardView: View, Equatable {
             }
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.vertical, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s14)
         .background(
             cardShape
                 .fill(AntigravityTheme.surfaceSheetFloatingCard)
@@ -1083,7 +1084,7 @@ private struct ModelPickerUnselectedRowView: View, Equatable {
                 Spacer(minLength: PocketIonSpacing.s8)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.88))
@@ -1093,22 +1094,22 @@ private struct ModelPickerUnselectedRowView: View, Equatable {
 
 private func modelNewBadge(lang: AppLanguage) -> some View {
     Text(lang.t("New", "新"))
-        .font(.system(size: 11, weight: .medium))
+        .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(AntigravityTheme.inkSecondary)
-        .padding(.horizontal, PocketIonSpacing.s8)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, 7)
+        .frame(height: 20)
         .overlay(
             Capsule()
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
+                .strokeBorder(AntigravityTheme.hairlineStrong, lineWidth: 1)
         )
 }
 
 private func modelStatusTag(_ tag: String) -> some View {
     Text(tag)
-        .font(.system(size: 11, weight: .medium))
+        .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(AntigravityTheme.inkSecondary)
-        .padding(.horizontal, PocketIonSpacing.s8)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, 7)
+        .frame(height: 20)
         .background(
             Capsule()
                 .fill(AntigravityTheme.surfaceWell)
@@ -1125,7 +1126,7 @@ private struct ModelPickerRefreshButton: View {
 
     var body: some View {
         PocketIonSheetNestedIconButton(
-            systemImage: "arrow.clockwise",
+            systemImage: "arrow.counterclockwise",
             diameter: 40,
             iconSize: 15,
             iconWeight: .semibold,
@@ -1163,7 +1164,7 @@ private struct ModelUsageInlineRefreshButton: View {
                         tint: AntigravityTheme.inkReading
                     )
                 } else {
-                    Image(systemName: "arrow.clockwise")
+                    Image(systemName: "arrow.counterclockwise")
                         .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                 }
                 Text(lang.t("Refresh", "刷新"))
@@ -1242,7 +1243,7 @@ private struct ModelPickerQuotaFooter: View {
             return lang.t("Usage quota", "用量额度")
         }()
 
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             PocketIonSectionEyebrow(headerTitle, horizontalPadding: PocketIonSpacing.s4) {
                 Button {
                     AntigravityHaptics.selection()
@@ -1250,9 +1251,10 @@ private struct ModelPickerQuotaFooter: View {
                 } label: {
                     HStack(spacing: 3) {
                         Text(lang.t("View usage", "查看用量"))
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .padding(.vertical, PocketIonSpacing.s4)
@@ -1275,7 +1277,6 @@ private struct ModelPickerQuotaFooter: View {
                 )
             }
         }
-        .padding(.top, PocketIonSpacing.s4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("model-usage-quota-card")
     }
@@ -1301,7 +1302,7 @@ private struct ModelPickerQuotaFooter: View {
                             .lineLimit(1)
                         Spacer(minLength: PocketIonSpacing.s4)
                         Text("\(percent)%")
-                            .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .contentTransition(.numericText())
                             .lineLimit(1)

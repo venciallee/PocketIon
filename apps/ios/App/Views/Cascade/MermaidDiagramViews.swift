@@ -202,6 +202,146 @@ internal struct MermaidZoomCommand: Equatable {
     }
 }
 
+/// Makes a picture of a whole diagram for the share sheet, at its natural size whatever is on screen.
+///
+/// The drawn diagram goes into a page of its own that nobody sees. The page comes back as a PDF, which stays sharp at any
+/// size, and is drawn from there: web pages can't export an SVG with HTML labels themselves on iOS.
+@MainActor
+internal final class MermaidPicture: NSObject, WKNavigationDelegate {
+    private static let margin: Double = 24
+
+    /// Gives the diagram its natural size and returns its place in the page: left, top, width, height.
+    private static let measureScript = """
+        (function () {
+          var diagram = document.querySelector('#diagram svg');
+          if (!diagram) { return []; }
+          var size = diagram.viewBox.baseVal;
+          diagram.style.width = size.width + 'px';
+          diagram.style.height = size.height + 'px';
+          var place = diagram.getBoundingClientRect();
+          return [place.left, place.top, place.width, place.height];
+        })()
+        """
+
+    private var loading: CheckedContinuation<Bool, Never>?
+
+    /// The diagram on the canvas colour as a PNG, or `nil` if it can't be made.
+    static func png(of diagram: CachedMermaidDiagram, source: String, isDarkMode: Bool) async -> Data? {
+        guard diagram.naturalWidth > 0, diagram.naturalHeight > 0 else { return nil }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        // The diagram is drawn already.
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        // Room for all of it: what a page has to scroll to would be cut off.
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: diagram.naturalWidth + 100, height: diagram.naturalHeight + 200),
+            configuration: configuration
+        )
+        let html = MermaidDocumentBuilder.buildHtmlDocument(
+            source: source,
+            isDarkMode: isDarkMode,
+            mode: .fullscreenInteractive,
+            cachedSvg: diagram.svg,
+            cachedNaturalWidth: diagram.naturalWidth,
+            cachedNaturalHeight: diagram.naturalHeight
+        )
+        let page = MermaidPicture()
+        guard await page.load(html, into: webView) else { return nil }
+        let place = await withCheckedContinuation { (continuation: CheckedContinuation<[Double], Never>) in
+            webView.evaluateJavaScript(measureScript) { value, _ in
+                continuation.resume(returning: value as? [Double] ?? [])
+            }
+        }
+        guard place.count == 4, place[2] > 0, place[3] > 0, let pdf = try? await webView.pdf() else { return nil }
+        let area = CGRect(x: place[0], y: place[1], width: place[2], height: place[3])
+            .insetBy(dx: -margin, dy: -margin)
+        let background = AntigravityTheme.canvasObsidianUIColor.resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: isDarkMode ? .dark : .light)
+        )
+        return await Task.detached(priority: .userInitiated) {
+            draw(area, of: pdf, on: background)
+        }.value
+    }
+
+    /// Three pixels to a point, at most 4096 pixels long and 12 megapixels in all.
+    private nonisolated static func draw(_ area: CGRect, of pdf: Data, on background: UIColor) -> Data? {
+        guard let provider = CGDataProvider(data: pdf as CFData),
+              let document = CGPDFDocument(provider), document.numberOfPages > 0 else {
+            return nil
+        }
+        let scale = min(
+            3,
+            4096 / max(area.width, area.height),
+            (12_000_000 / (area.width * area.height)).squareRoot()
+        )
+        let size = CGSize(width: (area.width * scale).rounded(), height: (area.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
+            background.setFill()
+            renderer.fill(CGRect(origin: .zero, size: size))
+            let context = renderer.cgContext
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -area.minX, y: -area.minY)
+            // A very tall page comes as several PDF pages, one under the other.
+            var top: CGFloat = 0
+            for number in 1...document.numberOfPages {
+                guard let part = document.page(at: number) else { continue }
+                let box = part.getBoxRect(.mediaBox)
+                context.saveGState()
+                context.translateBy(x: -box.minX, y: top + box.maxY)
+                context.scaleBy(x: 1, y: -1)
+                context.clip(to: box)
+                context.drawPDFPage(part)
+                context.restoreGState()
+                top += box.height
+            }
+        }
+    }
+
+    private func load(_ html: String, into webView: WKWebView) async -> Bool {
+        webView.navigationDelegate = self
+        return await withCheckedContinuation { continuation in
+            loading = continuation
+            webView.loadHTMLString(html, baseURL: nil)
+        }
+    }
+
+    private func finish(_ didLoad: Bool) {
+        loading?.resume(returning: didLoad)
+        loading = nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finish(true)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        finish(false)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: any Error
+    ) {
+        finish(false)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(false)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        navigationAction.request.url?.absoluteString == "about:blank" ? .allow : .cancel
+    }
+}
+
 /// Interactive offline Mermaid `WKWebView` supporting Option A inline readable horizontal pan
 /// and fullscreen pinch/zoom + programmatic zoom controls.
 internal struct MermaidInteractiveWebView: UIViewRepresentable {
@@ -223,15 +363,11 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
     var onRequestFullscreen: @MainActor () -> Void = {}
     var onError: @MainActor (String) -> Void
 
+    /// The document's own background (`MermaidDocumentBuilder`) is the same colour.
     private var canvasUIColor: UIColor {
-        if mode == .fullscreenInteractive {
-            return isDarkMode
-                ? PocketIonPalette.codeDark.uiColor
-                : PocketIonPalette.codeLight.uiColor
-        }
-        return isDarkMode
-            ? PocketIonPalette.drawerSheetDark.uiColor
-            : PocketIonPalette.drawerSheetLight.uiColor
+        mode == .fullscreenInteractive
+            ? AntigravityTheme.canvasObsidianUIColor
+            : AntigravityTheme.surfaceCardUIColor
     }
 
     func makeCoordinator() -> Coordinator {
@@ -420,38 +556,6 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
 }
 #endif
 
-// MARK: - Floating Fullscreen Expand Pill (Board 067)
-
-private struct MermaidExpandMorphPill: View {
-    let label: String
-    let accessibilityLabel: String
-    let onTap: () -> Void
-
-    var body: some View {
-        Button {
-            AntigravityHaptics.selection()
-            onTap()
-        } label: {
-            HStack(spacing: PocketIonSpacing.s6) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(label)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .foregroundStyle(AntigravityTheme.inkReading)
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .frame(height: 34)
-            .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.88))
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityIdentifier("mermaid-expand-fullscreen-pill")
-    }
-}
-
 // MARK: - Subtle Dot-Grid Background (Board 068)
 
 private struct MermaidDotGridOverlay: View {
@@ -480,37 +584,41 @@ private struct MermaidDotGridOverlay: View {
     }
 }
 
-// MARK: - Offline Interactive Mermaid Diagram Card (` ```mermaid ` — Board 067)
+// MARK: - Diagram in the conversation (` ```mermaid `)
 
+/// The diagram on the plain surface: drag it sideways if it is wide, or expand it.
 internal struct MarkdownMermaidCardView: View {
     let source: String
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showCode: Bool = false
-    @State private var didCopy: Bool = false
     @State private var diagramHeight: CGFloat
-    @State private var canScrollHorizontally: Bool = false
-    @State private var atRightEdge: Bool = true
-    @State private var isRendering: Bool = true
-    @State private var renderError: String? = nil
+    @State private var canScrollHorizontally = false
+    @State private var atRightEdge = true
+    @State private var isRendering = true
+    @State private var didFail = false
     @State private var runtimeScriptSource: String?
     @State private var cachedDiagram: CachedMermaidDiagram?
-    @State private var showFullScreen: Bool = false
+    @State private var fullScreen: FullScreen?
+
+    private enum FullScreen: String, Identifiable {
+        case diagram
+        case source
+
+        var id: String { rawValue }
+    }
+
+    private static let edgeFade: CGFloat = 34
 
     init(source: String) {
         self.source = source
-        let key = "mermaid|\(source.count)|\(source.hashValue)"
-        self._diagramHeight = State(initialValue: InlineEmbedHeightCache.height(for: key) ?? 220)
-        #if canImport(WebKit) && canImport(UIKit)
+        self._diagramHeight = State(
+            initialValue: InlineEmbedHeightCache.height(for: Self.heightCacheKey(source)) ?? 220
+        )
         self._runtimeScriptSource = State(initialValue: MermaidRuntimeLoader.loadedSourceIfReady())
-        #else
-        self._runtimeScriptSource = State(initialValue: nil)
-        #endif
     }
 
-    private var heightCacheKey: String {
+    private static func heightCacheKey(_ source: String) -> String {
         "mermaid|\(source.count)|\(source.hashValue)"
     }
 
@@ -518,253 +626,69 @@ internal struct MarkdownMermaidCardView: View {
         colorScheme == .dark
     }
 
-    private var isChinese: Bool {
-        lang == .zhHans
+    private var shownHeight: CGFloat {
+        min(384, max(148, diagramHeight))
     }
 
-    private var metadata: MermaidDiagramMetadata {
-        MermaidDocumentBuilder.inspect(source)
-    }
-
-    private var canvasBackgroundColor: Color {
-        AntigravityTheme.surfaceObsidian
+    /// Wider than the reply, or drawn smaller than it is.
+    private func isCut(_ diagram: CachedMermaidDiagram) -> Bool {
+        diagram.canScrollX || diagram.naturalHeight + 24 > Double(diagram.containerHeight) + 1
     }
 
     var body: some View {
-        let activeCached = cachedDiagram ?? RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode)
-        let displayingCode = showCode || renderError != nil
-
-        VStack(alignment: .leading, spacing: 0) {
-            // Board 067 46pt Card Header
-            HStack(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.ionBlue.glyphColor)
-                    Text("Mermaid")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                    Text("· \(metadata.compactBadge(isChinese: isChinese))")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                }
-                .layoutPriority(1)
-
-                Spacer(minLength: PocketIonSpacing.s4)
-
-                HStack(spacing: PocketIonSpacing.s6) {
-                    if renderError == nil {
-                        Button {
-                            AntigravityHaptics.selection()
-                            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                showCode.toggle()
-                            }
-                        } label: {
-                            Text(showCode ? lang.t("Diagram", "图表") : lang.t("Code", "源码"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .frame(height: 30)
-                                .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Button {
-                        AntigravityHaptics.selection()
-                        MarkdownClipboardHelper.copyText(source)
-                        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                            didCopy = true
-                        }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.6))
-                            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                didCopy = false
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: PocketIonSpacing.s4) {
-                            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                        }
-                        .foregroundStyle(
-                            didCopy
-                                ? PocketIonAccentSlot.emerald.textColor
-                                : AntigravityTheme.inkReading
-                        )
-                        .padding(.horizontal, PocketIonSpacing.s10)
-                        .frame(height: 30)
-                        .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.leading, PocketIonSpacing.s14)
-            .padding(.trailing, PocketIonSpacing.s8)
-            .frame(height: 46)
-
-            Rectangle()
-                .fill(AntigravityTheme.glassHairline)
-                .frame(height: 1)
-
-            if displayingCode {
+        let diagram = cachedDiagram ?? RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode)
+        Group {
+            if didFail {
                 VStack(alignment: .leading, spacing: 0) {
-                    if renderError != nil {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(lang.t("Showing Mermaid source (diagram syntax couldn't be rendered)", "已回退为源码展示（当前图表语法暂无法渲染）"))
-                                .font(.system(size: 11.5))
-                        }
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .padding(.top, PocketIonSpacing.s10)
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(source.isEmpty ? " " : source)
-                            .font(.system(size: 12.5, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineSpacing(3)
-                            .textSelection(.enabled)
-                            .padding(PocketIonSpacing.s14)
-                    }
+                    MarkdownCodeBlockCardView(language: "mermaid", code: source)
+                    MarkdownCaption(text: lang.t("This diagram couldn't be drawn", "这张图表无法绘制"))
                 }
-                .background(AntigravityTheme.surfaceCodeBlock)
             } else {
-                #if canImport(WebKit) && canImport(UIKit)
-                ZStack(alignment: .bottomTrailing) {
-                    if activeCached != nil || runtimeScriptSource != nil {
-                        MermaidInteractiveWebView(
-                            source: source,
-                            isDarkMode: isDarkMode,
-                            mode: .inlineReadablePan,
-                            cachedDiagram: activeCached,
-                            runtimeScriptSource: runtimeScriptSource,
-                            onReady: { rendered in
-                                if !rendered.svg.isEmpty {
-                                    RenderedMermaidSVGCache.store(rendered, for: source, isDarkMode: isDarkMode)
-                                    cachedDiagram = rendered
-                                }
-                                if abs(diagramHeight - rendered.containerHeight) > 2 {
-                                    diagramHeight = rendered.containerHeight
-                                }
-                                canScrollHorizontally = rendered.canScrollX
-                                atRightEdge = !rendered.canScrollX
-                                isRendering = false
-                                renderError = nil
-                            },
-                            onScrollEdgeChange: { canScroll, rightEdge in
-                                canScrollHorizontally = canScroll
-                                atRightEdge = rightEdge
-                            },
-                            onRequestFullscreen: {
-                                showFullScreen = true
-                            },
-                            onError: { errMsg in
-                                renderError = errMsg
-                                isRendering = false
-                            }
-                        )
-                        .frame(height: min(384, max(148, diagramHeight)))
-                    } else {
-                        Color.clear
-                            .frame(height: min(384, max(148, diagramHeight)))
-                    }
-
-                    // Board 067 46pt right-edge fade cue when wider diagram extends past the viewport
-                    if canScrollHorizontally && !atRightEdge && !isRendering {
-                        HStack(spacing: 0) {
-                            Spacer()
+                canvas(diagram)
+                    .frame(height: shownHeight)
+                    .overlay(alignment: .trailing) {
+                        if canScrollHorizontally && !atRightEdge && !isRendering {
                             LinearGradient(
-                                colors: [
-                                    canvasBackgroundColor.opacity(0),
-                                    canvasBackgroundColor.opacity(0.94),
-                                ],
+                                colors: [AntigravityTheme.surfaceCard.opacity(0), AntigravityTheme.surfaceCard],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
-                            .frame(width: 46)
+                            .frame(width: Self.edgeFade)
+                            .allowsHitTesting(false)
                         }
-                        .allowsHitTesting(false)
                     }
-
-                    // Lightweight initial loading indicator while Mermaid JS lays out the diagram
-                    if isRendering && activeCached == nil {
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            PocketIonRingSpinner(
-                                size: 15,
-                                tint: AntigravityTheme.inkSecondary,
-                                respectsShowDelay: false
+                    .overlay {
+                        if isRendering && diagram == nil {
+                            MarkdownLoadingSurface(name: lang.t("Diagram", "图表"), height: shownHeight)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let diagram, isCut(diagram) {
+                            MarkdownExpandCapsule(
+                                accessibilityLabel: lang.t("Expand the diagram", "展开图表"),
+                                accessibilityIdentifier: "mermaid-expand-fullscreen-pill",
+                                action: { fullScreen = .diagram }
                             )
-                            Text(lang.t("Rendering diagram…", "正在渲染流程图…"))
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                            // Lines of the diagram don't show through the button.
+                            .background(AntigravityTheme.surfaceCard, in: Capsule())
+                            .padding(10)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(canvasBackgroundColor)
                     }
-
-                    // Board 067 34pt Frosted Glass Expand Pill
-                    if !isRendering || activeCached != nil {
-                        MermaidExpandMorphPill(
-                            label: lang.t("Expand", "全屏缩放"),
-                            accessibilityLabel: lang.t("Open fullscreen diagram zoom", "打开全屏缩放画布"),
-                            onTap: {
-                                showFullScreen = true
-                            }
-                        )
-                        .padding(.trailing, PocketIonSpacing.s10)
-                        .padding(.bottom, PocketIonSpacing.s10)
+                    .markdownSurface()
+                    .contextMenu {
+                        Button {
+                            fullScreen = .source
+                        } label: {
+                            Label(lang.t("View source", "查看源码"), systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        Button {
+                            MarkdownClipboardHelper.copyText(source)
+                        } label: {
+                            Label(lang.t("Copy source", "拷贝源码"), systemImage: "doc.on.doc")
+                        }
                     }
-                }
-                .background(canvasBackgroundColor)
-
-                // Board 067 Bottom Pan Hint Bar
-                if canScrollHorizontally && !isRendering {
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline)
-                        .frame(height: 1)
-
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Text(lang.t("← Drag inside the card", "← 卡片内左右拖动"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Spacer(minLength: PocketIonSpacing.s8)
-                        Text(lang.t("Text stays 1:1", "文字保持 1:1 清晰"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.vertical, PocketIonSpacing.s8)
-                }
-                #else
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(source)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .padding(PocketIonSpacing.s12)
-                }
-                #endif
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
         .task(id: "\(source.hashValue)|\(isDarkMode)") {
             if let existing = RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) {
                 cachedDiagram = existing
@@ -772,40 +696,75 @@ internal struct MarkdownMermaidCardView: View {
                 canScrollHorizontally = existing.canScrollX
                 atRightEdge = !existing.canScrollX
                 isRendering = false
-                renderError = nil
+                didFail = false
                 return
             }
             cachedDiagram = nil
-            renderError = nil
+            didFail = false
             isRendering = true
-            #if canImport(WebKit) && canImport(UIKit)
             if runtimeScriptSource == nil {
-                let loaded = await MermaidRuntimeLoader.loadSource()
-                if let loaded {
+                if let loaded = await MermaidRuntimeLoader.loadSource() {
                     runtimeScriptSource = loaded
                 } else {
-                    renderError = "Mermaid bundle missing"
+                    didFail = true
                     isRendering = false
                 }
             }
-            #endif
         }
         .onChange(of: source) { _, newSource in
-            showCode = false
-            renderError = nil
-            let key = "mermaid|\(newSource.count)|\(newSource.hashValue)"
-            diagramHeight = InlineEmbedHeightCache.height(for: key) ?? 220
+            didFail = false
+            diagramHeight = InlineEmbedHeightCache.height(for: Self.heightCacheKey(newSource)) ?? 220
         }
         .onChange(of: diagramHeight) { _, newHeight in
-            InlineEmbedHeightCache.setHeight(newHeight, for: heightCacheKey)
+            InlineEmbedHeightCache.setHeight(newHeight, for: Self.heightCacheKey(source))
         }
-        .sheet(isPresented: $showFullScreen) {
+        .fullScreenCover(item: $fullScreen) { shown in
             MermaidFullScreenModalView(
                 source: source,
-                metadata: metadata,
+                metadata: MermaidDocumentBuilder.inspect(source),
                 cachedDiagram: RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) ?? cachedDiagram,
-                runtimeScriptSource: runtimeScriptSource
+                runtimeScriptSource: runtimeScriptSource,
+                showsSource: shown == .source
             )
+        }
+    }
+
+    @ViewBuilder
+    private func canvas(_ diagram: CachedMermaidDiagram?) -> some View {
+        if diagram != nil || runtimeScriptSource != nil {
+            MermaidInteractiveWebView(
+                source: source,
+                isDarkMode: isDarkMode,
+                mode: .inlineReadablePan,
+                cachedDiagram: diagram,
+                runtimeScriptSource: runtimeScriptSource,
+                onReady: { rendered in
+                    if !rendered.svg.isEmpty {
+                        RenderedMermaidSVGCache.store(rendered, for: source, isDarkMode: isDarkMode)
+                        cachedDiagram = rendered
+                    }
+                    if abs(diagramHeight - rendered.containerHeight) > 2 {
+                        diagramHeight = rendered.containerHeight
+                    }
+                    canScrollHorizontally = rendered.canScrollX
+                    atRightEdge = !rendered.canScrollX
+                    isRendering = false
+                    didFail = false
+                },
+                onScrollEdgeChange: { canScroll, rightEdge in
+                    canScrollHorizontally = canScroll
+                    atRightEdge = rightEdge
+                },
+                onRequestFullscreen: {
+                    fullScreen = .diagram
+                },
+                onError: { _ in
+                    didFail = true
+                    isRendering = false
+                }
+            )
+        } else {
+            Color.clear
         }
     }
 }
@@ -818,23 +777,34 @@ internal struct MermaidFullScreenModalView: View {
     let cachedDiagram: CachedMermaidDiagram?
     let runtimeScriptSource: String?
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showCode: Bool = false
+    @State private var showCode: Bool
     @State private var didCopy: Bool = false
     @State private var currentZoom: Double = 1.0
     @State private var zoomCommand: MermaidZoomCommand? = nil
     @State private var activeCached: CachedMermaidDiagram?
     @State private var renderError: String? = nil
+    @State private var isPreparingShare = false
+    @State private var shared: SharedPicture?
+    @State private var didFailToShare = false
+
+    private struct SharedPicture: Identifiable {
+        let id = UUID()
+        let file: URL
+        /// Holds the picture under its own name until the share sheet closes.
+        let directory: URL
+    }
 
     init(
         source: String,
         metadata: MermaidDiagramMetadata,
         cachedDiagram: CachedMermaidDiagram?,
-        runtimeScriptSource: String?
+        runtimeScriptSource: String?,
+        showsSource: Bool = false
     ) {
+        self._showCode = State(initialValue: showsSource)
         self.source = source
         self.metadata = metadata
         self.cachedDiagram = cachedDiagram
@@ -844,202 +814,218 @@ internal struct MermaidFullScreenModalView: View {
 
     private var isDarkMode: Bool { colorScheme == .dark }
 
-    private var canvasBackgroundColor: Color {
-        AntigravityTheme.surfaceCodeBlock
-    }
-
     private var zoomPercentageText: String {
         "\(Int((currentZoom * 100).rounded()))%"
     }
 
     var body: some View {
-        ZStack {
-            canvasBackgroundColor
+        MarkdownFullScreenFrame(
+            title: lang.t("Diagram", "图表"),
+            subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
+            closeIdentifier: "mermaid-fullscreen-done",
+            shareIdentifier: "mermaid-fullscreen-share",
+            onShare: drawnDiagram.map { diagram in { share(diagram) } },
+            extra: { buttons },
+            content: {
+                if showCode || renderError != nil {
+                    sourceText
+                } else {
+                    canvas
+                }
+            }
+        )
+        .sheet(item: $shared) { shown in
+            MarkdownShareSheet(items: [shown.file])
                 .ignoresSafeArea()
-
-            if showCode || renderError != nil {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(source)
-                        .font(.system(size: 13, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(3.5)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, PocketIonSpacing.s16)
-                        .padding(.top, 72)
-                        .padding(.bottom, PocketIonSpacing.s24)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                #if canImport(WebKit) && canImport(UIKit)
-                ZStack {
-                    MermaidInteractiveWebView(
-                        source: source,
-                        isDarkMode: isDarkMode,
-                        mode: .fullscreenInteractive,
-                        cachedDiagram: activeCached,
-                        runtimeScriptSource: runtimeScriptSource,
-                        zoomCommand: zoomCommand,
-                        onReady: { rendered in
-                            if !rendered.svg.isEmpty {
-                                RenderedMermaidSVGCache.store(rendered, for: source, isDarkMode: isDarkMode)
-                                activeCached = rendered
-                            }
-                        },
-                        onScrollEdgeChange: { _, _ in },
-                        onZoomChange: { z in
-                            currentZoom = z
-                        },
-                        onError: { err in
-                            renderError = err
-                        }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    MermaidDotGridOverlay(isDarkMode: isDarkMode)
-                }
-                .ignoresSafeArea(edges: .bottom)
-                #else
-                Text(source)
-                    .font(.system(size: 13, design: .monospaced))
-                    .padding(PocketIonSpacing.s16)
-                #endif
-            }
-
-            // Floating Top & Bottom Liquid Glass Chrome (Board 068)
-            VStack(spacing: 0) {
-                ZStack {
-                    Text(lang.t("Diagram", "流程图"))
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        AntigravityGlassCapsuleButton(
-                            title: lang.t("Done", "完成"),
-                            foregroundColor: AntigravityTheme.inkReading,
-                            height: 40,
-                            accessibilityIdentifier: "mermaid-fullscreen-done"
-                        ) {
-                            dismiss()
-                        }
-
-                        Spacer(minLength: PocketIonSpacing.s8)
-
-                        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                            HStack(spacing: PocketIonSpacing.s8) {
-                                if renderError == nil {
-                                    AntigravityGlassCapsuleButton(
-                                        title: showCode ? lang.t("Diagram", "图表") : lang.t("Code", "源码"),
-                                        foregroundColor: AntigravityTheme.inkReading,
-                                        height: 40,
-                                        accessibilityIdentifier: "mermaid-fullscreen-code-toggle"
-                                    ) {
-                                        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                            showCode.toggle()
-                                        }
-                                    }
-                                }
-
-                                AntigravityGlassIconButton(
-                                    systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                                    diameter: 40,
-                                    iconSize: 15,
-                                    iconTint: didCopy
-                                        ? PocketIonAccentSlot.emerald.textColor
-                                        : AntigravityTheme.inkReading,
-                                    accessibilityLabel: lang.t("Copy Mermaid source", "复制 Mermaid 源码"),
-                                    accessibilityIdentifier: "mermaid-fullscreen-copy"
-                                ) {
-                                    MarkdownClipboardHelper.copyText(source)
-                                    withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                        didCopy = true
-                                    }
-                                    Task { @MainActor in
-                                        try? await Task.sleep(for: .seconds(1.5))
-                                        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                            didCopy = false
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s12)
-
-                Spacer(minLength: 0)
-
-                #if canImport(WebKit) && canImport(UIKit)
-                if !showCode && renderError == nil {
-                    // Board 068 48pt Floating Glass Bottom Zoom Pill: `−` | `125%` | `+` | divider | `Fit`
-                    HStack(spacing: PocketIonSpacing.s2) {
-                        Button {
-                            AntigravityHaptics.selection()
-                            zoomCommand = MermaidZoomCommand(.zoomOut)
-                        } label: {
-                            Image(systemName: "minus")
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .frame(width: 40, height: 40)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(lang.t("Zoom Out", "缩小"))
-
-                        Button {
-                            AntigravityHaptics.selection()
-                            zoomCommand = MermaidZoomCommand(.reset100)
-                        } label: {
-                            Text(zoomPercentageText)
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .frame(minWidth: 52, minHeight: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(lang.t("Reset zoom to 100%", "重置缩放到 100%"))
-
-                        Button {
-                            AntigravityHaptics.selection()
-                            zoomCommand = MermaidZoomCommand(.zoomIn)
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .frame(width: 40, height: 40)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(lang.t("Zoom In", "放大"))
-
-                        Rectangle()
-                            .fill(AntigravityTheme.glassHairline)
-                            .frame(width: 1, height: 22)
-                            .padding(.horizontal, PocketIonSpacing.s4)
-
-                        Button {
-                            AntigravityHaptics.selection()
-                            zoomCommand = MermaidZoomCommand(.fit)
-                        } label: {
-                            Text(lang.t("Fit", "适配"))
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .padding(.horizontal, PocketIonSpacing.s14)
-                                .frame(height: 36)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s6)
-                    .frame(height: 48)
-                    .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
-                    .padding(.bottom, PocketIonSpacing.s20)
-                }
-                #endif
-            }
+                .onDisappear { try? FileManager.default.removeItem(at: shown.directory) }
+        }
+        .alert(lang.t("Couldn't share the diagram", "无法分享这张图表"), isPresented: $didFailToShare) {
+            Button(lang.t("OK", "好"), role: .cancel) {}
         }
         .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
+    }
+
+    /// The diagram, while it is what the screen shows.
+    private var drawnDiagram: CachedMermaidDiagram? {
+        guard !showCode, renderError == nil, let activeCached, !activeCached.svg.isEmpty else { return nil }
+        return activeCached
+    }
+
+    /// Hands a picture of the whole diagram to the system. Everything happens on the phone.
+    private func share(_ diagram: CachedMermaidDiagram) {
+        guard !isPreparingShare else { return }
+        isPreparingShare = true
+        let name = metadata.kind.localizedLabel(isChinese: lang == .zhHans)
+            .replacingOccurrences(of: "/", with: "-") + ".png"
+        Task {
+            defer { isPreparingShare = false }
+            guard let png = await MermaidPicture.png(of: diagram, source: source, isDarkMode: isDarkMode),
+                  let prepared = await Self.write(png, named: name) else {
+                didFailToShare = true
+                return
+            }
+            shared = prepared
+        }
+    }
+
+    private nonisolated static func write(_ png: Data, named name: String) async -> SharedPicture? {
+        await Task.detached(priority: .userInitiated) {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("agy-share-\(UUID().uuidString)", isDirectory: true)
+            let file = directory.appendingPathComponent(name)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try png.write(to: file, options: [.atomic, .completeFileProtection])
+                return SharedPicture(file: file, directory: directory)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                return nil
+            }
+        }.value
+    }
+
+    /// The source or the diagram; Copy beside the source, where Share is beside the diagram.
+    @ViewBuilder
+    private var buttons: some View {
+        if renderError == nil {
+            AntigravityGlassIconButton(
+                systemImage: showCode ? "eye" : "chevron.left.forwardslash.chevron.right",
+                diameter: 44,
+                iconSize: 16,
+                accessibilityLabel: showCode ? lang.t("View diagram", "查看图表") : lang.t("View source", "查看源码"),
+                accessibilityIdentifier: "mermaid-fullscreen-code-toggle"
+            ) {
+                withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                    showCode.toggle()
+                }
+            }
+        }
+        if showCode || renderError != nil {
+            AntigravityGlassIconButton(
+                systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                diameter: 44,
+                iconSize: 16,
+                accessibilityLabel: lang.t("Copy source", "拷贝源码"),
+                accessibilityIdentifier: "mermaid-fullscreen-copy"
+            ) {
+                MarkdownClipboardHelper.copyText(source)
+                withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                    didCopy = true
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                        didCopy = false
+                    }
+                }
+            }
+        }
+    }
+
+    private var sourceText: some View {
+        ScrollView([.vertical, .horizontal]) {
+            Text(verbatim: source)
+                .markdownText(.code)
+                .foregroundStyle(AntigravityTheme.inkLabel)
+                .fixedSize()
+                .textSelection(.enabled)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var canvas: some View {
+        MermaidInteractiveWebView(
+            source: source,
+            isDarkMode: isDarkMode,
+            mode: .fullscreenInteractive,
+            cachedDiagram: activeCached,
+            runtimeScriptSource: runtimeScriptSource,
+            zoomCommand: zoomCommand,
+            onReady: { rendered in
+                if !rendered.svg.isEmpty {
+                    RenderedMermaidSVGCache.store(rendered, for: source, isDarkMode: isDarkMode)
+                    activeCached = rendered
+                }
+            },
+            onScrollEdgeChange: { _, _ in },
+            onZoomChange: { zoom in
+                currentZoom = zoom
+            },
+            onError: { message in
+                renderError = message
+            }
+        )
+        .overlay { MermaidDotGridOverlay(isDarkMode: isDarkMode) }
+        .ignoresSafeArea(edges: .bottom)
+        .overlay(alignment: .bottom) { zoomPill }
+    }
+
+    /// `−`, the zoom (tap for 100%), `+`, Fit.
+    private var zoomPill: some View {
+        HStack(spacing: PocketIonSpacing.s2) {
+            Button {
+                AntigravityHaptics.selection()
+                zoomCommand = MermaidZoomCommand(.zoomOut)
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Zoom Out", "缩小"))
+
+            Button {
+                AntigravityHaptics.selection()
+                zoomCommand = MermaidZoomCommand(.reset100)
+            } label: {
+                Text(zoomPercentageText)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .frame(minWidth: 52, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Reset zoom to 100%", "重置缩放到 100%"))
+
+            Button {
+                AntigravityHaptics.selection()
+                zoomCommand = MermaidZoomCommand(.zoomIn)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Zoom In", "放大"))
+
+            Rectangle()
+                .fill(AntigravityTheme.glassHairline)
+                .frame(width: 1, height: 22)
+                .padding(.horizontal, PocketIonSpacing.s4)
+
+            Button {
+                AntigravityHaptics.selection()
+                zoomCommand = MermaidZoomCommand(.fit)
+            } label: {
+                Text(lang.t("Fit", "适配"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .frame(height: 44)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, PocketIonSpacing.s6)
+        .frame(height: 48)
+        .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+        .padding(.bottom, PocketIonSpacing.s20)
     }
 }

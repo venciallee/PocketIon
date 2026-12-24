@@ -3792,6 +3792,308 @@
       "page": "v2",
       "radius": 36,
       "is_interactive": true
+    },
+    "v2-ds-chat-type.dc.html": {
+      "x": 88800,
+      "y": 0,
+      "w": 1720,
+      "h": 5540,
+      "title": "v4 · 读一段会话：一行过程，然后是回答；两端各用系统字阶",
+      "page": "v2"
+    },
+    "v2-ds-chat-render.dc.html": {
+      "x": 90600,
+      "y": 0,
+      "w": 1720,
+      "h": 8412,
+      "title": "v4 · 回答里能出现的所有内容类型：iPhone · Android",
+      "page": "v2"
+    },
+    "v2-ios-chat-type-report-light.dc.html": {
+      "x": 88800,
+      "y": 8400,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 长报告（浅色）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-report-2-light.dc.html": {
+      "x": 89270,
+      "y": 8400,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 长报告：表格变列表、代码（浅色）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-motion.dc.html": {
+      "x": 90210,
+      "y": 8400,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 动效：结束时收起 → 点开 → 再收起（循环播放）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-running-light.dc.html": {
+      "x": 90680,
+      "y": 8492,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 运行中（浅色）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-done-light.dc.html": {
+      "x": 91150,
+      "y": 8492,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 已完成（浅色）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-open-light.dc.html": {
+      "x": 91620,
+      "y": 8492,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 点开过程（浅色）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-report.dc.html": {
+      "x": 88800,
+      "y": 9344,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 长报告",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-report-2.dc.html": {
+      "x": 89270,
+      "y": 9344,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 长报告：表格变列表、代码",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-running.dc.html": {
+      "x": 90210,
+      "y": 9344,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 运行中",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-done.dc.html": {
+      "x": 90680,
+      "y": 9436,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 已完成",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-open.dc.html": {
+      "x": 91150,
+      "y": 9436,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 会话 · 点开过程",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-and-chat-type-report.dc.html": {
+      "x": 88800,
+      "y": 10288,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 会话 · 长报告",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-chat-type-report-2.dc.html": {
+      "x": 89292,
+      "y": 10288,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 会话 · 长报告：表格变列表、代码",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-chat-type-running.dc.html": {
+      "x": 89784,
+      "y": 10288,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 会话 · 运行中",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-chat-type-done.dc.html": {
+      "x": 90276,
+      "y": 10380,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 会话 · 已完成",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-and-chat-type-open.dc.html": {
+      "x": 90768,
+      "y": 10380,
+      "w": 412,
+      "h": 915,
+      "title": "Android · 会话 · 点开过程",
+      "page": "v2",
+      "radius": 36,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-report-open-light.dc.html": {
+      "x": 89740,
+      "y": 8400,
+      "w": 390,
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 会话 · 长报告，点开那一行（浅色）",
+      "radius": 52
+    },
+    "v2-ios-rich-table-motion.dc.html": {
+      "x": 92090,
+      "y": 8492,
+      "w": 390,
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 多列表格 · 动效：左右滑 → 点「展开」→ 全屏（循环播放）",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ios-chat-type-report-open.dc.html": {
+      "x": 89740,
+      "y": 9344,
+      "w": 390,
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 会话 · 长报告，点开那一行",
+      "radius": 52
+    },
+    "v2-ios-rich-table.dc.html": {
+      "x": 91620,
+      "y": 9436,
+      "w": 390,
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 多列表格 · 会话里",
+      "radius": 52
+    },
+    "v2-ios-table-full.dc.html": {
+      "x": 92090,
+      "y": 9436,
+      "w": 390,
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 多列表格 · 展开后",
+      "radius": 52
+    },
+    "v2-and-rich-table.dc.html": {
+      "x": 91260,
+      "y": 10380,
+      "w": 412,
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 多列表格 · 会话里",
+      "radius": 36
+    },
+    "v2-and-table-full.dc.html": {
+      "x": 91752,
+      "y": 10380,
+      "w": 412,
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 多列表格 · 展开后",
+      "radius": 36
+    },
+    "v2-ds-margins.dc.html": {
+      "x": 92700,
+      "y": 0,
+      "w": 1700,
+      "h": 2280,
+      "page": "v2",
+      "title": "v4 · 边距只有一条：屏幕 16，盒子里再 16"
+    },
+    "v2-ios-home-unread-only-light.dc.html": {
+      "x": 92700,
+      "y": 2360,
+      "w": 402,
+      "h": 874,
+      "page": "v2",
+      "title": "iOS · 首页 · 只有未读（浅色）",
+      "radius": 52
+    },
+    "v2-ios-home-unread-only.dc.html": {
+      "x": 93182,
+      "y": 2360,
+      "w": 402,
+      "h": 874,
+      "page": "v2",
+      "title": "iOS · 首页 · 只有未读",
+      "radius": 52
+    },
+    "v2-ds-home-actions.dc.html": {
+      "x": 92700,
+      "y": 3320,
+      "w": 1700,
+      "h": 1640,
+      "title": "v4 · 首页的两个按钮：Approve all 和 Mark all read",
+      "page": "v2"
+    },
+    "v2-ios-home-actions-motion.dc.html": {
+      "x": 93664,
+      "y": 2360,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 首页 · 动效：全部批准 → 全部标为已读（循环播放）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
+    },
+    "v2-ds-home-greeting.dc.html": {
+      "x": 92700,
+      "y": 5000,
+      "w": 1720,
+      "h": 1100,
+      "title": "v4 · 首页问候：图标和 Welcome back 在中间和左上之间移动",
+      "page": "v2"
+    },
+    "v2-ios-home-greeting-motion.dc.html": {
+      "x": 94094,
+      "y": 2360,
+      "w": 390,
+      "h": 844,
+      "title": "iOS · 首页 · 动效：问候缩小到左上 → 回到中间（循环播放）",
+      "page": "v2",
+      "radius": 52,
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -4512,7 +4814,39 @@
     "v2-ios-live-lock-unread.dc.html",
     "v2-and-live-needs.dc.html",
     "v2-and-live-unread.dc.html",
-    "v2-and-live-lock.dc.html"
+    "v2-and-live-lock.dc.html",
+    "v2-ds-chat-type.dc.html",
+    "v2-ds-chat-render.dc.html",
+    "v2-ios-chat-type-report-light.dc.html",
+    "v2-ios-chat-type-report-2-light.dc.html",
+    "v2-ios-chat-type-motion.dc.html",
+    "v2-ios-chat-type-running-light.dc.html",
+    "v2-ios-chat-type-done-light.dc.html",
+    "v2-ios-chat-type-open-light.dc.html",
+    "v2-ios-chat-type-report.dc.html",
+    "v2-ios-chat-type-report-2.dc.html",
+    "v2-ios-chat-type-running.dc.html",
+    "v2-ios-chat-type-done.dc.html",
+    "v2-ios-chat-type-open.dc.html",
+    "v2-and-chat-type-report.dc.html",
+    "v2-and-chat-type-report-2.dc.html",
+    "v2-and-chat-type-running.dc.html",
+    "v2-and-chat-type-done.dc.html",
+    "v2-and-chat-type-open.dc.html",
+    "v2-ios-chat-type-report-open-light.dc.html",
+    "v2-ios-rich-table-motion.dc.html",
+    "v2-ios-chat-type-report-open.dc.html",
+    "v2-ios-rich-table.dc.html",
+    "v2-ios-table-full.dc.html",
+    "v2-and-rich-table.dc.html",
+    "v2-and-table-full.dc.html",
+    "v2-ds-margins.dc.html",
+    "v2-ios-home-unread-only-light.dc.html",
+    "v2-ios-home-unread-only.dc.html",
+    "v2-ds-home-actions.dc.html",
+    "v2-ios-home-actions-motion.dc.html",
+    "v2-ds-home-greeting.dc.html",
+    "v2-ios-home-greeting-motion.dc.html"
   ],
   "pages": [
     {

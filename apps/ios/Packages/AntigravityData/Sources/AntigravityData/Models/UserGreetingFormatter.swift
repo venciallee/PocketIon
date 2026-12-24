@@ -39,7 +39,7 @@ public enum UserGreetingFormatter: Sendable {
     ]
 
     /// Normalizes a raw display name (with optional email fallback) into a concise, friendly
-    /// greeting name suitable for `"Welcome back, <name>."`, or `nil` if no usable name exists.
+    /// greeting name suitable for `"Welcome back, <name>"`, or `nil` if no usable name exists.
     public static func formatGreetingName(
         _ rawName: String?,
         fallbackEmail: String? = nil
@@ -58,14 +58,14 @@ public enum UserGreetingFormatter: Sendable {
         let clean = formatGreetingName(displayName)
         if language.isChinese {
             if let clean {
-                return "欢迎回来，\(clean)。"
+                return "欢迎回来，\(clean)"
             }
-            return "欢迎回来。"
+            return "欢迎回来"
         }
         if let clean {
-            return "Welcome back, \(clean)."
+            return "Welcome back, \(clean)"
         }
-        return "Welcome back."
+        return "Welcome back"
     }
 
     /// Builds the subtle Home (`UE01`) hero subtitle rendered below the greeting headline.
@@ -91,17 +91,7 @@ public enum UserGreetingFormatter: Sendable {
         displayName: String?,
         language: AppLanguage = .english
     ) -> String {
-        let clean = formatGreetingName(displayName)
-        if language.isChinese {
-            if let clean {
-                return "欢迎回来，\(clean)。"
-            }
-            return "欢迎回来。"
-        }
-        if let clean {
-            return "Welcome back, \(clean)."
-        }
-        return "Welcome back."
+        homeHeroGreeting(displayName: displayName, language: language)
     }
 
     private static func normalizeCandidate(_ raw: String?) -> String? {

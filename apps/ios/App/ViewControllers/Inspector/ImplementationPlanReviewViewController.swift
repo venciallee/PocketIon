@@ -128,16 +128,16 @@ public struct ImplementationPlanReviewViewController: View {
     private var mainContent: some View {
         if store.isVerificationMode {
             ScrollView {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                     Text(lang.t("v2 · 3 min ago", "v2 · 3 分钟前"))
-                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
                     AntigravityMarkdownView(markdown: Self.verificationPlanMarkdown, variant: .assistant)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, PocketIonSpacing.s20)
-                .padding(.top, 68)
+                .padding(.top, 70)
                 .padding(.bottom, 140)
             }
         } else if let livePlan = livePlanArtifact {
@@ -146,9 +146,9 @@ public struct ImplementationPlanReviewViewController: View {
                 : livePlan.content
 
             ScrollView {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                     Text("v\(max(1, livePlan.version)) · \(Self.relativeTimeString(from: livePlan.updatedAt, lang: lang))")
-                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
                     if effectiveMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isLoadingLiveContent {
@@ -208,7 +208,7 @@ public struct ImplementationPlanReviewViewController: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s20)
-                .padding(.top, 68)
+                .padding(.top, 70)
                 .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
             }
         } else if store.isLoadingTurnDiffs {
@@ -298,7 +298,7 @@ public struct ImplementationPlanReviewViewController: View {
                         )
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s10)
             .padding(.bottom, PocketIonSpacing.s4)
         }
@@ -313,7 +313,7 @@ public struct ImplementationPlanReviewViewController: View {
                 "Want changes? Reply in the conversation.",
                 "需要调整？直接在对话中回复即可。"
             ))
-            .pocketIonFont(.caption1, maxPointSize: 15)
+            .pocketIonFont(.footnote, maxPointSize: 16)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .multilineTextAlignment(.center)
 
@@ -335,7 +335,7 @@ public struct ImplementationPlanReviewViewController: View {
                 }
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s12)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.top, PocketIonSpacing.s16)
         .padding(.bottom, PocketIonSpacing.s16)
         .background(

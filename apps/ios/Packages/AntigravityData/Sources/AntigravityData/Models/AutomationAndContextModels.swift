@@ -222,6 +222,12 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.credentialExpirationTimeEpochMs = credentialExpirationTimeEpochMs
     }
 
+    /// The line of the lists: when it runs, then where. `scheduleSummary` holds "project · schedule · model".
+    public var listSummary: String {
+        let parts = scheduleSummary.components(separatedBy: " · ")
+        return parts.count == 3 ? "\(parts[1]) · \(parts[0])" : scheduleSummary
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, title, projectSlug, scheduleSummary, section, nextRunText, lastRunText
         case needsReview, isRunningNow

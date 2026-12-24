@@ -2,11 +2,11 @@ package dev.antigravity.android
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Terminal
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.ui.chat.ActivityTaskLeadBadge
 import dev.antigravity.android.ui.chat.activityTaskKindIcon
@@ -23,7 +23,7 @@ class ConversationActivityTaskIconsTest {
     fun taskLeadBadgeMapsAllKindsAcrossWaitingRunningDoneAndErrorStates() {
         val expectedIcons = listOf(
             ActivityTaskKind.SHELL to Icons.Rounded.Terminal,
-            ActivityTaskKind.SUBAGENT to Icons.Rounded.AutoAwesome,
+            ActivityTaskKind.SUBAGENT to SolidGlyphs.Sparkle,
             ActivityTaskKind.WORKFLOW to Icons.Rounded.AccountTree,
             ActivityTaskKind.BACKGROUND to Icons.Rounded.Bolt,
         )

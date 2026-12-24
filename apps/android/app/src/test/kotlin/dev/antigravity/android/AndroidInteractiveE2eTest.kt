@@ -1698,28 +1698,27 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun atc24c_embedCardHeaderShowsWorkspaceRelativePathAndLongPressCopiesFullPath() {
+    fun atc24c_embedFileRowShowsItsNameAndHoldingItCopiesTheFullPath() {
         composeRule.setContent {
             dev.antigravity.android.core.ui.theme.AntigravityTheme {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    dev.antigravity.android.core.ui.components.LocalEmbedWorkspaceUri provides "file:///Users/dev/demo-agent",
-                ) {
-                    dev.antigravity.android.core.ui.components.MarkdownAgentEmbedCard(
-                        src = "file:///Users/dev/demo-agent/docs/specs/report.docx",
-                        explicitTitle = null,
-                        kind = dev.antigravity.shared.markdown.MarkdownEmbedKind.DOCUMENT,
-                        isStreamingIncomplete = false,
-                    )
-                }
+                dev.antigravity.android.core.ui.components.MarkdownAgentEmbedCard(
+                    src = "file:///Users/dev/demo-agent/docs/specs/report.docx",
+                    explicitTitle = null,
+                    kind = dev.antigravity.shared.markdown.MarkdownEmbedKind.DOCUMENT,
+                    isStreamingIncomplete = false,
+                )
             }
         }
         composeRule.waitForIdle()
 
-        // Header shows the workspace-relative path, never the absolute host path.
-        composeRule.onNodeWithTag("embed-display-path").assertTextEquals("docs/specs/report.docx")
+        // The row says the file's name, never the absolute host path.
+        composeRule.onNodeWithText("report.docx").assertIsDisplayed()
+        composeRule.onNodeWithText("/Users/dev", substring = true).assertDoesNotExist()
 
-        // Long-press copies the full path for use on the computer.
-        composeRule.onNodeWithTag("embed-display-path").performTouchInput { longClick() }
+        // Holding it offers the full path for use on the computer.
+        composeRule.onNodeWithTag("embed-file-row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("embed-copy-path").performClick()
         composeRule.waitForIdle()
         val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
             .getSystemService(android.content.ClipboardManager::class.java)
@@ -3010,13 +3009,13 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Thought for", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Completed Turn 1 (UE v3 Simple): ONE grey line folding duration + plan ("Worked for 39s · Plan 2/2"),
-        // no step/file counts and no separate plan chip above it.
+        // Completed Turn 1: ONE grey line with the duration and what was done ("Worked for 39s · 1 command").
+        // The plan waits inside: no plan count on the line and no separate plan chip above it.
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$cid-group-1"))
         }
         composeRule.onNodeWithText("Worked for 39s", substring = true, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Plan 2/2", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Plan 2/2", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("2 steps", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithTag("card-step-plan-$cid-group-1", useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -8826,6 +8825,71 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeProjectMenuKeepsItsRowsWhileOpenWhenAProjectSyncsIn() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        fun project(name: String) = dev.antigravity.shared.model.ProjectWorkspace(
+            id = name,
+            name = name,
+            pathDisplay = "~/code/$name",
+            workspaceUri = "file:///Users/dev/code/$name",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "MacBook-Dev",
+            originInstanceUuid = "uuid-dev-mac",
+            activeBranch = "main",
+        )
+        fun seedProjects(vararg names: String) = coordinator.workspaceStore.seedFixture(
+            projects = names.map(::project),
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = "demo-service",
+        )
+        val host = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "uuid-dev-mac",
+            hostname = "MacBook-Dev",
+            endpointUrl = "https://antigravity.google.com/r/uuid-dev-mac",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            isOnline = true,
+        )
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = host,
+            knownHosts = listOf(host),
+            userDisplayName = "Dev",
+        )
+        seedProjects("demo-service", "web-app")
+        coordinator.isVerificationMode = false
+
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = null)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-project-picker").performClick()
+            composeRule.waitForIdle()
+            val rowBefore = composeRule.onNodeWithTag("home-project-option-web-app").getUnclippedBoundsInRoot()
+
+            composeRule.runOnIdle { seedProjects("new-service", "demo-service", "web-app") }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("home-project-option-new-service").assertDoesNotExist()
+            val row = composeRule.onNodeWithTag("home-project-option-web-app")
+            assertEquals(rowBefore, row.getUnclippedBoundsInRoot())
+            row.performClick()
+            composeRule.waitForIdle()
+            assertEquals("web-app", coordinator.workspaceStore.state.value.selectedProjectId)
+
+            composeRule.onNodeWithTag("home-project-picker").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-project-option-new-service").assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun atc80_failedSendDrawerRedDotInlineRetryAndDismissInteraction() {
         val storage = dev.antigravity.shared.domain.InMemoryProjectionStorage()
         val coordinator = AntigravityCoreCoordinator(
@@ -10486,7 +10550,9 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("btn-close-running-sheet").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("0 need you", substring = true).assertDoesNotExist()
-            composeRule.onNodeWithText("Running · 1").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-running-count")
+                .assertIsDisplayed()
+                .assertContentDescriptionEquals("Running, 1")
             composeRule.onNodeWithTag("home-greeting-subtitle").assertIsDisplayed()
             composeRule.runOnIdle {
                 coordinator.conversationSyncStore.updateSummaries { current ->
@@ -10604,11 +10670,11 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // v2 Home many-approvals: header is strictly "Needs you" (count is in the headline)
+            // The title of the list and its count, read out together
             composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
                 .assertIsDisplayed()
-                .assertTextEquals("Needs you")
+                .assertContentDescriptionEquals("Needs you, ${coordinator.waitingApprovalSummaries().size}")
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
 
@@ -10651,7 +10717,7 @@ class AndroidInteractiveE2eTest {
 
             coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
 
-            // Pause resolution via gate to verify disabled Approve all button (same label) and row spinners
+            // Pause resolution via gate to verify the disabled button with its progress and the row spinners
             coordinator.batchApprovalItemHandlerForTesting = { target ->
                 releaseGate.await()
                 val approved = coordinator.resolveHomeApproval(
@@ -10667,7 +10733,7 @@ class AndroidInteractiveE2eTest {
                 }
             }
 
-            // One tap runs immediately (no sheet, no biometric prompt, no "Approving…" label swap)
+            // One tap runs immediately (no sheet, no biometric prompt): "0 of 4"
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true)
@@ -10677,6 +10743,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("btn-approve-all-home")
                 .assertIsDisplayed()
                 .assertIsNotEnabled()
+                .assertTextEquals("0 of 4")
             assertEquals(0, composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().size)
             composeRule.onNodeWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-overflow-spinner", useUnmergedTree = true).assertIsDisplayed()
@@ -12707,12 +12774,12 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // Steps v4: coral "· 1 failed" surfaces directly on the folded summary line.
+            // The line says nothing about a failed command when the turn itself finished; the step does, inside.
             val groupId = "$cid-group-1"
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasTestTag("row-worked-for-$groupId"))
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("1 failed", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("failed", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("34 steps · 1 file", substring = true, useUnmergedTree = true)
                 .assertDoesNotExist()
 
