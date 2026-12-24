@@ -62,11 +62,11 @@ public data class DesktopCompatibilityAssessment(
     val dismissKey: String? = null,
     val activeProtocolError: String? = null,
 ) {
+    /** An offline computer gets no version prompt, but Settings still compares the version it last reported. */
     public val settingsStatus: DesktopVersionSettingsStatus
         get() = when (action) {
             is DesktopCompatibilityAction.Compatible ->
-                if (serverVersion.isNullOrBlank()) DesktopVersionSettingsStatus.CHECK_VERSIONS
-                else DesktopVersionSettingsStatus.COMPATIBLE
+                DesktopVersionCompatibilityEvaluator.settingsStatusOf(serverVersion, range)
             is DesktopCompatibilityAction.RecommendDesktopUpgrade,
             is DesktopCompatibilityAction.RequireDesktopUpgrade,
             -> DesktopVersionSettingsStatus.UPDATE_PC
@@ -100,6 +100,20 @@ public object DesktopVersionCompatibilityEvaluator {
     public fun normalizeVersion(raw: String?): String? {
         val parsed = parseSemVer(raw) ?: return null
         return "${parsed.first}.${parsed.second}.${parsed.third}"
+    }
+
+    internal fun settingsStatusOf(
+        serverVersion: String?,
+        range: DesktopCompatibilityRange,
+    ): DesktopVersionSettingsStatus {
+        val version = parseSemVer(serverVersion) ?: return DesktopVersionSettingsStatus.CHECK_VERSIONS
+        val oldest = parseSemVer(range.minSupportedDesktopVersion)
+        val newest = parseSemVer(range.maxVerifiedDesktopVersion)
+        return when {
+            oldest != null && compareSemVer(version, oldest) < 0 -> DesktopVersionSettingsStatus.UPDATE_PC
+            newest != null && compareSemVer(version, newest) > 0 -> DesktopVersionSettingsStatus.UPDATE_APP
+            else -> DesktopVersionSettingsStatus.COMPATIBLE
+        }
     }
 
     public fun evaluate(

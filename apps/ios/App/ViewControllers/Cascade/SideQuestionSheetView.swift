@@ -215,12 +215,14 @@ public struct SideQuestionSheetView: View {
 
     private var bottomInputCapsule: some View {
         let hasText = !trimmedDraft.isEmpty
+        let placeholder = isLiveDesktopUnsupported
+            ? lang.t("Unavailable on this computer", "此电脑暂不支持")
+            : lang.t("Ask without stopping the agent", "不打断 Agent 直接提问")
         return HStack(spacing: PocketIonSpacing.s4) {
             TextField(
-                isLiveDesktopUnsupported
-                    ? lang.t("Unavailable on this computer", "此电脑暂不支持")
-                    : lang.t("Ask without stopping the agent", "不打断 Agent 直接提问"),
+                placeholder,
                 text: $draftText,
+                prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted),
                 axis: .vertical
             )
             .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)

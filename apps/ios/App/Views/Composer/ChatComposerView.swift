@@ -812,6 +812,7 @@ public struct ChatComposerView: View {
                                         setCurrentDraftText(newValue)
                                     }
                                 ),
+                                prompt: Text(resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
                                 axis: .vertical
                             )
                             .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)

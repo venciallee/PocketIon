@@ -281,10 +281,19 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
     public var contentSpacing: CGFloat
     /// A full-height sheet that is a page of its own: the page colour behind the same solid cards as the tabs.
     public var isPage: Bool
+    /// The sheet is as tall as its content and sets its own presentation height.
+    public var fitsContent: Bool
     private let leading: Leading
     private let trailing: Trailing
     private let content: Content
     private let footer: Footer
+
+    @State private var headerHeight: CGFloat = 0
+    @State private var bodyHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
+
+    /// Only until the first measurement, which comes before the sheet is on screen.
+    private static var estimatedHeight: CGFloat { 400 }
 
     public init(
         title: String,
@@ -293,6 +302,7 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
         contentHorizontalPadding: CGFloat = PocketIonSpacing.s14,
         contentSpacing: CGFloat = PocketIonSpacing.s14,
         isPage: Bool = false,
+        fitsContent: Bool = false,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content,
@@ -304,6 +314,7 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
         self.contentHorizontalPadding = contentHorizontalPadding
         self.contentSpacing = contentSpacing
         self.isPage = isPage
+        self.fitsContent = fitsContent
         self.leading = leading()
         self.trailing = trailing()
         self.content = content()
@@ -311,6 +322,17 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
     }
 
     public var body: some View {
+        if fitsContent {
+            let measured = headerHeight + bodyHeight + footerHeight
+            sheet.modifier(
+                PocketIonFittedSheetPresentation(contentHeight: bodyHeight > 0 ? measured : Self.estimatedHeight)
+            )
+        } else {
+            sheet
+        }
+    }
+
+    private var sheet: some View {
         VStack(spacing: 0) {
             PocketIonSheetHeaderBar(
                 title: title,
@@ -321,6 +343,7 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
             )
             .padding(.top, isPage ? PocketIonSpacing.pageSheetHeaderTop : PocketIonSpacing.s10)
             .padding(.bottom, isPage ? PocketIonSpacing.s10 : PocketIonSpacing.s8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: contentSpacing) {
@@ -329,10 +352,14 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
                 .padding(.horizontal, contentHorizontalPadding)
                 .padding(.top, PocketIonSpacing.s4)
                 .padding(.bottom, PocketIonSpacing.s20)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
             }
+            // The bottom margin above already clears the home indicator, and it is part of the measured height.
+            .ignoresSafeArea(.container, edges: fitsContent ? .bottom : [])
             .antigravitySoftVerticalScrollEdges()
 
             footer
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
         }
         .modifier(PocketIonSheetSurface(isPage: isPage, isNativeSheet: isPresentedAsNativeSheet))
     }
@@ -340,21 +367,33 @@ public struct PocketIonModalSheet<Leading: View, Trailing: View, Content: View, 
 
 /// A sheet as tall as what it shows, up to the full height. While `expandedDetents` is set the sheet uses those
 /// instead, for a state that needs the room (typing, browsing files).
+/// The system insets a sheet below full height and draws it smaller. With `fullHeight` known, content that
+/// almost fills the screen gets the whole page instead.
 /// Let the scrolling content ignore the bottom container inset: its own margin already clears the home indicator.
 public struct PocketIonFittedSheetPresentation: ViewModifier {
     public var contentHeight: CGFloat
     public var expandedDetents: Set<PresentationDetent>?
+    public var fullHeight: CGFloat?
+
+    private static let nearlyFull: CGFloat = 0.9
 
     /// The system adds the home indicator's strip to a sheet's height.
     @State private var homeIndicatorInset: CGFloat = 0
 
-    public init(contentHeight: CGFloat, expandedDetents: Set<PresentationDetent>? = nil) {
+    public init(
+        contentHeight: CGFloat,
+        expandedDetents: Set<PresentationDetent>? = nil,
+        fullHeight: CGFloat? = nil
+    ) {
         self.contentHeight = contentHeight
         self.expandedDetents = expandedDetents
+        self.fullHeight = fullHeight
     }
 
     private var detents: Set<PresentationDetent> {
-        expandedDetents ?? [.height(max(1, contentHeight - homeIndicatorInset).rounded(.up)), .large]
+        if let expandedDetents { return expandedDetents }
+        if let fullHeight, fullHeight > 0, contentHeight > fullHeight * Self.nearlyFull { return [.large] }
+        return [.height(max(1, contentHeight - homeIndicatorInset).rounded(.up)), .large]
     }
 
     public func body(content: Content) -> some View {
@@ -397,6 +436,7 @@ public extension PocketIonModalSheet where Leading == EmptyView, Trailing == Poc
         contentSpacing: CGFloat = PocketIonSpacing.s14,
         closeAccessibilityLabel: String = "Close",
         closeAccessibilityIdentifier: String = "btn-sheet-close",
+        fitsContent: Bool = false,
         onClose: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
@@ -406,6 +446,7 @@ public extension PocketIonModalSheet where Leading == EmptyView, Trailing == Poc
             isPresentedAsNativeSheet: isPresentedAsNativeSheet,
             contentHorizontalPadding: contentHorizontalPadding,
             contentSpacing: contentSpacing,
+            fitsContent: fitsContent,
             leading: { EmptyView() },
             trailing: {
                 PocketIonSheetNestedIconButton(

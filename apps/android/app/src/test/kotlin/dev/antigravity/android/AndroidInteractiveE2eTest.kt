@@ -3540,6 +3540,39 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
     }
 
+    /** A computer that is newer than the app says so in Settings, also while it is offline. */
+    @Test
+    fun atc33c_offlineNewerHostSaysUpdateAppInSettings() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        val newerHost = dev.antigravity.shared.domain.EsddVerificationFixtures.macHost.copy(version = "99.1.0-v2")
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = newerHost,
+            knownHosts = listOf(newerHost),
+            statusText = "Connected · MacBook Pro · 42ms",
+        )
+        coordinator.isVerificationMode = false
+        coordinator.connectionStore.markInstanceOffline(
+            instanceUuid = newerHost.instanceId,
+            errorMessage = "MacBook Pro is offline",
+        )
+        composeRule.setContent {
+            AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = null)
+        }
+
+        composeRule.onNodeWithTag("btn-sidebar").performClick()
+        composeRule.onNodeWithTag("drawer-settings").performClick()
+        composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-versions").performScrollTo()
+        composeRule.onNodeWithText("Antigravity 99.1.0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Update app", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-versions").performClick()
+        composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
+        composeRule.onNodeWithText("Update PocketIon", useUnmergedTree = true).assertIsDisplayed()
+    }
+
     @Test
     fun atc36_midFlightSummaryUpdateDoesNotCancelChatHistoryLoadOrStickSpinner() {
         val cid = "cas-android-hist-1"

@@ -425,7 +425,8 @@ fun SettingsAndCustomizationsScreen(
                     isCloudOnlyOnline -> Icons.Rounded.CloudDone
                     isGoogleAuthExpired -> Icons.Rounded.Warning
                     isUnpaired -> LineGlyphs.QrCode
-                    else -> Icons.Rounded.WifiOff
+                    isNoInternet -> Icons.Rounded.WifiOff
+                    else -> SolidGlyphs.Laptop
                 }
                 val activePermissionSummary = settingsState.permissionPresetFor(isRemote = false).localizedTitle(lang)
                 val notificationsSummary = if (appearance.notificationsEnabled) tr("On", "已开启") else tr("Off", "已关闭")
@@ -620,25 +621,17 @@ fun SettingsAndCustomizationsScreen(
                             DesktopVersionSettingsStatus.UPDATE_APP -> tr("Update app", "更新手机端")
                             DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr("Check versions", "检查版本")
                         }
-                        // Colour only when there is something to do; a match is a plain fact.
-                        val versionNeedsAction = versionAssessment.settingsStatus == DesktopVersionSettingsStatus.UPDATE_PC ||
-                            versionAssessment.settingsStatus == DesktopVersionSettingsStatus.UPDATE_APP
-                        val versionSubtitle = when (versionAssessment.settingsStatus) {
-                            // The app's own version is in About.
-                            DesktopVersionSettingsStatus.COMPATIBLE -> "Antigravity ${versionAssessment.serverVersion ?: "–"}"
-                            DesktopVersionSettingsStatus.UPDATE_PC -> tr(
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · recommended ${versionAssessment.range.maxVerifiedDesktopVersion}",
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 建议 ${versionAssessment.range.maxVerifiedDesktopVersion}",
-                            )
-                            DesktopVersionSettingsStatus.UPDATE_APP -> tr(
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · newer than tested",
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 高于已验证版本",
-                            )
-                            DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr(
-                                "Antigravity version unknown",
-                                "桌面端版本未知",
-                            )
+                        // Colour only when something on the computer is missing; a match is a plain fact.
+                        val versionStatusColor = when (versionAssessment.settingsStatus) {
+                            DesktopVersionSettingsStatus.UPDATE_PC -> colors.slotAmberText
+                            DesktopVersionSettingsStatus.UPDATE_APP -> colors.inkReading
+                            DesktopVersionSettingsStatus.COMPATIBLE,
+                            DesktopVersionSettingsStatus.CHECK_VERSIONS,
+                            -> null
                         }
+                        // Which version it needs is in the sheet; the app's own is in About.
+                        val versionSubtitle = versionAssessment.serverVersion?.let { "Antigravity $it" }
+                            ?: tr("Antigravity version unknown", "桌面端版本未知")
                         PocketIonPageSection(title = tr("System", "系统")) { PocketIonSegmentedGroup {
                             SettingsHostsSummaryRow(
                                 title = tr("Hosts & Connection", "主机与连接"),
@@ -655,7 +648,7 @@ fun SettingsAndCustomizationsScreen(
                                 subtitle = versionSubtitle,
                                 subtitleMaxLines = 1,
                                 trailingValue = versionStatusText,
-                                trailingValueColor = if (versionNeedsAction) colors.slotAmberText else null,
+                                trailingValueColor = versionStatusColor,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
                                 leadingContent = {

@@ -1921,10 +1921,8 @@ private struct HomeComposerProjectSelectorBarView: View {
                     onOpenBranchPicker()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s6) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
+                        PocketIonGlyphView(.branch, side: 15)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .fixedSize()
                         Text(chipTitle)
                             .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
                             .foregroundStyle(AntigravityTheme.inkReading)
@@ -3612,7 +3610,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                 AntigravityGlassIconButton(
                     systemImage: "magnifyingglass",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar - 1,
+                    iconSize: 14,
+                    iconWeight: .medium,
+                    iconTint: AntigravityTheme.inkReading,
                     accessibilityLabel: lang.t("Search sidebar", "搜索侧边栏"),
                     accessibilityIdentifier: "btn-drawer-search"
                 ) {
@@ -3631,7 +3631,12 @@ public struct AgentsSidebarDrawerPanelView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkMuted)
-                    TextField(lang.t("Search chats & projects", "搜索对话与项目"), text: $searchQuery)
+                    let placeholder = lang.t("Search chats & projects", "搜索对话与项目")
+                    TextField(
+                        placeholder,
+                        text: $searchQuery,
+                        prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
+                    )
                         .pocketIonFont(.subhead, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .tint(AntigravityTheme.inkReading)
@@ -3743,8 +3748,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             // Fixed navigation: 52 high rows, badges on the 16 edge, names on the 62 line, counts ending at 304.
             VStack(spacing: 0) {
                 drawerPrimaryNavRow(
-                    icon: "plus",
-                    slot: .neutral,
+                    badge: AntigravityIconBadge(systemName: "plus", slot: .neutral),
                     title: lang.t("New conversation", "新建对话"),
                     testId: "btn-new-conversation",
                     trailing: { EmptyView() }
@@ -3761,8 +3765,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
 
                 drawerPrimaryNavRow(
-                    icon: "clock.fill",
-                    slot: .violet,
+                    badge: AntigravityIconBadge(systemName: "clock.fill", slot: .violet),
                     title: lang.t("Automations", "自动化"),
                     testId: "drawer-nav-automations",
                     trailing: {
@@ -3781,8 +3784,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
 
                 drawerPrimaryNavRow(
-                    icon: "puzzlepiece.extension.fill",
-                    slot: .cyan,
+                    badge: AntigravityIconBadge(glyph: .puzzle, slot: .cyan),
                     title: lang.t("Plugins", "插件"),
                     testId: "drawer-nav-customizations",
                     trailing: { EmptyView() }
@@ -4025,7 +4027,6 @@ public struct AgentsSidebarDrawerPanelView: View {
             Rectangle()
                 .fill(AntigravityTheme.subtleDivider)
                 .frame(height: 1)
-                .padding(.horizontal, PocketIonSpacing.s10)
                 .padding(.bottom, PocketIonSpacing.s8)
 
             Button {
@@ -4412,8 +4413,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     store.presentedSheet = .createProject
                 }
             } label: {
-                Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 15, weight: .medium))
+                PocketIonGlyphView(.folderPlus, side: 19)
+                    .padding(.trailing, -2)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .frame(width: 36, height: 36, alignment: .trailing)
                     .contentShape(Rectangle())
@@ -4899,8 +4900,7 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     private func drawerPrimaryNavRow<Trailing: View>(
-        icon: String,
-        slot: PocketIonAccentSlot,
+        badge: AntigravityIconBadge<AnyView>,
         title: String,
         testId: String,
         @ViewBuilder trailing: () -> Trailing,
@@ -4911,7 +4911,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {
-                AntigravityIconBadge(systemName: icon, slot: slot)
+                badge
 
                 Text(title)
                     .pocketIonFont(.callout, maxPointSize: 19)
@@ -5246,7 +5246,8 @@ private struct GlobalConversationSearchSheet: View {
     private var sheetPresentation: PocketIonFittedSheetPresentation {
         PocketIonFittedSheetPresentation(
             contentHeight: Self.headerHeight + (listHeight > 0 ? listHeight : Self.emptyStateHeight),
-            expandedDetents: isTyping || !trimmedQuery.isEmpty ? [.large] : nil
+            expandedDetents: isTyping || !trimmedQuery.isEmpty ? [.large] : nil,
+            fullHeight: SheetRoom.fullHeight
         )
     }
 
@@ -6136,7 +6137,7 @@ private struct HomeComposerDockSection: View {
     var body: some View {
         ChatComposerView(
             store: store,
-            placeholderOverride: language.t("Ask anything…", "输入任何问题…"),
+            placeholderOverride: language.t("Ask anything, @ files, / actions", "输入任何问题，@ 引用文件，/ 快捷操作"),
             isHomeComposer: true,
             isRemoteSessionOverride: isSelectedProjectCloud,
             externalDraftText: $draftState.draftText,

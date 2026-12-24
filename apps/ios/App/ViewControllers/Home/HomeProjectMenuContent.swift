@@ -72,7 +72,7 @@ struct HomeProjectMenuContent: View, Equatable {
         Divider()
 
         Button(action: onNewProject) {
-            Label(lang.t("New Project...", "新建项目..."), systemImage: "folder.badge.plus")
+            Label(lang.t("New Project…", "新建项目…"), systemImage: "folder.badge.plus")
         }
     }
 

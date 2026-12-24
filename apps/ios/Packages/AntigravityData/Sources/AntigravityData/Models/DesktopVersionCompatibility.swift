@@ -78,11 +78,12 @@ public struct DesktopCompatibilityAssessment: Sendable, Equatable {
         self.activeProtocolError = activeProtocolError
     }
 
-    /// Quiet summary badge for `Settings › System › Versions`.
+    /// Quiet summary badge for `Settings › System › Versions`. An offline computer gets no version prompt,
+    /// but Settings still compares the version it last reported.
     public var settingsStatus: DesktopVersionSettingsStatus {
         switch action {
         case .compatible:
-            return serverVersion == nil ? .checkVersions : .compatible
+            return DesktopVersionCompatibilityEvaluator.settingsStatus(of: serverVersion, in: range)
         case .recommendDesktopUpgrade, .requireDesktopUpgrade:
             return .updatePC
         case .recommendMobileUpgrade:
@@ -95,6 +96,22 @@ public struct DesktopCompatibilityAssessment: Sendable, Equatable {
 
 /// Pure, deterministic evaluator for bidirectional PC <-> Mobile version compatibility.
 public enum DesktopVersionCompatibilityEvaluator {
+
+    static func settingsStatus(
+        of serverVersion: String?,
+        in range: DesktopCompatibilityRange
+    ) -> DesktopVersionSettingsStatus {
+        guard let version = AntigravitySemVer.parse(serverVersion) else { return .checkVersions }
+        if let oldest = AntigravitySemVer.parse(range.minSupportedDesktopVersion), version < oldest { return .updatePC }
+        if let newest = AntigravitySemVer.parse(range.maxVerifiedDesktopVersion), version > newest { return .updateApp }
+        return .compatible
+    }
+
+    /// `2.43.0-v2` is release 2.43.0, as on Android. Read as a pre-release it would count as older than 2.43.0.
+    private static func releaseVersion(_ raw: String?) -> String? {
+        guard let version = AntigravitySemVer.parse(raw) else { return nil }
+        return "\(version.major).\(version.minor).\(version.patch)"
+    }
 
     /// Evaluates whether to show a non-blocking version hint, an inline failure explanation, or stay silent.
     public static func evaluate(
@@ -109,15 +126,14 @@ public enum DesktopVersionCompatibilityEvaluator {
             return DesktopCompatibilityAssessment(
                 action: .compatible,
                 isBlocking: false,
-                serverVersion: HostCapabilityProfile.normalizedVersionString(serverVersion),
+                serverVersion: releaseVersion(serverVersion),
                 range: range,
                 dismissKey: nil,
                 activeProtocolError: nil
             )
         }
 
-        let normalizedVersion = HostCapabilityProfile.normalizedVersionString(serverVersion)
-            ?? HostCapabilityProfile.normalizedVersionString(capabilityProfile?.reportedVersion)
+        let normalizedVersion = releaseVersion(serverVersion) ?? releaseVersion(capabilityProfile?.reportedVersion)
         let trimmedError = recentProtocolError?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveError = (trimmedError?.isEmpty == false) ? trimmedError : nil
 
