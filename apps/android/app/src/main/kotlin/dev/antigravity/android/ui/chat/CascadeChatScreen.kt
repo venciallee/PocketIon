@@ -183,6 +183,7 @@ import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOccludedBelow
@@ -918,6 +919,9 @@ fun CascadeChatScreen(
     }
     var fullScreenCommandOutputPreview by remember(activeCascadeId) {
         mutableStateOf<CommandOutputFullScreenPreview?>(null)
+    }
+    var inspectedArtifactUri by remember(activeCascadeId) {
+        mutableStateOf<String?>(null)
     }
     var isFeedbackSheetOpen by remember { mutableStateOf(false) }
     var feedbackInitialTitle by remember { mutableStateOf<String?>(null) }
@@ -5696,6 +5700,7 @@ fun CascadeChatScreen(
                                     animated = !coordinator.isVerificationMode,
                                     onOpenFileDiff = onOpenFileDiff,
                                     onOpenPlanReview = onOpenPlanReview,
+                                    onOpenArtifactPreview = { uri -> inspectedArtifactUri = uri },
                                     isTerminalExpanded = isCmdExpanded,
                                     onToggleTerminalExpanded = {
                                         terminalExpansionOverrides[row.step.id] = !isCmdExpanded
@@ -5801,6 +5806,7 @@ fun CascadeChatScreen(
                                     onToggleThinking = { coordinator.chatStore.toggleThinkingExpanded(step.id) },
                                     onOpenPlanReview = onOpenPlanReview,
                                     onOpenFileDiff = onOpenFileDiff,
+                                    onOpenArtifactPreview = { uri -> inspectedArtifactUri = uri },
                                     onOpenSwarmBoard = onOpenSwarmBoard,
                                     isTrailingItem = isTrailingItem,
                                     isSessionStreaming = isCascadeStreaming || coordinator.isVerificationMode,
@@ -6250,6 +6256,12 @@ fun CascadeChatScreen(
                             )
                         }
                     }
+                }
+                inspectedArtifactUri?.let { uri ->
+                    RemoteArtifactPreviewDialog(
+                        uri = uri,
+                        onDismiss = { inspectedArtifactUri = null },
+                    )
                 }
                 }
 

@@ -3772,7 +3772,7 @@ public struct CascadeStepCellView: View {
                     Button {
                         AntigravityHaptics.selection()
                         let embedKind = MarkdownEmbedKind.detect(from: ca.targetFileUri)
-                        if ca.isArtifactFile || [.image, .video, .audio, .pdf, .document].contains(embedKind) {
+                        if ca.isArtifactFile || embedKind.isBinaryRichPreview {
                             openArtifactPreview(ca.targetFileUri)
                         } else {
                             store.presentedSheet = .fileDiffPreview(filePath: ca.targetFileUri, stepIndex: step.stepIndex)
@@ -3835,7 +3835,7 @@ public struct CascadeStepCellView: View {
                     Button {
                         if step.type != .listDirectory {
                             let embedKind = MarkdownEmbedKind.detect(from: vf.fileUri)
-                            if [.htmlWidget, .svg, .image, .video, .audio, .pdf, .document].contains(embedKind) {
+                            if embedKind.prefersRichPreviewForViewFile {
                                 openArtifactPreview(vf.fileUri)
                             } else {
                                 store.presentedSheet = .fileDiffPreview(filePath: vf.fileUri, stepIndex: step.stepIndex)

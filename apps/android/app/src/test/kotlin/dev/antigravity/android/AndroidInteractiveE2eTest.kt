@@ -5144,6 +5144,128 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun evidenceViewFileImageRoutesToArtifactPreviewInsteadOfDiffSheet() {
+        val coordinator = AntigravityCoreCoordinator()
+        coordinator.isVerificationMode = true
+        val cid = "live-image-view-file"
+        val imageUri = "file:///Users/dev/brain/session-1/final_step_24.png"
+        coordinator.conversationSyncStore.upsertSummary(
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = cid,
+                title = "Inspect Screenshot",
+                projectSlug = "pocket-agy",
+                workspaceUri = "file:///Users/dev/workspace/PocketIon",
+                status = dev.antigravity.shared.model.CortexStepStatus.DONE,
+                stepCount = 3,
+                statusSubtitle = "Done",
+            ),
+        )
+        coordinator.chatStore.setActiveCascade(cid, markLoadingIfEmpty = false)
+        coordinator.chatStore.injectDebugSteps(
+            listOf(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Check final_step_24.png",
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.VIEW_FILE,
+                    status = CortexStepStatus.DONE,
+                    viewFile = dev.antigravity.shared.model.ViewFilePayload(
+                        fileUri = imageUri,
+                        startLine = 1,
+                        endLine = 120,
+                    ),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.DONE,
+                    plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(
+                        response = "Inspected `final_step_24.png`.",
+                    ),
+                ),
+            ),
+        )
+
+        var openedDiffPath: String? = null
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.chat.CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenFileDiff = { path, _ -> openedDiffPath = path },
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, ok -> ok() },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Worked for", substring = true, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("evidence-view-file-1", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+
+        assertNull("Image VIEW_FILE tap must not route to SingleFileDiffSheet", openedDiffPath)
+        composeRule.onNodeWithTag("dialog-remote-artifact-preview").assertIsDisplayed()
+    }
+
+    @Test
+    fun singleFileDiffSheetHidesLineRangeAndPatchCopyForBinaryImage() {
+        val coordinator = AntigravityCoreCoordinator()
+        coordinator.isVerificationMode = true
+        val cid = "binary-diff-sheet-fallback"
+        val imageUri = "file:///Users/dev/brain/session-1/final_step_24.png"
+        coordinator.chatStore.setActiveCascade(cid, markLoadingIfEmpty = false)
+        coordinator.chatStore.injectDebugSteps(
+            listOf(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.VIEW_FILE,
+                    status = CortexStepStatus.DONE,
+                    viewFile = dev.antigravity.shared.model.ViewFilePayload(
+                        fileUri = imageUri,
+                        startLine = 1,
+                        endLine = 120,
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.review.SingleFileDiffSheet(
+                    coordinator = coordinator,
+                    filePath = imageUri,
+                    stepIndex = 1,
+                    onDismiss = {},
+                    onOpenFullReview = null,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
+        composeRule.onNodeWithText("L1–120", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Line-by-line patch content", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Preview unavailable for this file from this host.", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
     fun liveTurnDiffReviewHidesRedundantTurnStripCollapsesCommentsAndNeverShowsMockData() {
         val coordinator = AntigravityCoreCoordinator()
         coordinator.isVerificationMode = false
