@@ -2702,7 +2702,8 @@ extension AntigravitySessionStore {
         }
     }
 
-    internal func startNetworkPathMonitoringIfNeeded() {
+    /// Public for the pairing scanner: before the first computer nothing else asks whether there is a network.
+    public func startNetworkPathMonitoringIfNeeded() {
         guard !isVerificationMode, !isNetworkingSuspended else { return }
         networkMonitor.start { [weak self] status in
             Task { @MainActor [weak self] in

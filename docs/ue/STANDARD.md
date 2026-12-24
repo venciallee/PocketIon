@@ -206,6 +206,14 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| Scanner | iPhone | Android | Name |
+|---|---|---|---|
+| What the camera sees, how high | 300 | 300 | `Scanner.picture` |
+| The same with text at 200 % | 200 | 200 | `Scanner.pictureLeast` |
+| The finder in it | 200 | 200 | `Scanner.finder` |
+| The finder’s line | 4 | 4 | `Scanner.finderLine` |
+| A row that says where the code is | 44 | 48 | `Scanner.step` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).

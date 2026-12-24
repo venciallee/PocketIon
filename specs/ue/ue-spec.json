@@ -57,6 +57,13 @@
       "corner": ["Its corner, with one line and with more", 25, 28],
       "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
       "inset": ["From that button to the sides and the bottom", 7, 4]
+    },
+    "scanner": {
+      "picture": ["What the camera sees, how high", 300, 300],
+      "pictureLeast": ["The same with text at 200 %", 200, 200],
+      "finder": ["The finder in it", 200, 200],
+      "finderLine": ["The finder’s line", 4, 4],
+      "step": ["A row that says where the code is", 44, 48]
     }
   },
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
