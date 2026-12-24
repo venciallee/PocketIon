@@ -17,6 +17,7 @@ import dev.antigravity.shared.protocol.SchedulerTaskIntent
 import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -377,29 +378,27 @@ class UnifiedSchedulerAndBackpressureTest {
         assertEquals("ok-attempt-2", retryResult)
         assertEquals(0, permitsDuringBackoff, "Read permit MUST be released before sleeping in retry backoff")
 
-        // 3. Age-promotion: occupy mac-a's 1 ordinary read slot, enqueue P4 at t, age +5s, enqueue P2 -> P4 runs first!
-        val holdStarted = CompletableDeferred<Unit>()
+        // 3. Age-promotion: occupy mac-a's shared read places, enqueue P4 at t, age +5s, enqueue P2 -> P4 runs first!
         val releaseHold = CompletableDeferred<Unit>()
-        val holdJob = async {
-            scheduler.execute(
-                ScheduledTaskDescriptor(
-                    intent = SchedulerTaskIntent.OPEN_CHAT_FIRST_SCREEN,
-                    rpcMethod = "StreamAgentStateUpdates",
-                    hostKey = "desktop:mac-a",
-                ),
-            ) {
-                holdStarted.complete(Unit)
-                releaseHold.await()
+        val holdJobs = List(2) {
+            async {
+                scheduler.execute(
+                    ScheduledTaskDescriptor(
+                        intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                        rpcMethod = "ReadDir",
+                        hostKey = "desktop:mac-a",
+                    ),
+                ) { releaseHold.await() }
             }
         }
-        holdStarted.await()
+        yield()
 
         val executionOrder = mutableListOf<String>()
         val p4Job = async {
             scheduler.execute(
                 ScheduledTaskDescriptor(
                     intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
-                    rpcMethod = "GetWorkspaceInfos",
+                    rpcMethod = "ReadProject",
                     hostKey = "desktop:mac-a",
                 ),
             ) { permit ->
@@ -415,7 +414,7 @@ class UnifiedSchedulerAndBackpressureTest {
             scheduler.execute(
                 ScheduledTaskDescriptor(
                     intent = SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC,
-                    rpcMethod = "GetAllCascadeTrajectories",
+                    rpcMethod = "GetUserStatus",
                     hostKey = "desktop:mac-a",
                 ),
             ) { permit ->
@@ -425,7 +424,7 @@ class UnifiedSchedulerAndBackpressureTest {
         }
         yield()
         releaseHold.complete(Unit)
-        holdJob.await()
+        holdJobs.awaitAll()
         val p4Permit = p4Job.await()
         p2Job.await()
         assertTrue(p4Permit.wasAgePromoted, "Starved essential P4 task must be age-promoted")
@@ -830,7 +829,7 @@ class UnifiedSchedulerAndBackpressureTest {
         assertEquals(0, delRes.currentUiBacklog, "DELETE must clear pending backlog count to 0")
         assertEquals(0 to false, bpTransitions.last(), "Backpressure callback must notify (0, false) on DELETE")
 
-        // Fix 2: Stale host.lastQueueWaitMs spike must NOT trap host in SEVERE congestion forever.
+        // Fix 2: Waiting in our own line must never be mistaken for a congested network.
         val scheduler = UnifiedTaskNetworkScheduler(
             clockMs = { nowMs },
             config = SchedulerBudgetConfig(
@@ -868,35 +867,18 @@ class UnifiedSchedulerAndBackpressureTest {
             ) { it }
         }
         yield()
-        nowMs += 2_000L // causes 2000ms queueWaitMs on mac-a (>= 1500ms SEVERE)
+        nowMs += 2_000L
         b1Release.complete(Unit)
         b1.await()
         assertEquals(2_000L, b2.await().queueWaitMs)
 
-        // First congestion evaluation consumes the 2000ms spike -> drops to VERY_WEAK.
-        val spikeDec = scheduler.updateHostCongestionSignals(
+        val afterWaiting = scheduler.updateHostCongestionSignals(
             hostKey = "desktop:mac-a",
             signals = CongestionSignals(controlRttMs = 80L),
             nowMs = nowMs,
         )
-        assertEquals(CongestionLevel.SEVERE, spikeDec.congestionLevel)
-        assertEquals(NetworkQualityTier.VERY_WEAK, spikeDec.effectiveTier)
-
-        // Subsequent healthy signals with NO new tasks on mac-a MUST evaluate as NONE and step up!
-        nowMs += 1_000L
-        val healthyStart = scheduler.updateHostCongestionSignals(
-            hostKey = "desktop:mac-a",
-            signals = CongestionSignals(controlRttMs = 80L),
-            nowMs = nowMs,
-        )
-        assertEquals(CongestionLevel.NONE, healthyStart.congestionLevel, "Consumed queueWait spike must NOT keep host stuck in SEVERE")
-        nowMs += 15_000L
-        val steppedUp = scheduler.updateHostCongestionSignals(
-            hostKey = "desktop:mac-a",
-            signals = CongestionSignals(controlRttMs = 80L),
-            nowMs = nowMs,
-        )
-        assertEquals(NetworkQualityTier.WEAK, steppedUp.effectiveTier, "Host must recover 1 tier after sustained healthy hold")
+        assertEquals(CongestionLevel.NONE, afterWaiting.congestionLevel)
+        assertEquals(NetworkQualityTier.EXCELLENT_WIFI, afterWaiting.effectiveTier)
 
         // Fix 3: Per-host decodeBacklog(20, "desktop:mac-b") cleared by global updateDecodeBacklog(0, null).
         scheduler.updateDecodeBacklog(20, hostKey = "desktop:mac-b", nowMs = nowMs)
@@ -985,7 +967,7 @@ class UnifiedSchedulerAndBackpressureTest {
         )
         assertEquals(1, degraded.ordinaryReadConcurrencyCap)
 
-        // 1. Slow P4 metadata RPC (e.g. GetSlashCommands / ReadProject) occupies the 1 base slot.
+        // 1. Slow P4 metadata RPCs (e.g. GetSlashCommands / ReadProject) occupy both shared places.
         val slowMetaStarted = CompletableDeferred<Unit>()
         val releaseSlowMeta = CompletableDeferred<Unit>()
         val slowMetaJob = async {
@@ -1001,6 +983,16 @@ class UnifiedSchedulerAndBackpressureTest {
             }
         }
         slowMetaStarted.await()
+        val otherSlowMetaJob = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                    rpcMethod = "GetUserStatus",
+                    hostKey = "desktop:mac-a",
+                ),
+            ) { releaseSlowMeta.await() }
+        }
+        yield()
 
         // 2. Another P4 metadata RPC queues behind it and ages +5s (promoting P4 -> P1).
         val queuedMetaStarted = CompletableDeferred<Unit>()
@@ -1073,10 +1065,11 @@ class UnifiedSchedulerAndBackpressureTest {
         val fastReadPermit = fastReadJob.await()
         assertEquals(0L, fastReadPermit.queueWaitMs, "First native P1 ReadDir must bypass in-flight slow P4 metadata with 0ms wait")
         secondFastReadJob.await()
-        assertFalse(queuedMetaStarted.isCompleted, "Queued P4 metadata must stay behind base cap while slow P4 still holds slot")
+        assertFalse(queuedMetaStarted.isCompleted, "Queued P4 metadata must wait while slow P4 reads hold every shared place")
 
         releaseSlowMeta.complete(Unit)
         slowMetaJob.await()
+        otherSlowMetaJob.await()
         val queuedMetaPermit = queuedMetaJob.await()
         dispatchOrder.add("promoted-p4-readproject")
 

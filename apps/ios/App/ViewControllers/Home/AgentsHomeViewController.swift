@@ -835,6 +835,8 @@ public struct AgentsHomeViewController: View {
                   let syncErr = store.connectionErrorText,
                   syncErr.contains("Cloud state sync failed") {
             cloudSyncErrorBanner(syncErr)
+        } else if usesLiveStoreData, store.isSelectedConversationListMissing {
+            MissingConversationListNotice(store: store, lang: lang)
         }
     }
 
@@ -1607,7 +1609,7 @@ public struct AgentsHomeViewController: View {
             Button {
                 store.connectionErrorText = nil
                 Task {
-                    _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true)
+                    _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true, isUserInitiated: true)
                 }
             } label: {
                 Text(lang.t("Retry", "重试"))
@@ -1873,7 +1875,7 @@ private struct HomeComposerProjectSelectorBarView: View {
                     },
                     onSync: {
                         Task {
-                            _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true)
+                            _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true, isUserInitiated: true)
                         }
                     },
                     onNewProject: onOpenNewProject
@@ -3820,6 +3822,10 @@ public struct AgentsSidebarDrawerPanelView: View {
                 || (groupBy == .none
                     ? !flatRows.isEmpty
                     : (!unpinnedProjects.isEmpty || !recentsRows.isEmpty))
+
+            if usesLiveData {
+                DrawerMissingConversationListNotice(store: store, lang: lang)
+            }
 
             // Single flat LazyVStack (zero nested LazyVStacks) to avoid SwiftUI iOS 18+/26 lazy virtualization
             // collapse / blank-viewport bugs while scrolling long lists. Sticky headers track per-row frames.

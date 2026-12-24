@@ -545,6 +545,9 @@ public class ConnectionDomainStore(
     public var handshakeHardTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS
     internal var onNetworkRecovered: (() -> Unit)? = null
 
+    /** The phone moved to another network, so whatever was measured on the old one no longer applies. */
+    internal var onNetworkPathChanged: (() -> Unit)? = null
+
     /** Single connection-state evidence arbiter, probe coalescer, and SmartHeartbeat scheduler. */
     public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator()
     @kotlin.concurrent.Volatile
@@ -871,6 +874,9 @@ public class ConnectionDomainStore(
             isReachable = status.isSatisfied,
             interfaceChanged = interfaceSwitchedForArbiter,
         )
+        if (interfaceSwitchedForArbiter || (status.isSatisfied && prevStatus?.isSatisfied == false)) {
+            onNetworkPathChanged?.invoke()
+        }
         var shouldNotifyRecovery = false
         var diagnosticEvent: Pair<String, String>? = null
         _state.update { prev ->

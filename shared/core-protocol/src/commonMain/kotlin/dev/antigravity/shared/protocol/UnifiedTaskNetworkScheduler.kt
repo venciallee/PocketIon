@@ -204,6 +204,10 @@ public data class SchedulerPermit(
     public val queueWaitMs: Long,
     public val reservedBytes: Long,
     public val wasAgePromoted: Boolean,
+    /** Set for ordinary reads only. */
+    public val readLane: ReadLane? = null,
+    /** Reads and downloads on this host, this one included, when the permit was granted. */
+    public val competingReads: Int = 0,
 )
 
 /** Per-host anonymized scheduler status snapshot. */
@@ -217,6 +221,7 @@ public data class HostSchedulerDiagnostics(
     public val activeBulkResponses: Int,
     public val activeLongStreams: Int,
     public val inFlightBytes: Long,
+    /** Reads this host may run at once right now: the guaranteed places plus the shared ones. */
     public val ordinaryReadConcurrencyCap: Int,
 )
 
@@ -257,6 +262,7 @@ public data class SchedulerBudgetConfig(
     public val globalInteractiveCap: Int = 4,
     public val maxPerHostBulk: Int = 1,
     public val globalBulkCap: Int = 2,
+    /** Limits shared reads across all hosts. The guaranteed places of [ReadLane] do not count. */
     public val globalOrdinaryReadCap: Int = 6,
     public val maxPerHostLongStreams: Int = 2,
     public val globalLongStreamCap: Int = 6,
@@ -274,11 +280,13 @@ public data class SchedulerBudgetConfig(
  * Unified Task & Network Scheduler with:
  * - Six priority lanes (P0..P5) where the same RPC gets different priority by [SchedulerTaskIntent]
  * - Reserved interactive capacity (P0 never starved behind background preloads, yet burst-bounded)
- * - Per-Desktop independent budgets + global cap (1 bulk response per Desktop, long streams isolated,
- *   ordinary reads 3/2/1 by tier)
+ * - Per-Desktop independent budgets + global cap (1 bulk response per Desktop, long streams isolated)
+ * - Guaranteed read places for the list, the open chat and the status check ([ReadLane]), plus shared
+ *   places that follow measured answers ([AdaptiveReadLimit]); waiting in our own line never counts
+ *   as a bad network
  * - Age-promotion for starved essential tasks & automatic dropping of expired speculative preloads
  * - Reverse decode backpressure pausing new bulk downloads until UI/decode drains
- * - Per-host [AdaptiveCongestionController] (fast drop, gradual 1-step recovery)
+ * - Per-host [AdaptiveCongestionController] deciding whether preloading may run
  * - Zero permit holding while waiting in queue or sleeping in retry backoff
  * - Internal rollback flag [ConnectionPowerPolicy.enableSpeculativePreload]
  */
@@ -298,12 +306,20 @@ public class UnifiedTaskNetworkScheduler(
             nowMs = 0L,
         )
         var activeInteractive: Int = 0
-        var activeOrdinaryReads: Int = 0
+        val activeReadsByLane: MutableMap<ReadLane, Int> = mutableMapOf()
+        var readLimit: AdaptiveReadLimit = AdaptiveReadLimit()
         var activeBulkResponses: Int = 0
         var activeLongStreams: Int = 0
         var inFlightBytes: Long = 0L
         var decodeBacklog: Int = 0
-        var lastQueueWaitMs: Long = 0L
+
+        val activeOrdinaryReads: Int get() = activeReadsByLane.values.sum()
+
+        /** Reads running beyond the guaranteed places. */
+        val sharedReadsInUse: Int
+            get() = activeReadsByLane.entries.sumOf { (lane, active) -> (active - lane.guaranteedPlaces).coerceAtLeast(0) }
+
+        fun activeReads(lane: ReadLane): Int = activeReadsByLane[lane] ?: 0
     }
 
     private class PendingEntry(
@@ -363,20 +379,10 @@ public class UnifiedTaskNetworkScheduler(
         nowMs: Long = clockMs(),
     ): CongestionDecision = mutex.withLock {
         val host = hostStateLocked(hostKey, nowMs)
-        val liveHostQueueWaitMs = waitQueue
-            .asSequence()
-            .filter {
-                it.descriptor.hostKey == host.hostKey &&
-                    it.descriptor.priority.rank < SchedulerPriority.P4_METADATA.rank
-            }
-            .maxOfOrNull { (nowMs - it.enqueuedAtMs).coerceAtLeast(0L) } ?: 0L
-        val observedQueueWaitMs = maxOf(signals.queueWaitMs, maxOf(host.lastQueueWaitMs, liveHostQueueWaitMs))
-        // Consume historical lastQueueWaitMs so a past spike cannot trap the host in congestion forever.
-        host.lastQueueWaitMs = 0L
+        // Our own waiting line is deliberately left out: it says how busy we are, not how the network is.
         val mergedSignals = signals.copy(
             inFlightBytes = maxOf(signals.inFlightBytes, host.inFlightBytes),
             decodeBacklog = maxOf(signals.decodeBacklog, maxOf(host.decodeBacklog, globalDecodeBacklog)),
-            queueWaitMs = observedQueueWaitMs,
             enableSpeculativePreload = signals.enableSpeculativePreload && speculativeFlagProvider(),
         )
         host.lastSignals = mergedSignals
@@ -398,6 +404,48 @@ public class UnifiedTaskNetworkScheduler(
         nowMs: Long = clockMs(),
     ): CongestionDecision = mutex.withLock {
         hostStateLocked(hostKey, nowMs).lastDecision
+    }
+
+    /**
+     * Reports how a read under [permit] ended so the host's shared places follow the real network.
+     * [hostKey] is the host that answered; it differs from the permit's when one permit covers several calls.
+     */
+    @Throws(Throwable::class)
+    public suspend fun recordReadOutcome(
+        permit: SchedulerPermit,
+        outcome: ReadOutcome,
+        hostKey: String = permit.hostKey,
+        nowMs: Long = clockMs(),
+    ) {
+        if (permit.resourceClass != SchedulerResourceClass.ORDINARY_READ &&
+            permit.resourceClass != SchedulerResourceClass.BULK_RESPONSE
+        ) {
+            return
+        }
+        mutex.withLock {
+            for (key in setOf(permit.hostKey, hostKey)) {
+                val host = hostStateLocked(key, nowMs)
+                val competing = maxOf(permit.competingReads, host.activeOrdinaryReads + host.activeBulkResponses)
+                host.readLimit = host.readLimit.after(outcome, competingReads = competing, nowMs = nowMs)
+            }
+            dispatchEligibleLocked(nowMs)
+        }
+    }
+
+    /** Forgets what was measured on the previous network, for example after switching from cellular to Wi-Fi. */
+    @Throws(Throwable::class)
+    public suspend fun resetNetworkMeasurements(nowMs: Long = clockMs()) {
+        mutex.withLock {
+            for (host in hosts.values) {
+                host.readLimit = AdaptiveReadLimit()
+                host.congestionController.reset(defaultInitialTier)
+                host.lastDecision = host.congestionController.evaluate(
+                    signals = CongestionSignals(enableSpeculativePreload = speculativeFlagProvider()),
+                    nowMs = nowMs,
+                )
+            }
+            dispatchEligibleLocked(nowMs)
+        }
     }
 
     /**
@@ -733,7 +781,7 @@ public class UnifiedTaskNetworkScheduler(
                 activeBulkResponses = h.activeBulkResponses,
                 activeLongStreams = h.activeLongStreams,
                 inFlightBytes = h.inFlightBytes,
-                ordinaryReadConcurrencyCap = h.lastDecision.ordinaryReadConcurrencyCap,
+                ordinaryReadConcurrencyCap = ReadLane.entries.sumOf { it.guaranteedPlaces } + h.readLimit.sharedPlaces,
             )
         }
         val avgWait = if (queueWaitSamples > 0L) totalQueueWaitMs / queueWaitSamples else 0L
@@ -774,6 +822,11 @@ public class UnifiedTaskNetworkScheduler(
         } else {
             globalActiveInteractive > 0
         }
+    }
+
+    /** Whether the app itself is reading from [hostKey] right now. */
+    public suspend fun hasActiveReads(hostKey: String): Boolean = mutex.withLock {
+        hosts[hostKey.trim()]?.let { it.activeOrdinaryReads + it.activeBulkResponses > 0 } ?: false
     }
 
     /** Non-suspending best-effort compact diagnostic summary for synchronous report formatting. */
@@ -883,6 +936,12 @@ public class UnifiedTaskNetworkScheduler(
             if (decodeBackpressureActive) {
                 return false
             }
+            // Preloading gives way first: never next to a list download, never when shared places are used up.
+            if (host.activeReads(ReadLane.CONVERSATION_LIST) > 0 ||
+                host.sharedReadsInUse >= host.readLimit.backgroundPlaces
+            ) {
+                return false
+            }
         }
 
         val estimated = desc.estimatedBytes.coerceAtLeast(0L)
@@ -931,20 +990,10 @@ public class UnifiedTaskNetworkScheduler(
                 }
             }
             SchedulerResourceClass.ORDINARY_READ -> {
-                // Dedicated fast-lane headroom for native interactive P1 reads (e.g. open chat,
-                // history paging, Add Context workspace browse/search) so an in-flight slow
-                // background/metadata read holding a degraded cap=1 slot never stalls UI loading.
-                val basePerHostCap = host.lastDecision.ordinaryReadConcurrencyCap.coerceAtLeast(1)
-                val isNativeInteractiveRead =
-                    desc.priority == SchedulerPriority.P1_ACTIVE_CHAT && !desc.isSpeculative
-                val perHostCap = if (isNativeInteractiveRead) basePerHostCap + 1 else basePerHostCap
-                val globalCap = if (isNativeInteractiveRead) {
-                    config.globalOrdinaryReadCap + 2
-                } else {
-                    config.globalOrdinaryReadCap
-                }
-                host.activeOrdinaryReads < perHostCap &&
-                    globalActiveOrdinaryReads < globalCap
+                val hasGuaranteedPlace = host.activeReads(desc.readLane) < desc.guaranteedPlaces
+                hasGuaranteedPlace ||
+                    (host.sharedReadsInUse < host.readLimit.sharedPlaces &&
+                        hosts.values.sumOf { it.sharedReadsInUse } < config.globalOrdinaryReadCap)
             }
             SchedulerResourceClass.LONG_STREAM ->
                 host.activeLongStreams < config.maxPerHostLongStreams &&
@@ -1009,7 +1058,8 @@ public class UnifiedTaskNetworkScheduler(
                         globalActiveInteractive += 1
                     }
                     SchedulerResourceClass.ORDINARY_READ -> {
-                        host.activeOrdinaryReads += 1
+                        val lane = chosen.descriptor.readLane
+                        host.activeReadsByLane[lane] = host.activeReads(lane) + 1
                         globalActiveOrdinaryReads += 1
                     }
                     SchedulerResourceClass.BULK_RESPONSE -> {
@@ -1028,9 +1078,6 @@ public class UnifiedTaskNetworkScheduler(
                 globalInFlightBytes += reservedBytes
 
                 val waitMs = (nowMs - chosen.enqueuedAtMs).coerceAtLeast(0L)
-                if (chosen.descriptor.priority.rank < SchedulerPriority.P4_METADATA.rank) {
-                    host.lastQueueWaitMs = waitMs
-                }
                 lastQueueWaitMs = waitMs
                 if (waitMs > maxQueueWaitMs) maxQueueWaitMs = waitMs
                 totalQueueWaitMs += waitMs
@@ -1050,6 +1097,9 @@ public class UnifiedTaskNetworkScheduler(
                     queueWaitMs = waitMs,
                     reservedBytes = reservedBytes,
                     wasAgePromoted = bestPromoted,
+                    readLane = chosen.descriptor.readLane
+                        .takeIf { chosen.descriptor.resourceClass == SchedulerResourceClass.ORDINARY_READ },
+                    competingReads = host.activeOrdinaryReads + host.activeBulkResponses,
                 )
                 activePermits[permit.permitId] = permit
                 if (!chosen.gate.complete(permit)) {
@@ -1070,7 +1120,9 @@ public class UnifiedTaskNetworkScheduler(
                 globalActiveInteractive = (globalActiveInteractive - 1).coerceAtLeast(0)
             }
             SchedulerResourceClass.ORDINARY_READ -> {
-                if (host != null) host.activeOrdinaryReads = (host.activeOrdinaryReads - 1).coerceAtLeast(0)
+                if (host != null && permit.readLane != null) {
+                    host.activeReadsByLane[permit.readLane] = (host.activeReads(permit.readLane) - 1).coerceAtLeast(0)
+                }
                 globalActiveOrdinaryReads = (globalActiveOrdinaryReads - 1).coerceAtLeast(0)
             }
             SchedulerResourceClass.BULK_RESPONSE -> {

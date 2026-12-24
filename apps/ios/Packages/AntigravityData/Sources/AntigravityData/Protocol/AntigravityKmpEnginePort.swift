@@ -611,6 +611,12 @@ public protocol AntigravityKmpEnginePort: Sendable {
     /// Real-time stream of KMP `ConnectionState` changes (`isConnected`, `activeHost`, `availableRelayInstances`).
     func connectionStateUpdatesStream() -> AsyncStream<KmpConnectionStateSnapshot>
 
+    /// Keys (`host:<uuid>`) of the computers whose conversation list did not arrive when last asked for.
+    func failedConversationListUpdatesStream() -> AsyncStream<Set<String>>
+
+    /// The latest value of `failedConversationListUpdatesStream()`.
+    var failedConversationListHostKeys: Set<String> { get }
+
     /// Monotonic KMP connect generation watermark used to discard stale buffered pre-handshake snapshots.
     var currentConnectGeneration: Int64 { get }
 
@@ -1501,6 +1507,12 @@ public extension AntigravityKmpEnginePort {
     func connectionStateUpdatesStream() -> AsyncStream<KmpConnectionStateSnapshot> {
         AsyncStream { $0.finish() }
     }
+
+    func failedConversationListUpdatesStream() -> AsyncStream<Set<String>> {
+        AsyncStream { $0.finish() }
+    }
+
+    var failedConversationListHostKeys: Set<String> { [] }
 
     var currentConnectGeneration: Int64 { 0 }
 

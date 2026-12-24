@@ -4350,7 +4350,8 @@ public struct CascadeChatViewController: View {
                 )
                 let hostReachable = await store.refreshConversationsForHostScope(
                     .localHost(id: originId, name: hostLabel),
-                    forceFullSync: true
+                    forceFullSync: true,
+                    isUserInitiated: true
                 )
                 guard !Task.isCancelled, store.activeCascadeId == targetCascadeId else { return }
                 if hostReachable {
@@ -4398,7 +4399,8 @@ public struct CascadeChatViewController: View {
                     )
                     let hostReachable = await store.refreshConversationsForHostScope(
                         .localHost(id: originId, name: hostLabel),
-                        forceFullSync: true
+                        forceFullSync: true,
+                        isUserInitiated: true
                     )
                     if hostReachable {
                         store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)

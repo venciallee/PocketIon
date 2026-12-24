@@ -2365,6 +2365,7 @@ extension AntigravitySessionStore {
         expectedGeneration: UInt64? = nil,
         activeSwitchId: String? = nil,
         persistProjectionsAsync: Bool = false,
+        isUserInitiated: Bool = false,
         gesture: String? = nil
     ) -> Task<Bool, Never> {
         let key = scope.id
@@ -2380,6 +2381,7 @@ extension AntigravitySessionStore {
                 if let activeSwitchId {
                     deviceSwitchTelemetry.incrementCounters(activeSwitchId, coalescedHits: 1)
                 }
+                if isUserInitiated { resumePausedHosts(in: scope) }
                 return existingTask
             }
             existingTask.cancel()
@@ -2402,7 +2404,8 @@ extension AntigravitySessionStore {
                     skipRelayListRefresh: skipRelayListRefresh,
                     expectedGeneration: expectedGeneration,
                     activeSwitchId: activeSwitchId,
-                    persistProjectionsAsync: persistProjectionsAsync
+                    persistProjectionsAsync: persistProjectionsAsync,
+                    isUserInitiated: isUserInitiated
                 )
             }
             let owner = self.inFlightHostRefreshTokenByKey[key] == refreshToken
@@ -2430,7 +2433,8 @@ extension AntigravitySessionStore {
         skipRelayListRefresh: Bool = false,
         expectedGeneration: UInt64? = nil,
         activeSwitchId: String? = nil,
-        persistProjectionsAsync: Bool = false
+        persistProjectionsAsync: Bool = false,
+        isUserInitiated: Bool = false
     ) async -> Bool {
         let task = ensureInFlightHostRefreshTask(
             scope,
@@ -2438,7 +2442,8 @@ extension AntigravitySessionStore {
             skipRelayListRefresh: skipRelayListRefresh,
             expectedGeneration: expectedGeneration,
             activeSwitchId: activeSwitchId,
-            persistProjectionsAsync: persistProjectionsAsync
+            persistProjectionsAsync: persistProjectionsAsync,
+            isUserInitiated: isUserInitiated
         )
         return await task.value
     }
@@ -2460,7 +2465,8 @@ extension AntigravitySessionStore {
         }
         return await refreshConversationsForHostScope(
             selectedHostScope,
-            forceFullSync: hasIncompleteSummarySync || summaries.isEmpty
+            forceFullSync: hasIncompleteSummarySync || summaries.isEmpty,
+            isUserInitiated: true
         )
     }
 
@@ -2470,7 +2476,8 @@ extension AntigravitySessionStore {
         skipRelayListRefresh: Bool = false,
         expectedGeneration: UInt64? = nil,
         activeSwitchId: String? = nil,
-        persistProjectionsAsync: Bool = false
+        persistProjectionsAsync: Bool = false,
+        isUserInitiated: Bool = false
     ) async -> Bool {
         let stage = DrawerRefreshContext.stage
         guard !isNetworkingSuspended else { stage?("skip=suspended"); return false }
@@ -2481,14 +2488,20 @@ extension AntigravitySessionStore {
         let capturedGeneration = expectedGeneration ?? hostSwitchGeneration
         do {
             let result: ScopedWorkspaceSyncResult
+            // Around the request only: tasks started while applying its result, such as polling, inherit
+            // task-local values and must not pass for the user later.
             if let override = hostRefreshExecutorOverrideForTesting {
-                result = try await override(scope)
+                result = try await DrawerRefreshContext.$isUserInitiated.withValue(isUserInitiated) {
+                    try await override(scope)
+                }
             } else if let kmpEngine {
                 stage?("dispatch=kmp")
-                let kmpSync = try await kmpEngine.refreshWorkspacesAndSummaries(
-                    hostScope: scope,
-                    skipRelayListRefresh: skipRelayListRefresh
-                )
+                let kmpSync = try await DrawerRefreshContext.$isUserInitiated.withValue(isUserInitiated) {
+                    try await kmpEngine.refreshWorkspacesAndSummaries(
+                        hostScope: scope,
+                        skipRelayListRefresh: skipRelayListRefresh
+                    )
+                }
                 let succeededUuids = Set(kmpSync.succeededInstanceUuids)
                 let authoritativeUuids = Set(kmpSync.effectiveAuthoritativeSummaryInstanceUuids)
                 let authoritativeWorkspaceUuids = Set(kmpSync.effectiveAuthoritativeWorkspaceInstanceUuids)
@@ -2604,7 +2617,6 @@ extension AntigravitySessionStore {
                 let now = Date()
                 if case .localHost(let id, _) = scope {
                     lastConfirmedOnlineAtByHostId[id] = now
-                    confirmedSyncedAtByHostKey["host:\(id)"] = now
                     summaryRevisionByHostKey["host:\(id)"] = (summaryRevisionByHostKey["host:\(id)"] ?? 0) + 1
                 } else if scope == .antigravityCloud {
                     confirmedSyncedAtByHostKey["cloud"] = now
@@ -3186,8 +3198,12 @@ extension AntigravitySessionStore {
             lastCloudActiveSyncAt = Date()
         }
         let syncedAt = Date()
+        // A computer that only sent its projects still owes its conversation list.
+        let missingListKeys = Set(
+            replacedLocalUuids.filter { isRelayChannel && !isLocalSummarySyncSatisfied($0) }.map { "host:\($0)" }
+        ).union(kmpEngine?.failedConversationListHostKeys ?? [])
         for key in refreshedHostKeys {
-            confirmedSyncedAtByHostKey[key] = syncedAt
+            if !missingListKeys.contains(key) { confirmedSyncedAtByHostKey[key] = syncedAt }
             summaryRevisionByHostKey[key] = (summaryRevisionByHostKey[key] ?? 0) + 1
         }
         if !refreshedHostKeys.isEmpty {

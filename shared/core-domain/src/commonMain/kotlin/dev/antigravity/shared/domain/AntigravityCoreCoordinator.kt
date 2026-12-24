@@ -172,6 +172,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
@@ -711,6 +712,17 @@ public class AntigravityCoreCoordinator(
         clientFactory = clientFactory,
     ).also { store ->
         store.onNetworkRecovered = { handleNetworkRecovered() }
+        store.onNetworkPathChanged = {
+            scope.launch {
+                try {
+                    taskScheduler.resetNetworkMeasurements()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    store.recordDiagnosticEvent("network-measurements-reset-failed", e.message ?: "unknown")
+                }
+            }
+        }
         store.taskSchedulerProvider = { taskScheduler }
     }
 
@@ -745,6 +757,102 @@ public class AntigravityCoreCoordinator(
             )
         }
     }
+
+    private val conversationListRecoveryJob: Job = ConversationListRecovery(
+        scope = scope,
+        failedListStartedAtMs = conversationSyncStore.state.map { it.failedListStartedAtByHostKey },
+        signsOfLife = { hostKey -> connectionStore.heartbeatArbiter.signsOfLife(hostKey.removePrefix(HOST_KEY_PREFIX)) },
+        isRefreshAllowed = { hostKey -> connectionStore.state.map { canRepeatFailedList(it, hostKey) } },
+        refresh = ::repeatFailedList,
+        onStopped = { e -> connectionStore.recordDiagnosticEvent("list-recovery-stopped", e.message ?: "unknown") },
+    ).start()
+
+    /** Only computers on screen are worth the traffic. Switching to another one refreshes it anyway. */
+    private fun canRepeatFailedList(conn: ConnectionState, hostKey: String): Boolean {
+        val isOnScreen = when (val scope = conn.selectedHostScope) {
+            is AgentsHostFilterScope.LocalHost -> HOST_KEY_PREFIX + scope.id == hostKey
+            AgentsHostFilterScope.AllHosts -> true
+            AgentsHostFilterScope.AntigravityCloud -> false
+        }
+        // A refresh that outlives the removal of its computer must not make the app ask that one again.
+        val isListed = HOST_KEY_PREFIX + conn.activeHost?.instanceId == hostKey ||
+            conn.availableRelayInstances.any { HOST_KEY_PREFIX + it.uuid == hostKey } ||
+            conn.knownHosts.any { HOST_KEY_PREFIX + it.instanceId == hostKey }
+        return isOnScreen && isListed && !isVerificationMode && !conn.isNetworkingSuspended && conn.isDeviceNetworkReachable &&
+            conn.hasPairedBackend && !conn.isConnecting && !conn.requiresCloudSignIn
+    }
+
+    /** Leaves the online state of the computer alone: a background attempt is no reason to call it offline. */
+    private suspend fun repeatFailedList(hostKey: String) {
+        val hostId = hostKey.removePrefix(HOST_KEY_PREFIX)
+        val client = connectionStore.activeClient() ?: return
+        val conn = connectionStore.state.value
+        val activeHost = conn.activeHost ?: return
+        val name = conn.availableRelayInstances.firstOrNull { it.uuid == hostId }?.name
+            ?: conn.knownHosts.firstOrNull { it.instanceId == hostId }?.hostname
+            ?: activeHost.hostname
+        val hasList = try {
+            pullListInBackground(
+                client = client,
+                hostId = hostId,
+                hostName = name,
+                fallbackHost = activeHost,
+                capturedHostGen = hostSwitchGeneration,
+                includeJetboxSnapshot = !conversationSyncStore.hasHealthySummaryStreamForTarget(hostId),
+            )
+        } catch (e: AntigravityRpcError.Unauthorized) {
+            handleSummaryStreamError(e)
+            throw e
+        }
+        if (hasList && !isListMissing(hostId)) {
+            failedPeerSyncKeys.update { it - peerSyncKey(hostId) }
+            recordVerifiedList(hostId)
+        }
+    }
+
+    private suspend fun recordVerifiedList(hostId: String) {
+        val nowMs = currentTimeMillis()
+        hostSyncHealthTracker.recordSummaryVerified(hostId = hostId, fromCache = false, nowMs = nowMs)
+        approvalSyncCoordinator.onSummaryBatchReceived(
+            hostId = hostId,
+            summaries = conversationSyncStore.state.value.summaries.filter {
+                !it.isCloud && (it.originInstanceUuid.isNullOrBlank() || it.originInstanceUuid == hostId)
+            },
+            generation = hostSyncHealthTracker.currentGeneration(hostId),
+            source = ApprovalDiscoverySource.SUMMARY_RPC,
+            nowMs = nowMs,
+        )
+    }
+
+    /** Returns whether the conversation list arrived, or no longer matters because the user moved on. */
+    private suspend fun pullListInBackground(
+        client: AntigravityKmpRpcClient,
+        hostId: String,
+        hostName: String,
+        fallbackHost: RemoteHostInstance,
+        capturedHostGen: Long,
+        includeJetboxSnapshot: Boolean,
+    ): Boolean {
+        val host = connectionStore.state.value.knownHosts.firstOrNull { it.instanceId == hostId }
+            ?: fallbackHost.copy(instanceId = hostId, hostname = hostName)
+        val result = conversationSyncStore.refreshWorkspacesAndSummaries(
+            client = client,
+            host = host,
+            hostScope = AgentsHostFilterScope.LocalHost(id = hostId, name = hostName),
+            skipRelayListRefresh = true,
+            includeJetboxSnapshot = includeJetboxSnapshot,
+        )
+        if (hostSwitchGeneration != capturedHostGen) return true
+        if (result.succeededInstanceUuids.isEmpty()) return false
+        lastBackendActivityAtMs = currentTimeMillis()
+        // The user may have picked another computer during the download, so ask for the selection now.
+        reconcileSelectedProjectForScope(connectionStore.state.value.selectedHostScope)
+        settingsStore.syncConversationPermissionPresetsFromSummaries(conversationSyncStore.state.value.summaries)
+        return !isListMissing(hostId)
+    }
+
+    private fun isListMissing(hostId: String): Boolean =
+        HOST_KEY_PREFIX + hostId in conversationSyncStore.state.value.failedListStartedAtByHostKey
 
     public val chatStore: CascadeChatDomainStore = CascadeChatDomainStore(
         projectionStorage = projectionStorage,
@@ -3759,7 +3867,7 @@ public class AntigravityCoreCoordinator(
         if (!syncSnapshot.hasIncompleteSummarySync && syncSnapshot.summaries.isNotEmpty() && !isStale) {
             return false
         }
-        refreshWorkspacesAndSummaries(skipRelayListRefresh = false)
+        refreshWorkspacesAndSummaries(skipRelayListRefresh = false, userInitiated = true)
         return true
     }
 
@@ -4227,7 +4335,10 @@ public class AntigravityCoreCoordinator(
         awaitLocalProjectIndex: Boolean = false,
         includeJetboxSnapshot: Boolean? = null,
         persistShardsAsync: Boolean = false,
+        /** The user asked for this refresh, so it must reach a computer the app is holding back from. */
+        userInitiated: Boolean = false,
     ): FederatedWorkspaceSyncResult = withContext(workDispatcher) {
+        if (userInitiated) resumePausedHosts(hostScope)
         refreshWorkspacesAndSummariesInternal(
             hostScope = hostScope,
             skipRelayListRefresh = skipRelayListRefresh,
@@ -4238,13 +4349,23 @@ public class AntigravityCoreCoordinator(
         )
     }
 
+    private fun resumePausedHosts(hostScope: AgentsHostFilterScope?) {
+        when (val scope = hostScope ?: connectionStore.state.value.selectedHostScope) {
+            is AgentsHostFilterScope.LocalHost -> connectionStore.notifyExplicitUserReconnect(hostId = scope.id)
+            AgentsHostFilterScope.AllHosts -> connectionStore.notifyExplicitUserReconnect(hostId = null)
+            AgentsHostFilterScope.AntigravityCloud -> Unit
+        }
+    }
+
     /** Attach one local observer to this refresh and its children, never to unrelated requests. */
     @Throws(Throwable::class)
     public suspend fun traceScopedRefresh(
         hostScope: AgentsHostFilterScope,
         skipRelayListRefresh: Boolean,
+        userInitiated: Boolean,
         onStage: (String) -> Unit,
     ): FederatedWorkspaceSyncResult = withContext(workDispatcher + ScopedRefreshTrace(onStage)) {
+        if (userInitiated) resumePausedHosts(hostScope)
         refreshWorkspacesAndSummariesInternal(hostScope, skipRelayListRefresh = skipRelayListRefresh)
     }
 
@@ -4484,16 +4605,7 @@ public class AntigravityCoreCoordinator(
         val currentSummariesAfterRefresh = conversationSyncStore.state.value.summaries
         val syncNowMs = currentTimeMillis()
         for (verifiedUuid in result.succeededInstanceUuids) {
-            if (verifiedUuid.isNotBlank()) {
-                hostSyncHealthTracker.recordSummaryVerified(hostId = verifiedUuid, fromCache = false, nowMs = syncNowMs)
-                approvalSyncCoordinator.onSummaryBatchReceived(
-                    hostId = verifiedUuid,
-                    summaries = currentSummariesAfterRefresh.filter { !it.isCloud && (it.originInstanceUuid.isNullOrBlank() || it.originInstanceUuid == verifiedUuid) },
-                    generation = hostSyncHealthTracker.currentGeneration(verifiedUuid),
-                    source = ApprovalDiscoverySource.SUMMARY_RPC,
-                    nowMs = syncNowMs,
-                )
-            }
+            if (verifiedUuid.isNotBlank() && !isListMissing(verifiedUuid)) recordVerifiedList(verifiedUuid)
         }
         if (result.cloudSucceeded) {
             hostSyncHealthTracker.recordSummaryVerified(hostId = "cloud", fromCache = false, nowMs = syncNowMs)
@@ -5459,7 +5571,7 @@ public class AntigravityCoreCoordinator(
         }
 
         /** Runs [publish] and tries once more when it fails, because the caller treats this host as handled. */
-        fun launchPublish(key: String, publish: suspend () -> Boolean) {
+        fun launchPublish(key: String, isStillNeeded: () -> Boolean = { true }, publish: suspend () -> Boolean) {
             if (isAlreadyRunning(key)) return
             val job = scope.launch(workDispatcher) {
                 try {
@@ -5468,7 +5580,7 @@ public class AntigravityCoreCoordinator(
                     if (!succeeded) {
                         delay(PEER_SYNC_RETRY_DELAY_MS)
                         if (hostSwitchGeneration != capturedHostGen) return@launch
-                        succeeded = publish()
+                        succeeded = !isStillNeeded() || publish()
                     }
                     if (hostSwitchGeneration != capturedHostGen) return@launch
                     failedPeerSyncKeys.update { if (succeeded) it - key else it + key }
@@ -5486,23 +5598,14 @@ public class AntigravityCoreCoordinator(
         for (peer in peerTargets) {
             suspend fun publishPeer(): Boolean {
                 try {
-                    val peerHost = connectionStore.state.value.knownHosts.firstOrNull { it.instanceId == peer.uuid }
-                        ?: fallbackHost.copy(instanceId = peer.uuid, hostname = peer.name)
-                    val peerResult = conversationSyncStore.refreshWorkspacesAndSummaries(
+                    return pullListInBackground(
                         client = client,
-                        host = peerHost,
-                        hostScope = AgentsHostFilterScope.LocalHost(id = peer.uuid, name = peer.name),
-                        skipRelayListRefresh = true,
+                        hostId = peer.uuid,
+                        hostName = peer.name,
+                        fallbackHost = fallbackHost,
+                        capturedHostGen = capturedHostGen,
                         includeJetboxSnapshot = needsSnapshot(peer.uuid),
                     )
-                    if (hostSwitchGeneration != capturedHostGen) return true
-                    if (peerResult.succeededInstanceUuids.isEmpty()) return false
-                    lastBackendActivityAtMs = currentTimeMillis()
-                    reconcileSelectedProjectForScope(effectiveScope)
-                    settingsStore.syncConversationPermissionPresetsFromSummaries(
-                        conversationSyncStore.state.value.summaries,
-                    )
-                    return true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: AntigravityRpcError.Unauthorized) {
@@ -5511,7 +5614,7 @@ public class AntigravityCoreCoordinator(
                     return false
                 }
             }
-            launchPublish(peerSyncKey(peer.uuid)) { publishPeer() }
+            launchPublish(peerSyncKey(peer.uuid), isStillNeeded = { isListMissing(peer.uuid) }) { publishPeer() }
         }
 
         if (connectionStore.state.value.requiresCloudSignIn) return false
@@ -14595,6 +14698,7 @@ public class AntigravityCoreCoordinator(
         cancelPeerSummaryRefreshJobs()
         conversationSyncStore.stopSummarySubscriptionStream()
         connectionStore.close()
+        conversationListRecoveryJob.cancel()
         scope.cancel()
     }
 
@@ -16768,6 +16872,7 @@ public class AntigravityCoreCoordinator(
         private const val MAX_SLASH_CATALOG_SCOPES: Int = 12
         private const val OFFLINE_HOST_RECHECK_MIN_INTERVAL_MS: Long = 5_000L
         private const val PEER_SYNC_RETRY_DELAY_MS: Long = 10_000L
+        private const val HOST_KEY_PREFIX: String = "host:"
         private const val CLOUD_PEER_SYNC_KEY: String = "cloud"
         private const val APPROVAL_PRECHECK_MAX_WAIT_MS: Long = 2_500L
 
