@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -253,6 +255,9 @@ enum class PocketIonRowRhythm {
     COMPACT_CAPSULE,
 }
 
+/** The dot of a state in a row's second line (`v2-ds-sheets`). */
+private val SubtitleDotSize = 7.dp
+
 /**
  * Unified PocketIon v2 list row enforcing Board 005 vertical text-edge alignment and exact M3 heights:
  * - Guarantees a single lead slot width down an entire stack (`40dp` Android M3 or `34dp` compact capsule)
@@ -266,6 +271,10 @@ fun PocketIonListRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     subtitleMaxLines: Int = 2,
+    /** Two for names that differ only at their end, a branch for example. */
+    titleLines: Int = 1,
+    /** The state's dot in front of [subtitle], which then begins with the state. */
+    subtitleDot: Color? = null,
     trailingValue: String? = null,
     /** Only for a value that asks for something; a plain fact stays grey. */
     trailingValueColor: Color? = null,
@@ -275,7 +284,8 @@ fun PocketIonListRow(
     selected: Boolean = false,
     isDestructive: Boolean = false,
     showChevron: Boolean = false,
-    showCheckmark: Boolean = false,
+    /** On a sheet the row that is [selected] has its check without asking. */
+    showCheckmark: Boolean = selected && LocalIsOnSheet.current,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
@@ -340,6 +350,11 @@ fun PocketIonListRow(
     val baseModifier = modifier
         .fillMaxWidth()
         .defaultMinSize(minHeight = minHeight)
+        .semantics {
+            // Not "not selected" on every row that can't be: only a list to pick from has a selected one.
+            if (selected) this.selected = true
+            if (!enabled) disabled()
+        }
         .then(if (rowShape != null) Modifier.clip(rowShape) else Modifier)
         .background(resolvedBg)
         .then(
@@ -390,26 +405,34 @@ fun PocketIonListRow(
             Text(
                 text = title,
                 style = style.typography.rowTitle.copy(
-                    fontWeight = titleWeight ?: if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
-                        FontWeight.SemiBold
-                    } else {
-                        FontWeight.Medium
+                    fontWeight = titleWeight ?: when {
+                        rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
+                        isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        else -> FontWeight.Medium
                     },
                 ),
                 color = titleColor,
-                maxLines = 1,
+                maxLines = if (isOnSheet && isLargeText()) titleLines.coerceAtLeast(2) else titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitleContent != null) {
                 subtitleContent()
             } else if (hasSubtitle) {
-                Text(
-                    text = subtitle.orEmpty(),
-                    style = style.typography.rowSubtitle,
-                    color = colors.inkSecondary,
-                    maxLines = subtitleMaxLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                ) {
+                    if (subtitleDot != null) {
+                        Box(Modifier.size(SubtitleDotSize).background(subtitleDot, CircleShape))
+                    }
+                    Text(
+                        text = subtitle.orEmpty(),
+                        style = style.typography.rowSubtitle,
+                        color = colors.inkSecondary,
+                        maxLines = subtitleMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
@@ -421,14 +444,15 @@ fun PocketIonListRow(
                 ),
             ) {
                 if (!trailingValue.isNullOrBlank()) {
+                    val valueStyle = if (isOnSheet) style.typography.bodySmall else style.typography.bodyMedium
                     Text(
                         text = trailingValue,
                         style = if (trailingValueColor == null) {
-                            style.typography.bodyMedium
+                            valueStyle
                         } else {
-                            style.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            valueStyle.copy(fontWeight = FontWeight.SemiBold)
                         },
-                        color = trailingValueColor ?: colors.inkSecondary,
+                        color = if (enabled) trailingValueColor ?: colors.inkSecondary else colors.inkMuted,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -441,7 +465,7 @@ fun PocketIonListRow(
                         imageVector = LineGlyphs.Tick,
                         contentDescription = null,
                         tint = colors.inkReading,
-                        modifier = Modifier.size(style.iconSizes.row),
+                        modifier = Modifier.size(if (isOnSheet) style.iconSizes.androidBar else style.iconSizes.row),
                     )
                 }
                 if (showChevron) {

@@ -106,8 +106,6 @@ fun SideQuestionBottomSheet(
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        scrimTestTag = "side-question-sheet-scrim",
-        showBorder = false,
         containerColor = colors.surfaceSheetContainer,
     ) {
         Column(
