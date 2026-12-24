@@ -3087,6 +3087,14 @@ public class CascadeChatDomainStore(
         _state.update { it.copy(stepLoadErrorText = message?.takeIf { s -> s.isNotBlank() }) }
     }
 
+    /**
+     * Sets or clears the error text for a read of [cascadeId]. The text belongs to the chat on screen,
+     * so a background read of another chat leaves it alone.
+     */
+    internal fun setStepLoadErrorFor(cascadeId: String, message: String?) {
+        _state.update { if (it.activeCascadeId == cascadeId) it.copy(stepLoadErrorText = message) else it }
+    }
+
     public fun setLoadingSteps(cascadeId: String, isLoading: Boolean) {
         _state.update { prev ->
             if (prev.activeCascadeId != cascadeId) {
