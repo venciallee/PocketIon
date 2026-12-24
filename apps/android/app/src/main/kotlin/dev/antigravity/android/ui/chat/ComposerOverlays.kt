@@ -365,6 +365,9 @@ fun SlashMenuOverlayScreen(
 /** Wait after the composer gets focus before preloading its popups, so the keyboard animation stays smooth. */
 internal const val COMPOSER_PREWARM_DELAY_MS: Long = 350L
 
+/** The keyboard has stopped moving when the page keeps its height for this long. */
+internal const val KEYBOARD_REST_MS: Long = 120L
+
 /**
  * PocketIon UE v4 (`v2-ds-composer-budget`, `v2-ios-composer-slash`, `v2-and-composer-mention`):
  * Floating `/` Slash Command & Skill autocomplete card shared across Android `AgentsHomeScreen`
