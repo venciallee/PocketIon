@@ -142,6 +142,7 @@ import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.android.ui.review.ImplementationPlanReviewScreen
 import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
+import dev.antigravity.android.ui.showcase.TopBarShowcase
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CapabilityNoticeEvent
 import dev.antigravity.shared.model.ActionFeedback
@@ -194,6 +195,7 @@ private sealed interface AppRoute {
     data object Settings : AppRoute
     data object Pairing : AppRoute
     data class CloudRelaySignIn(val targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN) : AppRoute
+    data object TopBarShowcase : AppRoute
 
     val isAutomationForm: Boolean get() = this == AutomationNew || this is AutomationEdit
 }
@@ -232,6 +234,7 @@ enum class AndroidShowcaseScene(val rawValue: String) {
     STEPS_RAIL_DONE("UE07F_STEPS_RAIL_DONE"),
     STEPS_RAIL_OPEN("UE07G_STEPS_RAIL_OPEN"),
     STEPS_RAIL_WAITING("UE07H_STEPS_RAIL_WAITING"),
+    TOP_BAR("UE18_TOP_BAR"),
 }
 
 /**
@@ -1041,6 +1044,7 @@ fun AntigravityAppRoot(
             is AppRoute.SlashMenu,
             AppRoute.ModelAndMode,
             AppRoute.LiveUpdatesSpec,
+            AppRoute.TopBarShowcase,
             -> AppRoute.NewConversationHome
 
             AppRoute.Pairing,
@@ -1727,6 +1731,8 @@ fun AntigravityAppRoot(
                         AndroidLiveUpdatesSpecGallery(snapshot = liveSnapshot)
                     }
 
+                    AppRoute.TopBarShowcase -> TopBarShowcase()
+
                     is AppRoute.RulesAndSkills -> {
                         ProjectRulesAndSkillsScreen(
                             coordinator = coordinator,
@@ -2306,4 +2312,5 @@ private fun routeForShowcaseScene(scene: AndroidShowcaseScene): AppRoute = when 
     AndroidShowcaseScene.STEPS_RAIL_DONE -> AppRoute.CascadeChat("steps-rail-done")
     AndroidShowcaseScene.STEPS_RAIL_OPEN -> AppRoute.CascadeChat("steps-rail-open")
     AndroidShowcaseScene.STEPS_RAIL_WAITING -> AppRoute.CascadeChat("steps-rail-waiting")
+    AndroidShowcaseScene.TOP_BAR -> AppRoute.TopBarShowcase
 }
