@@ -76,6 +76,20 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Alert {
+        /** An alert. iPhone: the system’s */
+        public const val WIDTH: Int = 312
+        /** Its corner */
+        public const val CORNER: Int = 28
+        /** Its edge to what is in it */
+        public const val INSET: Int = 24
+    }
+
+    public object Suggestion {
+        /** A row of the suggestions above the composer */
+        public const val ROW: Int = 56
+    }
+
     public object Sheet {
         /** The search field in its header */
         public const val FIELD: Int = 56
@@ -98,6 +112,10 @@ public object UeSpec {
         public const val PINNED: Int = 5
         /** Grey rows while a list comes */
         public const val SKELETON_ROWS: Int = 5
+        /** Lines of a toast */
+        public const val TOAST_LINES: Int = 2
+        /** Lines of a toast in the accessibility text sizes, on Android from 150 % */
+        public const val TOAST_LINES_LARGE_TEXT: Int = 3
     }
 
     /** 0xAARRGGBB */
@@ -169,6 +187,7 @@ public object UeSpec {
     public object Toast {
         public const val PLAIN: Long = 2000L
         public const val WITH_ACTION: Long = 3000L
+        public const val NOTICE: Long = 6000L
     }
 
     /** What moves, and how. Milliseconds, dp, shares of 1 and degrees. */
@@ -423,10 +442,14 @@ public object UeWords {
     public fun cancel(language: AppLanguage): String = language.t("Cancel", "取消")
     /** Closes, what you changed is kept. Not: OK, Finish */
     public fun done(language: AppLanguage): String = language.t("Done", "完成")
+    /** Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss */
+    public fun close(language: AppLanguage): String = language.t("Close", "关闭")
     /** Gone everywhere, for good. Not: Remove, Erase */
     public fun delete(language: AppLanguage): String = language.t("Delete", "删除")
     /** Gone from this app, still there on the computer. Not: Delete */
     public fun remove(language: AppLanguage): String = language.t("Remove", "移除")
+    /** A file goes back to what it was before. For a conversation: 回退. Not: Undo, Discard, Reset */
+    public fun revert(language: AppLanguage): String = language.t("Revert", "还原")
     /** Takes back what you just did. Not: Restore */
     public fun undo(language: AppLanguage): String = language.t("Undo", "撤销")
     /** The computer can be reached. Not: Connected */

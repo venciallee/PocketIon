@@ -58,6 +58,14 @@
       "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
       "inset": ["From that button to the sides and the bottom", 7, 4]
     },
+    "alert": {
+      "width": ["An alert. iPhone: the system’s", null, 312],
+      "corner": ["Its corner", null, 28],
+      "inset": ["Its edge to what is in it", null, 24]
+    },
+    "suggestion": {
+      "row": ["A row of the suggestions above the composer", 50, 56]
+    },
     "sheet": {
       "field": ["The search field in its header", 44, 56],
       "underHeader": ["Header to what is under it", 16, 16],
@@ -70,7 +78,9 @@
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
   "limit": {
     "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
-    "skeletonRows": ["Grey rows while a list comes", 5]
+    "skeletonRows": ["Grey rows while a list comes", 5],
+    "toastLines": ["Lines of a toast", 2],
+    "toastLinesLargeText": ["Lines of a toast in the accessibility text sizes, on Android from 150 %", 3]
   },
   "color": {
     "canvas": ["The page", "#F4F5F7", "#08090A"],
@@ -104,7 +114,7 @@
     "wayOut": [10000, "ms", "Offer a way out", "Cancel, or Retry. Leaving the page never stops the work."],
     "hold": [500, "ms", "A ring that shows stays this long", "So it never flickers."]
   },
-  "toast": {"plain": 2000, "withAction": 3000},
+  "toast": {"plain": 2000, "withAction": 3000, "notice": 6000},
   "motion": {
     "rules": [
       ["The system first", "Pages, sheets, menus and alerts move the way the platform moves them. The springs here are for what we draw"],
@@ -447,8 +457,10 @@
       "stop": ["Stop", "停止", "Ends what runs", "Cancel, Abort"],
       "cancel": ["Cancel", "取消", "Closes, nothing has changed", "Dismiss, Never mind"],
       "done": ["Done", "完成", "Closes, what you changed is kept", "OK, Finish"],
+      "close": ["Close", "关闭", "Said by VoiceOver and TalkBack for ×, never shown", "Dismiss"],
       "delete": ["Delete", "删除", "Gone everywhere, for good", "Remove, Erase"],
       "remove": ["Remove", "移除", "Gone from this app, still there on the computer", "Delete"],
+      "revert": ["Revert", "还原", "A file goes back to what it was before. For a conversation: 回退", "Undo, Discard, Reset"],
       "undo": ["Undo", "撤销", "Takes back what you just did", "Restore"],
       "online": ["Online", "在线", "The computer can be reached", "Connected"],
       "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],

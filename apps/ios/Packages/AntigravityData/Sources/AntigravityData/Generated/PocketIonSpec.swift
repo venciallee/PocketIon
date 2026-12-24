@@ -77,6 +77,11 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Suggestion {
+        /// A row of the suggestions above the composer
+        public static let row: CGFloat = 50
+    }
+
     public enum Sheet {
         /// The search field in its header
         public static let field: CGFloat = 44
@@ -101,6 +106,10 @@ public enum PocketIonSpec {
         public static let pinned: Int = 5
         /// Grey rows while a list comes
         public static let skeletonRows: Int = 5
+        /// Lines of a toast
+        public static let toastLines: Int = 2
+        /// Lines of a toast in the accessibility text sizes, on Android from 150 %
+        public static let toastLinesLargeText: Int = 3
     }
 
     /// 0xRRGGBB
@@ -172,6 +181,7 @@ public enum PocketIonSpec {
     public enum Toast {
         public static let plain: UInt64 = 2000
         public static let withAction: UInt64 = 3000
+        public static let notice: UInt64 = 6000
     }
 
     /// What a finger on it does
@@ -446,10 +456,14 @@ public enum PocketIonWords {
     public static func cancel(_ language: AppLanguage) -> String { language.t("Cancel", "取消") }
     /// Closes, what you changed is kept. Not: OK, Finish
     public static func done(_ language: AppLanguage) -> String { language.t("Done", "完成") }
+    /// Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss
+    public static func close(_ language: AppLanguage) -> String { language.t("Close", "关闭") }
     /// Gone everywhere, for good. Not: Remove, Erase
     public static func delete(_ language: AppLanguage) -> String { language.t("Delete", "删除") }
     /// Gone from this app, still there on the computer. Not: Delete
     public static func remove(_ language: AppLanguage) -> String { language.t("Remove", "移除") }
+    /// A file goes back to what it was before. For a conversation: 回退. Not: Undo, Discard, Reset
+    public static func revert(_ language: AppLanguage) -> String { language.t("Revert", "还原") }
     /// Takes back what you just did. Not: Restore
     public static func undo(_ language: AppLanguage) -> String { language.t("Undo", "撤销") }
     /// The computer can be reached. Not: Connected
