@@ -20,6 +20,9 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         var modelCatalogCalls: Int = 0
         var automationsCalls: Int = 0
         var userProfileCalls: Int = 0
+        /// Answers of `fetchUserDisplayName`, first to last. No entry left means no name.
+        var userDisplayNames: [String?] = []
+        var onFetchUserDisplayName: (@MainActor () -> Void)? = nil
         var repoBranchesErrorToThrow: Error? = nil
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
@@ -101,10 +104,14 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         }
 
         func fetchUserDisplayName() async -> String? {
-            lock.withLock {
+            let name: String? = lock.withLock {
                 userProfileCalls += 1
+                return userDisplayNames.isEmpty ? nil : userDisplayNames.removeFirst()
             }
-            return nil // EMPTY_DATA
+            if let onFetchUserDisplayName {
+                await onFetchUserDisplayName()
+            }
+            return name // nil: EMPTY_DATA
         }
 
         func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]? {
@@ -494,5 +501,96 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         XCTAssertNil(store.automationsErrorText)
         XCTAssertTrue(store.repoBranchErrorByKey.isEmpty)
         XCTAssertFalse(store.adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: "demo-mac-a"))
+    }
+
+    // MARK: - Missing name in the Home greeting
+
+    @MainActor
+    private func makeOnlineStore(kmpEngine: MockKmpTelemetryAndFallbackEngine) -> AntigravitySessionStore {
+        let store = makeTestStore(kmpEngine: kmpEngine)
+        let host = RemoteHostInstance(
+            instanceId: "demo-mac-a",
+            hostname: "Demo Mac A",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42998")!,
+            isOnline: true
+        )
+        store.activeHost = host
+        store.hosts = [host]
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        return store
+    }
+
+    @MainActor
+    func testMissingNameIsReadAfterASlowHandshake() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.userDisplayNames = ["Vencial Lee"]
+        let store = makeOnlineStore(kmpEngine: engine)
+        store.recordSwiftTransportLatencySample(latencyMs: 12_000, targetHostId: "demo-mac-a")
+        XCTAssertTrue(store.shouldShedAuxiliaryMetadata(forTarget: "demo-mac-a"), "A slow handshake must rate the link as very weak")
+
+        await store.refreshUserProfile()
+        XCTAssertEqual(store.userDisplayName, "Vencial")
+
+        // A known name can wait for a better link.
+        await store.refreshUserProfile()
+        XCTAssertEqual(engine.userProfileCalls, 1)
+    }
+
+    @MainActor
+    func testMissingNameIsReadInLowPowerMode() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.userDisplayNames = ["Vencial Lee"]
+        let store = makeOnlineStore(kmpEngine: engine)
+        store.lowPowerModeOverrideForTesting = true
+
+        await store.refreshUserProfile()
+        XCTAssertEqual(store.userDisplayName, "Vencial")
+    }
+
+    @MainActor
+    func testMissingNameIsNotReadWhileTheHostCannotAnswer() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.circuitStateByHost["demo-mac-a"] = "circuit-open"
+        let store = makeOnlineStore(kmpEngine: engine)
+        await store.refreshUserProfile()
+
+        engine.circuitStateByHost = [:]
+        store.isDeviceNetworkReachable = false
+        await store.refreshUserProfile()
+        XCTAssertEqual(engine.userProfileCalls, 0)
+    }
+
+    @MainActor
+    func testSyncAsksAgainForAMissingName() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.userDisplayNames = [nil, "Vencial Lee"]
+        let store = makeOnlineStore(kmpEngine: engine)
+        await store.refreshUserProfile()
+        XCTAssertNil(store.userDisplayName)
+
+        let nameArrived = expectation(description: "The sync asks for the name again")
+        engine.onFetchUserDisplayName = { nameArrived.fulfill() }
+        await store.refreshWorkspacesAndSummaries(forceFullSync: true)
+        await fulfillment(of: [nameArrived], timeout: 5)
+        for _ in 0..<200 where store.userDisplayName == nil {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(store.userDisplayName, "Vencial")
+
+        // Once the name is known, a sync does not ask for it.
+        await store.refreshWorkspacesAndSummaries(forceFullSync: true)
+        XCTAssertEqual(engine.userProfileCalls, 2)
+    }
+
+    @MainActor
+    func testLateNameIsDroppedAfterTheConnectionChanged() async {
+        let engine = MockKmpTelemetryAndFallbackEngine()
+        engine.userDisplayNames = ["Vencial Lee"]
+        let store = makeOnlineStore(kmpEngine: engine)
+        engine.onFetchUserDisplayName = { store.hostSwitchGeneration &+= 1 }
+        await store.refreshUserProfile()
+        XCTAssertNil(store.userDisplayName)
     }
 }

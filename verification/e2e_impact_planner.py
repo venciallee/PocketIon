@@ -533,7 +533,10 @@ def classify_file(path: str) -> dict[str, Any]:
             res["gate1_swift_data_tests"] = True
             res["gate2_live_rpc"] = True
             res["gate3_ios_build"] = True
-            res["xcuitests"] = ["testOfflineHostRecoveryAndSettingsAttribution"]
+            res["xcuitests"] = [
+                "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
+                "testOfflineHostRecoveryAndSettingsAttribution",
+            ]
             res["run_live_app_rpc"] = True
             res["esdd_stages"] = [1, 2]
             return res
