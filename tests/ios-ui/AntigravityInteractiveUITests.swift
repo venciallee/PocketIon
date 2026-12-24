@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import UIKit
 import XCTest
 
 /// Embedded Connect-RPC HTTP server simulating a live Antigravity Desktop `language_server`
@@ -4933,6 +4934,33 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Whether that part of the screen shows only one colour.
+    private func isBlankOnScreen(_ rect: CGRect, of app: XCUIApplication) throws -> Bool {
+        let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let scale = CGFloat(screen.width) / app.frame.width
+        let part = try XCTUnwrap(
+            screen.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral)
+        )
+        var greys = [UInt8](repeating: 0, count: part.width * part.height)
+        try greys.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: buffer.baseAddress,
+                    width: part.width,
+                    height: part.height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: part.width,
+                    space: CGColorSpaceCreateDeviceGray(),
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                )
+            )
+            context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+        }
+        let darkest = try XCTUnwrap(greys.min())
+        let lightest = try XCTUnwrap(greys.max())
+        return lightest - darkest < 16
+    }
+
     /// Verifies that the online Home top Host Switcher menu omits "Sync ... Now"
     /// and that native pull-to-refresh on Home triggers a live host sync.
     func testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome() throws {
@@ -4983,12 +5011,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(spinner.waitForExistence(timeout: 5), "The spinner must stay while the refresh runs")
         XCTAssertTrue(waitUntilResting(spinner, for: 0.6, timeout: 6), "The spinner must come to rest")
         attachScreenshot(named: "Home_Refresh_Spinner")
-        let hello = app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch
-        // With two lists the badge stands beside this line, and both start 10 points under the top of the list.
-        XCTAssertLessThanOrEqual(
-            spinner.frame.maxY,
-            hello.frame.minY - 10,
-            "The spinner must not cover the greeting (spinner=\(spinner.frame), hello=\(hello.frame))"
+        // Looked up on the screen itself: while a refresh runs, SwiftUI reports the frames of its texts without the
+        // room the refresh opened above them. The badge and the greeting stand to the left of the spinner.
+        let orb = spinner.frame
+        let left = CGRect(x: 16, y: 0, width: orb.minX - 40, height: 0)
+        let besideSpinner = CGRect(x: left.minX, y: orb.minY - 4, width: left.width, height: orb.height + 8)
+        let underSpinner = CGRect(x: left.minX, y: orb.maxY + 12, width: left.width, height: 44)
+        XCTAssertTrue(
+            try isBlankOnScreen(besideSpinner, of: app),
+            "The spinner must not cover the greeting (spinner=\(orb))"
+        )
+        XCTAssertFalse(
+            try isBlankOnScreen(underSpinner, of: app),
+            "The greeting must stand under the spinner (spinner=\(orb))"
         )
         XCTAssertGreaterThanOrEqual(
             spinner.frame.minY,

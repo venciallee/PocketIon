@@ -332,17 +332,13 @@ public struct ChatComposerView: View {
     }
 
     private var activeQueuedMessages: [QueuedMessageItem] {
-        guard !isHomeComposer, !store.activeCascadeId.isEmpty else { return [] }
+        guard showsQueuedMessagesPill, !isHomeComposer, !store.activeCascadeId.isEmpty else { return [] }
         let cid = store.activeCascadeId
-        let activeClientIds = Set(
-            store.activeSteps.compactMap { step -> String? in
-                guard let id = step.clientMessageId, !id.isEmpty else { return nil }
-                return id
-            }
-        )
-        return store.queuedMessages.filter { item in
-            item.cascadeId == cid && !activeClientIds.contains("msg-queued-\(item.id)")
-        }
+        let queued = store.queuedMessages.filter { $0.cascadeId == cid }
+        // Reading the steps composes the input box again with every step, so only do it when something is queued.
+        guard !queued.isEmpty else { return [] }
+        let activeClientIds = Set(store.activeSteps.compactMap(\.clientMessageId))
+        return queued.filter { !activeClientIds.contains("msg-queued-\($0.id)") }
     }
 
     private var resolvedIsWaitingForQuestion: Bool {

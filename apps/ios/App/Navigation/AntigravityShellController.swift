@@ -860,18 +860,24 @@ public struct AntigravityRootContainerView: View {
             return
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(850))
-            guard !Task.isCancelled,
-                  !store.isVerificationMode,
-                  !drawerMotion.isDragging,
-                  !drawerMotion.targetPresented,
-                  activeModalSheet == nil,
-                  store.presentedSheet == nil else {
-                return
-            }
-            // The default run-loop mode is paused while a finger is scrolling, so this never lands mid-scroll.
-            RunLoop.main.perform(inModes: [.default]) {
-                MainActor.assumeIsolated { KeyboardPipelinePrewarmer.prewarmIfNeeded() }
+            // A drawer or sheet that is open at that moment must not cost the warm-up: try again a little later.
+            for delay in [850, 1_500, 3_000, 6_000] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled,
+                      !store.isVerificationMode,
+                      !KeyboardPipelinePrewarmer.hasPrewarmed else {
+                    return
+                }
+                guard !drawerMotion.isDragging,
+                      !drawerMotion.targetPresented,
+                      activeModalSheet == nil,
+                      store.presentedSheet == nil else {
+                    continue
+                }
+                // The default run-loop mode is paused while a finger is scrolling, so this never lands mid-scroll.
+                RunLoop.main.perform(inModes: [.default]) {
+                    MainActor.assumeIsolated { KeyboardPipelinePrewarmer.prewarmIfNeeded() }
+                }
             }
         }
     }

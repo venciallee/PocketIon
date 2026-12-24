@@ -182,6 +182,9 @@ import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
+import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
+import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
+import dev.antigravity.android.core.ui.components.animatedRim
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -1828,12 +1831,11 @@ fun AgentsHomeScreen(
                 }
             }
 
-            BoxWithConstraints(
+            KeyboardFriendlyBox(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-            ) {
-                    val homeOverlayCanvasHeight = maxHeight
+            ) { homeOverlayCanvasHeightPx ->
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
                         val unreadCount = unreadSummaries.size
@@ -1900,7 +1902,7 @@ fun AgentsHomeScreen(
                         val homeScrollState = rememberScrollState()
 
                         // Material 3 / M3 Expressive native pull-to-refresh wrapping the scrollable Home canvas
-                        BoxWithConstraints(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -1914,8 +1916,9 @@ fun AgentsHomeScreen(
                                 )
                                 .testTag("home-pull-refresh"),
                         ) {
-                            val viewportHeight = maxHeight
-                            Column(
+                            // The canvas is never shorter than what is visible of it.
+                            Box(
+                                propagateMinConstraints = true,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .verticalScroll(homeScrollState)
@@ -1946,7 +1949,6 @@ fun AgentsHomeScreen(
                                     },
                                     motion = homeMotion,
                                     settleKey = homeSettleKey,
-                                    modifier = Modifier.heightIn(min = viewportHeight),
                                     banners = {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         if (connectionState.isDemoMode) {
@@ -2503,6 +2505,7 @@ fun AgentsHomeScreen(
                         }
 
                         // Two-state Android 16 Material 3 Expressive Home Composer (`v2-ds-composer-budget`)
+                        ComposedOnItsOwn {
                         val homeInputFocusRequester = remember { FocusRequester() }
                         var isHomeInputFocused by remember { mutableStateOf(false) }
                         val homePrewarmOriginUuid = selectedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
@@ -2547,12 +2550,12 @@ fun AgentsHomeScreen(
                             label = "home-voice-edit-handoff",
                         )
                         val homeComposerShape = RoundedCornerShape(radii.xxl28)
-                        val homeBorderColor by animateColorAsState(
+                        val homeBorderColor = animateColorAsState(
                             targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border",
                         )
-                        val homeBorderWidth by animateDpAsState(
+                        val homeBorderWidth = animateDpAsState(
                             targetValue = if (isHomeRimElevated) spacing.s2 else style.metrics.dividerThickness,
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border-width",
@@ -2661,17 +2664,20 @@ fun AgentsHomeScreen(
                                                 keyboardController?.show()
                                             }
                                         }
-                                        .animateContentSize(
-                                            animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
-                                        )
+                                        .animatedRim(homeBorderWidth, homeBorderColor, cornerRadius = radii.xxl28)
                                         .testTag("home-composer-shell"),
                                     shape = homeComposerShape,
                                     color = colors.surfacePopover,
-                                    border = BorderStroke(homeBorderWidth, homeBorderColor),
                                     tonalElevation = 0.dp,
                                     shadowElevation = 0.dp,
                                 ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateContentSize(
+                                                animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
+                                            ),
+                                    ) {
                                         if (workspaceState.attachedComposerChips.isNotEmpty()) {
                                             ComposerAttachmentsStrip(
                                                 chips = workspaceState.attachedComposerChips,
@@ -3096,6 +3102,7 @@ fun AgentsHomeScreen(
                                 }
                             }
                         }
+                        }
                     }
                     }
 
@@ -3173,6 +3180,7 @@ fun AgentsHomeScreen(
                     // Floating `/` Slash Command & Skill or `@` Mention Autocomplete anchored 8dp above the composer
                     if (isHomeAutocompleteOpen) {
                         val composerOffsetDp = with(density) { homeComposerHeightPx.toDp() }.coerceAtLeast(100.dp)
+                        val homeOverlayCanvasHeight = with(density) { homeOverlayCanvasHeightPx.intValue.toDp() }
                         val homePopupMaxHeight = (homeOverlayCanvasHeight - composerOffsetDp - 16.dp).coerceAtLeast(120.dp)
 
                         Box(

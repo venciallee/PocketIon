@@ -43,7 +43,6 @@ import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -210,6 +209,9 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
+import dev.antigravity.android.core.ui.components.animatedRim
+import dev.antigravity.android.core.ui.components.keepsEndInView
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
@@ -246,6 +248,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1175,7 +1178,8 @@ fun CascadeChatScreen(
     var isSearchingMentionHostFiles by remember(activeCascadeId) { mutableStateOf(false) }
     var mentionSearchScope by remember(activeCascadeId) { mutableStateOf<Pair<String, String?>?>(null) }
     var mentionSearchRetryNonce by remember(activeCascadeId) { mutableStateOf(0) }
-    var isComposerInputFocused by remember { mutableStateOf(false) }
+    // Read outside composition only: the tap that brings the keyboard up must not compose the conversation again.
+    val isComposerInputFocused = remember { mutableStateOf(false) }
     val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
         dev.antigravity.shared.model.MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
@@ -2409,7 +2413,7 @@ fun CascadeChatScreen(
                     onSelectHighlightedAutocomplete = {
                         chatAutocompleteActionHolder.selectHighlighted?.invoke() == true
                     },
-                    onInputFocusChanged = { isComposerInputFocused = it },
+                    onInputFocusChanged = { isComposerInputFocused.value = it },
                     modifier = Modifier.padding(start = style.spacing.screenHorizontal, end = style.spacing.screenHorizontal, top = 0.dp, bottom = 8.dp),
                 )
             }
@@ -3401,7 +3405,7 @@ fun CascadeChatScreen(
             lastFloatingPillTag = activeFloatingPillTag
         }
 
-        BoxWithConstraints(
+        KeyboardFriendlyBox(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -3412,8 +3416,7 @@ fun CascadeChatScreen(
                     onRefresh = ::triggerPullRefresh,
                 )
                 .testTag("chat-pull-refresh"),
-        ) {
-            val chatCanvasHeight = maxHeight
+        ) { chatCanvasHeightPx ->
             val isNoInternet = isNoInternetTopLevel
             val isBrandNewEmpty = isBrandNewEmptyTopLevel
             val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
@@ -4455,10 +4458,17 @@ fun CascadeChatScreen(
                     var previousViewportHeight = 0
                     snapshotFlow { listState.layoutInfo.viewportSize.height }
                         .distinctUntilChanged()
-                        .collect { currentHeight ->
+                        .collectLatest { currentHeight ->
                             val shrank = previousViewportHeight > 0 && currentHeight in 1 until previousViewportHeight
+                            if (!shrank) {
+                                previousViewportHeight = currentHeight
+                                return@collectLatest
+                            }
+                            // `keepsEndInView` already moved the list with the keyboard. This only makes sure of the
+                            // end once the keyboard rests.
+                            delay(KEYBOARD_REST_MS)
                             previousViewportHeight = currentHeight
-                            if (shrank &&
+                            if (AntigravityScrollOcclusionMetrics.lazyListDistanceFromBottomPx(listState.layoutInfo) > 1 &&
                                 !coordinator.isVerificationMode &&
                                 isAutoScrollPinnedToBottom &&
                                 !isUserDragging &&
@@ -5459,6 +5469,9 @@ fun CascadeChatScreen(
                             alpha = coldRevealAlpha.value
                             translationY = coldRevealOffsetPx.value
                         }
+                        .keepsEndInView(listState) {
+                            !coordinator.isVerificationMode && isAutoScrollPinnedToBottom && !isUserDragging && !isPreparingLocalBatch
+                        }
                         .antigravityInteractiveScrollDismissIme()
                         .testTag("chat-steps-list"),
                     contentPadding = PaddingValues(
@@ -6290,19 +6303,21 @@ fun CascadeChatScreen(
 
             // Loads what `@`, Files, Folders, and `/` show first, once the keyboard has settled.
             LaunchedEffect(
-                isComposerInputFocused,
                 resolvedIsCloud,
                 connectionState.isConnected,
                 effectiveMentionWorkspaceUri,
                 effectiveMentionOriginUuid,
             ) {
-                if (!isComposerInputFocused || resolvedIsCloud || !connectionState.isConnected) return@LaunchedEffect
-                delay(COMPOSER_PREWARM_DELAY_MS)
-                coordinator.prewarmComposerContext(
-                    workspaceUri = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() },
-                    isCloudSession = resolvedIsCloud,
-                    instanceUuidOverride = effectiveMentionOriginUuid,
-                )
+                if (resolvedIsCloud || !connectionState.isConnected) return@LaunchedEffect
+                snapshotFlow { isComposerInputFocused.value }.collectLatest { isFocused ->
+                    if (!isFocused) return@collectLatest
+                    delay(COMPOSER_PREWARM_DELAY_MS)
+                    coordinator.prewarmComposerContext(
+                        workspaceUri = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() },
+                        isCloudSession = resolvedIsCloud,
+                        instanceUuidOverride = effectiveMentionOriginUuid,
+                    )
+                }
             }
 
             LaunchedEffect(
@@ -6422,6 +6437,7 @@ fun CascadeChatScreen(
             }
 
             if (isChatAutocompleteOpen) {
+                val chatCanvasHeight = with(LocalDensity.current) { chatCanvasHeightPx.intValue.toDp() }
                 val chatPopupMaxHeight = (chatCanvasHeight - 16.dp).coerceAtLeast(120.dp)
                 Box(
                     modifier = Modifier
@@ -7348,12 +7364,12 @@ private fun ChatComposerCard(
         animationSpec = tween(durationMillis = if (editHandoffHighlight) 160 else 300),
         label = "chat-voice-edit-handoff",
     )
-    val borderColor by animateColorAsState(
+    val borderColor = animateColorAsState(
         targetValue = if (isComposerExpanded) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
         animationSpec = tween(durationMillis = 160),
         label = "chat-composer-border",
     )
-    val borderWidth by animateDpAsState(
+    val borderWidth = animateDpAsState(
         targetValue = if (isComposerExpanded) 2.dp else 1.dp,
         animationSpec = tween(durationMillis = 160),
         label = "chat-composer-border-width",
@@ -7392,17 +7408,20 @@ private fun ChatComposerCard(
                         keyboardController?.show()
                     }
                 }
-                .animateContentSize(
-                    animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
-                )
+                .animatedRim(borderWidth, borderColor, cornerRadius = style.radii.xxl28)
                 .testTag("chat-composer-shell"),
             shape = shellShape,
             color = colors.surfacePopover,
-            border = BorderStroke(borderWidth, borderColor),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
+                    ),
+            ) {
                 if (isEditingQueuedMessage) {
                     V3EditingQueuedMessageBar(onCancel = onCancelQueuedEdit)
                 }
