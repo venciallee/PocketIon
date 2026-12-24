@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -29,7 +30,10 @@ import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.RowTime
 import dev.antigravity.shared.model.ConversationRowActivity
+import dev.antigravity.shared.model.UeTime
 
 /** A section title on the card's own edge, 8dp above it (the list adds its 2dp row gap). */
 @Composable
@@ -56,7 +60,7 @@ internal fun SearchConversationRow(
     cascadeId: String,
     title: String,
     project: String,
-    relativeTime: String,
+    updatedAtMs: Long?,
     activity: ConversationRowActivity?,
     segmentPosition: PocketIonSegmentedPosition,
     animated: Boolean,
@@ -66,6 +70,7 @@ internal fun SearchConversationRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val word = activity?.localizedLabel(LocalAppLanguage.current.isChinese)
+    val hasTime = UeTime.isKnown(updatedAtMs, LocalPageNow.current.nowMs)
     PocketIonListRow(
         title = title,
         titleWeight = FontWeight.Normal,
@@ -87,16 +92,10 @@ internal fun SearchConversationRow(
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        trailingContent = {
+        trailingContent = if (activity == null && !hasTime) null else ({
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Top) {
-                Box(modifier = Modifier.height(style.spacing.s24), contentAlignment = Alignment.CenterEnd) {
-                    Text(
-                        text = relativeTime,
-                        style = style.typography.bodyMedium,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                Box(modifier = Modifier.heightIn(min = style.spacing.s24), contentAlignment = Alignment.CenterEnd) {
+                    RowTime(cascadeId = cascadeId, thenMs = updatedAtMs)
                 }
                 Box(modifier = Modifier.height(style.spacing.s20), contentAlignment = Alignment.CenterEnd) {
                     if (activity != null) {
@@ -104,7 +103,7 @@ internal fun SearchConversationRow(
                     }
                 }
             }
-        },
+        }),
     )
 }
 
