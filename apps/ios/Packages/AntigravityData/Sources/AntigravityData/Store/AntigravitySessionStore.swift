@@ -26,6 +26,15 @@ public enum AntigravityNavigationRoute: Sendable, Equatable, Hashable {
     case turnDiffReview
     case pairingSettings
 
+    /// Whether this screen opens on top of a conversation and leaves it open underneath, so that
+    /// closing it returns to the same conversation at the same place.
+    public var coversOpenChat: Bool {
+        switch self {
+        case .planReview, .turnDiffReview, .pairingSettings, .rulesAndSkills: true
+        case .tabRoot, .cascadeChat, .automationDetail: false
+        }
+    }
+
     // Compatibility aliases
     public static var workspaceHome: AntigravityNavigationRoute { .tabRoot }
     public static var chatAndComposer: AntigravityNavigationRoute { .cascadeChat("cas-rate-limiter") }
