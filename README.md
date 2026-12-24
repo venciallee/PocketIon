@@ -163,7 +163,7 @@ The codebase follows a **three-layer architecture** that keeps platform UI 100% 
 
 ### iOS & Apple Watch (macOS)
 
-`PocketIon.xcodeproj` and `AntigravityShared.xcframework` are generated locally and excluded from Git. Machine-local signing is stored in gitignored `local.signing.xcconfig` so your Team ID persists across pulls and regenerations.
+`PocketIon.xcodeproj` and `AntigravityShared.xcframework` are generated locally and excluded from Git. The git hooks only regenerate the project; a stale XCFramework is rebuilt by the next Xcode build. Machine-local signing is stored in gitignored `local.signing.xcconfig` so your Team ID persists across pulls and regenerations.
 
 ```bash
 # Build/refresh KMP XCFramework, regenerate Xcode project, and open Xcode
