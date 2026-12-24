@@ -320,7 +320,7 @@ def spec():
                    ('Timer', 'In the status line', 'In the status line. With one conversation it stays top right')], [130, None, None]) + '</div>', wrap=False)
     ex = lambda t, s, *a, **k: cell(t, s, island(*a, **k), 371)
     exp1 = row(ex('One · Needs you', 'As today: timer top right, no pill', 'needs', guide=True), ex('One · Running', '', 'running', guide=True), ex('One · Unread', 'Nothing top right', 'unread', guide=True), cell('One · Read', '3 s, then it is gone', island('read'), 371), gap=38)
-    exp2 = row(ex('Several · Needs you', 'The time moves next to the status', 'needs', 1, 3), ex('Several · Running', 'Stop stays in the app', 'running', 2, 3), ex('Several · Unread', 'New reply, never its text', 'unread', 3, 3), cell('Several · Read', '0.8 s, no buttons, then the next one', island('read', 3, 3, trail_=''), 371), gap=38)
+    exp2 = row(ex('Several · Needs you', 'The time moves next to the status', 'needs', 1, 3), ex('Several · Running', 'Stop stays in the app', 'running', 2, 3), ex('Several · Unread', 'New reply, never its text', 'unread', 3, 3), cell('Several · Read', '0.4 s, no buttons, then the next one', island('read', 3, 3, trail_=''), 371), gap=38)
     exp3 = row(ex('Commands shown', 'Only if turned on in Settings', 'needs', 1, 3, cmd=True), ex('Commands shown · Running', '', 'running', 2, 3, cmd=True), ex('Failed', 'Same button', 'failed', 3, 3), ex('Not live', 'iOS paused the app. › wakes it, and it asks again', 'stale', 2, 3), gap=38)
     exz = row(ex('简体中文', '', 'needs', 1, 3, z=True), ex('&nbsp;', '', 'running', 2, 3, z=True), ex('&nbsp;', '', 'unread', 3, 3, z=True), cell('&nbsp;', '', island('read', z=True), 371), gap=38)
     lock = row(cell('One · Unread', 'No bar: it is finished. 105 high', lock_one(), 371), cell('One · Read', '3 s, then it is gone', lock_one('read'), 371), cell('Several', 'Up to three rows, so no flipping here', lock_many(), 371), cell('Several · 简体中文', '', lock_many(True), 371), gap=38)
@@ -347,15 +347,15 @@ def spec():
     cs = lambda *a: f'<div style="height: 88px; display: flex; align-items: center">{small(compact(*a, guide=False), .8, 230, 37)}</div>'
     maps = '<div style="display: flex; flex-direction: column; gap: 34px">' + ''.join((
         story('Flip', 'Goes round. Changes nothing but the card', S('needs', 1, 3), arrow('›'), S('running', 2, 3), arrow('›'), S('unread', 3, 3), arrow('› back to the first'), S('needs', 1, 3)),
-        story('Mark read, more left', 'The one after it takes over; the count follows', S('unread', 3, 3), arrow('Mark read'), S('read', 3, 3, trail_=''), arrow('0.8 s'), S('needs', 1, 2), arrow('›'), S('running', 2, 2)),
-        story('The last one', 'Two become one: the pill leaves, the time returns', S('unread', 2, 2), arrow('Mark read'), S('running'), arrow('It finishes'), S('unread'), arrow('Mark read'), S('read'), arrow('3 s', 60), gone('Gone')),
+        story('Mark read, more left', 'The one after it takes over; the count follows', S('unread', 3, 3), arrow('Mark read'), S('read', 3, 3, trail_=''), arrow('0.4 s'), S('needs', 1, 2), arrow('›'), S('running', 2, 2)),
+        story('The last one', 'Two become one: the pill leaves, the time returns', S('unread', 2, 2), arrow('Mark read'), S('running'), arrow('It finishes'), S('unread'), arrow('Mark read'), S('read'), arrow('1 s', 60), gone('Gone')),
         story('Only unread, when you leave', 'Starts as the app goes to the background', cs('unread', '2'), arrow('Touch and hold'), S('unread', 1, 2), arrow('30 min, or you open the app'), gone('Ends. The unread list keeps them')))) + '</div>'
     zn = (f'<div style="display: flex; gap: 40px"><div style="position: relative; width: 371px; flex: none">{island("needs", 1, 3)}{zone(290, 4, 68, 40, BLU, 1)}{zone(196, 84, 66, 38, SEC, 3)}{zone(266, 84, 90, 38, "#F4F5F6", 4)}{zone(10, 46, 180, 78, "#6B7FA8", 5)}</div>'
           f'<div style="position: relative; width: 371px; flex: none">{island("unread", 3, 3)}{zone(290, 4, 68, 40, BLU, 1)}{zone(237, 84, 119, 38, EMR, 2)}{zone(10, 46, 220, 78, "#6B7FA8", 5)}</div><div style="flex: 1">'
           + table(['', 'What it does', 'Opens the app'], [
               ('1 · 2/3 ›', 'Next card at once, from the queue saved on the phone; then asks the hosts for news', 'No'),
               ('2 · Mark read', 'That conversation only, always to read, never a toggle. Its notification goes too', 'No'),
-              ('3 · Deny', 'Then the front of the queue', 'No'), ('4 · Allow', 'iOS: runs here, shows Allowed for 4 s. Android: unlock, then opens it, as today', 'Android only'),
+              ('3 · Deny', 'Shows Denying… until the computer has confirmed, then the front of the queue', 'No'), ('4 · Allow', 'iOS: runs here, shows Allowing… until the computer has confirmed, then Allowed for 4 s. Android: unlock, then opens it, as today', 'Android only'),
               ('5 · Anywhere else', 'That conversation. Opening it marks it read', 'Yes'),
               ('Compact, chip', 'The front of the queue, the one it shows', 'Yes')], [130, None, 110]) + '</div></div>')
     edge = table(['When', 'Then'], [

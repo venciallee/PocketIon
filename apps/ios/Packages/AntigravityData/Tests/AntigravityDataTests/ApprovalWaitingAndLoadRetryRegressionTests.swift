@@ -786,6 +786,38 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         XCTAssertEqual(reasonsWhileSuspended, ["live-activity-action"])
     }
 
+    func testTapsInARowReuseTheConnectionUntilTheAppSuspendsAgain() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        store.suspendNetworkingForBackground()
+        for _ in 0..<3 {
+            await store.ensureBackgroundActionTransportReady(reason: "live-activity-action")
+        }
+        let afterThreeTaps = await engine.resetPoolReasons
+        XCTAssertEqual(afterThreeTaps, ["live-activity-action"])
+
+        store.lastBackgroundActionPoolResetAt = Date().addingTimeInterval(-21)
+        await store.ensureBackgroundActionTransportReady(reason: "live-activity-action")
+        let afterIdle = await engine.resetPoolReasons
+        XCTAssertEqual(afterIdle.count, 2, "A connection that sat idle must not be trusted")
+
+        store.isNetworkingSuspended = false
+        store.suspendNetworkingForBackground()
+        await store.ensureBackgroundActionTransportReady(reason: "live-activity-action")
+        let afterNextSuspension = await engine.resetPoolReasons
+        XCTAssertEqual(afterNextSuspension.count, 3, "Every new suspension needs one fresh connection")
+    }
+
     func testAcknowledgedApprovalHoldPreventsStaleLiveStreamFrameFromResurrectingCard() async throws {
         let dir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

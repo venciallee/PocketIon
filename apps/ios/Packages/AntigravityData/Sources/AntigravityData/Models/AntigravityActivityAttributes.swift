@@ -169,6 +169,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var frontTotalSteps: Int?
         /// True when `activeToolAction` is a monospaced command fallback (only when command display is opted in).
         public var activeToolActionIsMonospaced: Bool?
+        /// The answer that is on its way to the computer. Set from the tap until the computer has replied.
+        public var processingAction: UserActionKind?
 
         public init(
             statusRaw: String,
@@ -206,7 +208,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             frontPhase: Phase? = nil,
             frontCurrentStepIndex: Int? = nil,
             frontTotalSteps: Int? = nil,
-            activeToolActionIsMonospaced: Bool? = nil
+            activeToolActionIsMonospaced: Bool? = nil,
+            processingAction: UserActionKind? = nil
         ) {
             self.statusRaw = statusRaw
             self.currentStepIndex = currentStepIndex
@@ -244,6 +247,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.frontCurrentStepIndex = frontCurrentStepIndex
             self.frontTotalSteps = frontTotalSteps
             self.activeToolActionIsMonospaced = activeToolActionIsMonospaced
+            self.processingAction = processingAction
         }
 
         public var phase: Phase {
@@ -610,8 +614,9 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             if isStale && canRenderStaleForFocus {
                 return isChinese ? "后台未实时同步 · 点击查看" : "Not live in background · Tap to check"
             }
-            if let feedback = actionFeedback?.trimmingCharacters(in: .whitespacesAndNewlines), !feedback.isEmpty {
-                return feedback
+            switch tapStatus(isChinese: isChinese) {
+            case .sending(let label), .failed(let label), .confirmed(let label): return label
+            case nil: break
             }
             switch phase {
             case .waitingApproval:
@@ -648,6 +653,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             let currentWaiting = effectiveWaitingCount
             let currentRunning = effectiveRunningCount
             next.actionFeedbackIsError = !rpcSucceeded
+            next.processingAction = nil
 
             switch action {
             case .approve:
@@ -664,7 +670,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
                 next.startedAt = next.startedAt ?? now
                 let label = rpcSucceeded
-                    ? (isChinese ? "已允许" : "Allowed")
+                    ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队确认 · 打开 App 同步" : "Approval queued · Open app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
@@ -685,7 +691,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                     next.startedAt = nil
                 }
                 let label = rpcSucceeded
-                    ? (isChinese ? "已拒绝" : "Denied")
+                    ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队拒绝 · 打开 App 同步" : "Deny queued · Open app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
@@ -704,7 +710,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                     next.startedAt = nil
                 }
                 let label = rpcSucceeded
-                    ? (isChinese ? "已停止" : "Stopped")
+                    ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队停止 · 打开 App 同步" : "Stop queued · Open app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
@@ -712,7 +718,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             case .markRead:
                 next.isJustRead = true
                 next.isJustAllowed = false
-                next.actionFeedback = isChinese ? "已读" : "Read"
+                next.actionFeedback = action.confirmationLabel(isChinese: isChinese)
                 next.actionFeedbackIsError = false
 
             case .next:
@@ -795,7 +801,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
 
             // Second pass: drop optional command & trim multi-agent list progressively.
             trimmed.pendingApprovalCommand = nil
-            trimmed.actionFeedback = nil
+            if trimmed.actionFeedbackIsError != true { trimmed.actionFeedback = nil }
             if var agents = trimmed.topAgents {
                 while agents.count > 0 {
                     agents.removeLast()
