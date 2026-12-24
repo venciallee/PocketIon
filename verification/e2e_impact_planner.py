@@ -67,6 +67,9 @@ ALL_XCUITESTS: list[str] = [
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
     "testCodeInSentencesStaysInsideTheMargins",
+    "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
+    "testWideTableMovesAsOneWithItsNames",
+    "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -781,6 +784,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
             "testCodeInSentencesStaysInsideTheMargins",
+            "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
+            "testWideTableMovesAsOneWithItsNames",
+            "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
