@@ -389,7 +389,7 @@ public class ConversationSyncStore(
             refreshedSummaryHostKeys = refreshedSummaryKeys,
             refreshedWorkspaceHostKeys = refreshedWorkspaceKeys,
             preserveOlderCloudTailBeforeMs = if (handshake.hasMoreCloudPages) {
-                handshake.summaries.filter { it.isCloud }.minOfOrNull { it.updatedAtEpochMs }
+                handshake.summaries.filter { it.isCloud && it.updatedAtEpochMs > 0L }.minOfOrNull { it.updatedAtEpochMs }
             } else {
                 null
             },
@@ -628,7 +628,7 @@ public class ConversationSyncStore(
             val hasMoreCloudPages = isRelay && includeCloud && result.cloudSucceeded &&
                 (result.hasMoreCloudPages || client.hasPendingCloudConversationsPage())
             val preserveOlderCloudTailBeforeMs = if (hasMoreCloudPages) {
-                result.summaries.filter { it.isCloud }.minOfOrNull { it.updatedAtEpochMs }
+                result.summaries.filter { it.isCloud && it.updatedAtEpochMs > 0L }.minOfOrNull { it.updatedAtEpochMs }
             } else {
                 null
             }
@@ -2170,7 +2170,6 @@ public class ConversationSyncStore(
             currentStepIndex = incoming.currentStepIndex,
             totalSteps = maxOf(existing.totalSteps, incoming.totalSteps),
             updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, incoming.updatedAtEpochMs),
-            relativeTimeLabel = incoming.relativeTimeLabel,
             statusSubtitle = effectiveSubtitle,
             isPinned = resolvedPinned,
             isArchived = resolvedArchived,

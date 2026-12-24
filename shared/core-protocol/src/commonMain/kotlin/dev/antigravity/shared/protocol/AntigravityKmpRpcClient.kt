@@ -21114,7 +21114,6 @@ public class AntigravityKmpRpcClient(
         }
         return V233RpcPayloadCodec.parseSearchConversations(
             res = res,
-            nowEpochMs = currentTimeMillis(),
             originInstanceUuid = instanceUuidOverride ?: currentResolvedInstanceUuid(),
             originHostName = host.hostname,
         )
@@ -22341,14 +22340,12 @@ public class AntigravityKmpRpcClient(
             }
             succeeded = true
             val rawTriggers = res["triggers"] as? JsonArray
-            val nowMs = currentTimeMillis()
             rawTriggers?.forEach { el ->
                 val obj = el as? JsonObject ?: return@forEach
                 decodeDesktopRemoteTriggerJson(
                     obj = obj,
                     cloudProjectsById = cloudProjectsById,
                     projectNameById = projectNameById,
-                    nowEpochMs = nowMs,
                 )?.let { item ->
                     if (seenIds.add(item.id)) combined.add(item)
                 }
@@ -22409,7 +22406,6 @@ public class AntigravityKmpRpcClient(
         obj: JsonObject,
         cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
         projectNameById: Map<String, String> = emptyMap(),
-        nowEpochMs: Long = currentTimeMillis(),
     ): AutomationItem? {
         val triggerId = ((obj["triggerId"] ?: obj["trigger_id"] ?: obj["id"]) as? JsonPrimitive)
             ?.contentOrNull?.trim().orEmpty()
@@ -22522,7 +22518,6 @@ public class AntigravityKmpRpcClient(
             rawRecentRuns = rawRecentRuns,
             cloudProjectsById = cloudProjectsById,
             projectNameById = projectNameById,
-            nowEpochMs = nowEpochMs,
         )
     }
 
@@ -22745,7 +22740,6 @@ public class AntigravityKmpRpcClient(
     internal fun parseSidecarRunRecords(
         sidecarId: String,
         rawEvents: JsonArray?,
-        nowMs: Long,
         maxCount: Int = 10,
     ): List<AutomationRunRecord> {
         if (rawEvents == null || rawEvents.isEmpty()) return emptyList()
@@ -22783,24 +22777,23 @@ public class AntigravityKmpRpcClient(
         }.sortedByDescending { it.timestampMs }
 
         return decoded.take(maxCount).mapIndexed { index, ev ->
-            val rel = DirectOnePlatformCodec.formatRunRelativeTimeLabel(ev.timestampMs, nowMs)
             if (ev.error != null) {
                 AutomationRunRecord(
                     id = "$sidecarId-ev-$index-${ev.timestampMs}",
                     status = AutomationRunStatus.FAILED,
-                    timestampLabel = "Failed · $rel",
                     summary = ev.error,
                     canRetry = true,
                     cascadeId = ev.conversationId,
+                    atEpochMs = ev.timestampMs,
                 )
             } else {
                 AutomationRunRecord(
                     id = "$sidecarId-ev-$index-${ev.timestampMs}",
                     status = AutomationRunStatus.SUCCEEDED,
-                    timestampLabel = "Succeeded · $rel",
                     summary = ev.prompt?.take(80) ?: "Completed",
                     canRetry = false,
                     cascadeId = ev.conversationId,
+                    atEpochMs = ev.timestampMs,
                 )
             }
         }
@@ -22961,7 +22954,6 @@ public class AntigravityKmpRpcClient(
                         }
                     }
                     if (decoded.isNotEmpty()) {
-                        val nowMs = currentTimeMillis()
                         val targetIds = decoded.take(20).map { it.id }
                         val batchSize = 4
                         val eventsBySidecar = buildMap {
@@ -22989,7 +22981,6 @@ public class AntigravityKmpRpcClient(
                                             val parsed = parseSidecarRunRecords(
                                                 sidecarId = sid,
                                                 rawEvents = rawEvents,
-                                                nowMs = nowMs,
                                             )
                                             sid to parsed
                                         }
@@ -23015,7 +23006,8 @@ public class AntigravityKmpRpcClient(
                                     lastRunCascadeId = latestCid ?: current.lastRunCascadeId,
                                     lastError = latestErr ?: current.lastError,
                                     needsReview = current.needsReview || latestErr != null,
-                                    lastRunText = latest.timestampLabel,
+                                    lastRunText = latest.status.displayTitle,
+                                    lastRunAtEpochMs = latest.atEpochMs,
                                     recentRuns = parsedEvents,
                                 )
                             } else if (!current.lastError.isNullOrBlank()) {
@@ -23024,7 +23016,6 @@ public class AntigravityKmpRpcClient(
                                         AutomationRunRecord(
                                             id = "${current.id}-last-error",
                                             status = AutomationRunStatus.FAILED,
-                                            timestampLabel = "Failed · recently",
                                             summary = current.lastError.orEmpty(),
                                             canRetry = true,
                                             cascadeId = current.lastRunCascadeId,
@@ -23213,7 +23204,6 @@ public class AntigravityKmpRpcClient(
         return parseSidecarRunRecords(
             sidecarId = cleanId,
             rawEvents = rawEvents,
-            nowMs = currentTimeMillis(),
         )
     }
 
@@ -23502,7 +23492,8 @@ public class AntigravityKmpRpcClient(
                 scheduleSummary = "$shownProject · $humanSchedule · $modelBadge",
                 section = if (isEnabled) AutomationSectionKind.SCHEDULED else AutomationSectionKind.PAUSED,
                 nextRunText = if (isEnabled) "Scheduled" else "Paused",
-                lastRunText = if (isEnabled) "Created just now" else "Paused · New",
+                lastRunText = if (isEnabled) "Created" else "Paused · New",
+                lastRunAtEpochMs = if (isEnabled) currentTimeMillis() else 0L,
                 needsReview = false,
                 isRunningNow = false,
                 descriptionText = cleanDesc,

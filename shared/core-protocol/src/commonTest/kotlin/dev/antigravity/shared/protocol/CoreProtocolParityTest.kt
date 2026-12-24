@@ -2006,6 +2006,20 @@ class CoreProtocolParityTest {
         assertEquals(1, convs.size)
         assertEquals("PocketAntigravity", convs[0].projectSlug)
         assertTrue(convs[0].isArchived)
+        assertEquals(0L, convs[0].updatedAtEpochMs, "The search sends no time, so there is none to show")
+    }
+
+    @Test
+    fun aSummaryWithoutATimeHasNone() {
+        fun decode(time: String): Long? = JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+            cascadeId = "cas-time",
+            value = kotlinx.serialization.json.Json.parseToJsonElement("""{"summary":"Add a test","stepCount":3$time}"""),
+            nowEpochMs = 1_773_135_000_000L,
+        )?.updatedAtEpochMs
+        assertEquals(0L, decode(""))
+        assertEquals(0L, decode(""","relativeTimeLabel":"3w""""))
+        assertEquals(1_773_100_200_000L, decode(""","lastModifiedTime":"2026-03-09T23:50:00Z""""))
+        assertEquals(1_773_100_200_000L, decode(""","createdTime":"2026-03-09T23:50:00Z""""))
     }
 
     @Test

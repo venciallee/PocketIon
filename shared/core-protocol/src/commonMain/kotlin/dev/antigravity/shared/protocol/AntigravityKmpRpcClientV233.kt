@@ -1983,7 +1983,6 @@ internal object V233RpcPayloadCodec {
 
     fun parseSearchConversations(
         res: JsonObject,
-        nowEpochMs: Long = currentTimeMillis(),
         originInstanceUuid: String? = null,
         originHostName: String? = null,
     ): List<CascadeSummary> {
@@ -2000,8 +1999,6 @@ internal object V233RpcPayloadCodec {
                 branchName = nonEmpty(obj.str("branchName")) ?: "main",
                 status = CortexStepStatus.fromJsonName(obj.str("status") ?: "DONE"),
                 stepCount = obj.int("stepCount") ?: 0,
-                updatedAtEpochMs = nowEpochMs,
-                relativeTimeLabel = nonEmpty(obj.str("relativeTimeLabel")) ?: "now",
                 statusSubtitle = nonEmpty(obj.str("snippet")) ?: nonEmpty(obj.str("statusSubtitle")) ?: "",
                 isArchived = obj.bool("archived") ?: false,
                 originInstanceUuid = originInstanceUuid,
@@ -2155,7 +2152,8 @@ internal object V233RpcPayloadCodec {
             scheduleSummary = schedule,
             section = section,
             nextRunText = nonEmpty(autoObj.str("nextRun")) ?: "Tomorrow, 09:00",
-            lastRunText = nonEmpty(autoObj.str("lastRun")) ?: "Created just now",
+            lastRunText = nonEmpty(autoObj.str("lastRun")) ?: "Created",
+            lastRunAtEpochMs = if (nonEmpty(autoObj.str("lastRun")) == null) currentTimeMillis() else 0L,
             prompt = prompt,
             cronExpression = cronExpr,
             modelLabel = nonEmpty(autoObj.str("model")) ?: "Flash",

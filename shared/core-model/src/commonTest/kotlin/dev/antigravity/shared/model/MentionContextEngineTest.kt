@@ -249,7 +249,7 @@ class MentionContextEngineTest {
             projectSlug = "ledger-svc",
             status = CortexStepStatus.DONE,
             stepCount = 4,
-            relativeTimeLabel = "2h ago",
+            updatedAtEpochMs = 1_773_127_800_000L,
         )
         val built = MentionContextEngine.buildCandidates(
             query = "",
@@ -257,7 +257,13 @@ class MentionContextEngineTest {
             conversations = listOf(conv),
         )
         val row = built.firstOrNull { it.id == "conv:cas-sub-1" }
-        assertEquals("ledger-svc · 2h ago", row?.subtitle)
+        val now = 1_773_135_000_000L
+        assertEquals("ledger-svc", row?.subtitle)
+        assertEquals("ledger-svc · 2h ago", row?.subtitleText(now, 0, AppLanguage.ENGLISH))
+        assertEquals("ledger-svc · 2 小时前", row?.subtitleText(now, 0, AppLanguage.ZH_HANS))
+        assertEquals("ledger-svc · 3h ago", row?.subtitleText(now + 3_600_000L, 0, AppLanguage.ENGLISH))
+        assertEquals("ledger-svc", row?.copy(updatedAtEpochMs = 0L)?.subtitleText(now, 0, AppLanguage.ENGLISH))
+        assertEquals("2h ago", row?.copy(subtitle = "")?.subtitleText(now, 0, AppLanguage.ENGLISH))
     }
 
     @Test

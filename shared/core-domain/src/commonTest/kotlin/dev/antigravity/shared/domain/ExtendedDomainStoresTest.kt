@@ -413,13 +413,6 @@ class ExtendedDomainStoresTest {
             ),
         )
         assertEquals(
-            "3分钟前",
-            dev.antigravity.shared.model.AppLocalizationFormatter.localizeRelativeTime(
-                "3m ago",
-                dev.antigravity.shared.model.AppLanguage.ZH_HANS,
-            ),
-        )
-        assertEquals(
             "默认",
             dev.antigravity.shared.model.AppLocalizationFormatter.localizeAgentPersona(
                 "Default",

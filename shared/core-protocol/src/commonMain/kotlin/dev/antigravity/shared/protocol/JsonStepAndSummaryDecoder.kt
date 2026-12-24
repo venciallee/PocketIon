@@ -508,9 +508,6 @@ public object JsonStepAndSummaryDecoder {
             trajMeta?.get("lastUserViewTime"),
         ).firstNotNullOfOrNull { parseProtoTimestampEpochMs(it) }
 
-        val finalUpdatedAt = updatedEpochMs ?: nowEpochMs
-        val relativeLabel = obj.str("relativeTimeLabel")
-            ?: formatRelativeTimeLabel(updatedEpochMs, nowEpochMs)
 
         val explicitUnread = listOf(
             obj.bool("markedAsUnread"),
@@ -604,8 +601,8 @@ public object JsonStepAndSummaryDecoder {
             stepCount = stepCount,
             currentStepIndex = obj.int("stepIndex") ?: max(1, stepCount),
             totalSteps = obj.int("stepTotal") ?: max(1, stepCount),
-            updatedAtEpochMs = finalUpdatedAt,
-            relativeTimeLabel = relativeLabel,
+            // Not sent: 0, so the lists show no time. Now would be a time that is not true.
+            updatedAtEpochMs = updatedEpochMs ?: 0L,
             statusSubtitle = subtitle,
             isPinned = isPinned,
             isArchived = isArchived,
@@ -2601,19 +2598,6 @@ public object JsonStepAndSummaryDecoder {
         val doy = (153 * m + 2) / 5 + day - 1
         val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
         return era * 146_097 + doe - 719_468
-    }
-
-    public fun formatRelativeTimeLabel(timestampEpochMs: Long?, nowEpochMs: Long = currentTimeMillis()): String {
-        if (timestampEpochMs == null || timestampEpochMs <= 0L) return "now"
-        val deltaSec = max(0L, (nowEpochMs - timestampEpochMs) / 1000L)
-        return when {
-            deltaSec < 60L -> "now"
-            deltaSec < 3_600L -> "${deltaSec / 60L}m"
-            deltaSec < 86_400L -> "${deltaSec / 3_600L}h"
-            deltaSec < 172_800L -> "Yesterday"
-            deltaSec < 604_800L -> "${deltaSec / 86_400L}d"
-            else -> "${deltaSec / 604_800L}w"
-        }
     }
 
     public fun buildLiveStatusSubtitle(

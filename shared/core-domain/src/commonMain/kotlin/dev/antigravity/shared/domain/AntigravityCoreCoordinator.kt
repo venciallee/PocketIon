@@ -11282,7 +11282,6 @@ public class AntigravityCoreCoordinator(
             status = CortexStepStatus.DONE,
             stepCount = (if (result.forkedAtStepIndex >= 0) result.forkedAtStepIndex + 1 else (forkAtStepIndex + 1)).coerceAtLeast(1),
             updatedAtEpochMs = nowMs,
-            relativeTimeLabel = "now",
             statusSubtitle = "Forked conversation",
             isUnread = false,
             modelLabel = summary?.modelLabel
