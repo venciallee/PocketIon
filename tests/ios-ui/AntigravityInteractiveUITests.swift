@@ -219,6 +219,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return recordedFeedbackEvents
     }
 
+    /// A computer that doesn't say when this conversation changed.
+    func removeTime(cascadeId: String) {
+        lock.lock()
+        summariesMap[cascadeId]?["lastModifiedTime"] = nil
+        lock.unlock()
+    }
+
     /// The computer still answers everything else, as one does whose long list never gets through.
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
@@ -2289,6 +2296,35 @@ final class AntigravityInteractiveUITests: XCTestCase {
             let row = openAndTapOnce(hostPill, "All Hosts (Cloud & Local)", round: round)
             // The pill can show the same name for both choices. A tap that arrives closes the menu.
             XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All Hosts was dropped")
+        }
+    }
+
+    /// Domain: Times — a row shows the time the computer gave and says it in full. Without one there is no text in its
+    /// place: neither 1970 nor "now".
+    func testConversationRowShowsATimeOnlyWhenItIsKnown() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.removeTime(cascadeId: "cid-standalone-noproj")
+
+        let app = launchLiveApp(serverPort: server.port)
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 8), "Home must show the sidebar button")
+        sidebarButton.tap()
+
+        let timedRow = app.buttons["drawer-conv-cid-sample-tracking"].firstMatch
+        let untimedRow = app.buttons["drawer-conv-cid-standalone-noproj"].firstMatch
+        XCTAssertTrue(timedRow.waitForExistence(timeout: 8), "The sidebar must list the conversation with a time")
+        XCTAssertTrue(untimedRow.waitForExistence(timeout: 4), "The sidebar must list the conversation without a time")
+
+        let time = app.descendants(matching: .any)["row-time-cid-sample-tracking"].firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 4), "A known time must be in the row")
+        XCTAssertEqual(time.label, "November 11", "VoiceOver says the date in full")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["row-time-cid-standalone-noproj"].exists,
+            "A row without a time must not have a time"
+        )
+        for invented in ["1970", "January 1", "now"] {
+            XCTAssertFalse(untimedRow.label.contains(invented), "Invented time in '\(untimedRow.label)'")
         }
     }
 
