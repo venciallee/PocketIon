@@ -98,6 +98,14 @@ class WelcomeConnectingUiTest {
     }
 
     @Test
+    fun largeTextLeavesTheComputerAndCancelOnTheScreen() {
+        show(hostName = "MacBook Pro in the study", fontScale = 2f)
+        composeRule.onNodeWithText("Connecting to MacBook Pro in the study").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-welcome-cancel-connecting").assertIsDisplayed()
+        picture("12-welcome-200")
+    }
+
+    @Test
     fun withReducedMotionTheTileStandsStillAndTheUsualRingShows() {
         show(reducedMotion = true)
         composeRule.onNodeWithTag("ring-under-still-mark", useUnmergedTree = true).assertExists()

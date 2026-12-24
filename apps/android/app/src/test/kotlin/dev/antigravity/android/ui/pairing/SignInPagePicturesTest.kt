@@ -71,6 +71,7 @@ class SignInPagePicturesTest {
     @Test fun openingDark() = take("opening-dark", Stage.OPENING)
     @Test fun openingLight() = take("opening-light", Stage.OPENING, dark = false)
     @Test fun stillOpeningDark() = take("still-opening-dark", Stage.STILL_OPENING)
+    @Test fun stillOpeningLight() = take("still-opening-light", Stage.STILL_OPENING, dark = false)
     @Test fun pageDark() = take("page-dark", Stage.PAGE)
     @Test fun pageLight() = take("page-light", Stage.PAGE, dark = false)
     @Test fun returningDark() = take("returning-dark", Stage.RETURNING)
