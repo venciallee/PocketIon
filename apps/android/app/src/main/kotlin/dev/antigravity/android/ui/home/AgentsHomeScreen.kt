@@ -179,6 +179,7 @@ import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
@@ -1424,60 +1425,56 @@ fun AgentsHomeScreen(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // Top bar: Hamburger · Bounded Centered Host Pill · Search
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .antigravityDismissKeyboardOnTap()
-                    .padding(horizontal = spacing.s4, vertical = spacing.s8),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onOpenSidebar,
-                    modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
-                        .testTag("btn-sidebar"),
-                ) {
-                    Box {
-                        Icon(
-                            imageVector = Icons.Rounded.Menu,
-                            contentDescription = tr("Open sidebar", "打开侧边栏"),
-                            tint = colors.inkReading,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        if (hasFailedSend) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 2.dp, y = (-2).dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.statusError)
-                                    .testTag("sidebar-trigger-failed-dot"),
+            PocketIonTopAppBar(
+                title = "",
+                titleStaysInBar = true,
+                modifier = Modifier.antigravityDismissKeyboardOnTap(),
+                navigationIcon = {
+                    IconButton(
+                        onClick = onOpenSidebar,
+                        modifier = Modifier
+                            .size(AntigravityDesignTokens.MinTouchTarget)
+                            .testTag("btn-sidebar"),
+                    ) {
+                        Box {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = tr("Open sidebar", "打开侧边栏"),
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(style.iconSizes.androidBar),
                             )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // Anchor `DropdownMenu` directly to this fixed-bounds center slot instead of
-                    // a wrap-content wrapper around the pill so live host status changes ("All Hosts"
-                    // ↔ "All Hosts · Syncing/Offline") never shift the open popup horizontally.
-                    var lastPassiveRecoveryAtMs by remember { mutableStateOf(0L) }
-                    DisposableEffect(hostMenuExpanded) {
-                        coordinator.setHostPickerVisible(hostMenuExpanded)
-                        onDispose {
-                            if (hostMenuExpanded) {
-                                coordinator.setHostPickerVisible(false)
+                            if (hasFailedSend) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 2.dp, y = (-2).dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.statusError)
+                                        .testTag("sidebar-trigger-failed-dot"),
+                                )
                             }
                         }
                     }
+                },
+                titleContent = {
                     Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // Anchor `DropdownMenu` directly to this fixed-bounds center slot instead of
+                        // a wrap-content wrapper around the pill so live host status changes ("All Hosts"
+                        // ↔ "All Hosts · Syncing/Offline") never shift the open popup horizontally.
+                        var lastPassiveRecoveryAtMs by remember { mutableStateOf(0L) }
+                        DisposableEffect(hostMenuExpanded) {
+                            coordinator.setHostPickerVisible(hostMenuExpanded)
+                            onDispose {
+                                if (hostMenuExpanded) {
+                                    coordinator.setHostPickerVisible(false)
+                                }
+                            }
+                        }
+                        Box(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)
                                 .clickable {
@@ -1804,26 +1801,28 @@ fun AgentsHomeScreen(
                                 )
                             }
                         }
-                }
-
-                if (showSearchAction) {
-                    IconButton(
-                        onClick = { isSearchOpen = !isSearchOpen },
-                        modifier = Modifier
-                            .size(AntigravityDesignTokens.MinTouchTarget)
-                            .testTag("btn-search"),
-                    ) {
-                        Icon(
-                            imageVector = if (isSearchOpen) Icons.Rounded.Close else LineGlyphs.Search,
-                            contentDescription = tr("Search conversations", "搜索会话"),
-                            tint = colors.inkReading,
-                            modifier = Modifier.size(style.iconSizes.composer),
-                        )
                     }
-                } else {
-                    Spacer(modifier = Modifier.size(AntigravityDesignTokens.MinTouchTarget))
-                }
-            }
+                },
+                actions = {
+                    if (showSearchAction) {
+                        IconButton(
+                            onClick = { isSearchOpen = !isSearchOpen },
+                            modifier = Modifier
+                                .size(AntigravityDesignTokens.MinTouchTarget)
+                                .testTag("btn-search"),
+                        ) {
+                            Icon(
+                                imageVector = if (isSearchOpen) Icons.Rounded.Close else LineGlyphs.Search,
+                                contentDescription = tr("Search conversations", "搜索会话"),
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(style.iconSizes.androidBar),
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.size(AntigravityDesignTokens.MinTouchTarget))
+                    }
+                },
+            )
 
             KeyboardFriendlyBox(
                 modifier = Modifier

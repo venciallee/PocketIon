@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.platform.SharedIncomingPayload
 import dev.antigravity.android.core.ui.components.PocketIonAttachmentChip
 import dev.antigravity.android.core.ui.components.PocketIonOutlinedChip
+import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -106,7 +107,7 @@ fun formatSharedPayloadForDraft(payload: SharedIncomingPayload): String = buildS
 /**
  * `v2-and-share.dc.html` / `v2-and-share.png` — Android Share into PocketIon (1:1 M3 Expressive):
  * - Clean `#08090A` canvas (never hijacks an existing open conversation)
- * - Top 64dp bar: Drawer (`48dp`), centered Host outlined chip (`32dp r8`), Search (`48dp`)
+ * - Top bar: Drawer, centered Host outlined chip (`32dp r8`), Search
  * - Share hero: greeting eyebrow, `"Shared into a new conversation"` (`28/36sp`), guidance subtitle
  * - Target Project & Branch `32dp r8` outlined chips positioned directly above the composer
  * - Focused expanded `#222326 r=28dp` composer with `2dp` Ion Blue focus ring (`#8EB4FF`),
@@ -293,59 +294,97 @@ fun AndroidShareIntakeScreen(
             .imePadding()
             .testTag("android-share-intake-screen"),
     ) {
-        // 1. Top App Bar (64dp: 48dp drawer · centered 32dp r8 host chip · 48dp search)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(horizontal = spacing.s4),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-        ) {
-            PocketIonTopBarIconButton(
-                icon = Icons.Rounded.Menu,
-                contentDescription = tr("Open navigation drawer", "打开导航抽屉"),
-                onClick = onOpenDrawer,
-                iconSize = style.iconSizes.androidBar,
-                modifier = Modifier.testTag("share-btn-drawer"),
-            )
-
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                PocketIonOutlinedChip(
-                    label = hostLabel,
-                    onClick = { hostMenuExpanded = true },
-                    leadingDotSlot = if (isHostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.NEUTRAL,
-                    showDropdownChevron = true,
-                    contentDescription = tr("Host", "主机"),
-                    modifier = Modifier.testTag("share-chip-host"),
+        // 1. Top bar with the computer in the place of a title
+        PocketIonTopAppBar(
+            title = "",
+            titleStaysInBar = true,
+            navigationIcon = {
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.Menu,
+                    contentDescription = tr("Open navigation drawer", "打开导航抽屉"),
+                    onClick = onOpenDrawer,
+                    iconSize = style.iconSizes.androidBar,
+                    modifier = Modifier.testTag("share-btn-drawer"),
                 )
-                DropdownMenu(
-                    expanded = hostMenuExpanded,
-                    onDismissRequest = { hostMenuExpanded = false },
-                    containerColor = colors.surfaceMenu,
+            },
+            titleContent = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    knownLocalHosts.forEach { host ->
-                        val selected = hostScope is AgentsHostFilterScope.LocalHost &&
-                            hostScope.id == host.instanceId
+                    PocketIonOutlinedChip(
+                        label = hostLabel,
+                        onClick = { hostMenuExpanded = true },
+                        leadingDotSlot = if (isHostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.NEUTRAL,
+                        showDropdownChevron = true,
+                        contentDescription = tr("Host", "主机"),
+                        modifier = Modifier.testTag("share-chip-host"),
+                    )
+                    DropdownMenu(
+                        expanded = hostMenuExpanded,
+                        onDismissRequest = { hostMenuExpanded = false },
+                        containerColor = colors.surfaceMenu,
+                    ) {
+                        knownLocalHosts.forEach { host ->
+                            val selected = hostScope is AgentsHostFilterScope.LocalHost &&
+                                hostScope.id == host.instanceId
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = host.hostname,
+                                        style = type.bodyMedium,
+                                        color = colors.inkReading,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = SolidGlyphs.Laptop,
+                                        contentDescription = null,
+                                        tint = if (selected) colors.statusDone else colors.inkSecondary,
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = colors.statusDone,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                    hostMenuExpanded = false
+                                    coordinator.selectHostScope(
+                                        targetScope = AgentsHostFilterScope.LocalHost(
+                                            id = host.instanceId,
+                                            name = host.hostname,
+                                        ),
+                                        entryPoint = DeviceSwitchEntryPoint.SHARE_INTAKE,
+                                        clickedAtMonotonicMs = clickedAt,
+                                    )
+                                },
+                            )
+                        }
+                        val isCloudScope = hostScope is AgentsHostFilterScope.AntigravityCloud
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = host.hostname,
+                                    text = tr("Antigravity Cloud", "Antigravity 云端"),
                                     style = type.bodyMedium,
                                     color = colors.inkReading,
                                 )
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = SolidGlyphs.Laptop,
+                                    imageVector = SolidGlyphs.Cloud,
                                     contentDescription = null,
-                                    tint = if (selected) colors.statusDone else colors.inkSecondary,
+                                    tint = if (isCloudScope) colors.statusRunning else colors.inkSecondary,
                                 )
                             },
-                            trailingIcon = if (selected) {
+                            trailingIcon = if (isCloudScope) {
                                 {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
@@ -360,64 +399,25 @@ fun AndroidShareIntakeScreen(
                                 val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                 hostMenuExpanded = false
                                 coordinator.selectHostScope(
-                                    targetScope = AgentsHostFilterScope.LocalHost(
-                                        id = host.instanceId,
-                                        name = host.hostname,
-                                    ),
+                                    targetScope = AgentsHostFilterScope.AntigravityCloud,
                                     entryPoint = DeviceSwitchEntryPoint.SHARE_INTAKE,
                                     clickedAtMonotonicMs = clickedAt,
                                 )
                             },
                         )
                     }
-                    val isCloudScope = hostScope is AgentsHostFilterScope.AntigravityCloud
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = tr("Antigravity Cloud", "Antigravity 云端"),
-                                style = type.bodyMedium,
-                                color = colors.inkReading,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = SolidGlyphs.Cloud,
-                                contentDescription = null,
-                                tint = if (isCloudScope) colors.statusRunning else colors.inkSecondary,
-                            )
-                        },
-                        trailingIcon = if (isCloudScope) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = colors.statusDone,
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        onClick = {
-                            val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
-                            hostMenuExpanded = false
-                            coordinator.selectHostScope(
-                                targetScope = AgentsHostFilterScope.AntigravityCloud,
-                                entryPoint = DeviceSwitchEntryPoint.SHARE_INTAKE,
-                                clickedAtMonotonicMs = clickedAt,
-                            )
-                        },
-                    )
                 }
-            }
-
-            PocketIonTopBarIconButton(
-                icon = LineGlyphs.Search,
-                contentDescription = tr("Search", "搜索"),
-                onClick = onOpenSearch,
-                iconSize = style.iconSizes.composer,
-                modifier = Modifier.testTag("share-btn-search"),
-            )
-        }
+            },
+            actions = {
+                PocketIonTopBarIconButton(
+                    icon = LineGlyphs.Search,
+                    contentDescription = tr("Search", "搜索"),
+                    onClick = onOpenSearch,
+                    iconSize = style.iconSizes.androidBar,
+                    modifier = Modifier.testTag("share-btn-search"),
+                )
+            },
+        )
 
         // 2. Share Context Hero (`v2-and-share.png`: top ~46dp below bar, left/right 20dp)
         Spacer(modifier = Modifier.height(spacing.s40))
