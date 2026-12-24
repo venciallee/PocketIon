@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -27,10 +26,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import kotlinx.coroutines.CoroutineScope
+import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** How Home's lists and its greeting change. */
@@ -74,17 +72,6 @@ internal object HomeListTiming {
         HomeMotion.NONE -> 0
     }
 }
-
-private object UnscaledMotion : MotionDurationScale {
-    override val scaleFactor: Float get() = 1f
-}
-
-/**
- * Remove animations sets the system's animator scale to 0, and Compose then skips every animation.
- * The 200 ms fade that takes the place of movement has to keep its length.
- */
-internal suspend fun <T> withUnscaledMotion(block: suspend CoroutineScope.() -> T): T =
-    withContext(UnscaledMotion, block)
 
 /**
  * Where rows that left are drawn while they fold: each stays behind the row it stood behind.
