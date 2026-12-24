@@ -142,6 +142,7 @@ import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.android.ui.review.ImplementationPlanReviewScreen
 import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
+import dev.antigravity.android.ui.time.ProvidePageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CapabilityNoticeEvent
 import dev.antigravity.shared.model.ActionFeedback
@@ -1138,7 +1139,8 @@ fun AntigravityAppRoot(
     val latestIsDrawerOpen by rememberUpdatedState(isDrawerOpen)
     val latestCanSwipeOpen by rememberUpdatedState(canSwipeOpenDrawer)
 
-    AntigravityTheme(
+    // One clock for the page on the screen, its drawer and its sheets.
+    ProvidePageNow { AntigravityTheme(
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
@@ -2269,7 +2271,7 @@ fun AntigravityAppRoot(
                 }
             }
         }
-    }
+    } }
 }
 
 private fun routeForVerifyScene(scene: EsddVerifySceneCase): AppRoute = when (scene) {
