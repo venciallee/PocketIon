@@ -742,10 +742,10 @@ public struct PocketIonAttachmentChip: View {
 
 /// Reusable collapsible disclosure card matching Board 157 (`157_动效_展开_折叠`):
 /// - Header stays anchored; chevron rotates `180°` (`chevronRotate`: `200ms ease-in-out`).
-/// - Expand springs (`expandHeight`: `0.32 / 0.90`); collapse returns cleanly (`collapseHeight`: `0.24 / 1.0`).
+/// - Expand springs (`expandHeight`); collapse returns cleanly (`collapseHeight`).
 /// - Optional always-visible header strip (e.g., risk token pills `rm -rf`, `sudo` per Board 157)
 ///   and optional collapsed preview fade mask with `"Show all N lines"` pill.
-/// - Reduce Motion snaps height and cross-fades `120ms`.
+/// - Reduce Motion snaps height and takes the one fade.
 public struct PocketIonDisclosureCard<Header: View, ExpandedContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
