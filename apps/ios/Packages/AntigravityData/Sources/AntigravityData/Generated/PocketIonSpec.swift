@@ -77,6 +77,21 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Sheet {
+        /// The search field in its header
+        public static let field: CGFloat = 44
+        /// Header to what is under it
+        public static let underHeader: CGFloat = 16
+        /// Above what stays at the bottom
+        public static let pinnedTop: CGFloat = 8
+        /// Under what stays at the bottom
+        public static let pinnedBottom: CGFloat = 16
+        /// The list fades out above it over
+        public static let pinnedFade: CGFloat = 28
+        /// A list opens as high as its rows up to here, else half. Android: half, from Material
+        public static let fittedMax: CGFloat = 440
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
@@ -84,6 +99,8 @@ public enum PocketIonSpec {
     public enum Limit {
         /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
         public static let pinned: Int = 5
+        /// Grey rows while a list comes
+        public static let skeletonRows: Int = 5
     }
 
     /// 0xRRGGBB
@@ -452,6 +469,10 @@ public enum PocketIonWords {
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
+    /// The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out
+    public static func didntAnswer(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) didn’t answer.", "\(what) 没有回应。") }
+    /// Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading…
+    public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
     /// 7, 99+

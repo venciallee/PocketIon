@@ -206,9 +206,19 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| Sheet | iPhone | Android | Name |
+|---|---|---|---|
+| The search field in its header | 44 | 56 | `Sheet.field` |
+| Header to what is under it | 16 | 16 | `Sheet.underHeader` |
+| Above what stays at the bottom | 8 | 8 | `Sheet.pinnedTop` |
+| Under what stays at the bottom | 16 | 24 | `Sheet.pinnedBottom` |
+| The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
+| A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
+Grey rows while a list comes: 5 (`Limit.skeletonRows`).
 
 ## Colours
 
@@ -465,6 +475,8 @@ That is iPhone. Android has the ripple.
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
+| {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
+| Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 
 ## Time and numbers

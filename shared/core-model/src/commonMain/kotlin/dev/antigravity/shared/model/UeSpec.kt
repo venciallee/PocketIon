@@ -76,6 +76,19 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Sheet {
+        /** The search field in its header */
+        public const val FIELD: Int = 56
+        /** Header to what is under it */
+        public const val UNDER_HEADER: Int = 16
+        /** Above what stays at the bottom */
+        public const val PINNED_TOP: Int = 8
+        /** Under what stays at the bottom */
+        public const val PINNED_BOTTOM: Int = 24
+        /** The list fades out above it over */
+        public const val PINNED_FADE: Int = 28
+    }
+
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 
@@ -83,6 +96,8 @@ public object UeSpec {
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
+        /** Grey rows while a list comes */
+        public const val SKELETON_ROWS: Int = 5
     }
 
     /** 0xAARRGGBB */
@@ -431,6 +446,10 @@ public object UeWords {
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
+    /** The second line when it is there but nothing came back. what: its name. Not: Host didn’t answer, Request timed out */
+    public fun didntAnswer(what: String, language: AppLanguage): String = language.t("${what} didn’t answer.", "${what} 没有回应。")
+    /** Only read aloud, while grey bars show. what: artifacts · 产物. Not: Loading… */
+    public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
     /** 7, 99+ */
