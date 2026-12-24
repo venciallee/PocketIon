@@ -169,6 +169,73 @@ final class MarkdownHTMLTagsTests: XCTestCase {
         )
     }
 
+    /// An outer tag that isn't closed yet doesn't end where a tag inside it does.
+    func testAnInnerCloseLeavesTheOuterTagOpen() {
+        XCTAssertEqual(outline("<blockquote>\n<blockquote>\na\n</blockquote>\nb"), ["quote(quote(p a); p b)"])
+        XCTAssertEqual(outline("<blockquote><blockquote>a</blockquote>b"), ["quote(quote(p a); p b)"])
+        XCTAssertEqual(outline("<blockquote>\n<blockquote>\na\n</blockquote>\nb\n</blockquote"), ["quote(quote(p a); p b)"])
+        XCTAssertEqual(outline("<blockquote>\n<blockquote>\na\n</blockquote>\nb\n</blockquote >\nc"), ["quote(quote(p a); p b)", "p c"])
+        XCTAssertEqual(outline("<details>\n<details>\na\n</details>\nb"), ["fold Details (fold Details (p a); p b)"])
+        XCTAssertEqual(outline("<details>\n<details>\na\n</details>\nb\n</details"), ["fold Details (fold Details (p a); p b)"])
+        XCTAssertEqual(outline("<pre>a\n<pre>b</pre>\nc"), ["code[] a\n<pre>b</pre>\nc"])
+    }
+
+    func testCodeKeepsWhatFollowsItsClose() {
+        XCTAssertEqual(outline("<pre><code>a</code>\nb"), ["code[] a</code>\nb"])
+        XCTAssertEqual(outline("<pre><code>a</code>\nb</pre>\nc"), ["code[] a</code>\nb", "p c"])
+        // The closing tags themselves don't show while they arrive.
+        for cut in ["</code", "</code>", "</code><", "</code></pr", "</code></pre", "</code></pre>", "</code>\n</p"] {
+            XCTAssertEqual(outline("<pre><code>a" + cut), ["code[] a"], cut)
+        }
+    }
+
+    func testAReplyCutAnywhereKeepsTheTextThatArrived() {
+        let reply = """
+        ALPHA
+
+        <blockquote>
+        BRAVO
+        <blockquote>
+        <p>CHARLIE</p>
+        </blockquote>
+        DELTA
+
+        ```
+        </blockquote> ECHO
+        ```
+
+        - FOXTROT
+        </blockquote>
+        GOLF
+
+        <details><summary>HOTEL</summary>
+        <details>
+        INDIA
+        </details>
+        JULIETT
+        <blockquote><blockquote>KILO</blockquote>LIMA</blockquote>
+        </details>
+        <pre><code>MIKE</code>
+        NOVEMBER
+        </pre>
+        OSCAR
+        """
+        for length in 1...reply.count {
+            let cut = String(reply.prefix(length))
+            let shown = outline(cut).joined(separator: "\n")
+            let words = cut.replacingOccurrences(of: "<[^>]*>?", with: " ", options: .regularExpression)
+                .split { !$0.isLetter }
+            var from = shown.startIndex
+            for word in words {
+                guard let found = shown.range(of: word, range: from..<shown.endIndex) else {
+                    XCTFail("\(word) is missing after \(cut.suffix(20).debugDescription): \(shown)")
+                    return
+                }
+                from = found.upperBound
+            }
+        }
+    }
+
     // MARK: - Figures
 
     func testPicturesAndCaptionsOfAFigure() {
@@ -349,6 +416,7 @@ final class MarkdownHTMLTagsTests: XCTestCase {
         let picture = "<img src=\"a.png\">"
         for (start, sample) in [
             ("", "<p>a</p>"), ("", "<div><p>a</p></div>"), ("", "<h2>t</h2><p>a</p>"), ("", "text <p>"), ("", "<b>"), ("", "<code>"),
+            ("", "<blockquote><blockquote>a</blockquote>"),
             ("", "<figure>\(picture)"), ("", "<figure>\(picture)</figure>"), ("", "<figure>\(picture)<figcaption>a"), ("", "<figure\n"),
             ("<figure>", "text \(picture) "), ("<figure>", "\(picture)\n\ntext\n\n"), ("<figure>", "<figcaption>a</figcaption>"),
             ("<figure>", "<figcaption>a"), ("<figure>", "<blockquote>a</blockquote>"), ("<figure>", "a <img ")

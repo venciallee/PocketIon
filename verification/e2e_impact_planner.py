@@ -8,6 +8,8 @@ deterministic verification plan:
   - Releases (发版): ALWAYS enforces 100% FULL E2E across all gates (Gate 0..5, all 6 XCUITests,
     Live App Connect-RPC handshake, all 13 Simulator screens, full 16-case / 13-screen ESDD, and
     full KMP verification).
+  - A PR that only sets the version is a normal PR: it runs what its files need. The full suite runs
+    once before the submission instead (`batch-e2e.yml` mode=release, checked by `ios-appstore-ops.yml`).
   - Conservative safety fallback: core shared/architecture files, build config, CI runner scripts,
     or unmapped Swift/iOS source files automatically escalate to FULL verification so regressions
     never slip through.
@@ -815,8 +817,13 @@ def detect_release_triggers(
     labels: list[str] | None = None,
     title_or_commit: str = "",
     version_bump_detected: bool = False,
+    pr_fast: bool = False,
 ) -> tuple[bool, list[str]]:
-    """Returns (is_release, reasons) indicating whether mandatory FULL Release E2E must run."""
+    """Returns (is_release, reasons) indicating whether mandatory FULL Release E2E must run.
+
+    On the PR fast lane a version bump and its `chore(release):` title are no release: only a label,
+    a `[release]` / `[full-e2e]` marker or a release branch asks for the full suite there.
+    """
     reasons: list[str] = []
     fm = (force_mode or "auto").strip().lower()
     if fm == "release":
@@ -844,11 +851,11 @@ def detect_release_triggers(
     if (
         "[release]" in lower_text
         or "[full-e2e]" in lower_text
-        or re.match(r"^(release|chore\(release\))(\(.+\))?:", lower_text)
+        or (not pr_fast and re.match(r"^(release|chore\(release\))(\(.+\))?:", lower_text))
     ):
         reasons.append(f"Release/Full-E2E marker in PR title or commit message (`{text[:80]}`)")
 
-    if version_bump_detected:
+    if version_bump_detected and not pr_fast:
         reasons.append("App version bump (`MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`) detected in diff")
 
     return (len(reasons) > 0), reasons
@@ -922,6 +929,7 @@ def build_verification_plan(
         labels=labels,
         title_or_commit=title_or_commit,
         version_bump_detected=version_bump_detected,
+        pr_fast=pr_fast,
     )
 
     escalation_reasons: list[str] = list(release_reasons)
@@ -1701,7 +1709,26 @@ def run_self_tests() -> None:
     p24b = build_verification_plan(changed_files=["docs/README.md"], pr_fast=True, ui_smoke=True)
     assert p24b["gates"]["needsMacOS"] and p24b["gates"]["iosSimulatorMode"] == "scoped"
 
-    print("✓ e2e_impact_planner self-test PASSED (24/24 scenarios + PR-fast lane + Watch/Android scoping + 8/8 release triggers + compat-guardrails scoping + XCUITest parity verified)")
+    # 25. A PR that sets the version runs what its files need, not the release suite; every explicit marker still does
+    bump = {
+        "changed_files": ["VERSION", "project.yml", "apps/android/app/build.gradle.kts"],
+        "pr_fast": True,
+        "version_bump_detected": True,
+    }
+    p25 = build_verification_plan(**bump, title_or_commit="chore(release): set the app version to 1.2.3")
+    assert p25["mode"] == "pr-fast" and not p25["isRelease"]
+    assert p25["gates"]["gate1SwiftDataTests"] and p25["gates"]["iosSimulatorMode"] == "build-only"
+    assert p25["gates"]["needsAndroid"] and not p25["gates"]["androidEmulatorE2E"]
+    assert not p25["gates"]["runWatchOSSim"] and not p25["gates"]["runKmpIosXcframework"]
+    for marker in (
+        {"labels": ["release"]},
+        {"title_or_commit": "chore(release): set the app version to 1.2.3 [full-e2e]"},
+        {"head_ref": "release/v1.2.3"},
+        {"base_ref": "release/1.2"},
+    ):
+        assert build_verification_plan(**bump, **marker)["isRelease"], f"{marker} must run the full suite"
+
+    print("✓ e2e_impact_planner self-test PASSED (25/25 scenarios + PR-fast lane + Watch/Android scoping + 8/8 release triggers + compat-guardrails scoping + XCUITest parity verified)")
 
 
 def main() -> int:
