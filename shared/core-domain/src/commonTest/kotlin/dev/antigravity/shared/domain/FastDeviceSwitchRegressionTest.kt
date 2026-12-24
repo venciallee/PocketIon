@@ -11,6 +11,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.WorkspaceInfo
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
+import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ReadTtlPolicy
@@ -27,7 +28,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
@@ -287,6 +288,20 @@ class FastDeviceSwitchRegressionTest {
         }
     }
 
+    /** Waits until the most recent device switch has finished its own sync with the target. */
+    private suspend fun awaitLatestSwitchReady(coordinator: AntigravityCoreCoordinator) {
+        val finished = withTimeoutOrNull(10_000) {
+            while (coordinator.deviceSwitchTelemetry.latestRecord()?.latestReadyMs == null) {
+                delay(10)
+            }
+        }
+        assertNotNull(
+            finished,
+            "The switch did not finish: ${coordinator.deviceSwitchTelemetry.latestRecord()}, " +
+                "state=${coordinator.connectionState.value.targetVerificationState}",
+        )
+    }
+
     @Test
     fun testRapidABASwitchRepeatedClicksAndStaleResponseIsolation() = runTest {
         withContext(Dispatchers.Default) {
@@ -393,14 +408,10 @@ class FastDeviceSwitchRegressionTest {
             val countAfterFirstA = coordinator.deviceSwitchTelemetry.records.value.size
             coordinator.selectHostScope(scopeA, entryPoint = DeviceSwitchEntryPoint.HOME_MENU)
             assertEquals(countAfterFirstA, coordinator.deviceSwitchTelemetry.records.value.size, "Repeated click on same target must be idempotent")
-            // Let A's summaries land (and so fill the micro-cache) before leaving A. selectHostScope only
-            // starts that fetch, and leaving A while it is still in flight cancels it by design, so the
-            // return to A would legitimately refetch.
-            withTimeout(3_000) {
-                while (coordinator.syncState.value.summaries.none { it.cascadeId == "cas-a-live" }) {
-                    delay(10)
-                }
-            }
+            // Let the switch's own fetch of A finish (and so fill the micro-cache) before leaving A: leaving
+            // while it is in flight cancels it by design, so the return to A would legitimately refetch.
+            // A's summaries being visible is not enough, because the handshake already loaded them once.
+            awaitLatestSwitchReady(coordinator)
 
             // Rapid A -> B -> B (repeated) -> A while B is still in flight
             coordinator.selectHostScope(scopeB, entryPoint = DeviceSwitchEntryPoint.HOME_MENU)
@@ -409,11 +420,13 @@ class FastDeviceSwitchRegressionTest {
 
             // Release late Host B response after we already returned to A
             lateHostBGate.complete(Unit)
+            awaitLatestSwitchReady(coordinator)
             delay(250)
 
             assertEquals(scopeA, coordinator.connectionState.value.selectedHostScope)
             assertEquals(hostAUuid, coordinator.connectionState.value.activeHost?.instanceId)
             assertEquals("local:$hostAUuid|$hostAName", prefs.getString("antigravity.kmp.selectedHostScope.v1"))
+            assertEquals(hostAUuid, coordinator.connectionStore.activeClient()?.currentResolvedInstanceUuid())
             assertTrue(coordinator.verifyMutationTargetBinding(expectedInstanceUuid = hostAUuid))
             // Read micro-cache preserved across A->B->A (A's cache wasn't globally wiped!)
             // Fetches beyond the first two are only legitimate once A's completed-summaries entry has
@@ -429,6 +442,65 @@ class FastDeviceSwitchRegressionTest {
                 "A->B->A must not repeatedly nuke A's micro-cache (aFetches=$aFetches, gapsMs=$aFetchGapsMs)",
             )
         }
+    }
+
+    /** Runs [duringNextWrite] once, after a write has started and before its value lands. */
+    private class InterruptiblePreferencesStore : KeyValuePreferencesStore {
+        private val saved = InMemoryPreferencesStore()
+        var duringNextWrite: (() -> Unit)? = null
+
+        override fun getString(key: String): String? = saved.getString(key)
+
+        override fun putString(key: String, value: String?) {
+            duringNextWrite?.also { duringNextWrite = null }?.invoke()
+            saved.putString(key, value)
+        }
+    }
+
+    private fun connectionStoreSavingTo(preferences: KeyValuePreferencesStore): ConnectionDomainStore =
+        AntigravityCoreCoordinator(
+            preferencesStore = preferences,
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        ).connectionStore
+
+    @Test
+    fun testDelayedScopeWriteDoesNotReplaceTheNewerSelection() {
+        val scopeA = AgentsHostFilterScope.LocalHost(hostAUuid, hostAName)
+        val scopeB = AgentsHostFilterScope.LocalHost(hostBUuid, hostBName)
+        val preferences = InterruptiblePreferencesStore()
+        val connectionStore = connectionStoreSavingTo(preferences)
+
+        val generationB = connectionStore.selectHostScope(scopeB, persistSynchronously = false)
+        preferences.duringNextWrite = { connectionStore.selectHostScope(scopeA) }
+
+        val committed = connectionStore.persistSelectedHostScopePreference(scopeB, expectedSelectionGeneration = generationB)
+
+        assertEquals(scopeA, connectionStore.state.value.selectedHostScope)
+        assertEquals("local:$hostAUuid|$hostAName", preferences.getString("antigravity.kmp.selectedHostScope.v1"))
+        assertFalse(committed, "B was replaced while it was being saved")
+    }
+
+    @Test
+    fun testRemovingTheSelectedHostDoesNotReplaceASelectionMadeMeanwhile() = runTest {
+        val scopeA = AgentsHostFilterScope.LocalHost(hostAUuid, hostAName)
+        val hostA = RemoteHostInstance(hostAUuid, hostAName, "2.40.0", RemoteConnectionChannel.CLOUD_RELAY, "https://antigravity.google.com/r/$hostAUuid", isOnline = true)
+        val hostB = RemoteHostInstance(hostBUuid, hostBName, "2.40.0", RemoteConnectionChannel.CLOUD_RELAY, "https://antigravity.google.com/r/$hostBUuid", isOnline = false)
+        val preferences = InterruptiblePreferencesStore()
+        val connectionStore = connectionStoreSavingTo(preferences)
+        connectionStore.seedVerificationConnection(activeHost = hostA, knownHosts = listOf(hostA, hostB))
+        connectionStore.selectHostScope(AgentsHostFilterScope.LocalHost(hostBUuid, hostBName))
+        // Removing B falls back to A. The user picks the cloud while that fallback is being saved.
+        preferences.duringNextWrite = {
+            assertEquals(scopeA, connectionStore.state.value.selectedHostScope)
+            connectionStore.selectHostScope(AgentsHostFilterScope.AntigravityCloud)
+        }
+
+        connectionStore.deleteOfflineHost(hostBUuid, isVerificationMode = true)
+
+        assertEquals(AgentsHostFilterScope.AntigravityCloud, connectionStore.state.value.selectedHostScope)
+        assertEquals("cloud", preferences.getString("antigravity.kmp.selectedHostScope.v1"))
     }
 
     @Test

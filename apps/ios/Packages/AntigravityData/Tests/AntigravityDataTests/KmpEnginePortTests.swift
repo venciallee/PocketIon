@@ -975,7 +975,8 @@ final class KmpEnginePortTests: XCTestCase {
         store.composerDraftText = "Who is the most violent"
         store.sendCurrentDraft()
 
-        for _ in 0..<40 {
+        // The error appears only after several outbox reads and writes on disk, so allow for a busy machine.
+        for _ in 0..<400 {
             if store.stepLoadErrorText != nil { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -999,7 +1000,7 @@ final class KmpEnginePortTests: XCTestCase {
         // Preserves user's unrelated composer draft immediately
         XCTAssertEqual(store.composerDraftText, "Keep my draft!")
 
-        for _ in 0..<40 {
+        for _ in 0..<400 {
             if store.activeCascadeId == recoveredId { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
@@ -2128,7 +2129,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.isNetworkExpensiveOrConstrained = false
         store.isNetworkConstrained = false
         store.scheduleConversationPreload()
-        for _ in 0..<60 {
+        for _ in 0..<400 {
             let calls = await double.preloadCalls
             if calls.contains(localCid) && !(store.stepsByCascadeId[localCid] ?? []).isEmpty {
                 break
@@ -2139,15 +2140,16 @@ final class KmpEnginePortTests: XCTestCase {
         XCTAssertTrue(preloadsOnWifi.contains(localCid), "Wi-Fi Cloud Relay preload must warm recent local Mac conversation")
         XCTAssertFalse(preloadsOnWifi.contains(cloudCid), "Cloud Relay preload must never speculatively fetch Cloud conversations")
 
-        // Wait briefly for disk write, then take Mac offline and verify offline opening serves cached steps with zero error
+        // Wait for the disk write, then take Mac offline and verify offline opening serves cached steps with zero error
+        await store.waitForPendingStepsPersistenceForTesting(for: localCid)
         let diskCached = await projectionStore.loadProjectedSteps(cascadeId: localCid)
         XCTAssertEqual(diskCached.count, 2)
         await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
         XCTAssertFalse(store.isLocalHostOnline(instanceId: darkRayUuid, hostname: "mbp01a2b3c-dark-ray"))
         store.stepsByCascadeId.removeValue(forKey: localCid)
         store.selectCascade(localCid)
-        for _ in 0..<60 where (store.stepsByCascadeId[localCid] ?? []).isEmpty {
-            try await Task.sleep(nanoseconds: 20_000_000)
+        for _ in 0..<400 where (store.stepsByCascadeId[localCid] ?? []).isEmpty {
+            try await Task.sleep(nanoseconds: 25_000_000)
         }
         XCTAssertEqual(store.stepsByCascadeId[localCid]?.count, 2)
         XCTAssertNil(store.stepLoadErrorText)

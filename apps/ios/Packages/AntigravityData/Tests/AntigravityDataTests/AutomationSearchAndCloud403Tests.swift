@@ -1477,14 +1477,17 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertEqual(afterCreate.create, 1, "ManageSidecar CREATE must execute once")
         XCTAssertEqual(afterCreate.enable, 0, "Must skip redundant ManageSidecar ENABLE when CREATE confirms enabled")
 
-        // Let background post-create silent refresh settle before measuring Run Now RPC counts.
-        try? await Task.sleep(nanoseconds: 120_000_000)
+        // Let the background post-create silent refresh finish before measuring Run Now RPC counts.
+        for _ in 0..<400 where store.lastAutomationsSyncAt == nil {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertNotNil(store.lastAutomationsSyncAt, "The post-create silent refresh must finish")
         let beforeRun = counter.snapshot()
 
         // 3. Run Now must fire ManageSidecar(RUN_NOW) and detect the new run via single-sidecar GetSidecarEvents
         //    without running a full GetSidecars or ListTriggers sweep.
         store.triggerAutomationNow("water-reminder-1")
-        for _ in 0..<40 {
+        for _ in 0..<400 {
             if store.automations.first(where: { $0.id == "water-reminder-1" })?.lastRunCascadeId == "cas-water-run-1" {
                 break
             }

@@ -3643,15 +3643,22 @@ public struct CascadeChatViewController: View {
             scrollBookkeeping.cancelAllTasks()
             isLoadingOlderMessages = false
             isPullRefreshing = false
-            isTimelineContentScrollable = true
             scrollBookkeeping.isUserScrolling = false
             scrollBookkeeping.isScrollPhaseIdle = true
-            scrollBookkeeping.isAutoScrollPinnedSnapshot = true
-            store.isAutoScrollPinnedToBottom = true
-            scrollOverlayState.isLiveLineVisible = false
-            scrollOverlayState.unreadTailMessageCount = 0
-            scrollBookkeeping.lastUnreadTrackingCascadeId = store.activeCascadeId
-            scrollBookkeeping.lastUnreadTrackingSteps = store.activeSteps
+            // This also runs when a screen on top of the chat closes. The list is still where the reader
+            // left it then, so only a newly opened conversation starts at the newest message.
+            let isBackAtReadingPosition = hasSettledInitialScroll
+                && anchoredCascadeId == store.activeCascadeId
+                && windowStateCascadeId == store.activeCascadeId
+            if !isBackAtReadingPosition {
+                isTimelineContentScrollable = true
+                scrollBookkeeping.isAutoScrollPinnedSnapshot = true
+                store.isAutoScrollPinnedToBottom = true
+                scrollOverlayState.isLiveLineVisible = false
+                scrollOverlayState.unreadTailMessageCount = 0
+                scrollBookkeeping.lastUnreadTrackingCascadeId = store.activeCascadeId
+                scrollBookkeeping.lastUnreadTrackingSteps = store.activeSteps
+            }
             if windowStateCascadeId != store.activeCascadeId {
                 windowStateCascadeId = store.activeCascadeId
                 anchoredTopItemId = nil
@@ -3719,6 +3726,22 @@ public struct CascadeChatViewController: View {
             return
         }
         dismissChatKeyboard()
+        scrollBookkeeping.isUserScrolling = false
+        scrollBookkeeping.isScrollPhaseIdle = true
+        // A chat that follows its newest message goes to it again on return, also when it grew in the meantime.
+        if !store.activeRoute.coversOpenChat || store.isAutoScrollPinnedToBottom {
+            forgetReadingPosition()
+        }
+        Task { @MainActor in
+            if case .cascadeChat = store.activeRoute {
+                return
+            }
+            store.stopLiveChatStream()
+        }
+    }
+
+    /// Makes the next opening of a conversation start at its newest message.
+    private func forgetReadingPosition() {
         anchoredCascadeId = nil
         windowStateCascadeId = ""
         anchoredTopItemId = nil
@@ -3729,14 +3752,6 @@ public struct CascadeChatViewController: View {
         scrollBookkeeping.hasSettledInitialScrollSnapshot = false
         scrollBookkeeping.initialSettleSnapCount = 0
         scrollBookkeeping.latestScrollLayoutSnapshot = .empty
-        scrollBookkeeping.isUserScrolling = false
-        scrollBookkeeping.isScrollPhaseIdle = true
-        Task { @MainActor in
-            if case .cascadeChat = store.activeRoute {
-                return
-            }
-            store.stopLiveChatStream()
-        }
     }
 
     private func applyChatSheetModifiers<Content: View>(_ content: Content) -> some View {

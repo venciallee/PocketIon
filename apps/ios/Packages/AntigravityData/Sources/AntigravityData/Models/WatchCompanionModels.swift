@@ -1458,6 +1458,24 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
     /// Compares semantic snapshot content while ignoring `generatedAt`, so `WatchConnectivityBridge`
     /// deduplicates identical bursts without suppressing real device online/offline or session updates.
     public func contentEquals(_ other: WatchCompanionSnapshot) -> Bool {
+        withoutClock.hasSameContent(as: other.withoutClock)
+    }
+
+    /// Leaves out what changes with time alone and is not shown on the Watch. Compared as it is, a sent
+    /// message or a pending approval would look new on every check and wake the Watch each time.
+    private var withoutClock: WatchCompanionSnapshot {
+        var copy = self
+        copy.activeApproval?.relativeTimeLabel = ""
+        for idx in copy.sessions.indices {
+            copy.sessions[idx].pendingApproval?.relativeTimeLabel = ""
+        }
+        for idx in copy.queuedMessageStatuses.indices {
+            copy.queuedMessageStatuses[idx].updatedAt = .distantPast
+        }
+        return copy
+    }
+
+    private func hasSameContent(as other: WatchCompanionSnapshot) -> Bool {
         version == other.version
             && activeDeviceId == other.activeDeviceId
             && activeDeviceName == other.activeDeviceName
@@ -1470,6 +1488,162 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
             && activeApproval == other.activeApproval
             && preferredLanguageCode == other.preferredLanguageCode
             && queuedMessageStatuses == other.queuedMessageStatuses
+    }
+
+    /// Compares only the lightweight metadata that matters when the Watch app is not actively open
+    /// (devices, host/phone reachability, pending approvals, queued delivery statuses, and per-session
+    /// status/step progress), ignoring streaming `recentMessages`, `artifactSummary`, and `changes`
+    /// churn so background `updateApplicationContext` never wakes Watch on every streaming token.
+    public func backgroundContextEquals(_ other: WatchCompanionSnapshot) -> Bool {
+        withoutClock.hasSameBackgroundContext(as: other.withoutClock)
+    }
+
+    private func hasSameBackgroundContext(as other: WatchCompanionSnapshot) -> Bool {
+        guard version == other.version
+            && activeDeviceId == other.activeDeviceId
+            && activeDeviceName == other.activeDeviceName
+            && activeDeviceKind == other.activeDeviceKind
+            && activeDeviceOnline == other.activeDeviceOnline
+            && showsAllHosts == other.showsAllHosts
+            && phoneOnline == other.phoneOnline
+            && devices == other.devices
+            && activeApproval == other.activeApproval
+            && preferredLanguageCode == other.preferredLanguageCode
+            && queuedMessageStatuses == other.queuedMessageStatuses
+            && sessions.count == other.sessions.count else {
+            return false
+        }
+        for (lhs, rhs) in zip(sessions, other.sessions) {
+            if lhs.cascadeId != rhs.cascadeId
+                || lhs.title != rhs.title
+                || lhs.status != rhs.status
+                || lhs.isCloud != rhs.isCloud
+                || lhs.currentStepIndex != rhs.currentStepIndex
+                || lhs.totalSteps != rhs.totalSteps
+                || lhs.statusSubtitle != rhs.statusSubtitle
+                || lhs.hasUnread != rhs.hasUnread
+                || lhs.hostName != rhs.hostName
+                || lhs.hostOnline != rhs.hostOnline
+                || lhs.pendingApproval != rhs.pendingApproval {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// True when the snapshot has a user-visible state transition that warrants pushing to a
+    /// backgrounded Watch immediately (new/resolved approval, a task that stopped, device/network
+    /// connectivity shift, or queued Watch message status change).
+    public func hasUrgentBackgroundTransition(from previous: WatchCompanionSnapshot?) -> Bool {
+        guard let previous else { return true }
+        return withoutClock.hasUrgentTransition(from: previous.withoutClock)
+    }
+
+    private func hasUrgentTransition(from previous: WatchCompanionSnapshot) -> Bool {
+        if activeApproval != previous.activeApproval
+            || activeDeviceId != previous.activeDeviceId
+            || activeDeviceOnline != previous.activeDeviceOnline
+            || showsAllHosts != previous.showsAllHosts
+            || phoneOnline != previous.phoneOnline
+            || queuedMessageStatuses != previous.queuedMessageStatuses {
+            return true
+        }
+        let prevStatusById = previous.statusByCascadeId
+        let nextStatusById = statusByCascadeId
+        for (cid, nextStatus) in nextStatusById {
+            let prevStatus = prevStatusById[cid]
+            guard prevStatus != nextStatus else { continue }
+            // A task that stops running may be the last thing iPhone sees before it is suspended.
+            if prevStatus == .running || prevStatus == .waitingApproval
+                || nextStatus == .waitingApproval || nextStatus == .done || nextStatus == .error {
+                return true
+            }
+        }
+        for (cid, prevStatus) in prevStatusById where nextStatusById[cid] == nil {
+            if prevStatus == .waitingApproval || prevStatus == .running {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// The same session listed twice must not crash the iPhone app, so the first one counts.
+    private var statusByCascadeId: [String: WatchSessionStatus] {
+        Dictionary(sessions.map { ($0.cascadeId, $0.status) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Compact signature of ONLY the fields rendered by `PocketIonStatusComplication` so
+    /// `WatchAppStore` avoids waking `PocketIonWatchWidgets` when chat messages stream without
+    /// altering any complication display state.
+    public var complicationContentSignature: String {
+        let primaryApproval = activeApproval
+            ?? sessions.first(where: { $0.status == .waitingApproval })?.pendingApproval
+        let waitingCount = sessions.filter { $0.status == .waitingApproval }.count
+        let runningSessions = sessions.filter { $0.status == .running }
+        let doneSessions = sessions.filter { $0.status == .done }
+        let firstRunning = runningSessions.first
+        let firstDone = doneSessions.first
+        return [
+            activeDeviceName,
+            activeDeviceOnline ? "1" : "0",
+            phoneOnline ? "1" : "0",
+            devices.isEmpty ? "1" : "0",
+            preferredLanguageCode ?? "",
+            String(waitingCount),
+            primaryApproval?.id ?? "",
+            primaryApproval?.cascadeTitle ?? "",
+            String(primaryApproval?.stepIndex ?? -1),
+            String(primaryApproval?.totalSteps ?? -1),
+            String(runningSessions.count),
+            firstRunning?.cascadeId ?? "",
+            firstRunning?.title ?? "",
+            String(firstRunning?.currentStepIndex ?? -1),
+            String(firstRunning?.totalSteps ?? -1),
+            String(doneSessions.count),
+            firstDone?.cascadeId ?? "",
+            firstDone?.title ?? ""
+        ].joined(separator: "|")
+    }
+
+    /// The part of `complicationContentSignature` that says what state things are in. Unlike the step
+    /// count or which running task comes first, a change here should reach the watch face at once.
+    public var complicationStatusSignature: String {
+        let approval = activeApproval ?? sessions.first(where: { $0.status == .waitingApproval })?.pendingApproval
+        func count(_ status: WatchSessionStatus) -> String { String(sessions.filter { $0.status == status }.count) }
+        return [
+            activeDeviceName,
+            activeDeviceOnline ? "1" : "0",
+            phoneOnline ? "1" : "0",
+            devices.isEmpty ? "1" : "0",
+            preferredLanguageCode ?? "",
+            approval?.id ?? "",
+            String(approval?.stepIndex ?? -1),
+            count(.waitingApproval),
+            count(.running),
+            count(.done)
+        ].joined(separator: "|")
+    }
+
+    public var hasActiveWork: Bool {
+        activeApproval != nil || sessions.contains { $0.status == .running || $0.status == .waitingApproval }
+    }
+
+    /// Strips heavy chat/artifact/diff details while preserving all list metadata and pending approvals
+    /// for battery-friendly background `updateApplicationContext` delivery.
+    public func strippedForBackgroundContext() -> WatchCompanionSnapshot {
+        var copy = self
+        for idx in copy.sessions.indices {
+            if !copy.sessions[idx].recentMessages.isEmpty
+                || copy.sessions[idx].artifactSummary != nil
+                || copy.sessions[idx].changes != nil
+                || copy.sessions[idx].hasHydratedDetails {
+                copy.sessions[idx].recentMessages = []
+                copy.sessions[idx].artifactSummary = nil
+                copy.sessions[idx].changes = nil
+                copy.sessions[idx].hasHydratedDetails = false
+            }
+        }
+        return copy
     }
 }
 
@@ -2666,7 +2840,7 @@ public enum WatchCompanionProjector {
         for (index, entry) in selectedEntries.enumerated() {
             let summary = entry.summary
             let status = mapStatus(summary.status)
-            let isPrioritySession = entry.isPrimary && (
+            let isPrioritySession = preloadDetailCount > 0 && entry.isPrimary && (
                 (index < preloadDetailCount)
                     || status == .waitingApproval
                     || status == .running

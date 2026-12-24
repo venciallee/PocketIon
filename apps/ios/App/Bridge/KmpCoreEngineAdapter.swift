@@ -321,6 +321,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func markChatOpened(cascadeId: String) {
+        coordinator.markChatOpened(cascadeId: cascadeId)
+    }
+
     public var supportsNativeLiveChatStream: Bool { true }
 
     public func startLiveChatStream(

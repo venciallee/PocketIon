@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -111,6 +112,8 @@ import dev.antigravity.android.ui.chat.AndroidChatSyncDeduplicator
 import dev.antigravity.android.ui.chat.AndroidChatSyncKey
 import dev.antigravity.android.ui.chat.AndroidChatSyncTriggerSource
 import dev.antigravity.android.ui.chat.CascadeChatScreen
+import dev.antigravity.android.ui.chat.ChatPlaceScreen
+import dev.antigravity.android.ui.chat.ChatReadingPlaceKeeper
 import dev.antigravity.android.ui.chat.evaluateAndroidChatSyncTrigger
 import dev.antigravity.android.ui.chat.ConversationActivitySheet
 import dev.antigravity.android.ui.chat.ConversationOverviewSheet
@@ -189,6 +192,16 @@ private sealed interface AppRoute {
     data object Settings : AppRoute
     data object Pairing : AppRoute
     data class CloudRelaySignIn(val targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN) : AppRoute
+}
+
+private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
+    is AppRoute.CascadeChat -> ChatPlaceScreen.Chat(cascadeId)
+    AppRoute.PlanReview,
+    AppRoute.TurnDiffReview,
+    AppRoute.Settings,
+    is AppRoute.RulesAndSkills,
+    -> ChatPlaceScreen.OnTopOfChat
+    else -> ChatPlaceScreen.Elsewhere
 }
 
 private enum class ChatOverlaySheet {
@@ -372,6 +385,10 @@ fun AntigravityAppRoot(
     val drawerAnimJobHolder = remember(initialVerifyScene, initialShowcaseScene) {
         DrawerAnimationJobHolder()
     }
+    val chatReadingPlaceKeeper = remember(initialVerifyScene, initialShowcaseScene) { ChatReadingPlaceKeeper() }
+    val chatPlaceScreen = currentRoute.chatPlaceScreen()
+    // The chat that is being covered is still there when this runs, so it can say where the reader is.
+    SideEffect { chatReadingPlaceKeeper.onScreen(chatPlaceScreen) }
     var showRemoteLinkDialog by remember { mutableStateOf(false) }
     var userExplicitlyOpenedPairing by remember { mutableStateOf(false) }
     var hasAutoOpenedCloudReauth by remember { mutableStateOf(false) }
@@ -1354,6 +1371,7 @@ fun AntigravityAppRoot(
                         Box(modifier = Modifier.fillMaxSize()) {
                             CascadeChatScreen(
                                 coordinator = coordinator,
+                                readingPlaceKeeper = chatReadingPlaceKeeper,
                                 onBack = { navigateBack() },
                                 onOpenDiffReview = { navigateTo(AppRoute.TurnDiffReview) },
                                 onOpenPlanReview = { navigateTo(AppRoute.PlanReview) },
