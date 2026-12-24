@@ -258,6 +258,7 @@ public struct AutomationDetailView: View {
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-detail-screen")
+        .pageNow()
     }
 
     private func navigateBack() {
@@ -543,11 +544,8 @@ public struct AutomationDetailView: View {
 
     @ViewBuilder
     private func recentRunRow(_ run: AutomationRunRecord, for item: AutomationItem) -> some View {
-        let localizedTime = AppLocalizationFormatter.localizeRelativeTime(run.relativeTimeLabel, language: lang)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let rowHeader = localizedTime.isEmpty
-            ? run.status.localizedTitle(for: lang)
-            : localizedTime
+        let status = run.status.localizedTitle(for: lang)
+        let header = TimedText([status], run.at, lang)
         let summaryText = (run.status == .starting && run.summaryText == "Waiting for host to record this run…")
             ? lang.t("Waiting for host to record this run…", "已派发主机，等待运行记录落盘…")
             : run.summaryText
@@ -569,7 +567,7 @@ public struct AutomationDetailView: View {
 
         let rowView = PocketIonListRow(
             leading: leading,
-            title: rowHeader,
+            title: status,
             subtitle: summaryText,
             showsChevron: run.status != .failed || hasLinkedConversation
         ) {
@@ -584,6 +582,7 @@ public struct AutomationDetailView: View {
                 }
             }
         }
+        .title(header)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-run-row-\(run.id)")
 
@@ -610,7 +609,7 @@ public struct AutomationDetailView: View {
                         }
                     } preview: {
                         CompactContextPreviewCard(
-                            title: rowHeader,
+                            title: header.string(),
                             subtitle: summaryText,
                             systemImage: "exclamationmark.triangle.fill",
                             accentSlot: .coral

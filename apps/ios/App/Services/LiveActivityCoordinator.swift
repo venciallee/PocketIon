@@ -403,7 +403,7 @@ public final class LiveActivityCoordinator {
                 return tracked
             }
             let fallback = focusSummary?.updatedAt ?? focusItem.updatedAt
-            let resolved = fallback.timeIntervalSince1970 > 0 ? fallback : now
+            let resolved = PocketIonTime.isKnown(fallback, now: now) ? fallback : now
             runStartTimes[focusItem.cascadeId] = resolved
             return resolved
         }()
@@ -467,6 +467,7 @@ public final class LiveActivityCoordinator {
                 let itemProgress = resolveProgress(item: item, summary: itemSummary, store: store)
                 let itemPhase = phase(for: item.group)
                 let rowJustRead = justReadRowIds.contains(item.cascadeId)
+                let knownUpdatedAt = PocketIonTime.isKnown(item.updatedAt, now: now) ? item.updatedAt : nil
 
                 let subtitle: String
                 let trailingLabel: String
@@ -490,18 +491,17 @@ public final class LiveActivityCoordinator {
                     } else {
                         subtitle = isZh ? "\(itemHost) · 运行中" : "\(itemHost) · running"
                     }
-                    let started = runStartTimes[item.cascadeId] ?? item.updatedAt
-                    let elapsed = max(1, Int(now.timeIntervalSince(started)))
-                    trailingLabel = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
+                    let started = runStartTimes[item.cascadeId] ?? knownUpdatedAt ?? now
+                    trailingLabel = PocketIonTime.clock(max(1, Int(now.timeIntervalSince(started))))
                     finishedAt = nil
                 case .failed:
                     subtitle = isZh ? "\(itemHost) · 失败" : "\(itemHost) · failed"
                     trailingLabel = isZh ? "标为已读" : "Mark read"
-                    finishedAt = item.updatedAt
+                    finishedAt = knownUpdatedAt
                 case .unread:
                     subtitle = isZh ? "\(itemHost) · 新回复" : "\(itemHost) · new reply"
                     trailingLabel = isZh ? "标为已读" : "Mark read"
-                    finishedAt = item.updatedAt
+                    finishedAt = knownUpdatedAt
                 }
 
                 return AntigravityActivityAttributes.AgentSummaryItem(
@@ -523,7 +523,8 @@ public final class LiveActivityCoordinator {
         }()
 
         let elapsedSeconds = startTime.map { max(1, Int(now.timeIntervalSince($0))) } ?? 0
-        let finishedAt: Date? = (focusItem.group == .unread || focusItem.group == .failed) ? focusItem.updatedAt : nil
+        let isFinished = focusItem.group == .unread || focusItem.group == .failed
+        let finishedAt = isFinished && PocketIonTime.isKnown(focusItem.updatedAt, now: now) ? focusItem.updatedAt : nil
 
         let rawState = AntigravityActivityAttributes.ContentState(
             statusRaw: statusRaw(for: focusItem.group),

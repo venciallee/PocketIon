@@ -214,6 +214,7 @@ public struct AutomationsViewController: View {
             await store.refreshAutomationsFromPull()
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .pageNow()
         .task {
             guard isLiveMode else { return }
             store.selectedTab = .automations
@@ -731,8 +732,14 @@ public struct AutomationsViewController: View {
         .accessibilityIdentifier("automations-syncing-indicator")
     }
 
-    private func compactScheduleSubtitle(for item: AutomationItem) -> String {
-        if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty { return item.lastRunText }
+    private func compactScheduleSubtitle(for item: AutomationItem) -> TimedText {
+        if item.needsReview, item.section != .scheduled, !item.lastRunText.isEmpty {
+            return TimedText([item.localizedLastRunText(for: lang)], item.lastRunAt, lang)
+        }
+        return TimedText([scheduleSubtitle(for: item)], nil, lang)
+    }
+
+    private func scheduleSubtitle(for item: AutomationItem) -> String {
         let base: String = {
             let summary = AutomationListPresentation.rowSubtitle(
                 scheduleSummary: item.scheduleSummary,
@@ -764,13 +771,13 @@ public struct AutomationsViewController: View {
                     ? .spinner(isAnimated: true, tint: PocketIonAccentSlot.ionBlue.glyphColor)
                     : .badge(systemName: "clock.fill", slot: .violet),
                 title: item.title,
-                subtitle: compactScheduleSubtitle(for: item),
                 showsChevron: true
             ) {
                 if item.needsReview {
                     PocketIonStatusDot(slot: .amber, diameter: 7)
                 }
             }
+            .subtitle(compactScheduleSubtitle(for: item))
         }
         .buttonStyle(.plain)
         .contentShape(
@@ -797,7 +804,7 @@ public struct AutomationsViewController: View {
         } preview: {
             CompactContextPreviewCard(
                 title: item.title,
-                subtitle: compactScheduleSubtitle(for: item),
+                subtitle: compactScheduleSubtitle(for: item).string(),
                 systemImage: "clock.fill",
                 accentSlot: .violet
             )
@@ -812,9 +819,9 @@ public struct AutomationsViewController: View {
             PocketIonListRow(
                 leading: .badge(systemName: "bolt.fill", slot: item.needsReview ? .amber : .emerald),
                 title: item.title,
-                subtitle: compactScheduleSubtitle(for: item),
                 showsChevron: true
             )
+            .subtitle(compactScheduleSubtitle(for: item))
         }
         .buttonStyle(.plain)
         .contentShape(
@@ -841,7 +848,7 @@ public struct AutomationsViewController: View {
         } preview: {
             CompactContextPreviewCard(
                 title: item.title,
-                subtitle: compactScheduleSubtitle(for: item),
+                subtitle: compactScheduleSubtitle(for: item).string(),
                 systemImage: "bolt.fill",
                 accentSlot: item.needsReview ? .amber : .emerald
             )
@@ -856,13 +863,13 @@ public struct AutomationsViewController: View {
             } label: {
                 PocketIonListRow(
                     leading: .badge(systemName: "clock.fill", slot: .neutral),
-                    title: item.title,
-                    subtitle: compactScheduleSubtitle(for: item)
+                    title: item.title
                 ) {
                     resumeButton(accessibilityIdentifier: "toggle-automation-\(item.id)") {
                         store.resumeAutomation(item.id)
                     }
                 }
+                .subtitle(compactScheduleSubtitle(for: item))
             }
             .buttonStyle(.plain)
         }
@@ -885,7 +892,7 @@ public struct AutomationsViewController: View {
         } preview: {
             CompactContextPreviewCard(
                 title: item.title,
-                subtitle: compactScheduleSubtitle(for: item),
+                subtitle: compactScheduleSubtitle(for: item).string(),
                 systemImage: "clock.fill",
                 accentSlot: .neutral
             )

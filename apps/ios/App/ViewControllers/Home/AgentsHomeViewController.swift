@@ -236,29 +236,28 @@ public struct AgentsHomeViewController: View {
         return item.riskLevel == .high ? action + lang.t(" · risky", " · 高风险") : action
     }
 
-    private func approvalSubtitleText(
+    private func approvalSubtitle(
         for summary: CascadeSummary,
         item: BatchApprovalItem?,
         failureReason: String?
-    ) -> String {
+    ) -> TimedText {
         if let connectionLost = store.connectionLostText(for: summary, lang) {
-            return connectionLost
+            return TimedText([connectionLost], nil, lang)
         }
         if store.approvalNeedsCheck(summary.cascadeId) {
-            return store.approvalCheckProgress(summary.cascadeId).text(lang)
+            return TimedText([store.approvalCheckProgress(summary.cascadeId).text(lang)], nil, lang)
         }
         if let failureReason {
-            return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
+            return TimedText([lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")], nil, lang)
         }
         let isUnverified = store.approvalSyncCoordinator
             .activePendingApprovals(cascadeId: summary.cascadeId)
             .contains(where: \.isStaleUnverified)
         let action = approvalActionPreviewText(for: summary, item: item)
         if isUnverified {
-            return lang.t("\(action) · Verifying status", "\(action) · 状态待确认")
+            return TimedText([lang.t("\(action) · Verifying status", "\(action) · 状态待确认")], nil, lang)
         }
-        let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-        return rel.isEmpty ? action : "\(action) · \(rel)"
+        return TimedText([action], summary.updatedAt, lang)
     }
 
     /// Mark, words and tone of a waiting row.
@@ -267,7 +266,7 @@ public struct AgentsHomeViewController: View {
         return HomeApprovalPicture(
             summary: summary,
             symbolName: approvalBadgeSymbol(for: summary),
-            subtitle: approvalSubtitleText(for: summary, item: item, failureReason: failureReason),
+            subtitle: approvalSubtitle(for: summary, item: item, failureReason: failureReason),
             isRisky: item?.riskLevel == .high
                 && item?.isQuestionOnly == false
                 && !store.approvalNeedsCheck(summary.cascadeId)
@@ -558,6 +557,7 @@ public struct AgentsHomeViewController: View {
         .background(AntigravityTheme.canvasObsidian)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agents-home-screen")
+        .pageNow()
         .onAppear {
             syncSelectedProjectWithLiveStore()
             syncHomePeriodicBranchRefresh()
@@ -821,7 +821,7 @@ public struct AgentsHomeViewController: View {
                 PocketIonGroupedCard {
                     HomeListRow(
                         title: lang.t("Offline Demo · Sample data", "离线演示模式 · 本地示例数据"),
-                        time: lang.t("Pair Host", "配对主机"),
+                        note: lang.t("Pair Host", "配对主机"),
                         minHeight: HomeListMetrics.moreRowHeight
                     ) {
                         HomeDotMark(color: PocketIonAccentSlot.ionBlue.swatchColor)
@@ -1279,17 +1279,15 @@ public struct AgentsHomeViewController: View {
             }
             return selectedHost == .allHosts ? "\(envLabel) · \(fallback)" : fallback
         }()
-        let relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-
         return Button {
             AntigravityHaptics.selection()
             triggerOpenConversation(summary.cascadeId)
         } label: {
             HomeListRow(
                 title: store.displayTitle(for: summary),
-                subtitle: previewText,
+                subtitle: TimedText([previewText], nil, lang),
                 subtitleColor: isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary,
-                time: relTime
+                time: RowTime(id: summary.cascadeId, at: summary.updatedAt, language: lang, leading: PocketIonSpacing.s12)
             ) {
                 HomeDotMark(
                     color: (isError ? PocketIonAccentSlot.coral : .emerald).swatchColor,
@@ -1351,9 +1349,7 @@ public struct AgentsHomeViewController: View {
     private func homeRunningRow(_ summary: CascadeSummary, isAnimated: Bool) -> some View {
         let envLabel = homePlaceLabel(for: summary)
         let rowState = store.homeRunningRowState(for: summary)
-        let subtitle: String = {
-            let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-            if let known = rowState.subtitle(relativeTime: rel, language: lang) { return known }
+        let work: String = {
             if summary.isBackgroundWorking {
                 let bgCount = summary.effectiveRunningBackgroundTaskCount
                 let bgLabel = bgCount == 1
@@ -1369,6 +1365,10 @@ public struct AgentsHomeViewController: View {
             return selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
         }()
 
+        let subtitle = TimedText(summary.updatedAt, lang) { ago in
+            rowState.subtitle(relativeTime: ago ?? "", language: lang) ?? work
+        }
+
         let start: Date? = {
             guard rowState.showsElapsedTime,
                   let turn = store.stepsByCascadeId[summary.cascadeId]?.last(where: { $0.type == .userInput }),
@@ -1381,21 +1381,15 @@ public struct AgentsHomeViewController: View {
             AntigravityHaptics.selection()
             triggerOpenConversation(summary.cascadeId)
         } label: {
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                let elapsed = start.map { date in
-                    let minutes = Int(context.date.timeIntervalSince(date) / 60)
-                    return minutes < 1 ? lang.t("<1m", "不到 1 分钟") : lang.t("\(minutes)m", "\(minutes) 分钟")
-                }
-                HomeListRow(
-                    title: store.displayTitle(for: summary),
-                    subtitle: subtitle,
-                    time: elapsed
-                ) {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: isAnimated && rowState.isAnimated,
-                        size: HomeListMetrics.markSlot
-                    )
-                }
+            HomeListRow(
+                title: store.displayTitle(for: summary),
+                subtitle: subtitle,
+                time: RowTime(id: summary.cascadeId, runningSince: start, language: lang, leading: PocketIonSpacing.s12)
+            ) {
+                AntigravityRunningArcIndicatorView(
+                    isAnimated: isAnimated && rowState.isAnimated,
+                    size: HomeListMetrics.markSlot
+                )
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
@@ -2565,7 +2559,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         let isUnread: Bool
         let isPinned: Bool
         let isArchived: Bool
-        let timestampLabel: String
+        let updatedAt: Date?
         let isSelected: Bool
         var hasPendingInteraction: Bool = false
         var hasFailedSend: Bool = false
@@ -3039,7 +3033,6 @@ public struct AgentsSidebarDrawerPanelView: View {
         let displayOptions = store.displayOptions
         let groupBy = displayOptions.groupBy
         let archivedOnly = displayOptions.archivedOnly
-        let currentLang = lang
 
         if !usesLiveData {
             let pinnedRows: [DrawerConversationRow] = archivedOnly
@@ -3055,7 +3048,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         isUnread: false,
                         isPinned: true,
                         isArchived: false,
-                        timestampLabel: AppLocalizationFormatter.localizeRelativeTime("1h", language: currentLang),
+                        updatedAt: Date(timeIntervalSinceNow: -3_600),
                         isSelected: false
                     )
                 ])
@@ -3071,7 +3064,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     isUnread: false,
                     isPinned: false,
                     isArchived: false,
-                    timestampLabel: "",
+                    updatedAt: nil,
                     isSelected: true
                 ),
                 DrawerConversationRow(
@@ -3084,7 +3077,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     isUnread: true,
                     isPinned: false,
                     isArchived: false,
-                    timestampLabel: "",
+                    updatedAt: nil,
                     isSelected: false
                 ),
                 DrawerConversationRow(
@@ -3097,7 +3090,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     isUnread: false,
                     isPinned: false,
                     isArchived: false,
-                    timestampLabel: AppLocalizationFormatter.localizeRelativeTime("4h", language: currentLang),
+                    updatedAt: Date(timeIntervalSinceNow: -14_400),
                     isSelected: false
                 ),
                 DrawerConversationRow(
@@ -3110,7 +3103,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     isUnread: false,
                     isPinned: false,
                     isArchived: false,
-                    timestampLabel: AppLocalizationFormatter.localizeRelativeTime("1d", language: currentLang),
+                    updatedAt: Date(timeIntervalSinceNow: -86_400),
                     isSelected: false
                 )
             ])
@@ -3126,7 +3119,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     isUnread: false,
                     isPinned: false,
                     isArchived: false,
-                    timestampLabel: "",
+                    updatedAt: nil,
                     isSelected: false
                 ),
                 DrawerConversationRow(
@@ -3139,7 +3132,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     isUnread: false,
                     isPinned: false,
                     isArchived: false,
-                    timestampLabel: AppLocalizationFormatter.localizeRelativeTime("2d", language: currentLang),
+                    updatedAt: Date(timeIntervalSinceNow: -172_800),
                     isSelected: false
                 )
             ])
@@ -3288,7 +3281,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isUnread: summary.isUnread,
                 isPinned: summary.isPinned,
                 isArchived: summary.isArchived,
-                timestampLabel: AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: currentLang),
+                updatedAt: summary.updatedAt,
                 isSelected: isCascadeChatRoute && summary.cascadeId == activeCascadeId,
                 hasPendingInteraction: !(summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
                 hasFailedSend: store.hasFailedSend(for: summary.cascadeId),
@@ -4126,6 +4119,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 )
             )
         }
+        // The drawer stays in memory while it is closed.
+        .pageNow(isShown: isVisible)
         .onAppear {
             if isVisible {
                 scheduleDrawerOpenSideEffects(includeOfflineRecovery: store.isSidebarPresented)
@@ -4966,9 +4961,6 @@ public struct AgentsSidebarDrawerPanelView: View {
         } else if let model = summary?.modelLabel, !model.isEmpty {
             metaParts.append(model)
         }
-        if !row.timestampLabel.isEmpty {
-            metaParts.append(row.timestampLabel)
-        }
         let excerpt: String? = {
             if let preview = summary?.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
                 return preview
@@ -4981,7 +4973,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         }()
         return ConversationContextPreviewCardView(
             title: row.title,
-            metadataLine: metaParts.joined(separator: " · "),
+            metadataLine: TimedText(metaParts, row.updatedAt, lang),
             excerpt: excerpt,
             marker: marker
         )
@@ -5123,11 +5115,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             Circle()
                 .fill(PocketIonAccentSlot.emerald.swatchColor)
                 .frame(width: 8, height: 8)
-        } else if !row.timestampLabel.isEmpty {
-            Text(row.timestampLabel)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .monospacedDigit()
-                .foregroundStyle(AntigravityTheme.inkSecondary)
+        } else {
+            RowTime(id: row.id, at: row.updatedAt, language: lang)
         }
     }
 
@@ -5521,6 +5510,7 @@ private struct GlobalConversationSearchSheet: View {
         .modifier(sheetPresentation)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("global-search-sheet")
+        .pageNow()
     }
 
     /// Title and project start on one line; the time and, only when something is going on, its mark end the row.
@@ -5560,11 +5550,7 @@ private struct GlobalConversationSearchSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang))
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .monospacedDigit()
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
+                        RowTime(id: summary.cascadeId, at: summary.updatedAt, language: lang)
                             .frame(minHeight: 21)
 
                         if let activity {

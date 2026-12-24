@@ -956,8 +956,7 @@ internal struct InlineVideoPosterCardView: View {
                 let durSec = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) }
                 let formattedDur: String? = {
                     guard let s = durSec, s.isFinite && s > 0 else { return nil }
-                    let total = Int(s.rounded())
-                    return String(format: "%d:%02d", total / 60, total % 60)
+                    return PocketIonTime.clock(Int(s.rounded()))
                 }()
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
@@ -1005,8 +1004,7 @@ internal struct InlineAudioPlayerCardView: View {
 
     private var displayedTimeText: String {
         let secs = isPlaying || currentTime > 0 ? currentTime : duration
-        let total = max(0, Int(secs.rounded()))
-        return String(format: "%d:%02d", total / 60, total % 60)
+        return PocketIonTime.clock(Int(secs.rounded()))
     }
 
     var body: some View {

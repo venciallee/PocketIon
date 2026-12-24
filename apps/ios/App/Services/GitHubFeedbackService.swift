@@ -63,12 +63,7 @@ public final class GitHubFeedbackService {
             case .directHost: return "LAN"
             }
         }()
-        let relTime: String? = store.lastRecordedErrorTimestamp.map { ts in
-            let sec = max(0, Int(Date().timeIntervalSince(ts)))
-            if sec < 60 { return "\(sec)s ago" }
-            if sec < 3600 { return "\(sec / 60)m ago" }
-            return "\(sec / 3600)h ago"
-        }
+        let relTime = PocketIonTime.agoOrNil(store.lastRecordedErrorTimestamp, style: .line, .english)
         return FeedbackEnvironmentSnapshot(
             deviceModel: deviceName,
             osVersion: osVer,

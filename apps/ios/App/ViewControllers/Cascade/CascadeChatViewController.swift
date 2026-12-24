@@ -160,6 +160,7 @@ public struct CascadeChatViewController: View {
     @State private var isHostInfoPopoverPresented: Bool = false
     @State private var topFloatingChromeHeight: CGFloat = 56
     @State private var draftState: ChatDraftUIState
+    @State private var pageNow = PageNow()
 
     public init(
         store: AntigravitySessionStore,
@@ -2119,6 +2120,7 @@ public struct CascadeChatViewController: View {
         // environment, so forward the Duo profile for the 720pt readable measure.
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
+        .environment(pageNow)
     }
 
     @ViewBuilder
@@ -2845,6 +2847,7 @@ public struct CascadeChatViewController: View {
                 )
             )
         )
+        .pageNow(pageNow)
     }
 
     private var activeChatMentionInstanceUuidOverride: String? {
@@ -8214,25 +8217,11 @@ private struct ChatOfflineReconnectingLiveLine: View {
         return lang.t("Reconnecting to \(host)…", "正在重连 \(host)…")
     }
 
-    private var relativeLastUpdateLabel: String? {
-        guard let lastUpdatedAt else { return nil }
-        let seconds = max(0, Int(Date().timeIntervalSince(lastUpdatedAt)))
-        if seconds < 60 {
-            return lang.t("just now", "刚刚")
-        }
-        let minutes = seconds / 60
-        if minutes < 60 {
-            return lang.t("\(minutes) min ago", "\(minutes) 分钟前")
-        }
-        let hours = minutes / 60
-        if hours < 24 {
-            return lang.t("\(hours) hr ago", "\(hours) 小时前")
-        }
-        let days = hours / 24
-        return lang.t("\(days)d ago", "\(days) 天前")
+    private var subtitle: TimedText {
+        TimedText(lastUpdatedAt, lang) { subtitleText(lastSynced: $0) }
     }
 
-    private var subtitleText: String {
+    private func subtitleText(lastSynced: String?) -> String {
         if isUncachedEmpty {
             return isNoInternet
                 ? lang.t("No internet · history loads when back online", "无网络连接 · 恢复联网后自动加载历史")
@@ -8251,7 +8240,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
             )
         }
         if pendingOutboxCount > 0 {
-            if let relative = relativeLastUpdateLabel {
+            if let relative = lastSynced {
                 return lang.t(
                     "\(pendingOutboxCount) queued for reconnect · last synced \(relative)",
                     "\(pendingOutboxCount) 条消息将在重连后发送 · 上次同步 \(relative)"
@@ -8262,7 +8251,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
                 "\(pendingOutboxCount) 条消息将在重连后发送 · 当前展示缓存状态"
             )
         }
-        if let relative = relativeLastUpdateLabel {
+        if let relative = lastSynced {
             return lang.t(
                 "Last synced \(relative) · showing state as of last sync",
                 "上次同步 \(relative) · 当前展示为上次同步时的状态"
@@ -8279,6 +8268,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
                 } else {
                     AntigravityRunningArcIndicatorView(
                         isAnimated: shouldAnimateLive,
@@ -8286,6 +8276,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
                         tint: AntigravityTheme.inkSecondary
                     )
                     .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
                 }
 
                 Text(titleText)
@@ -8296,7 +8287,7 @@ private struct ChatOfflineReconnectingLiveLine: View {
             }
             .frame(minHeight: 24, alignment: .leading)
 
-            Text(subtitleText)
+            subtitle
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .lineLimit(2)
@@ -8306,7 +8297,6 @@ private struct ChatOfflineReconnectingLiveLine: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, PocketIonSpacing.s4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(titleText). \(subtitleText)")
         .accessibilityIdentifier("chat-offline-reconnecting-line")
     }
 }

@@ -615,7 +615,7 @@ public struct ProcessAskHistoryRowView: View {
         self.onTap = onTap
     }
 
-    private var sentenceText: String {
+    private var sentence: TimedText {
         let base: String
         switch kind {
         case let .allowed(subject):
@@ -633,15 +633,13 @@ public struct ProcessAskHistoryRowView: View {
                 base = lang.t("You denied \(trimmed)", "你已拒绝 \(trimmed)")
             }
         case .desktopOnly:
-            return lang.t(
+            let text = lang.t(
                 "This ask can only be answered on your computer",
                 "此请求只能在电脑上处理"
             )
+            return TimedText([text], nil, lang)
         }
-        if let relativeTime = ChatRelativeTimeFormatter.format(date: createdAt, language: lang) {
-            return "\(base) · \(relativeTime)"
-        }
-        return base
+        return TimedText([base], createdAt, lang)
     }
 
     private var textColor: Color {
@@ -654,11 +652,14 @@ public struct ProcessAskHistoryRowView: View {
     }
 
     public var body: some View {
-        let row = ProcessPlainSentenceRow(
-            text: sentenceText,
-            textColor: textColor,
-            showsChevron: false
-        )
+        let row = AtPageNow { page in
+            ProcessPlainSentenceRow(
+                text: sentence.string(at: page),
+                textColor: textColor,
+                showsChevron: false
+            )
+            .accessibilityLabel(sentence.string(at: page, .voice))
+        }
         if let onTap {
             Button {
                 AntigravityHaptics.selection()

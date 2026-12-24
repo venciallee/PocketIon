@@ -6,55 +6,6 @@ import UIKit
 
 // MARK: - UE07 Native Chat Stream Cards (`StepCellViews.swift`)
 
-/// Concise relative-timestamp formatter matching Antigravity Remote Control (`just now`, `2m ago`, `1h ago`).
-public enum ChatRelativeTimeFormatter: Sendable {
-    public static func format(date: Date?, now: Date = Date(), language: AppLanguage) -> String? {
-        guard let date, date.timeIntervalSince1970 > 1_000_000_000 else { return nil }
-        let elapsedSeconds = max(0, Int(now.timeIntervalSince(date)))
-        if elapsedSeconds < 60 {
-            return language.t("just now", "刚刚")
-        }
-        let minutes = elapsedSeconds / 60
-        if minutes < 60 {
-            return language.t("\(minutes)m ago", "\(minutes)分钟前")
-        }
-        let hours = minutes / 60
-        if hours < 24 {
-            return language.t("\(hours)h ago", "\(hours)小时前")
-        }
-        let days = hours / 24
-        if days < 30 {
-            return language.t("\(days)d ago", "\(days)天前")
-        }
-        return date.formatted(.dateTime.month(.abbreviated).day())
-    }
-}
-
-/// Renders relative timestamps without creating a per-row `TimelineView` timer for historical
-/// messages (>= 1 hour old) so scrolling long conversations never mounts dozens of live timers.
-private struct RelativeTimeLabelView: View {
-    let date: Date
-    let isAnimated: Bool
-    let lang: AppLanguage
-
-    var body: some View {
-        let shouldTick = isAnimated && Date().timeIntervalSince(date) < 3600
-        if shouldTick {
-            TimelineView(.periodic(from: .now, by: 60.0)) { context in
-                if let label = ChatRelativeTimeFormatter.format(date: date, now: context.date, language: lang) {
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                }
-            }
-        } else if let label = ChatRelativeTimeFormatter.format(date: date, language: lang) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(AntigravityTheme.inkMuted)
-        }
-    }
-}
-
 /// Previous user prompt bubble with context chips `[@transfers.go]` `[Skill · go-testing]`
 /// and Antigravity Remote Control–aligned metadata/action footer (`just now  ⧉  ↩`).
 public struct UserPromptContextBubbleView: View {
@@ -625,9 +576,9 @@ private struct AssistantMessageFooterRow: View {
     var isHistoricalFork: Bool = false
     var isForking: Bool = false
     var createdAt: Date? = nil
-    var isAnimatedRelativeTime: Bool = true
     var onFork: (ForkConversationTarget) -> Void = { _ in }
     @Environment(\.appLanguage) private var lang
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var didCopy: Bool = false
     @State private var showFeedbackToast: Bool = false
     @State private var feedbackToastTask: Task<Void, Never>? = nil
@@ -789,15 +740,15 @@ private struct AssistantMessageFooterRow: View {
                 .accessibilityAddTraits(selectedFeedback == .negative ? .isSelected : [])
                 .accessibilityIdentifier("btn-assistant-thumbs-down-\(stepIndex)")
 
-                if let createdAt, createdAt.timeIntervalSince1970 > 1_000_000_000 {
-                    RelativeTimeLabelView(
-                        date: createdAt,
-                        isAnimated: isAnimatedRelativeTime,
-                        lang: lang
-                    )
-                    .frame(height: Self.buttonSize)
+                TimedText(createdAt, lang) { $0 ?? "" }
+                    .font(.caption)
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: Self.buttonSize)
                     .padding(.leading, 6)
-                }
+                    // The time isn't inside a button, so it grows with the text of the reply.
+                    .dynamicTypeSize(textSize)
 
                 Spacer(minLength: 0)
             }
@@ -875,6 +826,11 @@ public struct CollapsibleThoughtRowView: View {
         self.store = store
     }
 
+    private var thoughtLabel: String {
+        let took = PocketIonTime.took(durationSeconds, lang)
+        return lang.t("Thought for \(took)", "思考了 \(took)")
+    }
+
     public var body: some View {
         PocketIonGroupedCard {
             Button {
@@ -908,7 +864,7 @@ public struct CollapsibleThoughtRowView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     } else {
-                        Text(lang.t("Thought for \(durationSeconds)s", "思考了 \(durationSeconds) 秒"))
+                        Text(thoughtLabel)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     }
@@ -1774,14 +1730,14 @@ private struct LiveTurnClockLabelOnlyView: View {
             if shouldAnimateLive {
                 TimelineView(.periodic(from: .now, by: 1.0)) { context in
                     let elapsed = max(1, Int(context.date.timeIntervalSince(startedAt)))
-                    clockText(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(elapsed))
+                    clockText(PocketIonTime.clock(elapsed))
                 }
             } else {
                 let elapsed = fallbackDurationSeconds ?? max(1, Int(Date().timeIntervalSince(startedAt)))
-                clockText(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(elapsed))
+                clockText(PocketIonTime.clock(elapsed))
             }
         } else if let fallbackDurationSeconds, fallbackDurationSeconds > 0 {
-            clockText(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(fallbackDurationSeconds))
+            clockText(PocketIonTime.clock(fallbackDurationSeconds))
         }
     }
 }
@@ -2481,14 +2437,14 @@ public struct CommandOutputFullScreenSheetView: View {
     }
 
     private var resolvedSubtitle: String? {
-        let durationLabel = RunCommandPayload.formatDuration(ms: durationMs)
         if isRunning {
-            if let durationLabel {
-                return lang.t("Running · \(durationLabel)", "运行中 · \(durationLabel)")
+            if let durationMs, durationMs > 0 {
+                let clock = PocketIonTime.clock(durationMs / 1_000)
+                return lang.t("Running · \(clock)", "运行中 · \(clock)")
             }
             return lang.t("Running…", "运行中…")
         }
-        if let durationLabel {
+        if let durationLabel = PocketIonTime.tookOrNil(milliseconds: durationMs, lang) {
             if let code = exitCode, code != 0 {
                 return lang.t("Finished in \(durationLabel) · exit \(code)", "用时 \(durationLabel) · 退出码 \(code)")
             }
@@ -3545,7 +3501,6 @@ public struct CascadeStepCellView: View {
                                     isHistoricalFork: isHistoricalFork,
                                     isForking: store.isForkingConversation,
                                     createdAt: step.createdAt,
-                                    isAnimatedRelativeTime: shouldAnimateLive,
                                     onFork: { target in
                                         store.forkConversation(fromStep: step, target: target)
                                     }
