@@ -1,20 +1,21 @@
 name: Adaptive Batch & Release Full E2E Verification
 
 on:
-  schedule:
-    # Check every 2 hours during active daytime + nightly sweep (10:00..02:00 CST -> 9 lightweight 5s Ubuntu checks/day).
-    # A batch runs the UI tests that the merged files select plus the core tests; about once a day everything runs.
-    # Adaptive gatekeeper runs heavy E2E based on unverified code MR volume (>=6 burst, >=3 after 6h, >=1 after 20h) and skips when 0 code MRs changed.
-    - cron: "0 2,4,6,8,10,12,14,16,18 * * *"
+  # PRs use no macOS runner, so every merge asks for a batch here. While one runs, only the newest request
+  # waits: the merges in between share the next run. A batch builds the app and runs the tests that the merged
+  # files need. Everything runs in mode=release, once before a submission.
   push:
-    branches: ["release/**"]
+    branches: [main, "release/**"]
     tags: ["v*", "release-*"]
   release:
     types: [created, published, prereleased]
+  schedule:
+    # Fallback for a merge whose run got lost. Without new code it ends after a few seconds.
+    - cron: "23 */4 * * *"
   workflow_dispatch:
     inputs:
       mode:
-        description: "Verification mode (batch = force batch E2E now, release = mandatory 100% full Release E2E + MR gap audit, adaptive = honor MR volume/age thresholds)"
+        description: "Verification mode (batch = test the changes since the last green run now, release = mandatory 100% full Release E2E + MR gap audit, adaptive = like batch, but skip when no code changed)"
         required: false
         default: "batch"
         type: choice
@@ -30,8 +31,9 @@ on:
 
 permissions: {}
 
+# A release run gets its own group, or the next merge would push it out of the queue.
 concurrency:
-  group: batch-e2e-${{ github.ref }}
+  group: batch-e2e-${{ inputs.mode == 'release' && github.sha || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -74,16 +76,11 @@ jobs:
             --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | .[0].workflow_run.head_sha // empty' 2>/dev/null || true)"
           LAST_FAILED_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=batch-e2e-failed-marker&per_page=10" \
             --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | .[0].workflow_run.head_sha // empty' 2>/dev/null || true)"
-          LAST_FULL_GREEN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=batch-e2e-full-green-marker&per_page=20" \
-            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | .[0] // empty | "\(.workflow_run.head_sha) \(.created_at | fromdate)"' 2>/dev/null || true)"
-          read -r LAST_FULL_GREEN_SHA LAST_FULL_GREEN_EPOCH <<< "${LAST_FULL_GREEN}"
-          echo "last_full_green_sha=${LAST_FULL_GREEN_SHA}" >> "$GITHUB_OUTPUT"
-          echo "last_full_green_epoch=${LAST_FULL_GREEN_EPOCH}" >> "$GITHUB_OUTPUT"
           echo "last_green_sha=${LAST_GREEN_SHA}" >> "$GITHUB_OUTPUT"
           echo "last_failed_sha=${LAST_FAILED_SHA}" >> "$GITHUB_OUTPUT"
-          echo "Resolved last_green_sha=${LAST_GREEN_SHA:-<none>}, last_failed_sha=${LAST_FAILED_SHA:-<none>}, last_full_green_sha=${LAST_FULL_GREEN_SHA:-<none>}"
+          echo "Resolved last_green_sha=${LAST_GREEN_SHA:-<none>}, last_failed_sha=${LAST_FAILED_SHA:-<none>}"
 
-      - name: Evaluate Adaptive Batch Thresholds & Platform Lanes
+      - name: Decide Whether to Run & Which Lanes
         id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -91,20 +88,12 @@ jobs:
           DISPATCH_MODE: ${{ inputs.mode || 'adaptive' }}
           LAST_GREEN_SHA: ${{ steps.markers.outputs.last_green_sha }}
           LAST_FAILED_SHA: ${{ steps.markers.outputs.last_failed_sha }}
-          LAST_FULL_GREEN_SHA: ${{ steps.markers.outputs.last_full_green_sha }}
-          LAST_FULL_GREEN_EPOCH: ${{ steps.markers.outputs.last_full_green_epoch }}
-          BATCH_BURST_MR_THRESHOLD: ${{ vars.BATCH_BURST_MR_THRESHOLD || '6' }}
-          BATCH_MEDIUM_MR_THRESHOLD: ${{ vars.BATCH_MEDIUM_MR_THRESHOLD || '3' }}
-          BATCH_MEDIUM_AGE_HOURS: ${{ vars.BATCH_MEDIUM_AGE_HOURS || '6' }}
-          BATCH_LOW_AGE_HOURS: ${{ vars.BATCH_LOW_AGE_HOURS || '20' }}
         run: |
           set -euo pipefail
           mkdir -p verification/output
           python3 verification/adaptive_batch_gatekeeper.py \
             --last-green-sha "${LAST_GREEN_SHA}" \
             --last-failed-sha "${LAST_FAILED_SHA}" \
-            --last-full-green-sha "${LAST_FULL_GREEN_SHA}" \
-            --last-full-green-epoch "${LAST_FULL_GREEN_EPOCH}" \
             --event-name "${EVENT_NAME}" \
             --ref "${REF_NAME}" \
             --dispatch-mode "${DISPATCH_MODE}" \
@@ -211,15 +200,11 @@ jobs:
           python3 verification/esdd-verify.py --full
 
   batch-ios-kmp-e2e:
-    name: Full iOS Simulator XCUITest + Live RPC + Device Build + KMP iOS (Single macOS Runner)
+    name: iOS Build + Simulator Tests + KMP iOS (Single macOS Runner)
     needs: adaptive-gatekeeper
     if: >-
       needs.adaptive-gatekeeper.outputs.should_run == 'true' &&
-      (
-        needs.adaptive-gatekeeper.outputs.run_ios_e2e == 'true' ||
-        needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' ||
-        needs.adaptive-gatekeeper.outputs.is_release == 'true'
-      )
+      needs.adaptive-gatekeeper.outputs.run_ios_e2e == 'true'
     runs-on: xcode-27
     # One full pass (KMP iOS tests ~15m + app/UI-test build ~22m + 15 XCUITests ~29m + device
     # build) already takes ~75m, so the old 75m ceiling cancelled every run before the XCUITest
@@ -261,16 +246,17 @@ jobs:
           mkdir -p verification/output/real-simulator
           swift test --package-path apps/ios/Packages/AntigravityData 2>&1 | tee verification/output/real-simulator/swift-test.log
 
-      - name: Restore Cached KMP AntigravityShared.xcframework (when shared/ untouched and non-release)
+      # A full run builds the framework for devices too and never takes it from the cache.
+      - name: Restore Cached Simulator-Only KMP AntigravityShared.xcframework
         id: kmp-xcf-cache
-        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests != 'true' && needs.adaptive-gatekeeper.outputs.is_release != 'true'
-        uses: actions/cache@v4
+        if: needs.adaptive-gatekeeper.outputs.full_run != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: shared/umbrella/build/XCFrameworks/debug/AntigravityShared.xcframework
-          key: kmp-xcframework-xcode-27-${{ runner.os }}-${{ hashFiles('shared/**', 'gradle/**', 'settings.gradle.kts', 'build.gradle.kts', 'gradle.properties') }}
+          key: kmp-xcf-sim-xcode-27-${{ runner.os }}-${{ hashFiles('shared/**', 'gradle/**', 'settings.gradle.kts', 'build.gradle.kts', 'gradle.properties') }}
 
       - name: Restore Cached Kotlin/Native Toolchain (~/.konan)
-        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.konan
@@ -280,49 +266,59 @@ jobs:
             konan-macos-26-${{ runner.os }}-
 
       - name: Set up JDK 21 for KMP Shared Core
-        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Gradle
-        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
         uses: gradle/actions/setup-gradle@v4
 
       - name: "[Gate 2.5] KMP iOS Simulator Tests & Assemble AntigravityShared.xcframework"
-        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        if: needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests == 'true' || steps.kmp-xcf-cache.outputs.cache-hit != 'true'
         env:
           RUN_KMP_IOS_TESTS: ${{ needs.adaptive-gatekeeper.outputs.run_kmp_ios_tests }}
-          IS_RELEASE: ${{ needs.adaptive-gatekeeper.outputs.is_release }}
+          FULL_RUN: ${{ needs.adaptive-gatekeeper.outputs.full_run }}
         run: |
           set -euo pipefail
           mkdir -p verification/output/real-simulator
           chmod +x ./gradlew
-          if [ "${RUN_KMP_IOS_TESTS}" = "true" ] || [ "${IS_RELEASE}" = "true" ]; then
-            ./gradlew \
-              :shared:core-model:iosSimulatorArm64Test \
-              :shared:core-protocol:iosSimulatorArm64Test \
-              :shared:core-markdown:iosSimulatorArm64Test \
-              :shared:core-domain:iosSimulatorArm64Test \
-              :shared:umbrella:iosSimulatorArm64Test \
-              :shared:umbrella:assembleAntigravitySharedDebugXCFramework \
-              --build-cache --no-daemon 2>&1 | tee verification/output/real-simulator/kmp-xcframework.log
-          else
-            ./gradlew :shared:umbrella:assembleAntigravitySharedDebugXCFramework --build-cache --no-daemon 2>&1 | tee verification/output/real-simulator/kmp-xcframework.log
+          TASKS=(:shared:umbrella:assembleAntigravitySharedDebugXCFramework)
+          if [ "${RUN_KMP_IOS_TESTS}" = "true" ]; then
+            TASKS=(
+              :shared:core-model:iosSimulatorArm64Test
+              :shared:core-protocol:iosSimulatorArm64Test
+              :shared:core-markdown:iosSimulatorArm64Test
+              :shared:core-domain:iosSimulatorArm64Test
+              :shared:umbrella:iosSimulatorArm64Test
+              "${TASKS[@]}"
+            )
           fi
+          if [ "${FULL_RUN}" != "true" ]; then
+            TASKS+=(-Ppocketion.iosSimulatorOnly=true)
+          fi
+          ./gradlew "${TASKS[@]}" --build-cache --no-daemon 2>&1 | tee verification/output/real-simulator/kmp-xcframework.log
           ls -la shared/umbrella/build/XCFrameworks/debug/AntigravityShared.xcframework
 
+      # Caches saved on main are readable by every branch: macos-xcode-verify.yml and ios-duo-e2e.yml use the same
+      # path and key. Saved right here, so that a failing UI test doesn't cost the next batch another build.
+      - name: Save Simulator-Only KMP AntigravityShared.xcframework
+        if: needs.adaptive-gatekeeper.outputs.full_run != 'true' && steps.kmp-xcf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: shared/umbrella/build/XCFrameworks/debug/AntigravityShared.xcframework
+          key: ${{ steps.kmp-xcf-cache.outputs.cache-primary-key }}
+
       - name: Install XcodeGen & Pillow
-        if: needs.adaptive-gatekeeper.outputs.run_ios_e2e == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true'
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
           fi
           python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
 
-      - name: "[Gate 3-5] Full Real iOS Simulator XCUITest + Live App RPC + Native Screenshots"
-        if: needs.adaptive-gatekeeper.outputs.run_ios_e2e == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true'
+      - name: "[Gate 3-5] iOS Build + Planned Simulator XCUITests, Live App RPC & Native Screenshots"
         run: |
           set -euo pipefail
           mkdir -p verification/output/real-simulator
@@ -330,8 +326,8 @@ jobs:
           PYTHONUNBUFFERED=1 python3 verification/ios-simulator-runner.py \
             --plan verification/output/batch-plan.json --skip-watch 2>&1 | tee verification/output/real-simulator/simulator-runner.log
 
-      - name: "[Gate 3b] Verify iOS Device (iphoneos arm64) Compile & Link (CODE_SIGNING_ALLOWED=NO)"
-        if: needs.adaptive-gatekeeper.outputs.run_ios_e2e == 'true' || needs.adaptive-gatekeeper.outputs.is_release == 'true'
+      - name: "[Gate 3b] Verify iOS Device (iphoneos arm64) Compile & Link (full run only)"
+        if: needs.adaptive-gatekeeper.outputs.full_run == 'true'
         run: |
           set -euo pipefail
           xcodebuild build \
@@ -461,9 +457,26 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       issues: write
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # GitHub drops a job that waits too long for a macOS runner. That says nothing about the code:
+      # no issue and no marker, macos-queue.yml puts the lane back in the queue.
+      - name: Check Whether a Lane Failed Only for Lack of a macOS Runner
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          no_runner="$(python3 scripts/macos_queue.py no-runner --run-id "${GITHUB_RUN_ID}")"
+          echo "no_runner=${no_runner}" >> "$GITHUB_OUTPUT"
+
       - name: Download Batch E2E Plan & Summary
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -528,14 +541,6 @@ jobs:
           path: verification/output/marker/marker.json
           retention-days: 90
 
-      - name: Upload Full E2E Green Marker (starts the next day's wait for a full run)
-        if: steps.verdict.outputs.passed == 'true' && needs.adaptive-gatekeeper.outputs.full_run == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: batch-e2e-full-green-marker
-          path: verification/output/marker/marker.json
-          retention-days: 90
-
       - name: Upload Release E2E Green Marker
         if: steps.verdict.outputs.passed == 'true' && needs.adaptive-gatekeeper.outputs.is_release == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -545,7 +550,7 @@ jobs:
           retention-days: 90
 
       - name: Upload Failed Batch E2E Marker (prevents repeated scheduled alerts on same SHA)
-        if: steps.verdict.outputs.passed != 'true' && github.ref == 'refs/heads/main'
+        if: steps.verdict.outputs.passed != 'true' && steps.queue.outputs.no_runner != 'true' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: batch-e2e-failed-marker
@@ -553,7 +558,7 @@ jobs:
           retention-days: 14
 
       - name: Sync Single Rolling Regression Issue on main
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.queue.outputs.no_runner != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -581,6 +586,8 @@ jobs:
               echo "- **Failed Lane(s)**: ${FAILED_SUMMARY}"
               echo "- **Workflow Run**: ${RUN_URL}"
               echo ""
+              echo "PRs don't build iOS, so the cause is most likely one of the changes below. Open a PR with the fix right away. Its merge starts the next batch, which closes this issue once it is green."
+              echo ""
               if [ -f "verification/output/batch-summary.md" ]; then
                 cat verification/output/batch-summary.md
               fi
@@ -597,8 +604,13 @@ jobs:
         env:
           PASSED: ${{ steps.verdict.outputs.passed }}
           FAILED_SUMMARY: ${{ steps.verdict.outputs.failed_summary }}
+          NO_RUNNER: ${{ steps.queue.outputs.no_runner }}
         run: |
           set -euo pipefail
+          if [ "${NO_RUNNER}" = "true" ]; then
+            echo "::error::No macOS runner was free for: ${FAILED_SUMMARY}. macos-queue.yml re-queues this run."
+            exit 1
+          fi
           if [ "${PASSED}" != "true" ]; then
             echo "::error::Batch / Release E2E failed in: ${FAILED_SUMMARY}"
             exit 1

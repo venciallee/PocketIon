@@ -3,6 +3,7 @@
 
   retry          Re-queue macOS checks that GitHub dropped because no runner was free.
   cancel-merged  Cancel the macOS checks of a merged PR that are still waiting for a runner.
+  no-runner      Print "true" when nothing but the lack of a runner went wrong so far in a run.
 """
 from __future__ import annotations
 
@@ -18,9 +19,10 @@ from typing import Any, Callable
 from urllib.parse import quote, urlencode
 
 GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "venciallee/PocketIon")
-# batch-e2e.yml is left out: its verdict job has already filed an issue when a runner was missing.
-RETRIED = ("macos-xcode-verify.yml", "kmp-verify.yml", "watchos-e2e.yml", "ios-kmp-cache.yml")
+RETRIED = ("batch-e2e.yml", "macos-xcode-verify.yml", "kmp-verify.yml", "watchos-e2e.yml")
 PR_CHECKS = ("macos-xcode-verify.yml", "kmp-verify.yml", "watchos-e2e.yml", "ios-duo-e2e.yml")
+# The last job of batch-e2e.yml only sums up the others, so its own failure is no further cause.
+VERDICT_JOB = "Sync Regression Issue"
 MAX_ATTEMPTS = 10
 RETRY_WINDOW = dt.timedelta(hours=24)
 
@@ -41,7 +43,10 @@ def is_macos(job: dict[str, Any]) -> bool:
 
 def was_dropped(jobs: list[dict[str, Any]]) -> bool:
     """True when the run failed only because macOS jobs never got a runner."""
-    unsuccessful = [job for job in jobs if job["conclusion"] not in ("success", "skipped", "neutral")]
+    unsuccessful = [
+        job for job in jobs
+        if job["conclusion"] not in ("success", "skipped", "neutral") and not job["name"].endswith(VERDICT_JOB)
+    ]
     return bool(unsuccessful) and all(
         job["conclusion"] == "cancelled" and is_macos(job) and not job.get("runner_id") for job in unsuccessful
     )
@@ -84,6 +89,11 @@ def retry(api: Api = github) -> int:
     return 1 if errors else 0
 
 
+def no_runner(run_id: str, api: Api = github) -> int:
+    print("true" if was_dropped(api(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]) else "false")
+    return 0
+
+
 def cancel_merged(branch: str, sha: str, api: Api = github) -> int:
     errors = 0
     for run in api(f"actions/runs?{urlencode({'head_sha': sha, 'per_page': 100})}")["workflow_runs"]:
@@ -111,8 +121,8 @@ def post(path: str, done: str, label: str, api: Api) -> bool:
 
 
 def run_self_test() -> int:
-    def job(conclusion: str | None, runner: int = 0, label: str = "xcode-27") -> dict[str, Any]:
-        return {"conclusion": conclusion, "runner_id": runner, "labels": [label]}
+    def job(conclusion: str | None, runner: int = 0, label: str = "xcode-27", name: str = "Tests") -> dict[str, Any]:
+        return {"name": name, "conclusion": conclusion, "runner_id": runner, "labels": [label]}
 
     plan = job("success", 5, "ubuntu-latest")
     dropped = [plan, job("cancelled"), job("skipped", label="macos-26")]
@@ -121,6 +131,10 @@ def run_self_test() -> int:
     assert not was_dropped([plan, job("cancelled"), job("failure", 9)]), "nor when another job was dropped"
     assert not was_dropped([plan, job("cancelled", 9)]), "a job stopped on its runner is not retried"
     assert not was_dropped([plan])
+    for conclusion in (None, "failure"):  # while the verdict job runs, and after it
+        verdict = job(conclusion, 7, "ubuntu-latest", "Record Scoped Green Marker & Sync Regression Issue")
+        assert was_dropped([*dropped, verdict])
+        assert not was_dropped([plan, job("failure", 9), verdict]) and not was_dropped([plan, verdict])
 
     base = {
         "id": 1, "head_branch": "fix/a b", "head_sha": "new", "event": "pull_request", "run_attempt": 1,
@@ -184,6 +198,7 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("retry")
+    commands.add_parser("no-runner").add_argument("--run-id", required=True)
     cancel = commands.add_parser("cancel-merged")
     cancel.add_argument("--branch", required=True)
     cancel.add_argument("--sha", required=True)
@@ -192,6 +207,8 @@ def main() -> int:
         return run_self_test()
     if args.command == "retry":
         return retry()
+    if args.command == "no-runner":
+        return no_runner(args.run_id)
     if args.command == "cancel-merged":
         return cancel_merged(args.branch, args.sha)
     parser.error("choose a command or --self-test")

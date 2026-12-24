@@ -19,9 +19,8 @@ Four checks, cheapest first:
    - the release classifier from `scripts/audit-release-e2e-gaps.py`, run on the whole diff;
    - impact signals beyond UI: KMP core-domain/model, RPC/relay protocol, auth/pairing/keychain,
      sync/store/cache, cross-platform runtime changes, and large runtime diffs.
-3. Smoke-plan outputs for CI: `ui_smoke` (`ui-smoke` PR label -> run the XCUITest smoke
-   subset on the PR; otherwise XCUITests wait for Batch E2E) and `kmp_ios_tests` (shared Kotlin sources that compile
-   for iOS changed -> run `iosSimulatorArm64Test` on the PR).
+3. Smoke-plan output for CI: `ui_smoke` (`ui-smoke` PR label -> build iOS and run the XCUITest smoke
+   subset on the PR; otherwise all of that waits for the batch on main).
 
 Modes:
 - `--mode pre-push`: prints the report; exits 1 only on STALE_TEST_ID (MUST_REVIEW is advice,
@@ -59,7 +58,6 @@ ANDROID_APP_SOURCE_PREFIXES = ("apps/android/",)
 UI_TEST_PREFIXES = ("tests/ios-ui/", "tests/watchos-ui/")
 ANDROID_UI_TEST_MARKERS = ("/src/androidTest/", "/src/test/")
 
-KMP_IOS_SOURCE_RE = re.compile(r"^shared/[^/]+/src/(commonMain|iosMain|nativeMain|appleMain)/")
 KMP_TEST_RE = re.compile(r"^shared/[^/]+/src/\w*Test/")
 
 LARGE_RUNTIME_DIFF_LINES = 600
@@ -96,7 +94,6 @@ class GuardResult:
     waiver_reason: str = ""
     ui_smoke: bool = False
     ui_smoke_reasons: list[str] = field(default_factory=list)
-    kmp_ios_tests: bool = False
 
     @property
     def must_review(self) -> list[str]:
@@ -468,10 +465,9 @@ def compute_signals(changed: list[ChangedFile]) -> list[Signal]:
 # ------------------------------------------------------------- 3. smoke outputs
 
 
-def compute_smoke(changed: list[ChangedFile], labels: list[str]) -> tuple[bool, list[str], bool]:
+def compute_smoke(labels: list[str]) -> tuple[bool, list[str]]:
     reasons = ["`ui-smoke` label"] if "ui-smoke" in labels else []
-    kmp_ios = any(KMP_IOS_SOURCE_RE.match(c.path) or KMP_TEST_RE.match(c.path) for c in changed) or "kmp-ios" in labels
-    return bool(reasons), reasons, kmp_ios
+    return bool(reasons), reasons
 
 
 # --------------------------------------------------------------------- driver
@@ -499,7 +495,7 @@ def run_guard(base: str, head: str, subject: str, pr_body: str, labels: list[str
     result.signals = compute_signals(changed)
     waiver = WAIVER_RE.search(pr_body or "")
     result.waiver_reason = waiver.group("reason").strip() if waiver else ""
-    result.ui_smoke, result.ui_smoke_reasons, result.kmp_ios_tests = compute_smoke(changed, labels)
+    result.ui_smoke, result.ui_smoke_reasons = compute_smoke(labels)
     return result
 
 
@@ -541,12 +537,8 @@ def render_markdown(r: GuardResult, mode: str) -> str:
             ]
     if not r.stale_ids and not gaps:
         lines += ["", "✅ No test gaps detected."]
-    if r.ui_smoke or r.kmp_ios_tests:
-        lines += ["", "### PR smoke plan", ""]
-        if r.ui_smoke:
-            lines.append("- XCUITest smoke subset: " + "; ".join(r.ui_smoke_reasons))
-        if r.kmp_ios_tests:
-            lines.append("- KMP `iosSimulatorArm64Test`: shared Kotlin sources compiled for iOS changed")
+    if r.ui_smoke:
+        lines += ["", "### PR smoke plan", "", "- XCUITest smoke subset: " + "; ".join(r.ui_smoke_reasons)]
     if mode == "pre-push" and gaps:
         lines += ["", "(pre-push: advice only; the PR check blocks unless tests change or the PR has the waiver line)"]
     return "\n".join(lines) + "\n"
@@ -567,7 +559,6 @@ def to_json(r: GuardResult) -> dict[str, Any]:
         "blockedByGap": r.blocked_by_gap,
         "uiSmoke": r.ui_smoke,
         "uiSmokeReasons": r.ui_smoke_reasons,
-        "kmpIosTests": r.kmp_ios_tests,
     }
 
 
@@ -604,7 +595,7 @@ def run_self_test() -> int:
         r = run_guard("main", "HEAD", "feat(ui): rename chat more button", "", [], repo)
         assert [s["id"] for s in r.stale_ids] == ["btn-chat-more"], r.stale_ids
         assert any(s.key == "kmp-core" for s in r.signals), r.signals
-        assert r.blocked_by_gap and r.kmp_ios_tests and not r.ui_smoke, to_json(r)
+        assert r.blocked_by_gap and not r.ui_smoke, to_json(r)
         assert run_guard("main", "HEAD", "feat(ui): x", "", ["ui-smoke"], repo).ui_smoke
 
         r2 = run_guard("main", "HEAD", "feat(ui): x", "Summary\n\n无需新增用例：只改了文案和常量\n", [], repo)
@@ -711,7 +702,6 @@ def main() -> int:
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as fh:
             fh.write(f"ui_smoke={'true' if r.ui_smoke else 'false'}\n")
-            fh.write(f"kmp_ios_tests={'true' if r.kmp_ios_tests else 'false'}\n")
             fh.write(f"stale_ids={len(r.stale_ids)}\n")
             fh.write(f"must_review={len(r.must_review)}\n")
             fh.write(f"blocked={'true' if (r.stale_ids or r.blocked_by_gap) else 'false'}\n")

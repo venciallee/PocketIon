@@ -17,7 +17,7 @@ on:
       - "Documentation Audit & Hygiene Gate (PR, Commit, Release & Weekly)"
       - "History Integrity Guard (block purged pre-rewrite history)"
       - "KMP Shared Core Verification (PR Fast JVM; Full iOS XCFramework on Release/Batch)"
-      - "macOS Xcode & iOS Fast PR Verification (Compile + Swift Tests; Opt-in Full E2E)"
+      - "iOS PR Checks (Linux; macOS Build & Simulator Tests on Demand)"
       - "Test Gap Guard (stale UI-test IDs + changes that need tests)"
       - "GitHub Actions Security Audit (zizmor)"
 
