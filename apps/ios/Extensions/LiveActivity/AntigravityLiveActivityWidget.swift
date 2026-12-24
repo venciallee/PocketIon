@@ -946,13 +946,13 @@ public struct AntigravityLiveActivityWidget: Widget {
                     .widgetURL(focusURL)
                 }
             } compactLeading: {
+                // Compact views must hug their content: with `maxWidth: .infinity`, iPhone 18 Pro's narrower island stays empty.
                 PocketIonLiveStatusMark(
                     phase: frontEffectivePhase,
                     size: 22,
                     isOfflineOrStale: frontStale,
                     usesCompactDotHalo: true
                 )
-                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } compactTrailing: {
@@ -961,7 +961,6 @@ public struct AntigravityLiveActivityWidget: Widget {
                     isStale: context.isStale,
                     isZh: isZh
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, PocketIonSpacing.s4)
                 .widgetURL(frontURL)
             } minimal: {

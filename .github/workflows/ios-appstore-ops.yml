@@ -23,6 +23,15 @@ on:
         description: "Optional specific TestFlight build number for submit (blank = latest VALID build)"
         required: false
         default: ""
+      commit_sha:
+        description: "Submit only: full SHA of the commit the build was made from. It needs a green batch-e2e.yml run (mode=release)"
+        required: false
+        default: ""
+      skip_e2e_gate:
+        description: "Submit without a green full E2E run on that commit (bootstrap / hotfix only)"
+        required: false
+        type: boolean
+        default: false
       release_type:
         description: "Release strategy for submit (MANUAL recommended)"
         required: false
@@ -64,11 +73,27 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      # PRs that set the version run no full suite, and Xcode Cloud may build without it, so it is checked here.
+      - name: Verify Full E2E on the Submitted Commit
+        if: inputs.operation == 'submit' && !inputs.dry_run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          POCKETION_SKIP_E2E_GATE: ${{ inputs.skip_e2e_gate }}
+        run: |
+          set -euo pipefail
+          if [ "${POCKETION_SKIP_E2E_GATE}" != "true" ] && ! [[ "${COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Set commit_sha to the full SHA of the commit the build was made from."
+            exit 1
+          fi
+          python3 scripts/xcode_cloud.py gate --sha "${COMMIT_SHA}"
 
       - name: Decode ASC API Key (.p8) to runner temp
         env:

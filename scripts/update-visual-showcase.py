@@ -73,6 +73,8 @@ PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
     ("ue12-turn-diff-review", "Changed Files & Diff", "All changed files in one scroll, sticky headers & line comments"),
     ("ue12-turn-diff-review-light", "Changed Files & Diff (Light)", "Light mode changed files & inline line comments"),
     ("ue13-live-activity-spec", "Live Activity / Live Updates", "7-state Dynamic Island / ProgressStyle showcase"),
+    ("ue13b-dynamic-island-compact", "Dynamic Island (Live Compact)", "Real system Dynamic Island on Home Screen"),
+    ("ue13c-dynamic-island-expanded", "Dynamic Island (Live Expanded)", "Real long-pressed Dynamic Island on Home Screen"),
     ("ue13b-live-update-notification", "Live Update (System Shade)", "Real Android notification shade Live Update"),
     ("ue14-rules-and-skills", "Rules, Skills & Plugins", "Token budget & project plugin toggles"),
     ("ue15-settings", "Settings", "Hosts, appearance, language & permissions"),
@@ -122,9 +124,6 @@ SKIP_SOURCE_STEMS = {
     "REAL_SIMULATOR_LIGHT_DARK_COMPARISON",
     "WATCH_8_SCREENS_OVERVIEW",
     "WATCH_REF_VS_SIM_COMPARISON",
-    # The simulator capture shows an empty Home Screen: no Live Activity in the island.
-    "UE13B_DYNAMIC_ISLAND_COMPACT",
-    "UE13C_DYNAMIC_ISLAND_EXPANDED",
 }
 
 
