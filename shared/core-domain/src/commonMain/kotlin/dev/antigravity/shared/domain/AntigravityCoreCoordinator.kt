@@ -15469,6 +15469,7 @@ public class AntigravityCoreCoordinator(
         if (profile?.displayName != null) {
             connectionStore.setUserDisplayName(profile.displayName, persist = !isVerificationMode)
         }
+        connectionStore.publishReportedHostVersion(client)
         return connectionStore.state.value.userDisplayName
     }
 

@@ -159,6 +159,35 @@ final class UserGreetingTests: XCTestCase {
         XCTAssertFalse(verifyStore.isInteractiveDemoMode)
     }
 
+    /// Without a relay the handshake has no version: it comes with the answer that also has the name.
+    @MainActor
+    func testProfileAnswerAlsoShowsTheVersionOfADirectComputer() async {
+        let store = AntigravitySessionStore.makeLiveStore(
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        let host = RemoteHostInstance(
+            instanceId: "direct-127.0.0.1",
+            hostname: "demo-mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42100")!,
+            isOnline: true
+        )
+        store.activeHost = host
+        store.hosts = [host]
+        store.kmpEngine = StubUserProfileKmpEngine(returnedName: "Alex", version: "v99.1.0-v2", hostKey: host.instanceId)
+        store.hasPairedBackend = true
+        XCTAssertEqual(store.desktopVersionCompatibility.settingsStatus, .checkVersions)
+
+        await store.refreshUserProfile()
+
+        XCTAssertEqual(store.activeHost.version, "v99.1.0-v2")
+        XCTAssertEqual(store.hosts.first?.version, "v99.1.0-v2")
+        XCTAssertEqual(store.desktopVersionCompatibility.settingsStatus, .updateApp)
+    }
+
     @MainActor
     func testInteractiveDemoModeEntersAndExitsCleanlyOnLiveStore() async {
         let store = AntigravitySessionStore.makeLiveStore(
@@ -232,7 +261,11 @@ final class UserGreetingTests: XCTestCase {
 
 private final class StubUserProfileKmpEngine: AntigravityKmpEnginePort, @unchecked Sendable {
     let returnedName: String?
-    init(returnedName: String?) { self.returnedName = returnedName }
+    private let profiles: [String: HostCapabilityProfile]
+    init(returnedName: String?, version: String? = nil, hostKey: String = "") {
+        self.returnedName = returnedName
+        profiles = version.map { [hostKey: HostCapabilityProfile(hostKey: hostKey, reportedVersion: $0)] } ?? [:]
+    }
 
     var engineName: String { "StubKmp" }
     func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
@@ -251,4 +284,5 @@ private final class StubUserProfileKmpEngine: AntigravityKmpEnginePort, @uncheck
     func onForeground() async {}
     func disconnectAndClearCredentials() async {}
     func fetchUserDisplayName() async -> String? { returnedName }
+    func allCapabilityProfiles() async -> [String: HostCapabilityProfile] { profiles }
 }

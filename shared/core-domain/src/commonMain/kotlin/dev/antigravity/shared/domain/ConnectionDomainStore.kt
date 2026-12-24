@@ -1147,7 +1147,10 @@ public class ConnectionDomainStore(
             }
             val verifiedHost = hostInstance.copy(
                 hostname = handshake.resolvedHostname?.takeIf { it.isNotBlank() } ?: hostName,
-                version = handshake.serverVersion,
+                // Until the computer tells its version again, the last known one stays.
+                version = handshake.serverVersion.ifBlank {
+                    _state.value.knownHosts.firstOrNull { it.instanceId == hostInstance.instanceId }?.version.orEmpty()
+                },
                 isOnline = handshake.isSelectedHostOnline,
                 latencyMs = handshake.latencyMs,
             )
@@ -3435,6 +3438,40 @@ public class ConnectionDomainStore(
         _state.update { it.copy(userDisplayName = clean) }
         if (persist) {
             preferencesStore.putString(KEY_USER_DISPLAY_NAME, clean)
+        }
+    }
+
+    /**
+     * Shows the version [client] learned from the computer's own answers. Without a relay in between the
+     * handshake has none: it comes later, with an answer like the one to `GetUserStatus`.
+     */
+    internal suspend fun publishReportedHostVersion(client: AntigravityKmpRpcClient) {
+        val profile = client.capabilityProfile()
+        val version = profile.reportedVersion?.takeIf { it.isNotBlank() } ?: return
+        if (activeClient() !== client) return
+        var updatedHosts: List<RemoteHostInstance>? = null
+        _state.update { prev ->
+            updatedHosts = null
+            val host = prev.activeHost
+            if (host == null ||
+                host.channel == RemoteConnectionChannel.CLOUD_RELAY ||
+                host.instanceId != profile.hostKey ||
+                host.version == version
+            ) {
+                return@update prev
+            }
+            val hosts = prev.knownHosts.map { if (it.instanceId == host.instanceId) it.copy(version = version) else it }
+            updatedHosts = hosts
+            prev.copy(activeHost = host.copy(version = version), knownHosts = hosts)
+        }
+        updatedHosts?.let { hosts ->
+            try {
+                projectionStorage.saveKnownHosts(hosts)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Shown already; the next connect asks the computer again.
+            }
         }
     }
 
