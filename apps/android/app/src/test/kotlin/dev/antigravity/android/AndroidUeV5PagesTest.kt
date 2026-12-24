@@ -5,6 +5,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -107,6 +108,9 @@ class AndroidUeV5PagesTest(private val theme: String) {
     fun settings() {
         open(verify = EsddVerifySceneCase.SETTINGS)
         capture("settings")
+        // The row names the version and what to do about it; the versions that fit are in the sheet.
+        composeRule.onNodeWithText("Antigravity 2.33.1", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Update PC", useUnmergedTree = true).assertExists()
     }
 
     @Test

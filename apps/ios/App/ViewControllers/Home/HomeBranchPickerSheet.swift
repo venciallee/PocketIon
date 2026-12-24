@@ -316,7 +316,11 @@ struct HomeBranchPickerSheet: View {
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .accessibilityHidden(true)
 
-            TextField(placeholder, text: $searchQuery)
+            TextField(
+                placeholder,
+                text: $searchQuery,
+                prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
+            )
                 .pocketIonFont(.body, maxPointSize: 17)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .textInputAutocapitalization(.never)
@@ -497,11 +501,9 @@ private struct BranchPickerRowView: View, Equatable {
             onTap()
         } label: {
             HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 14, weight: .medium))
+                PocketIonGlyphView(.branch, side: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary.opacity(isDisabled ? 0.45 : 0.85))
                     .frame(width: 20, alignment: .center)
-                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     branchTitleText

@@ -216,6 +216,9 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The version that the computer reports. Set it before the app starts.
+    var desktopVersion = "v2.33.0"
+
     func setSimulatedOffline(_ offline: Bool) {
         lock.lock()
         simulatedOffline = offline
@@ -933,7 +936,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             ]
         } else if path.hasSuffix("/GetUserStatus") {
             responseDict = [
-                "serverInfo": ["version": "v2.33.0"],
+                "serverInfo": ["version": desktopVersion],
                 "userStatus": [
                     "name": "Vencial Lee",
                     "email": "venciallee@gmail.com",
@@ -2340,6 +2343,50 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// Domain: Host Reachability / Offline Recovery + Settings (`UE15`) Copyright & Language.
+    /// A computer that is newer than the app says so in Settings, also while it is offline, and the sheet behind
+    /// that row is as tall as its text.
+    func testNewerHostSaysUpdateAppOnlineAndOffline() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.desktopVersion = "v99.1.0-v2"
+
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live", in: app, timeout: 12))
+        XCTAssertTrue(
+            app.textFields.matching(
+                NSPredicate(format: "placeholderValue == %@", "Ask anything, @ files, / actions")
+            ).firstMatch.waitForExistence(timeout: 5),
+            "Home must say what @ and / do"
+        )
+
+        app.buttons[PocketIonAccessibilityID.Home.sidebarButton].tap()
+        let settingsNav = app.buttons[PocketIonAccessibilityID.Home.drawerNavSettings]
+        XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
+        settingsNav.tap()
+
+        let updateApp = app.buttons.matching(
+            NSPredicate(
+                format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "row-settings-versions", "Antigravity 99.1.0", "Update app"
+            )
+        ).firstMatch
+        XCTAssertTrue(updateApp.waitForExistence(timeout: 10), "A newer computer needs a newer app")
+
+        server.setSimulatedOffline(true)
+        XCTAssertTrue(waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 60))
+        XCTAssertTrue(updateApp.exists, "An offline computer must not turn into a compatible one")
+        attachScreenshot(named: "Settings_Offline_Newer_Host")
+
+        updateApp.tap()
+        let done = app.buttons["btn-compat-sheet-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        attachScreenshot(named: "Version_Sheet")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertLessThan(screen.maxY - done.frame.maxY, 60, "The sheet must end below its button, without empty room")
+        done.tap()
+        XCTAssertTrue(waitForNonExistence(done, timeout: 5))
+    }
+
     func testOfflineHostRecoveryAndSettingsAttribution() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }

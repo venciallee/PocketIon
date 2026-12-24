@@ -38,6 +38,29 @@ class DesktopVersionCompatibilityTest {
     }
 
     @Test
+    fun anOfflineHostKeepsTheTrueVersionStateInSettings() {
+        fun offline(version: String?) = DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion = version,
+            isHostOffline = true,
+            range = range,
+        )
+
+        val newer = offline("2.43.0-v2")
+        assertEquals("2.43.0", newer.serverVersion)
+        assertEquals(DesktopVersionSettingsStatus.UPDATE_APP, newer.settingsStatus)
+        assertEquals(DesktopVersionSettingsStatus.UPDATE_PC, offline("2.20.0").settingsStatus)
+        assertEquals(DesktopVersionSettingsStatus.COMPATIBLE, offline("2.42.0").settingsStatus)
+        assertEquals(DesktopVersionSettingsStatus.CHECK_VERSIONS, offline(null).settingsStatus)
+        assertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(newer, emptySet()))
+    }
+
+    @Test
+    fun aBuildSuffixDoesNotMakeAVersionOlder() {
+        val res = DesktopVersionCompatibilityEvaluator.evaluate(serverVersion = "2.34.0-v2", range = range)
+        assertEquals(DesktopVersionSettingsStatus.COMPATIBLE, res.settingsStatus)
+    }
+
+    @Test
     fun pcOlderThanMinIsNeverHardBlockingAndDismissibleWithoutError() {
         val res = DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion = "2.31.4",

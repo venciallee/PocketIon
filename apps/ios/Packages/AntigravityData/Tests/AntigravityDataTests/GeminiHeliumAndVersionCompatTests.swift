@@ -77,6 +77,41 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
         XCTAssertFalse(result.isBlocking)
     }
 
+    func testOfflineHostKeepsTheTrueVersionStateInSettings() {
+        func offline(_ version: String?) -> DesktopCompatibilityAssessment {
+            DesktopVersionCompatibilityEvaluator.evaluate(serverVersion: version, isHostOffline: true, range: range)
+        }
+
+        let newer = offline("2.43.0-v2")
+        XCTAssertEqual(newer.serverVersion, "2.43.0")
+        XCTAssertEqual(newer.settingsStatus, .updateApp)
+        XCTAssertEqual(offline("2.20.0").settingsStatus, .updatePC)
+        XCTAssertEqual(offline("2.42.0").settingsStatus, .compatible)
+        XCTAssertEqual(offline(nil).settingsStatus, .checkVersions)
+        XCTAssertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(newer, dismissedKeys: []))
+    }
+
+    @MainActor
+    func testVersionIsUnknownBeforeAComputerIsPaired() {
+        let placeholder = RemoteHostInstance(
+            instanceId: "unpaired",
+            hostname: "Antigravity Desktop",
+            version: "",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.com")!,
+            isOnline: false
+        )
+        let store = AntigravitySessionStore(hosts: [], activeHost: placeholder, createInitialRPCClient: false)
+        let assessment = store.desktopVersionCompatibility
+        XCTAssertNil(assessment.serverVersion)
+        XCTAssertEqual(assessment.settingsStatus, .checkVersions)
+    }
+
+    func testBuildSuffixDoesNotMakeAVersionOlder() {
+        let result = DesktopVersionCompatibilityEvaluator.evaluate(serverVersion: "2.34.0-v2", range: range)
+        XCTAssertEqual(result.settingsStatus, .compatible)
+    }
+
     func testRequireDesktopUpgradeIsNeverHardBlockingAndIsDismissibleWithoutError() {
         let result = DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion: "2.31.4",

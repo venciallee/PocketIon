@@ -354,9 +354,11 @@ public struct CustomizationsSettingsView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                 .foregroundStyle(AntigravityTheme.inkMuted)
+            let placeholder = lang.t("Search plugins…", "搜索已安装插件…")
             TextField(
-                lang.t("Search plugins…", "搜索已安装插件…"),
-                text: $searchQuery
+                placeholder,
+                text: $searchQuery,
+                prompt: Text(placeholder).foregroundStyle(AntigravityTheme.inkMuted)
             )
             .pocketIonFont(.subhead, maxPointSize: 18)
             .foregroundStyle(AntigravityTheme.inkReading)

@@ -60,7 +60,7 @@ struct ChatLocationPopover: View {
     }
 
     private var hostRow: some View {
-        row(icon: host.isCloud ? "cloud" : "laptopcomputer") {
+        row(icon: .symbol(host.isCloud ? "cloud" : "laptopcomputer")) {
             title(host.name)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("chat-host-popover-hostname")
@@ -77,10 +77,10 @@ struct ChatLocationPopover: View {
     @ViewBuilder
     private var projectRow: some View {
         if workspacePath.isEmpty {
-            row(icon: "folder") { title(projectLabel).lineLimit(1) }
+            row(icon: .symbol("folder")) { title(projectLabel).lineLimit(1) }
         } else {
             copyRow(
-                icon: "folder",
+                icon: .symbol("folder"),
                 name: projectLabel,
                 shown: Self.tildeCollapsed(workspacePath),
                 copied: .path,
@@ -92,7 +92,7 @@ struct ChatLocationPopover: View {
 
     private var branchRow: some View {
         copyRow(
-            icon: "arrow.triangle.branch",
+            icon: .glyph(.branch),
             name: lang.t("Branch", "分支"),
             shown: branchLabel,
             copied: .branch,
@@ -103,7 +103,7 @@ struct ChatLocationPopover: View {
 
     private func reconnectRow(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            row(icon: "arrow.clockwise", iconColor: PocketIonAccentSlot.coral.glyphColor) {
+            row(icon: .symbol("arrow.clockwise"), iconColor: PocketIonAccentSlot.coral.glyphColor) {
                 Text(lang.t("Reconnect", "重新连接"))
                     .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
@@ -114,7 +114,7 @@ struct ChatLocationPopover: View {
     }
 
     private func copyRow(
-        icon: String,
+        icon: RowIcon,
         name: String,
         shown: String,
         copied: CopiedRow,
@@ -150,6 +150,21 @@ struct ChatLocationPopover: View {
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
+    private enum RowIcon {
+        case symbol(String)
+        case glyph(PocketIonGlyph)
+    }
+
+    @ViewBuilder
+    private func iconView(_ icon: RowIcon) -> some View {
+        switch icon {
+        case .symbol(let name):
+            Image(systemName: name).font(.system(size: 16, weight: .medium))
+        case .glyph(let glyph):
+            PocketIonGlyphView(glyph, side: 18)
+        }
+    }
+
     private func title(_ text: String) -> some View {
         Text(text)
             .pocketIonFont(.subheadSemibold, maxPointSize: 18)
@@ -158,14 +173,13 @@ struct ChatLocationPopover: View {
     }
 
     private func row<Lines: View, Trailing: View>(
-        icon: String,
+        icon: RowIcon,
         iconColor: Color = AntigravityTheme.inkSecondary,
         @ViewBuilder lines: () -> Lines,
         @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) -> some View {
         HStack(spacing: PocketIonSpacing.s12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
+            iconView(icon)
                 .foregroundStyle(iconColor)
                 .frame(width: Self.iconSlot, height: Self.iconSlot)
                 .accessibilityHidden(true)
