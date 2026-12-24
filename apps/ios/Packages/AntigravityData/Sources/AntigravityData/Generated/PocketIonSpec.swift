@@ -462,9 +462,26 @@ public enum PocketIonWords {
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    /// Under “No matches for …”: empties the field, the list is back. Not: Reset, Clear
+    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索") }
+    /// A list of conversations that has none. Not: No recent chats
+    public static func noConversations(_ language: AppLanguage) -> String { language.t("No conversations yet", "还没有对话") }
+    /// A conversation that belongs to none. Not: No Project, Outside of project
+    public static func noProject(_ language: AppLanguage) -> String { language.t("No project", "无项目") }
+    /// Makes one, pinned under the list. Not: New Project…
+    public static func newProject(_ language: AppLanguage) -> String { language.t("New project", "新建项目") }
+    /// The next conversation gets its own checkout. Not: Create worktree
+    public static func newWorktree(_ language: AppLanguage) -> String { language.t("New worktree", "新建 Worktree") }
+    /// What runs on your computers, over their projects. Not: Desktop
+    public static func local(_ language: AppLanguage) -> String { language.t("Local", "本地") }
+    /// What runs without a computer of yours. Not: Antigravity Cloud
+    public static func cloud(_ language: AppLanguage) -> String { language.t("Cloud", "云端") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
+    public static func searchBranches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "Search \(count) branch" : "Search \(count) branches", "搜索 \(count) 个分支") }
+    public static func searchProjects(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "Search \(count) project" : "Search \(count) projects", "搜索 \(count) 个项目") }
+    public static func allBranches(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) branch" : "All \(count) branches", "共 \(count) 个分支") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline
@@ -475,6 +492,8 @@ public enum PocketIonWords {
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
+    /// After why the branches didn’t load. what: the default branch. Not: Use {what} for now
+    public static func startOn(_ what: String, _ language: AppLanguage) -> String { language.t("You can start on \(what).", "可以先从 \(what) 开始。") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

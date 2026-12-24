@@ -439,9 +439,26 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** Under “No matches for …”: empties the field, the list is back. Not: Reset, Clear */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索")
+    /** A list of conversations that has none. Not: No recent chats */
+    public fun noConversations(language: AppLanguage): String = language.t("No conversations yet", "还没有对话")
+    /** A conversation that belongs to none. Not: No Project, Outside of project */
+    public fun noProject(language: AppLanguage): String = language.t("No project", "无项目")
+    /** Makes one, pinned under the list. Not: New Project… */
+    public fun newProject(language: AppLanguage): String = language.t("New project", "新建项目")
+    /** The next conversation gets its own checkout. Not: Create worktree */
+    public fun newWorktree(language: AppLanguage): String = language.t("New worktree", "新建 Worktree")
+    /** What runs on your computers, over their projects. Not: Desktop */
+    public fun local(language: AppLanguage): String = language.t("Local", "本地")
+    /** What runs without a computer of yours. Not: Antigravity Cloud */
+    public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
+    public fun searchBranches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "Search $count branch" else "Search $count branches", "搜索 $count 个分支")
+    public fun searchProjects(count: Int, language: AppLanguage): String = language.t(if (count == 1) "Search $count project" else "Search $count projects", "搜索 $count 个项目")
+    public fun allBranches(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count branch" else "All $count branches", "共 $count 个分支")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
@@ -452,6 +469,8 @@ public object UeWords {
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** After why the branches didn’t load. what: the default branch. Not: Use {what} for now */
+    public fun startOn(what: String, language: AppLanguage): String = language.t("You can start on ${what}.", "可以先从 ${what} 开始。")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

@@ -473,11 +473,19 @@ That is iPhone. Android has the ripple.
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| Clear search | 清除搜索 | Under “No matches for …”: empties the field, the list is back | Reset, Clear |
+| No conversations yet | 还没有对话 | A list of conversations that has none | No recent chats |
+| No project | 无项目 | A conversation that belongs to none | No Project, Outside of project |
+| New project | 新建项目 | Makes one, pinned under the list | New Project… |
+| New worktree | 新建 Worktree | The next conversation gets its own checkout | Create worktree |
+| Local | 本地 | What runs on your computers, over their projects | Desktop |
+| Cloud | 云端 | What runs without a computer of yours | Antigravity Cloud |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| You can start on {what}. | 可以先从 {what} 开始。 | After why the branches didn’t load. what: the default branch | Use {what} for now |
 
 ## Time and numbers
 
