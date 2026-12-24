@@ -747,6 +747,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
+            "testCodeInSentencesStaysInsideTheMargins",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
