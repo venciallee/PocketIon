@@ -3,6 +3,7 @@ name: Adaptive Batch & Release Full E2E Verification
 on:
   schedule:
     # Check every 2 hours during active daytime + nightly sweep (10:00..02:00 CST -> 9 lightweight 5s Ubuntu checks/day).
+    # A batch runs the UI tests that the merged files select plus the core tests; about once a day everything runs.
     # Adaptive gatekeeper runs heavy E2E based on unverified code MR volume (>=6 burst, >=3 after 6h, >=1 after 20h) and skips when 0 code MRs changed.
     - cron: "0 2,4,6,8,10,12,14,16,18 * * *"
   push:
@@ -44,6 +45,7 @@ jobs:
     outputs:
       should_run: ${{ steps.decide.outputs.should_run }}
       is_release: ${{ steps.decide.outputs.is_release }}
+      full_run: ${{ steps.decide.outputs.full_run }}
       trigger_tier: ${{ steps.decide.outputs.trigger_tier }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
       last_green_sha: ${{ steps.decide.outputs.last_green_sha }}
@@ -72,9 +74,14 @@ jobs:
             --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | .[0].workflow_run.head_sha // empty' 2>/dev/null || true)"
           LAST_FAILED_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=batch-e2e-failed-marker&per_page=10" \
             --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | .[0].workflow_run.head_sha // empty' 2>/dev/null || true)"
+          LAST_FULL_GREEN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=batch-e2e-full-green-marker&per_page=20" \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | .[0] // empty | "\(.workflow_run.head_sha) \(.created_at | fromdate)"' 2>/dev/null || true)"
+          read -r LAST_FULL_GREEN_SHA LAST_FULL_GREEN_EPOCH <<< "${LAST_FULL_GREEN}"
+          echo "last_full_green_sha=${LAST_FULL_GREEN_SHA}" >> "$GITHUB_OUTPUT"
+          echo "last_full_green_epoch=${LAST_FULL_GREEN_EPOCH}" >> "$GITHUB_OUTPUT"
           echo "last_green_sha=${LAST_GREEN_SHA}" >> "$GITHUB_OUTPUT"
           echo "last_failed_sha=${LAST_FAILED_SHA}" >> "$GITHUB_OUTPUT"
-          echo "Resolved last_green_sha=${LAST_GREEN_SHA:-<none>}, last_failed_sha=${LAST_FAILED_SHA:-<none>}"
+          echo "Resolved last_green_sha=${LAST_GREEN_SHA:-<none>}, last_failed_sha=${LAST_FAILED_SHA:-<none>}, last_full_green_sha=${LAST_FULL_GREEN_SHA:-<none>}"
 
       - name: Evaluate Adaptive Batch Thresholds & Platform Lanes
         id: decide
@@ -84,6 +91,8 @@ jobs:
           DISPATCH_MODE: ${{ inputs.mode || 'adaptive' }}
           LAST_GREEN_SHA: ${{ steps.markers.outputs.last_green_sha }}
           LAST_FAILED_SHA: ${{ steps.markers.outputs.last_failed_sha }}
+          LAST_FULL_GREEN_SHA: ${{ steps.markers.outputs.last_full_green_sha }}
+          LAST_FULL_GREEN_EPOCH: ${{ steps.markers.outputs.last_full_green_epoch }}
           BATCH_BURST_MR_THRESHOLD: ${{ vars.BATCH_BURST_MR_THRESHOLD || '6' }}
           BATCH_MEDIUM_MR_THRESHOLD: ${{ vars.BATCH_MEDIUM_MR_THRESHOLD || '3' }}
           BATCH_MEDIUM_AGE_HOURS: ${{ vars.BATCH_MEDIUM_AGE_HOURS || '6' }}
@@ -94,6 +103,8 @@ jobs:
           python3 verification/adaptive_batch_gatekeeper.py \
             --last-green-sha "${LAST_GREEN_SHA}" \
             --last-failed-sha "${LAST_FAILED_SHA}" \
+            --last-full-green-sha "${LAST_FULL_GREEN_SHA}" \
+            --last-full-green-epoch "${LAST_FULL_GREEN_EPOCH}" \
             --event-name "${EVENT_NAME}" \
             --ref "${REF_NAME}" \
             --dispatch-mode "${DISPATCH_MODE}" \
@@ -437,7 +448,8 @@ jobs:
           retention-days: 14
 
   batch-verdict-and-issue-sync:
-    name: Record Green Baseline Marker & Sync Regression Issue
+    # The release gates look for the first name, so only a green full run lets a build ship.
+    name: ${{ needs.adaptive-gatekeeper.outputs.full_run == 'true' && 'Record Green Baseline Marker & Sync Regression Issue' || 'Record Scoped Green Marker & Sync Regression Issue' }}
     needs: [adaptive-gatekeeper, batch-fast-and-esdd-e2e, batch-ios-kmp-e2e, batch-watchos-e2e, batch-android-e2e]
     if: always() && needs.adaptive-gatekeeper.outputs.should_run == 'true'
     runs-on: ubuntu-latest
@@ -508,6 +520,14 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: batch-e2e-green-marker
+          path: verification/output/marker/marker.json
+          retention-days: 90
+
+      - name: Upload Full E2E Green Marker (starts the next day's wait for a full run)
+        if: steps.verdict.outputs.passed == 'true' && needs.adaptive-gatekeeper.outputs.full_run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: batch-e2e-full-green-marker
           path: verification/output/marker/marker.json
           retention-days: 90
 
