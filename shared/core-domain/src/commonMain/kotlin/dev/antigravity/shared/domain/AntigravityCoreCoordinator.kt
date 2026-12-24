@@ -5832,7 +5832,9 @@ public class AntigravityCoreCoordinator(
         isCloud: Boolean = false,
         instanceUuidOverride: String? = null,
     ) {
-        adoptStreamedChatAsViewedOnIos(cascadeId)
+        // An open iOS chat can still get a new id. Sends use [startLiveChatStreamInternal] instead:
+        // sending to a chat does not open it.
+        if (!enableForegroundHeartbeatLoop) markChatOpened(cascadeId)
         startLiveChatStreamInternal(
             cascadeId = cascadeId,
             isCloud = isCloud,
@@ -5842,13 +5844,12 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Android calls `setActiveCascade` whenever a chat opens. The iOS store can open a cached idle
-     * chat with a stream start alone, so on iOS that start also marks the chat as viewed. Sends use
-     * [startLiveChatStreamInternal] instead: sending to a chat does not open it.
+     * Marks [cascadeId] as the chat the user is looking at. The iOS store calls this whenever a chat
+     * opens, as Android calls `setActiveCascade`: it can show a cached chat without a step sync and
+     * without a live stream, so nothing else would tell the shared code. Starts no request itself.
      */
-    private fun adoptStreamedChatAsViewedOnIos(cascadeId: String) {
-        if (enableForegroundHeartbeatLoop || isVerificationMode) return
-        if (cascadeId.isBlank() || isOptimisticLocalDraftId(cascadeId)) return
+    public fun markChatOpened(cascadeId: String) {
+        if (isVerificationMode || cascadeId.isBlank() || isOptimisticLocalDraftId(cascadeId)) return
         if (AntigravityCloudDetector.matchesCascadeIdentifier(chatStore.state.value.activeCascadeId, cascadeId)) return
         chatStore.setActiveCascade(cascadeId)
     }

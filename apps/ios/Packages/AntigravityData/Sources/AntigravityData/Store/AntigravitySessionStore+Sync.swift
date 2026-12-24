@@ -4167,7 +4167,9 @@ extension AntigravitySessionStore {
                             self.stepLoadErrorText = nil
                         }
                     }
-                    if self.activeStepSyncPollsUntilIdle,
+                    // If another chat has opened since, the one live stream belongs to that chat's sync.
+                    if self.stepSyncGeneration == generation,
+                       self.activeStepSyncPollsUntilIdle,
                        let engine = self.kmpEngine,
                        engine.supportsNativeLiveChatStream {
                         let isCloudChat = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: currentSummary)
