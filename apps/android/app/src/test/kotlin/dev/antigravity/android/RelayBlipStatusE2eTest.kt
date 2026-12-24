@@ -1,11 +1,15 @@
 package dev.antigravity.android
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.CascadeChatScreen
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentsHostFilterScope
@@ -43,7 +47,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
-class RelayBlipStatusUiTest {
+class RelayBlipStatusE2eTest {
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -53,6 +57,9 @@ class RelayBlipStatusUiTest {
     private val index = 4
 
     @Volatile private var isTunnelUp = true
+
+    /** The host answers, but without the step that was approved. */
+    @Volatile private var isOutcomeMissing = false
     private val writes = AtomicInteger()
 
     /** Holds the read that follows the recovery open. That read then fails. */
@@ -75,6 +82,8 @@ class RelayBlipStatusUiTest {
             path.endsWith("/StreamProxyCommand") && "StreamAgentStateUpdates" in body -> {
                 if (writes.get() > 0 && checks.incrementAndGet() == 1) {
                     firstCheck.await()
+                    respond("", HttpStatusCode.GatewayTimeout)
+                } else if (writes.get() > 0 && isOutcomeMissing) {
                     respond("", HttpStatusCode.GatewayTimeout)
                 } else {
                     respond(stepFrame(if (writes.get() > 0) "DONE" else "WAITING"), HttpStatusCode.OK, headers)
@@ -173,6 +182,48 @@ class RelayBlipStatusUiTest {
             firstCheck.complete(Unit)
             composeRule.waitUntil(20_000L) { cid !in coordinator.pendingApprovalChecks.value }
             composeRule.waitUntil(10_000L) { !has("home-check-approval-spinner-$cid") && !shows("Check status") }
+            assertEquals("An unconfirmed approval must never be sent a second time", 1, writes.get())
+        } finally {
+            runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun chatSaysWhatHappensToAnUnconfirmedApprovalAndWhyACheckFailed() {
+        val coordinator = waitingCoordinator()
+        try {
+            coordinator.chatStore.setActiveCascade(cid)
+            composeRule.setContent {
+                AntigravityTheme(darkTheme = false) {
+                    CascadeChatScreen(
+                        coordinator = coordinator, onBack = {}, onOpenDiffReview = {}, onOpenPlanReview = {},
+                        onOpenAddContext = {}, onOpenModelAndMode = {}, onOpenOverview = {}, onOpenSideQuestion = {},
+                        onOpenSwarmBoard = {}, onOpenVoiceMode = {}, onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                    )
+                }
+            }
+            val check = composeRule.onNodeWithTag("btn-chat-check-approval")
+            check.assertDoesNotExist()
+
+            isOutcomeMissing = true
+            firstCheck.complete(Unit)
+            coordinator.loseTheApprovalAnswer()
+            composeRule.waitUntil(10_000L) { shows("Reconnecting · Checks again once connected") }
+            check.assertIsNotEnabled()
+
+            isTunnelUp = true
+            // The automatic checks stay quiet about their failures. Only the user's own check says why it did not help.
+            composeRule.waitUntil(30_000L) {
+                if (shows("Approval unconfirmed · Check status")) check.performClick()
+                shows("Couldn't check: no answer yet · Check status")
+            }
+
+            isOutcomeMissing = false
+            composeRule.waitUntil(20_000L) {
+                if (shows("Couldn't check: no answer yet · Check status")) check.performClick()
+                cid !in coordinator.pendingApprovalChecks.value
+            }
+            composeRule.waitUntil(10_000L) { !has("btn-chat-check-approval") }
             assertEquals("An unconfirmed approval must never be sent a second time", 1, writes.get())
         } finally {
             runBlocking { coordinator.close() }

@@ -182,6 +182,21 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    private var dropsAfterNextApproval = false
+    private var approvalRequests = 0
+    /// The next approval is carried out, but the host is gone before it can say so.
+    func dropHostAfterNextApproval() {
+        lock.lock()
+        dropsAfterNextApproval = true
+        lock.unlock()
+    }
+
+    func approvalRequestCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return approvalRequests
+    }
+
     func seedExtraUnreadCompletedSessions(count: Int) {
         lock.lock()
         defer { lock.unlock() }
@@ -1078,6 +1093,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 summary["status"] = "CASCADE_RUN_STATUS_DONE"
                 summary["lastModifiedTime"] = nextLiveModifiedTime()
                 summariesMap[cid] = summary
+            }
+            approvalRequests += 1
+            if dropsAfterNextApproval {
+                dropsAfterNextApproval = false
+                simulatedOffline = true
+                return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
             }
             responseDict = ["accepted": true]
         } else {
@@ -2228,6 +2249,46 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: a host that drops right after an approval. The chat says so in the words of the header, and the
+    /// approval settles once the host answers again: without a tap, and without being sent a second time.
+    func testApprovalSettlesByItselfAfterShortHostDrop() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "The sample conversation must open from Home")
+
+        let stepIndex = server.injectWaitingPermissionStep(cascadeId: "cid-sample-review")
+        let approveButton = app.buttons["btn-step-approve-\(stepIndex)"].firstMatch
+        XCTAssertTrue(approveButton.waitForExistence(timeout: 20), "The waiting step must show its approval buttons")
+
+        server.dropHostAfterNextApproval()
+        approveButton.tap()
+
+        let checkButton = app.buttons["btn-chat-check-approval"].firstMatch
+        XCTAssertTrue(
+            checkButton.waitForExistence(timeout: 15),
+            "An approval without an answer must not offer Allow again"
+        )
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 20) { checkButton.exists && checkButton.label.hasPrefix("Reconnecting") },
+            "The approval card must say that the host is being reconnected"
+        )
+        XCTAssertFalse(checkButton.isEnabled, "There is nothing to check while the host cannot be reached")
+        attachScreenshot(named: "03c_Approval_While_Host_Reconnects")
+
+        server.setSimulatedOffline(false)
+        XCTAssertTrue(
+            waitForTextContaining("权限已批准，继续执行目录扫描", in: app, timeout: 60),
+            "The outcome must arrive by itself once the host answers again"
+        )
+        XCTAssertTrue(
+            waitForNonExistence(checkButton, timeout: 10),
+            "A settled approval must no longer ask for a check"
+        )
+        XCTAssertEqual(server.approvalRequestCount(), 1, "An unconfirmed approval must never be sent a second time")
+    }
+
     /// Domain: Host Reachability / Offline Recovery + Settings (`UE15`) Copyright & Language.
     func testOfflineHostRecoveryAndSettingsAttribution() throws {
         let server = try EmbeddedDesktopMockServer()
@@ -2242,11 +2303,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Initial online host pill must display MacBook-Pro-Live"
         )
 
-        // 1. Simulate Desktop / Bridge going offline -> verify top pill shows Offline, then auto-recover!
+        // 1. Simulate Desktop / Bridge going offline -> verify top pill shows Reconnecting, then Offline, then auto-recover!
         server.setSimulatedOffline(true)
         XCTAssertTrue(
-            waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 18),
-            "Top host switcher pill must transition to '<hostname> · Offline' when Desktop goes offline"
+            waitForTextContaining("MacBook-Pro-Live · Reconnecting", in: app, timeout: 18),
+            "Top host switcher pill must say '<hostname> · Reconnecting' while the app checks a host that dropped"
+        )
+        XCTAssertTrue(
+            // The check asks the host for 30 seconds at most before it calls it offline.
+            waitForTextContaining("MacBook-Pro-Live · Offline", in: app, timeout: 45),
+            "Top host switcher pill must transition to '<hostname> · Offline' when Desktop stays unreachable"
         )
         attachScreenshot(named: "03b_Offline_Host_And_Cloud_Project")
 
@@ -4604,7 +4670,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // 1. Transition Online -> Offline while the menu remains open ("Mac" -> "Mac · Offline").
         server.setSimulatedOffline(true)
         XCTAssertTrue(
-            waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Offline" },
+            // The pill says Reconnecting first, while the app checks the host for 30 seconds at most.
+            waitUntilCondition(timeout: 60) { (hostPill.value as? String) == "Offline" },
             "Host switcher pill must update to Offline while menu is open"
         )
         XCTAssertEqual(

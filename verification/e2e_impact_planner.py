@@ -34,6 +34,7 @@ ALL_XCUITESTS: list[str] = [
     "testHomeMenuTapsSurviveLiveUpdates",
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
+    "testApprovalSettlesByItselfAfterShortHostDrop",
     "testOfflineHostRecoveryAndSettingsAttribution",
     "testAutomationsCreateWithPromptDraftFlow",
     "testComposeFABStartCascadeAndStreamedReply",
@@ -744,6 +745,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
             "testDemoChatOpensWithApprovalButtonsUncovered",
+            "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
         ]
