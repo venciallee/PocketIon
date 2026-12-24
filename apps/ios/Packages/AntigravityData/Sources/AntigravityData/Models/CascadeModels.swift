@@ -440,19 +440,6 @@ public struct RunCommandPayload: Codable, Sendable, Equatable {
         return exitCode != 0
     }
 
-    public static func formatDuration(ms: Int?) -> String? {
-        guard let ms, ms > 0 else { return nil }
-        if ms < 1_000 {
-            return "\(ms)ms"
-        }
-        if ms < 60_000 {
-            let seconds = Double(ms) / 1_000.0
-            let roundedTenths = (seconds * 10.0).rounded() / 10.0
-            return String(format: "%.1fs", locale: Locale(identifier: "en_US_POSIX"), roundedTenths)
-        }
-        return CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(ms / 1_000)
-    }
-
     public static func splitOutputLines(_ rawOutput: String) -> [String] {
         var trimmed = rawOutput
         while trimmed.hasSuffix("\n") || trimmed.hasSuffix("\r") {
@@ -1275,7 +1262,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.stepIndex = try c.decode(Int.self, forKey: .stepIndex)
         self.type = (try? c.decode(CortexStepType.self, forKey: .type)) ?? .unspecified
         self.status = (try? c.decode(CortexStepStatus.self, forKey: .status)) ?? .unspecified
-        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
         self.userInput = try c.decodeIfPresent(String.self, forKey: .userInput)
         self.userInputItems = try c.decodeIfPresent([UserInputItem].self, forKey: .userInputItems) ?? []
         self.attachedMentions = try c.decodeIfPresent([String].self, forKey: .attachedMentions) ?? []
@@ -2946,7 +2933,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         return combined.joined(separator: isChinese ? "，" : ", ")
     }
 
-    /// The work line: `"Worked for 6m 40s · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
+    /// The work line: `"Worked for 6m · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
     /// failed count: a step that failed and was retried is counted inside the line (`EvidenceWorkSummary`).
     public func formatFoldTitle(
         resolvedOutcome: CascadeEvidenceGroupOutcome? = nil,
@@ -2954,9 +2941,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         isChinese: Bool = false
     ) -> String {
         let effectiveOutcome = resolvedOutcome ?? outcome
-        let dur = isChinese
-            ? Self.formatWorkedDurationSecondsChinese(durationSeconds)
-            : Self.formatWorkedDurationSeconds(durationSeconds)
+        let dur = PocketIonTime.took(Swift.max(1, durationSeconds), isChinese ? .zhHans : .english)
         let base: String
         switch effectiveOutcome {
         case .completed:
@@ -2981,47 +2966,6 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
     public static func formatFailedCountSuffix(_ failed: Int, isChinese: Bool = false) -> String? {
         guard failed > 0 else { return nil }
         return isChinese ? " · \(failed) 项失败" : " · \(failed) failed"
-    }
-
-    public static func formatWorkedDurationSecondsChinese(_ seconds: Int) -> String {
-        let s = Swift.max(1, seconds)
-        if s < 60 { return "\(s) 秒" }
-        if s < 3600 {
-            let mins = s / 60
-            let rem = s % 60
-            return rem == 0 ? "\(mins) 分" : "\(mins) 分 \(rem) 秒"
-        }
-        let hours = s / 3600
-        let mins = (s % 3600) / 60
-        return mins == 0 ? "\(hours) 小时" : "\(hours) 小时 \(mins) 分"
-    }
-
-    public static func formatClockElapsedSeconds(_ seconds: Int) -> String {
-        let s = Swift.max(0, seconds)
-        if s < 3600 {
-            let mins = s / 60
-            let rem = s % 60
-            return "\(mins):\(rem < 10 ? "0" : "")\(rem)"
-        }
-        let hours = s / 3600
-        let mins = (s % 3600) / 60
-        let rem = s % 60
-        return "\(hours):\(mins < 10 ? "0" : "")\(mins):\(rem < 10 ? "0" : "")\(rem)"
-    }
-
-    public static func formatWorkedDurationSeconds(_ seconds: Int) -> String {
-        let s = Swift.max(1, seconds)
-        if s < 60 {
-            return "\(s)s"
-        }
-        if s < 3600 {
-            let mins = s / 60
-            let rem = s % 60
-            return rem == 0 ? "\(mins)m" : "\(mins)m \(rem)s"
-        }
-        let hours = s / 3600
-        let mins = (s % 3600) / 60
-        return mins == 0 ? "\(hours)h" : "\(hours)h \(mins)m"
     }
 }
 
@@ -4168,15 +4112,6 @@ public extension Array where Element == CascadeStep {
         }
         return Swift.max(1, Swift.max(sumSec, timeDiffSec))
     }
-
-    func formatWorkedDuration(
-        metadata: CascadeEvidenceGroupMetadata = .empty,
-        overrideSeconds: Int? = nil
-    ) -> String {
-        CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(
-            overrideSeconds ?? resolveWorkedDurationSeconds(metadata: metadata)
-        )
-    }
 }
 
 /// Shared title placeholder detection and step-based title derivation (1:1 parity with KMP `CascadeSummaryTitleResolver`).
@@ -4306,8 +4241,8 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public var stepCount: Int
     public var currentStepIndex: Int
     public var totalSteps: Int
+    /// 1970 when the computer sent no time. Shown with `PocketIonTime.agoOrNil`.
     public var updatedAt: Date
-    public var relativeTimeLabel: String
     public var statusSubtitle: String
     public var isPinned: Bool
     public var isArchived: Bool
@@ -4379,6 +4314,11 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
             && (isActivelyWorking || isBackgroundWorking)
     }
 
+    /// A row that came without a time keeps the time that is known.
+    mutating func keepTime(of known: CascadeSummary) {
+        if updatedAt.timeIntervalSince1970 <= 0 { updatedAt = known.updatedAt }
+    }
+
     /// Display count for `"N task(s) running"` when background tasks are active.
     public var effectiveRunningBackgroundTaskCount: Int {
         if backgroundTaskCount > 0 { return backgroundTaskCount }
@@ -4396,7 +4336,6 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         currentStepIndex: Int = 1,
         totalSteps: Int = 7,
         updatedAt: Date = Date(),
-        relativeTimeLabel: String = "now",
         statusSubtitle: String = "",
         isPinned: Bool = false,
         isArchived: Bool = false,
@@ -4435,7 +4374,6 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.currentStepIndex = currentStepIndex
         self.totalSteps = totalSteps
         self.updatedAt = updatedAt
-        self.relativeTimeLabel = relativeTimeLabel
         self.statusSubtitle = statusSubtitle.isEmpty ? status.displayBadgeText : statusSubtitle
         self.isPinned = isPinned
         self.isArchived = isArchived
@@ -4476,7 +4414,6 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         case currentStepIndex
         case totalSteps
         case updatedAt
-        case relativeTimeLabel
         case statusSubtitle
         case isPinned
         case isArchived
@@ -4520,8 +4457,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.stepCount = try container.decodeIfPresent(Int.self, forKey: .stepCount) ?? 0
         self.currentStepIndex = try container.decodeIfPresent(Int.self, forKey: .currentStepIndex) ?? 1
         self.totalSteps = try container.decodeIfPresent(Int.self, forKey: .totalSteps) ?? 7
-        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
-        self.relativeTimeLabel = try container.decodeIfPresent(String.self, forKey: .relativeTimeLabel) ?? "now"
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
         self.statusSubtitle = rawSub.isEmpty ? decodedStatus.displayBadgeText : rawSub
         self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false

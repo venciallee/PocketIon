@@ -3260,6 +3260,7 @@ extension AntigravityRPCClient {
             map[existingKey] = resolved
             return
         }
+        resolved.keepTime(of: existing)
 
         var merged = resolved.stepCount >= existing.stepCount && resolved.updatedAt >= existing.updatedAt
             ? resolved
@@ -3317,10 +3318,8 @@ extension AntigravityRPCClient {
         merged.totalSteps = max(1, merged.stepCount)
         if resolved.updatedAt >= existing.updatedAt {
             merged.updatedAt = resolved.updatedAt
-            merged.relativeTimeLabel = resolved.relativeTimeLabel
         } else {
             merged.updatedAt = existing.updatedAt
-            merged.relativeTimeLabel = existing.relativeTimeLabel
         }
 
         // 4. Status: prioritize live RUNNING / WAITING over stale IDLE across multi-window & Jetbox merges,
@@ -4030,7 +4029,6 @@ extension AntigravityRPCClient {
         cloudProjectsById: [String: ProjectWorkspace] = [:],
         authoritativeAnnotations: Bool = false
     ) -> (upserts: [CascadeSummary], deletes: [String]) {
-        let now = Date()
         var upserts: [CascadeSummary] = []
         let deletes = event["deletes"]?.arrayValue?.compactMap(\.stringValue) ?? []
         let allCloudProjects = Array(cloudProjectsById.values)
@@ -4072,7 +4070,6 @@ extension AntigravityRPCClient {
                 if let decoded = Self.decodeTrajectorySummaryEntry(
                     cascadeId: cid,
                     value: val,
-                    now: now,
                     forceCloud: forceCloud,
                     authoritativeAnnotations: authoritativeAnnotations,
                     authoritativeActivityState: true
@@ -4086,7 +4083,6 @@ extension AntigravityRPCClient {
                 if let decoded = Self.decodeTrajectorySummaryEntry(
                     cascadeId: cid,
                     value: val,
-                    now: now,
                     forceCloud: forceCloud,
                     authoritativeAnnotations: authoritativeAnnotations,
                     authoritativeActivityState: true

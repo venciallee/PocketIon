@@ -728,11 +728,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         }
 
         public var formattedElapsed: String {
-            Self.clockLabel(seconds: elapsedSeconds)
-        }
-
-        private static func clockLabel(seconds: Int) -> String {
-            String(format: "%d:%02d", max(0, seconds) / 60, max(0, seconds) % 60)
+            PocketIonTime.clock(elapsedSeconds)
         }
 
         /// Sets the clocks that count up by themselves to the time they show at `now`. A paused card draws
@@ -744,7 +740,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             copy.topAgents = copy.topAgents?.map { item in
                 guard item.phase == .running, let startedAt = item.startedAt else { return item }
                 var row = item
-                row.trailingLabel = Self.clockLabel(seconds: seconds(since: startedAt))
+                row.trailingLabel = PocketIonTime.clock(seconds(since: startedAt))
                 return row
             }
             return copy

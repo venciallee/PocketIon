@@ -1143,7 +1143,6 @@ final class KmpEnginePortTests: XCTestCase {
                 currentStepIndex: 5,
                 totalSteps: 5,
                 updatedAt: Date(),
-                relativeTimeLabel: "5m",
                 statusSubtitle: "Done · 5 steps",
                 isCloud: true,
                 originHostName: "Antigravity",
@@ -3748,7 +3747,6 @@ final class KmpEnginePortTests: XCTestCase {
                 currentStepIndex: 12,
                 totalSteps: 12,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isPinned: false,
                 isArchived: false,
@@ -5221,7 +5219,7 @@ private actor AutomationAndOutboxMigrationKmpEngineDouble: AntigravityKmpEngineP
                 scheduleSummary: "sample-svc · Weekdays 09:00 · Flash",
                 section: .scheduled,
                 nextRunText: "Tomorrow, 09:00",
-                lastRunText: "Succeeded · 1h ago",
+                lastRunText: "Succeeded",
                 originInstanceUuid: "inst-online-2"
             )
         ]

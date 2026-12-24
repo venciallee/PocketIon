@@ -63,6 +63,8 @@ extension AntigravityRPCClient {
                 requestFeedback: requestFeedback,
                 userFacing: userFacing,
                 version: version,
+                // Not part of the answer; `mergeUserVisible` takes it from the step that wrote the file.
+                updatedAt: Date(timeIntervalSince1970: 0),
                 rawKindName: resolvedKind.rawKindName
             )
         }
@@ -2519,7 +2521,6 @@ extension AntigravityRPCClient {
         guard let list = res["results"]?.arrayValue ?? res["trajectories"]?.arrayValue else {
             return []
         }
-        let now = Date()
         return list.compactMap { item -> CascadeSummary? in
             guard let obj = item.objectValue,
                   let id = Self.nonEmptyString(obj["cascadeId"]?.stringValue) ?? Self.nonEmptyString(obj["cascade_id"]?.stringValue),
@@ -2535,8 +2536,8 @@ extension AntigravityRPCClient {
                 branchName: obj["branchName"]?.stringValue ?? "main",
                 status: CortexStepStatus.from(jsonName: obj["status"]?.stringValue ?? "DONE"),
                 stepCount: obj["stepCount"]?.intValue ?? 0,
-                updatedAt: now,
-                relativeTimeLabel: obj["relativeTimeLabel"]?.stringValue ?? "now",
+                // A search result has no time of its own.
+                updatedAt: Date(timeIntervalSince1970: 0),
                 statusSubtitle: obj["snippet"]?.stringValue ?? obj["statusSubtitle"]?.stringValue ?? "",
                 isArchived: obj["archived"]?.boolValue ?? false
             )

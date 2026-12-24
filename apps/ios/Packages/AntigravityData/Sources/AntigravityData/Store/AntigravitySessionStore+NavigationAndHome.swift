@@ -2964,6 +2964,7 @@ extension AntigravitySessionStore {
                     : nil)
             if let existing = matchedExisting {
                 matchedExistingIds.insert(existing.cascadeId)
+                copy.keepTime(of: existing)
                 if remote.isCloud {
                     let canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(
                         existingId: existing.cascadeId,
@@ -3101,7 +3102,7 @@ extension AntigravitySessionStore {
 
         let remoteIds = Set(mergedList.map(\.cascadeId))
         let oldestReturnedCloudDate = (result.refreshedCloud && result.hasMoreCloudPages)
-            ? mergedList.filter(\.isCloud).map(\.updatedAt).min()
+            ? Self.oldestCloudDate(in: mergedList)
             : nil
 
         // Preserve optimistic iOS sessions (`cas-*`), recently created/migrated/active chats,

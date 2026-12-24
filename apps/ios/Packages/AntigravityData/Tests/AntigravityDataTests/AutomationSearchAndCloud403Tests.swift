@@ -565,7 +565,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
                     scheduleSummary: "Every day at 20:00",
                     section: .scheduled,
                     nextRunText: "Today 20:00",
-                    lastRunText: "Yesterday",
+                    lastRunText: "Succeeded",
                     lastRunCascadeId: qualifiedCid,
                     originInstanceUuid: "cloud:aicode"
                 )
@@ -709,7 +709,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
                 scheduleSummary: "sample-svc · Daily at 09:00 · Flash",
                 section: .scheduled,
                 nextRunText: "Tomorrow, 09:00",
-                lastRunText: "Succeeded · 12h ago",
+                lastRunText: "Succeeded",
                 cronExpression: "0 9 * * *",
                 isEnabled: true,
                 isScheduleBuiltin: true,
@@ -722,7 +722,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
                 scheduleSummary: "sample-svc · Daily at 21:00 · Flash",
                 section: .scheduled,
                 nextRunText: "Tomorrow, 21:00",
-                lastRunText: "Succeeded · 1d ago",
+                lastRunText: "Succeeded",
                 cronExpression: "0 21 * * *",
                 isEnabled: true,
                 isScheduleBuiltin: true,
@@ -1221,7 +1221,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
             scheduleSummary: "This Computer · Daily 19:00 · Flash",
             section: .scheduled,
             nextRunText: "Today, 19:00",
-            lastRunText: "Succeeded · 1h ago"
+            lastRunText: "Succeeded"
         )
         let store = AntigravitySessionStore(
             hosts: [host],
@@ -1265,7 +1265,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
             scheduleSummary: "This Computer · Daily 19:00 · Flash",
             section: .scheduled,
             nextRunText: "Today, 19:00",
-            lastRunText: "Succeeded · just now"
+            lastRunText: "Succeeded"
         )
         mockEngine.listCalls = 0
         mockEngine.setState(error: nil, items: [refreshedItem], suspendBeforeReturn: true)

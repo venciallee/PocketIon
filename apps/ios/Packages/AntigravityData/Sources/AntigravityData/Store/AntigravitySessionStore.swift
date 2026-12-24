@@ -4051,8 +4051,7 @@ public final class AntigravitySessionStore {
                 stepCount: stepCount,
                 currentStepIndex: max(1, stepCount),
                 totalSteps: max(1, stepCount),
-                updatedAt: currentSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(),
-                relativeTimeLabel: "now",
+                updatedAt: currentSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(timeIntervalSince1970: 0),
                 statusSubtitle: AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: reconciled.status,
                     stepCount: stepCount,
@@ -4352,6 +4351,7 @@ public final class AntigravitySessionStore {
                         let rawIncomingStatus = incoming.status
                         var merged = incoming
                         merged.cascadeId = preferredCid
+                        merged.keepTime(of: existing)
                         if existing.hasResolvedTitle && !merged.hasResolvedTitle {
                             merged.title = existing.title
                             merged.hasResolvedTitle = true

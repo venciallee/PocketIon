@@ -206,6 +206,22 @@ public extension AutomationRunStatus {
     }
 }
 
+public extension AutomationItem {
+    /// `lastRunText` in the app's language. A reason or another text of the computer stays as it is.
+    func localizedLastRunText(for language: AppLanguage) -> String {
+        switch lastRunText {
+        case "Ran": return language.t("Ran", "已运行")
+        case "Paused": return language.t("Paused", "已暂停")
+        case "Created": return language.t("Created", "已创建")
+        case "Resumed": return language.t("Resumed", "已恢复")
+        case Self.awaitingRunReportText: return language.t("Triggered", "已触发")
+        default:
+            let status = AutomationRunStatus.allCases.first { $0.rawValue == lastRunText }
+            return status?.localizedTitle(for: language) ?? lastRunText
+        }
+    }
+}
+
 public extension ContextCategory {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
@@ -278,27 +294,6 @@ public enum AppLocalizationFormatter: Sendable {
                 return trimmed.dropLast(" · Offline".count) + " · 离线"
             }
             return raw
-        }
-    }
-
-    public static func localizeRelativeTime(_ raw: String, language: AppLanguage) -> String {
-        guard language.isChinese else { return raw }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        if lower == "just now" || lower == "now" {
-            return "刚刚"
-        }
-        let cleaned = lower.hasSuffix(" ago") ? String(lower.dropLast(4)) : lower
-        guard cleaned.count >= 2, let unit = cleaned.last else { return raw }
-        let numPart = String(cleaned.dropLast())
-        guard Int(numPart) != nil else { return raw }
-        switch unit {
-        case "s": return "\(numPart)秒前"
-        case "m": return "\(numPart)分钟前"
-        case "h": return "\(numPart)小时前"
-        case "d": return "\(numPart)天前"
-        case "w": return "\(numPart)周前"
-        default: return raw
         }
     }
 

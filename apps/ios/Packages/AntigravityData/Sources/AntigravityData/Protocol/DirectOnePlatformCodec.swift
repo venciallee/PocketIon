@@ -235,8 +235,7 @@ public enum DirectOnePlatformCodec: Sendable {
 
     public static func decodeListConversationsResponse(
         _ data: Data,
-        cloudProjectsById: [String: ProjectWorkspace] = [:],
-        now: Date = Date()
+        cloudProjectsById: [String: ProjectWorkspace] = [:]
     ) -> DirectCloudConversationsPage {
         var r = Reader(data: data)
         var summaries: [CascadeSummary] = []
@@ -246,7 +245,7 @@ public enum DirectOnePlatformCodec: Sendable {
             switch (field, wire) {
             case (1, 2):
                 if let sub = r.readLengthDelimited(),
-                   let summary = decodeConversationSummary(sub, cloudProjectsById: cloudProjectsById, now: now) {
+                   let summary = decodeConversationSummary(sub, cloudProjectsById: cloudProjectsById) {
                     summaries.append(summary)
                 }
             case (2, 2):
@@ -260,8 +259,7 @@ public enum DirectOnePlatformCodec: Sendable {
 
     private static func decodeConversationSummary(
         _ data: Data,
-        cloudProjectsById: [String: ProjectWorkspace],
-        now: Date
+        cloudProjectsById: [String: ProjectWorkspace]
     ) -> CascadeSummary? {
         var r = Reader(data: data)
         var summaryText = ""
@@ -442,7 +440,7 @@ public enum DirectOnePlatformCodec: Sendable {
             }
         }()
 
-        let updatedAt = lastModified ?? created ?? now
+        let updatedAt = lastModified ?? created ?? Date(timeIntervalSince1970: 0)
         let isUnread: Bool = {
             if status == .inProgress || status == .pending { return false }
             if markedAsUnread || status == .waiting { return true }
@@ -467,7 +465,6 @@ public enum DirectOnePlatformCodec: Sendable {
             currentStepIndex: max(1, effectiveStepCount),
             totalSteps: max(1, effectiveStepCount),
             updatedAt: updatedAt,
-            relativeTimeLabel: formatRelativeTimeLabel(from: updatedAt, now: now),
             statusSubtitle: statusSubtitle,
             isPinned: isPinned,
             isArchived: isArchived,
@@ -1304,9 +1301,10 @@ public enum DirectOnePlatformCodec: Sendable {
         let lastRunText: String = {
             if hasError { return "Needs review" }
             if !isActive { return state == 3 ? "Expired" : "Paused" }
-            if let effectiveLastFired { return "Ran · \(formatRelativeTimeLabel(from: effectiveLastFired, now: now))" }
+            if effectiveLastFired != nil { return "Ran" }
             return "Cloud · Ready"
         }()
+        let lastRunAt = (!hasError && isActive) ? effectiveLastFired : nil
         let nextRunText: String = {
             if !isActive { return state == 3 ? "Expired" : "Paused" }
             if isCron {
@@ -1317,8 +1315,6 @@ public enum DirectOnePlatformCodec: Sendable {
         let recentRuns: [AutomationRunRecord] = {
             if !sortedRuns.isEmpty {
                 return sortedRuns.prefix(10).enumerated().map { idx, run in
-                    let tsDate = run.finishTime ?? run.startTime
-                    let rel = tsDate.map { AutomationScheduleCodec.relativeTimeLabel(from: Int64($0.timeIntervalSince1970 * 1000.0), now: now) } ?? "recently"
                     let runStatus: AutomationRunStatus = {
                         switch run.status {
                         case 1: return .running
@@ -1336,31 +1332,29 @@ public enum DirectOnePlatformCodec: Sendable {
                     return AutomationRunRecord(
                         id: run.runId.isEmpty ? "\(triggerId)-run-\(idx)" : run.runId,
                         status: runStatus,
-                        relativeTimeLabel: rel,
+                        at: run.finishTime ?? run.startTime,
                         summaryText: summaryText,
                         cascadeId: run.conversationId ?? interactionId
                     )
                 }
             }
             if hasError {
-                let rel = lastFired.map { AutomationScheduleCodec.relativeTimeLabel(from: Int64($0.timeIntervalSince1970 * 1000.0), now: now) } ?? "recently"
                 return [
                     AutomationRunRecord(
                         id: "\(triggerId)-last-error",
                         status: .failed,
-                        relativeTimeLabel: rel,
+                        at: lastFired,
                         summaryText: "Cloud trigger error (\(lastErrorCode))",
                         cascadeId: lastErrorCid ?? interactionId
                     )
                 ]
             }
             if let lastFired {
-                let rel = AutomationScheduleCodec.relativeTimeLabel(from: Int64(lastFired.timeIntervalSince1970 * 1000.0), now: now)
                 return [
                     AutomationRunRecord(
                         id: "\(triggerId)-last-run",
                         status: .succeeded,
-                        relativeTimeLabel: rel,
+                        at: lastFired,
                         summaryText: isCron ? "Scheduled run completed" : "Event run completed",
                         cascadeId: interactionId
                     )
@@ -1378,6 +1372,7 @@ public enum DirectOnePlatformCodec: Sendable {
             section: section,
             nextRunText: nextRunText,
             lastRunText: lastRunText,
+            lastRunAt: lastRunAt,
             needsReview: hasError,
             isRunningNow: sortedRuns.first?.status == 1,
             descriptionText: summary.isEmpty ? prompt : summary,
@@ -2480,13 +2475,5 @@ public enum DirectOnePlatformCodec: Sendable {
         if upper.contains("OPUS") { return "Opus" }
         if upper.contains("PRO") || upper.contains("M37") || upper.contains("M36") { return "Pro" }
         return "Cloud"
-    }
-
-    private static func formatRelativeTimeLabel(from date: Date, now: Date) -> String {
-        let diff = max(0, Int(now.timeIntervalSince(date)))
-        if diff < 60 { return "now" }
-        if diff < 3600 { return "\(diff / 60)m" }
-        if diff < 86_400 { return "\(diff / 3600)h" }
-        return "\(diff / 86_400)d"
     }
 }

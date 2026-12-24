@@ -320,7 +320,6 @@ extension AntigravitySessionStore {
                 currentStepIndex: 1,
                 totalSteps: 1,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Running · Step 1 of 1",
                 isPinned: displayOptions.autoPinOnMessage,
                 isArchived: false,
@@ -582,7 +581,6 @@ extension AntigravitySessionStore {
             }
             summaries[sumIdx].status = .inProgress
             summaries[sumIdx].lastMessagePreview = messageBody
-            summaries[sumIdx].relativeTimeLabel = "now"
             summaries[sumIdx].updatedAt = now
             if summaries[sumIdx].needsTitleHydration {
                 if let clean = CascadeSummaryTitleResolver.cleanSingleLine(messageBody) {
@@ -5572,7 +5570,6 @@ extension AntigravitySessionStore {
                         status: .done,
                         stepCount: max(1, (effectiveStepIdx >= 0 ? effectiveStepIdx + 1 : seededSteps.count)),
                         updatedAt: now,
-                        relativeTimeLabel: "now",
                         statusSubtitle: "Forked conversation",
                         isUnread: false,
                         modelLabel: summary?.modelLabel ?? self.selectedModelConfig.displayName,

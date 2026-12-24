@@ -1043,6 +1043,7 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
     public var totalSteps: Int
     public var promptTitle: String
     public var commandLine: String
+    /// Only for older Watch apps, which can't read an approval without it. This app doesn't show it.
     public var relativeTimeLabel: String
     public var workingDirectory: String?
     public var detailSummary: String?
@@ -1066,7 +1067,7 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         totalSteps: Int,
         promptTitle: String = "Run this command?",
         commandLine: String,
-        relativeTimeLabel: String = "now",
+        relativeTimeLabel: String = "",
         workingDirectory: String? = nil,
         detailSummary: String? = nil,
         riskLevel: WatchApprovalRiskLevel? = nil,
@@ -1103,7 +1104,7 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.totalSteps = try container.decode(Int.self, forKey: .totalSteps)
         self.promptTitle = try container.decode(String.self, forKey: .promptTitle)
         self.commandLine = try container.decode(String.self, forKey: .commandLine)
-        self.relativeTimeLabel = try container.decode(String.self, forKey: .relativeTimeLabel)
+        self.relativeTimeLabel = try container.decodeIfPresent(String.self, forKey: .relativeTimeLabel) ?? ""
         self.workingDirectory = try container.decodeIfPresent(String.self, forKey: .workingDirectory)
         self.detailSummary = try container.decodeIfPresent(String.self, forKey: .detailSummary)
         let classified = WatchApprovalRiskClassifier.classify(commandLine: self.commandLine)
@@ -1301,7 +1302,6 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
 /// Top-level payload synced from iPhone `PocketIon` → Apple Watch `PocketIonWatch`.
 public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
     public static let schemaVersion = 1
-    public static let deterministicFixtureEpoch: TimeInterval = 1_760_000_000
 
     public var version: Int
     public var generatedAt: Date
@@ -1435,24 +1435,11 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
         )
     }
 
-    /// Concise relative cache age label (`"just now"`, `"4m ago"`, `"12m ago"`, `"2h ago"`).
-    public func cachedAgeLabel(now: Date = Date(), fallbackMinutesForFixture: Int = 8) -> String {
-        if abs(generatedAt.timeIntervalSince1970 - Self.deterministicFixtureEpoch) < 1.0 {
-            return "\(fallbackMinutesForFixture)m ago"
-        }
-        let elapsed = max(0, Int(now.timeIntervalSince(generatedAt)))
-        if elapsed < 60 {
-            return "just now"
-        }
-        let minutes = elapsed / 60
-        if minutes < 60 {
-            return "\(minutes)m ago"
-        }
-        let hours = minutes / 60
-        if hours < 24 {
-            return "\(hours)h ago"
-        }
-        return "\(hours / 24)d ago"
+    /// How long ago the iPhone sent this. nil when that isn't known.
+    public func cachedAgeLabel(
+        now: Date = Date(), timeZone: TimeZone = .current, style: PocketIonTime.Style = .line
+    ) -> String? {
+        PocketIonTime.agoOrNil(generatedAt, now: now, timeZone: timeZone, style: style, .english)
     }
 
     /// Compares semantic snapshot content while ignoring `generatedAt`, so `WatchConnectivityBridge`
@@ -2185,7 +2172,6 @@ public enum WatchConnectivityCodec {
             totalSteps: totalSteps,
             promptTitle: (promptTitle?.isEmpty == false ? promptTitle! : "Run this command?"),
             commandLine: commandLine,
-            relativeTimeLabel: "now",
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
             detailSummary: (detail?.isEmpty == false ? detail : nil),
             isWholeCommand: isWholeCommand,
@@ -3149,7 +3135,7 @@ public enum WatchCompanionProjector {
             totalSteps: max(summary.totalSteps, resolvedStepIndex),
             promptTitle: promptTitle,
             commandLine: command,
-            relativeTimeLabel: summary.relativeTimeLabel.isEmpty ? "now" : summary.relativeTimeLabel,
+            relativeTimeLabel: PocketIonTime.agoOrNil(summary.updatedAt, style: .line, .english) ?? "",
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
             detailSummary: (detail?.isEmpty == false ? detail : nil),
             isWholeCommand: isWholeCommand,

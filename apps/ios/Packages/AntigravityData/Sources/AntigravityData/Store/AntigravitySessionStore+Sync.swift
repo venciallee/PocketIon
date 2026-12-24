@@ -2714,6 +2714,7 @@ extension AntigravitySessionStore {
                     let existing = workingSummaries[idx]
                     let prevStepCount = existing.stepCount
                     var merged = decoded
+                    merged.keepTime(of: existing)
                     if existing.hasResolvedTitle && !merged.hasResolvedTitle {
                         merged.title = existing.title
                         merged.hasResolvedTitle = true
@@ -2995,7 +2996,6 @@ extension AntigravitySessionStore {
                     settledEmptyTitleCascadeIds.remove(cid)
                 }
                 updated.updatedAt = Date()
-                updated.relativeTimeLabel = "now"
                 updated.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: newStatus,
                     stepCount: updated.stepCount,
@@ -4781,8 +4781,7 @@ extension AntigravitySessionStore {
                                 stepCount: effectiveStepExtent,
                                 currentStepIndex: max(1, effectiveStepExtent),
                                 totalSteps: max(1, effectiveStepExtent),
-                                updatedAt: effectiveRemoteSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(),
-                                relativeTimeLabel: "now",
+                                updatedAt: effectiveRemoteSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(timeIntervalSince1970: 0),
                                 statusSubtitle: AntigravityRPCClient.buildLiveStatusSubtitle(
                                     status: reconciled.status,
                                     stepCount: effectiveStepExtent,

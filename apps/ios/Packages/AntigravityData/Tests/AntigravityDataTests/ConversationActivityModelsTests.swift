@@ -58,7 +58,7 @@ final class ConversationActivityModelsTests: XCTestCase {
         XCTAssertEqual(snapshot.waitingCount, 1)
         XCTAssertEqual(snapshot.tasks.map(\.id), ["sub-sub-wait", "cmd-cmd-running", "cmd-cmd-done"])
         XCTAssertEqual(snapshot.tasks.last?.title, "Fetch product metadata")
-        XCTAssertEqual(snapshot.tasks.last?.durationLabel, "4s")
+        XCTAssertEqual(snapshot.tasks.last?.durationText(for: .english), "4s")
         XCTAssertEqual(snapshot.tasks.first?.canStop, false)
     }
 
@@ -98,7 +98,7 @@ final class ConversationActivityModelsTests: XCTestCase {
         XCTAssertTrue(snapshot.showsTabSwitcher)
         XCTAssertEqual(snapshot.defaultTab, .swarm)
         XCTAssertEqual(snapshot.waitingSwarmMemberCount, 1)
-        XCTAssertEqual(snapshot.tasks.first?.durationLabel, "1m 5s")
+        XCTAssertEqual(snapshot.tasks.first?.durationText(for: .english), "1m")
         XCTAssertEqual(
             ConversationActivitySnapshot.extractMentions(from: "@ios-dev @android-dev align"),
             ["ios-dev", "android-dev"]

@@ -538,7 +538,6 @@ struct ChatScrollAndPagedHistoryTests {
                 currentStepIndex: 419,
                 totalSteps: 419,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 originInstanceUuid: host.instanceId,
                 originHostName: host.hostname
             )
@@ -635,7 +634,6 @@ struct ChatScrollAndPagedHistoryTests {
                 currentStepIndex: 700,
                 totalSteps: 700,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 originInstanceUuid: host.instanceId,
                 originHostName: host.hostname
             )
@@ -723,7 +721,6 @@ struct ChatScrollAndPagedHistoryTests {
                 currentStepIndex: 380,
                 totalSteps: 380,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 originInstanceUuid: host.instanceId,
                 originHostName: host.hostname
             )
