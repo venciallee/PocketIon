@@ -135,6 +135,21 @@ final class FastDeviceSwitchTests: XCTestCase {
         XCTAssertEqual(store.displaySyncState(for: alpha), .degraded)
         XCTAssertEqual(store.displaySyncState(for: beta), .fresh)
         XCTAssertEqual(store.displaySyncState(for: .allHosts), .degraded)
+        // A dropped tunnel is "reconnecting" even when the host list already says offline.
+        store.kmpDisplayStatusByHost = ["alpha": .fresh, "beta": .reconnecting]
+        XCTAssertEqual(store.displaySyncState(for: beta), .reconnecting)
+        store.availableRelayInstances[1] = store.availableRelayInstances[1].withStatus(.disconnected)
+        XCTAssertEqual(store.displaySyncState(for: beta), .reconnecting)
+        // The header must not jump to "Cloud Only" while the only computer reconnects.
+        store.availableRelayInstances[0] = store.availableRelayInstances[0].withStatus(.disconnected)
+        store.isCloudOnline = true
+        XCTAssertTrue(store.isCloudOnlyConnected)
+        XCTAssertFalse(store.showsCloudOnly)
+        XCTAssertEqual(store.displaySyncState(for: .allHosts), .reconnecting)
+        store.kmpDisplayStatusByHost["beta"] = .unavailable
+        XCTAssertTrue(store.showsCloudOnly)
+        XCTAssertEqual(store.displaySyncState(for: beta), .unavailable)
+        store.kmpDisplayStatusByHost["beta"] = .reconnecting
         store.isDeviceNetworkReachable = false
         XCTAssertEqual(store.displaySyncState(for: beta), .unavailable)
         XCTAssertEqual(store.displaySyncState(for: alpha), .unavailable)

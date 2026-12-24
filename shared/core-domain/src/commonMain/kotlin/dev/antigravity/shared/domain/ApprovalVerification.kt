@@ -59,6 +59,37 @@ internal fun CascadeStep.hasDefinitiveApprovalState(): Boolean =
     isWaitingForUser || status == CortexStepStatus.DONE ||
         status == CortexStepStatus.CANCELLED || status == CortexStepStatus.ERROR
 
+/** Why the last check the user asked for did not settle an unconfirmed approval. */
+public enum class ApprovalCheckFailure {
+    HOST_UNREACHABLE,
+    SIGN_IN_REQUIRED,
+    TIMED_OUT,
+
+    /** The host answered, but not yet with the outcome of this request. */
+    NO_RESULT,
+    OTHER,
+}
+
+/** What the "Check status" control of one conversation shows. */
+public data class ApprovalCheckProgress(
+    public val isChecking: Boolean = false,
+    public val failure: ApprovalCheckFailure? = null,
+)
+
+internal enum class ApprovalCheckTrigger { MANUAL, AFTER_SUBMIT, HOST_RECOVERED }
+
+internal fun Throwable.toApprovalCheckFailure(): ApprovalCheckFailure = when {
+    this is AntigravityRpcError.Unauthorized -> ApprovalCheckFailure.SIGN_IN_REQUIRED
+    ProtocolCompatibilityEngine.isInstanceNotRegisteredError(this) -> ApprovalCheckFailure.HOST_UNREACHABLE
+    this is AntigravityRpcError.HttpError -> when (statusCode) {
+        401, 403 -> ApprovalCheckFailure.SIGN_IN_REQUIRED
+        408, 504 -> ApprovalCheckFailure.TIMED_OUT
+        502, 503 -> ApprovalCheckFailure.HOST_UNREACHABLE
+        else -> ApprovalCheckFailure.OTHER
+    }
+    else -> ApprovalCheckFailure.OTHER
+}
+
 public data class PendingApprovalCheck(
     public val step: CascadeStep,
     public val host: String?,

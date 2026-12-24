@@ -1825,6 +1825,8 @@ extension AntigravitySessionStore {
     public func disconnectBackendAndClearKeychain() async {
         kmpDisplayStatusByHost.removeAll()
         pendingApprovalChecks.removeAll()
+        approvalCheckProgressByCascadeId.removeAll()
+        approvalCheckRounds.removeAll()
         let prevOrigin = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)?.relayOrigin
             ?? SAPISIDHashGenerator.defaultOrigin
         let prevAuth = activeAuthUser

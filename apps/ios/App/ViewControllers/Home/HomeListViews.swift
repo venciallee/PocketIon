@@ -412,6 +412,7 @@ struct HomeNeedsYouRow: View {
     enum Trailing: Equatable {
         case chevron
         case checkStatus
+        case checking
         case retry
     }
 
@@ -465,12 +466,24 @@ struct HomeNeedsYouRow: View {
                     .animation(.easeOut(duration: 0.12), value: approval == nil)
                     .padding(.leading, HomeListMetrics.chevronGap)
             case .checkStatus:
-                Button(language.t("Check status", "核对状态")) { onCheck() }
-                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                    .fixedSize()
-                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                    .padding(.leading, PocketIonSpacing.s8)
-                    .accessibilityIdentifier("btn-check-approval-\(cascadeId)")
+                Button {
+                    AntigravityHaptics.selection()
+                    onCheck()
+                } label: {
+                    Text(language.t("Check status", "核对状态"))
+                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        .fixedSize()
+                        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
+                .padding(.leading, PocketIonSpacing.s8)
+                .accessibilityIdentifier("btn-check-approval-\(cascadeId)")
+            case .checking:
+                AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: 16)
+                    .padding(.leading, HomeListMetrics.chevronGap)
+                    .accessibilityIdentifier("home-check-approval-spinner-\(cascadeId)")
             case .retry:
                 Button {
                     AntigravityHaptics.selection()

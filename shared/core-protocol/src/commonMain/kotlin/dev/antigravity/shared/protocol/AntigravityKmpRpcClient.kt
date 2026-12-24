@@ -961,6 +961,9 @@ public class AntigravityKmpRpcClient(
     @kotlin.concurrent.Volatile
     private var resolvedInstanceUuidState: String? = resolvedInstanceUuid
 
+    /** Counts the hosts chosen through [setTargetRelayInstance]. An answer to an older question never undoes a newer choice. */
+    private var targetChoiceRevision: Long = 0L
+
     /** Non-suspending best-effort snapshot of the currently resolved Relay instance UUID for diagnostics. */
     public fun currentResolvedInstanceUuidSnapshot(): String? = resolvedInstanceUuidState
     private val isLoopbackRelayOrigin: Boolean = SapisidHashGenerator.isLoopbackOrigin(relayOrigin)
@@ -3357,6 +3360,7 @@ public class AntigravityKmpRpcClient(
                 if (resolvedInstanceUuidState != trimmedUuid) {
                     readConnectionGeneration += 1L
                 }
+                targetChoiceRevision += 1L
                 resolvedInstanceUuidState = trimmedUuid
                 targetInstanceIdentifier = trimmedUuid
                 deadInstanceUntilMsByUuid.remove(trimmedUuid)
@@ -3884,9 +3888,31 @@ public class AntigravityKmpRpcClient(
         preferredIdentifier: String? = null,
         allowCrossHostFallback: Boolean = true,
         listTimeoutMs: Long = 8_500L,
+    ): RelayResolutionResult = resolveCloudRelayInstance(
+        preferredIdentifier = preferredIdentifier,
+        allowCrossHostFallback = allowCrossHostFallback,
+        listTimeoutMs = listTimeoutMs,
+        retargetRevision = currentTargetChoiceRevision(),
+    )
+
+    private suspend fun currentTargetChoiceRevision(): Long = stateMutex.withLock { targetChoiceRevision }
+
+    /** @param retargetRevision see [updateRelayCache]. */
+    private suspend fun resolveCloudRelayInstance(
+        preferredIdentifier: String?,
+        allowCrossHostFallback: Boolean,
+        listTimeoutMs: Long,
+        retargetRevision: Long?,
     ): RelayResolutionResult {
         val (rawTarget, currentTargetHostName) = stateMutex.withLock {
-            (preferredIdentifier ?: targetInstanceIdentifier).trim() to targetHostName.trim()
+            val identifier = (preferredIdentifier ?: targetInstanceIdentifier).trim()
+            // The name of the current target says nothing about another host.
+            val name = if (retargetRevision != null) {
+                targetHostName
+            } else {
+                cachedRelayInstances.firstOrNull { it.uuid == identifier }?.name ?: identifier
+            }
+            identifier to name.trim()
         }
         val isWildcard = isWildcardRelayIdentifier(rawTarget)
         val fallbackFamilyName = currentTargetHostName.ifEmpty { host.hostname.trim() }.takeIf {
@@ -3929,16 +3955,16 @@ public class AntigravityKmpRpcClient(
 
             if (!isWildcard) {
                 instances.firstOrNull { it.matches(rawTarget) && it.status.isReachable }?.let { exact ->
-                    updateRelayCache(candidateUser, exact.uuid, instances)
+                    updateRelayCache(candidateUser, exact.uuid, instances, retargetRevision)
                     return RelayResolutionResult(exact, instances, candidateUser)
                 }
                 instances.firstOrNull { it.matchesRotatedFamily(rawTarget) && it.status.isReachable }?.let { fam ->
-                    updateRelayCache(candidateUser, fam.uuid, instances)
+                    updateRelayCache(candidateUser, fam.uuid, instances, retargetRevision)
                     return RelayResolutionResult(fam, instances, candidateUser)
                 }
                 if (fallbackFamilyName != null) {
                     instances.firstOrNull { it.matchesRotatedFamily(fallbackFamilyName) && it.status.isReachable }?.let { hostFam ->
-                        updateRelayCache(candidateUser, hostFam.uuid, instances)
+                        updateRelayCache(candidateUser, hostFam.uuid, instances, retargetRevision)
                         return RelayResolutionResult(hostFam, instances, candidateUser)
                     }
                 }
@@ -3956,7 +3982,7 @@ public class AntigravityKmpRpcClient(
                 }
             } else {
                 instances.firstOrNull { it.status.isReachable }?.let { online ->
-                    updateRelayCache(candidateUser, online.uuid, instances)
+                    updateRelayCache(candidateUser, online.uuid, instances, retargetRevision)
                     return RelayResolutionResult(online, instances, candidateUser)
                 }
             }
@@ -4026,17 +4052,17 @@ public class AntigravityKmpRpcClient(
         }
 
         if (!allowCrossHostFallback && bestOfflineMatch != null) {
-            updateRelayCache(bestOfflineMatch.third, bestOfflineMatch.first.uuid, bestOfflineMatch.second)
+            updateRelayCache(bestOfflineMatch.third, bestOfflineMatch.first.uuid, bestOfflineMatch.second, retargetRevision)
             recordHandshakeTrace("resolve:offlineMatch(u=${bestOfflineMatch.third})")
             return RelayResolutionResult(bestOfflineMatch.first, bestOfflineMatch.second, bestOfflineMatch.third)
         }
         if (allowCrossHostFallback && bestReachableFallback != null) {
-            updateRelayCache(bestReachableFallback.third, bestReachableFallback.first.uuid, bestReachableFallback.second)
+            updateRelayCache(bestReachableFallback.third, bestReachableFallback.first.uuid, bestReachableFallback.second, retargetRevision)
             recordHandshakeTrace("resolve:crossHost(u=${bestReachableFallback.third})")
             return RelayResolutionResult(bestReachableFallback.first, bestReachableFallback.second, bestReachableFallback.third)
         }
         if (bestOfflineMatch != null) {
-            updateRelayCache(bestOfflineMatch.third, bestOfflineMatch.first.uuid, bestOfflineMatch.second)
+            updateRelayCache(bestOfflineMatch.third, bestOfflineMatch.first.uuid, bestOfflineMatch.second, retargetRevision)
             recordHandshakeTrace("resolve:offline(u=${bestOfflineMatch.third})")
             return RelayResolutionResult(bestOfflineMatch.first, bestOfflineMatch.second, bestOfflineMatch.third)
         }
@@ -4046,13 +4072,13 @@ public class AntigravityKmpRpcClient(
                 name = fallbackFamilyName ?: rawTarget,
                 status = RelayInstanceStatus.DISCONNECTED,
             )
-            updateRelayCache(firstNonEmpty.second, rawTarget, firstNonEmpty.first)
+            updateRelayCache(firstNonEmpty.second, rawTarget, firstNonEmpty.first, retargetRevision)
             recordHandshakeTrace("resolve:targetOffline")
             return RelayResolutionResult(syntheticOffline, firstNonEmpty.first, firstNonEmpty.second)
         }
         if (firstNonEmpty != null) {
             val chosen = firstNonEmpty.first.firstOrNull { it.status.isReachable } ?: firstNonEmpty.first.first()
-            updateRelayCache(firstNonEmpty.second, chosen.uuid, firstNonEmpty.first)
+            updateRelayCache(firstNonEmpty.second, chosen.uuid, firstNonEmpty.first, retargetRevision)
             recordHandshakeTrace("resolve:firstNonEmpty(u=${firstNonEmpty.second})")
             return RelayResolutionResult(chosen, firstNonEmpty.first, firstNonEmpty.second)
         }
@@ -4068,7 +4094,7 @@ public class AntigravityKmpRpcClient(
                 name = fallbackFamilyName ?: rawTarget,
                 status = if (isAlive) RelayInstanceStatus.CONNECTED else RelayInstanceStatus.DISCONNECTED,
             )
-            updateRelayCache(auth, rawTarget, listOf(direct))
+            updateRelayCache(auth, rawTarget, listOf(direct), retargetRevision)
             recordHandshakeTrace(if (isAlive) "resolve:directUuid:live" else "resolve:directUuid:offline")
             return RelayResolutionResult(direct, listOf(direct), auth)
         }
@@ -4083,14 +4109,27 @@ public class AntigravityKmpRpcClient(
         throw primaryError ?: lastError ?: AntigravityRpcError.Unauthorized("No reachable Cloud Relay instance resolved")
     }
 
-    private suspend fun updateRelayCache(authUser: String, resolvedUuid: String, instances: List<RelayInstanceInfo>) {
+    /**
+     * Keeps the host list, and makes [resolvedUuid] the target of the calls that name no host.
+     *
+     * @param retargetRevision the [targetChoiceRevision] at the start of the operation. The target stays as it is when
+     * another host was chosen since, or when this is null: then the operation only asks about a host.
+     */
+    private suspend fun updateRelayCache(
+        authUser: String,
+        resolvedUuid: String,
+        instances: List<RelayInstanceInfo>,
+        retargetRevision: Long?,
+    ) {
         stateMutex.withLock {
             this.currentAuthUser = authUser
-            this.resolvedInstanceUuidState = resolvedUuid
-            instances.firstOrNull { it.uuid == resolvedUuid }?.name?.trim()?.takeIf {
-                it.isNotEmpty() && !isWildcardRelayIdentifier(it)
-            }?.let { resolvedName ->
-                this.targetHostName = resolvedName
+            if (retargetRevision == targetChoiceRevision) {
+                this.resolvedInstanceUuidState = resolvedUuid
+                instances.firstOrNull { it.uuid == resolvedUuid }?.name?.trim()?.takeIf {
+                    it.isNotEmpty() && !isWildcardRelayIdentifier(it)
+                }?.let { resolvedName ->
+                    this.targetHostName = resolvedName
+                }
             }
             this.cachedRelayInstances = instances
             for (inst in instances) {
@@ -5251,6 +5290,7 @@ public class AntigravityKmpRpcClient(
         deadline: MonotonicOperationDeadline? = null,
         deadlineBudget: OperationDeadlineBudget? = null,
         prioritizeSelectedTargetOnly: Boolean = false,
+        keepsCurrentTarget: Boolean = false,
     ): HostReachabilityProbeResult {
         val startMs = currentTimeMillis()
         val effectiveDeadline = deadline
@@ -5269,6 +5309,7 @@ public class AntigravityKmpRpcClient(
             return rem
         }
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            val retargetRevision = if (keepsCurrentTarget) null else currentTargetChoiceRevision()
             val prev = currentCachedRelayInstances()
             val prevReachableByUuid = prev.filter { it.status.isReachable }.associateBy { it.uuid }
             val prevDisconnectedUuids = prev.filter { !it.status.isReachable }.map { it.uuid }.toSet()
@@ -5288,6 +5329,7 @@ public class AntigravityKmpRpcClient(
                         preferredIdentifier = currentActiveUuid,
                         allowCrossHostFallback = allowCrossHostFallback,
                         listTimeoutMs = listStageTimeoutMs,
+                        retargetRevision = retargetRevision,
                     )
                 } ?: throw AntigravityRpcError.HttpError(
                     504,
@@ -5659,7 +5701,7 @@ public class AntigravityKmpRpcClient(
                             val fallbackSelected = prunedConfirmedDead.firstOrNull { it.uuid == selectedInst.uuid && it.status.isReachable }
                                 ?: prunedConfirmedDead.firstOrNull { it.status.isReachable }
                                 ?: selectedInst
-                            updateRelayCache(resolution.matchedAuthUser, fallbackSelected.uuid, prunedConfirmedDead)
+                            updateRelayCache(resolution.matchedAuthUser, fallbackSelected.uuid, prunedConfirmedDead, retargetRevision)
                         }
                         throw AntigravityRpcError.HttpError(
                             504,
@@ -5679,7 +5721,7 @@ public class AntigravityKmpRpcClient(
                         } else {
                             selectedInst.uuid
                         }
-                        updateRelayCache(resolution.matchedAuthUser, nextCacheActiveUuid, updatedInstances)
+                        updateRelayCache(resolution.matchedAuthUser, nextCacheActiveUuid, updatedInstances, retargetRevision)
                         stateMutex.withLock { locallyDowngradedRelayUuids.addAll(failedUuids) }
                     }
                 }

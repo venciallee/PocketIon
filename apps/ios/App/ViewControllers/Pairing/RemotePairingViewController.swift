@@ -171,7 +171,7 @@ public struct RemotePairingViewController: View {
         let isDemoMode = store.isInteractiveDemoMode
         let isNoInternet = !isDemoMode && store.hasPairedBackend && !store.isDeviceNetworkReachable
         let display = store.displaySyncState(for: store.selectedHostScope)
-        let isCloudOnlyOnline = !store.isVerificationMode && store.selectedHostScope == .allHosts && store.isCloudOnlyConnected
+        let isCloudOnlyOnline = !store.isVerificationMode && store.selectedHostScope == .allHosts && store.showsCloudOnly
         let isOnlineConnected = !isDemoMode && !isCloudOnlyOnline &&
             (store.isVerificationMode || ((store.hasPairedBackend || store.isLiveBackendConnected) && display != .unavailable))
         let isOfflinePaired = !store.isVerificationMode && store.hasPairedBackend && !isOnlineConnected && !isCloudOnlyOnline
