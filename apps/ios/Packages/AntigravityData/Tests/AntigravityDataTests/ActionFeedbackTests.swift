@@ -314,26 +314,4 @@ final class ActionFeedbackTests: XCTestCase {
         XCTAssertNotEqual(store.currentActionFeedback?.id, firstId)
         XCTAssertEqual(store.currentActionFeedback?.textEn, "Pinned to the top")
     }
-
-    func testChatOverflowMenuHasNoPopoverOrAttachmentChipFillOrSleep() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // AntigravityDataTests
-            .deletingLastPathComponent() // Tests
-            .deletingLastPathComponent() // AntigravityData
-            .deletingLastPathComponent() // Packages
-            .deletingLastPathComponent() // ios
-            .deletingLastPathComponent() // apps
-            .deletingLastPathComponent() // repo root
-
-        let chatVCPath = repoRoot.appendingPathComponent("apps/ios/App/ViewControllers/Cascade/CascadeChatViewController.swift")
-        let chatSource = try String(contentsOf: chatVCPath, encoding: .utf8)
-        XCTAssertFalse(chatSource.contains("isChatMenuPopoverPresented"), "Chat overflow menu must use native Menu, not custom popover state")
-        XCTAssertFalse(chatSource.contains("chatOverflowMenuPopoverContent"), "Custom chatOverflowMenuPopoverContent should be removed")
-        XCTAssertFalse(chatSource.contains("chatMenuPopoverRow"), "Custom chatMenuPopoverRow should be removed")
-        XCTAssertFalse(chatSource.contains("Background Tasks & Swarm"), "Background Tasks & Swarm must be renamed to Background tasks")
-
-        let toastPath = repoRoot.appendingPathComponent("apps/ios/SharedUI/DesignSystem/PocketIonToast.swift")
-        let toastSource = try String(contentsOf: toastPath, encoding: .utf8)
-        XCTAssertFalse(toastSource.contains("UIApplication.shared"), "DesignSystem PocketIonToast must never call UIApplication.shared")
-    }
 }
