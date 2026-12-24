@@ -17,6 +17,7 @@ class GlanceWidgetTimesTest {
             CascadeSummary(
                 cascadeId = "cas-1",
                 title = "Add rate limiter",
+                workspaceUri = "file:///Users/dev/code/ledger-svc",
                 status = CortexStepStatus.IN_PROGRESS,
                 stepCount = 1,
                 originHostName = "MacBook Pro",
