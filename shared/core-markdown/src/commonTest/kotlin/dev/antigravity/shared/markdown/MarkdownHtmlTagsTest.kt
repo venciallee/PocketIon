@@ -364,6 +364,73 @@ class MarkdownHtmlTagsTest {
         assertEquals(listOf("p:a b"), outline("a</b> b</i>"))
     }
 
+    /** An outer tag that isn't closed yet doesn't end where a tag inside it does. */
+    @Test
+    fun anInnerCloseLeavesTheOuterTagOpen() {
+        val quotes = "quote(-):[quote(-):[p:a], p:b]"
+        assertEquals(listOf(quotes), outline("<blockquote>\n<blockquote>\na\n</blockquote>\nb"))
+        assertEquals(listOf(quotes), outline("<blockquote><blockquote>a</blockquote>b"))
+        assertEquals(listOf(quotes, "p:c"), outline("<blockquote>\n<blockquote>\na\n</blockquote>\nb\n</blockquote >\nc"))
+        assertEquals(
+            listOf("details(Details,false):[details(Details,false):[p:a], p:b]"),
+            outline("<details>\n<details>\na\n</details>\nb"),
+        )
+        // A `<pre>` inside a `<pre>` is code, so the first close ends both.
+        assertEquals(listOf("code(null):a⏎<pre>b", "p:c"), outline("<pre>a\n<pre>b</pre>\nc"))
+    }
+
+    @Test
+    fun codeKeepsWhatFollowsItsClose() {
+        assertEquals(listOf("code(null):a</code>⏎b"), outline("<pre><code>a</code>\nb"))
+        assertEquals(listOf("code(null):a</code>⏎b", "p:c"), outline("<pre><code>a</code>\nb</pre>\nc"))
+    }
+
+    @Test
+    fun aReplyCutAnywhereKeepsTheTextThatArrived() {
+        val reply = """
+            ALPHA
+
+            <blockquote>
+            BRAVO
+            <blockquote>
+            <p>CHARLIE</p>
+            </blockquote>
+            DELTA
+
+            ```
+            </blockquote> ECHO
+            ```
+
+            - FOXTROT
+            </blockquote>
+            GOLF
+
+            <details><summary>HOTEL</summary>
+            <details>
+            INDIA
+            </details>
+            JULIETT
+            <blockquote><blockquote>KILO</blockquote>LIMA</blockquote>
+            </details>
+            <pre><code>MIKE</code>
+            NOVEMBER
+            </pre>
+            OSCAR
+        """.trimIndent()
+        val tag = Regex("<[^>]*>?")
+        val word = Regex("[A-Z]+")
+        for (length in 1..reply.length) {
+            val cut = reply.take(length)
+            val shown = outline(cut).joinToString("\n")
+            var from = 0
+            for (arrived in word.findAll(cut.replace(tag, " "))) {
+                val at = shown.indexOf(arrived.value, from)
+                assertTrue(at >= 0, "${arrived.value} is missing after \"${cut.takeLast(20)}\": $shown")
+                from = at + arrived.value.length
+            }
+        }
+    }
+
     @Test
     fun aTagNamedInASentenceKeepsTheRest() {
         assertEquals(listOf("p:Put it in a element", "p:Next"), outline("Put it in a <table> element\n\nNext"))
@@ -400,6 +467,7 @@ class MarkdownHtmlTagsTest {
             "<b>" to 40_000,
             "<div>" to 40_000,
             "<blockquote>" to 20_000,
+            "<blockquote><blockquote>a</blockquote>" to 10_000,
             "text <p>" to 20_000,
             "<a href=\"x" to 20_000,
             "<code>" to 40_000,
