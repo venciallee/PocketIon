@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - 1. Grouped Content Card & Board 005 Inset Hairline Divider
 
-/// Solid content-layer grouped card container (`18pt` continuous corners, `#131416` dark / `#FFFFFF` light,
+/// Solid content-layer grouped card container (`PocketIonRadii.card`, continuous corners, `#131416` dark / `#FFFFFF` light,
 /// `1pt` hairline border, zero offscreen shadow — Board 002, Board 005 & `v2-ds-standard`).
 public struct PocketIonGroupedCard<Content: View>: View {
     public var cornerRadius: CGFloat
@@ -139,8 +139,8 @@ public enum PocketIonRowLeading {
 /// - Lead slot: `34pt` wide (always)
 /// - Lead → text gap: `12pt` (text starts at `x = 62pt`)
 /// - Text → trailing gap: `12pt`
-/// - Trailing inset: `16pt`, the same as the leading one (UE `v2-ds-pages`); Home and stream cards pass `14pt`
-/// - Height: `54pt` single-line / `60pt` with subtitle
+/// - Trailing inset: `16pt`, the same as the leading one (`v2-ds-standard`)
+/// - Least height: `listRowHeightSingle`, `listRowHeightSubtitle` with subtitle
 public struct PocketIonListRow<Trailing: View>: View {
     public var leading: PocketIonRowLeading?
     public var title: String
@@ -929,7 +929,7 @@ public struct PocketIonOfflineBanner: View {
 }
 
 /// Centered error / empty state grouped card matching Board 109 (`109_iOS_Diff_加载_失败_空`):
-/// `18pt` solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
+/// Solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
 public struct PocketIonStateCard: View {
     public var systemImage: String
     public var slot: PocketIonAccentSlot
