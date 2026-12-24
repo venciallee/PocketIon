@@ -81,7 +81,7 @@ struct HomeBranchPickerSheet: View {
     }
 
     private var branchLoadError: String? {
-        isCloudProject ? nil : store.repoBranchErrorByKey[cacheKey]
+        isCloudProject ? nil : store.repoBranchFailureByKey[cacheKey]?.message(computer: project.hostName, language: lang)
     }
 
     private var allOrderedBranches: [RepoBranchInfo] {

@@ -266,7 +266,8 @@ public final class AntigravitySessionStore {
     public var repoBranchesByKey: [String: RepoBranchesSnapshot] = [:]
     public var loadingRepoBranchKeys: Set<String> = []
     public var refreshingRepoBranchKeys: Set<String> = []
-    public var repoBranchErrorByKey: [String: String] = [:]
+    /// Why the last load of a repository's branches brought nothing. Stays until the next load has ended.
+    public var repoBranchFailureByKey: [String: SheetListFailure] = [:]
     public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
     @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]

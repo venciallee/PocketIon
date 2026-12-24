@@ -3379,9 +3379,7 @@ extension AntigravitySessionStore {
         if repoBranchesByKey[key] != snapshot {
             repoBranchesByKey[key] = snapshot
         }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
-        }
+        setRepoBranchFailure(nil, forKey: key)
     }
 
     public func invalidateRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) {
@@ -3401,7 +3399,7 @@ extension AntigravitySessionStore {
         if !repoBranchesByKey.isEmpty { repoBranchesByKey.removeAll() }
         if !loadingRepoBranchKeys.isEmpty { loadingRepoBranchKeys.removeAll() }
         if !refreshingRepoBranchKeys.isEmpty { refreshingRepoBranchKeys.removeAll() }
-        if !repoBranchErrorByKey.isEmpty { repoBranchErrorByKey.removeAll() }
+        if !repoBranchFailureByKey.isEmpty { repoBranchFailureByKey.removeAll() }
         if !homeBranchSelectionByProjectId.isEmpty { homeBranchSelectionByProjectId.removeAll() }
         pendingWorktreeBaseBranchByCascadeId.removeAll()
     }
@@ -3430,7 +3428,9 @@ extension AntigravitySessionStore {
            Date().timeIntervalSince(cached.fetchedAt) < freshTTL {
             return cached
         }
-        guard !isVerificationMode, (kmpEngine != nil || rpcClient != nil) else {
+        guard !isVerificationMode else { return cached }
+        guard kmpEngine != nil || rpcClient != nil else {
+            if cached == nil { setRepoBranchFailure(repoBranchFailureByKey[key] ?? Self.nobodyAnswers, forKey: key) }
             return cached
         }
         let targetForShedding = instanceUuidOverride ?? activeLocalOriginInstanceUuid
@@ -3440,6 +3440,9 @@ extension AntigravitySessionStore {
             forTarget: targetForShedding,
             isScreenVisible: isScreenVisible
         )) {
+            if cached == nil, isScreenVisible {
+                setRepoBranchFailure(repoBranchFailureByKey[key] ?? Self.nobodyAnswers, forKey: key)
+            }
             return cached
         }
         if let existingTask = inFlightRepoBranchTasks[key] {
@@ -3455,9 +3458,6 @@ extension AntigravitySessionStore {
             if !loadingRepoBranchKeys.contains(key) {
                 loadingRepoBranchKeys.insert(key)
             }
-        }
-        if repoBranchErrorByKey[key] != nil {
-            repoBranchErrorByKey.removeValue(forKey: key)
         }
 
         let engineRef = kmpEngine
@@ -3537,27 +3537,38 @@ extension AntigravitySessionStore {
                     if self.repoBranchesByKey[key] != normalized {
                         self.repoBranchesByKey[key] = normalized
                     }
-                    if self.repoBranchErrorByKey[key] != nil {
-                        self.repoBranchErrorByKey.removeValue(forKey: key)
-                    }
+                    self.setRepoBranchFailure(nil, forKey: key)
                     self.syncProjectBranchMetadata(from: normalized, instanceUuid: instanceUuidOverride)
                     return normalized
                 }
+                // The shared engine catches what went wrong and keeps it, so ask it why nothing came.
+                let failure: SheetListFailure? = if !allowFallback {
+                    engineRef?.repoBranchFailure(repoUri: trimmedUri, instanceUuid: instanceUuidOverride)
+                } else if clientRef == nil, cached == nil {
+                    Self.nobodyAnswers
+                } else {
+                    nil
+                }
+                self.setRepoBranchFailure(failure, forKey: key)
                 return cached
-            } catch is CancellationError {
+            } catch where SheetListFailure.isCancellation(error) {
                 return cached
             } catch {
-                guard let self else { return cached }
-                let msg = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-                let effectiveMsg = msg.isEmpty ? "Couldn't load branches" : msg
-                if self.repoBranchErrorByKey[key] != effectiveMsg {
-                    self.repoBranchErrorByKey[key] = effectiveMsg
-                }
+                self?.setRepoBranchFailure(SheetListFailure.from(error), forKey: key)
                 return cached
             }
         }
         inFlightRepoBranchTasks[key] = task
         return await task.value
+    }
+
+    /// Nothing stored and nobody to ask: the sheet has to say so instead of waiting.
+    private static let nobodyAnswers = SheetListFailure(kind: .noAnswer)
+
+    private func setRepoBranchFailure(_ failure: SheetListFailure?, forKey key: String) {
+        if repoBranchFailureByKey[key] != failure {
+            repoBranchFailureByKey[key] = failure
+        }
     }
 
     /// Starts a periodic background refresh loop for a single selected local repository's branch catalog.

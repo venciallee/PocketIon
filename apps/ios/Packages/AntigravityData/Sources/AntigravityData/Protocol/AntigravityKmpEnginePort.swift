@@ -875,6 +875,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
         forceRefresh: Bool
     ) async throws -> RepoBranchesSnapshot?
 
+    /// Why the last `fetchRepoBranches` brought nothing. `nil`: it did, or the folder has no repository.
+    func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure?
+
     /// Creates an isolated Git worktree from `baseBranchName` (`CreateWorktree`).
     func createWorktree(
         repoUri: String,
@@ -1203,6 +1206,7 @@ public extension AntigravityKmpEnginePort {
         instanceUuidOverride: String?,
         forceRefresh: Bool
     ) async throws -> RepoBranchesSnapshot? { nil }
+    func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure? { nil }
     func createWorktree(
         repoUri: String,
         baseBranchName: String,

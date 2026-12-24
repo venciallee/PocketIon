@@ -264,8 +264,8 @@ final class ProjectBranchOptionsTests: XCTestCase {
         )
         XCTAssertEqual(afterFail?.branches.count, 3, "Failed refresh must keep cached branches")
         let key = RepoBranchesSnapshot.cacheKey(repoUri: "file:///Users/dev/code/demo-svc", instanceUuid: nil)
-        let recordedError = await MainActor.run { store.repoBranchErrorByKey[key] }
-        XCTAssertNotNil(recordedError)
+        let recorded = await MainActor.run { store.repoBranchFailureByKey[key] }
+        XCTAssertEqual(recorded?.kind, .noAnswer)
 
         // Cloud workspace URI never triggers GetRepoInfos
         let cloudResult = await store.refreshRepoBranches(repoUri: "cloud://acme/web", forceRefresh: true)
