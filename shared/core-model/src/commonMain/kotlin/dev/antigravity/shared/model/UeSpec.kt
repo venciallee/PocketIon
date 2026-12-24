@@ -63,6 +63,17 @@ public object UeSpec {
         public const val ROW: Int = 20
         /** In a bar, in the composer */
         public const val BAR: Int = 24
+        /** The badge on a page with nothing to show, how high */
+        public const val STATE: Int = 28
+    }
+
+    public object Ring {
+        /** In a line of text */
+        public const val INLINE: Int = 14
+        /** In a button, in a row, at the end of a list */
+        public const val ROW: Int = 16
+        /** Alone on a page or in a box */
+        public const val ALONE: Int = 22
     }
 
     public object Composer {
@@ -83,6 +94,28 @@ public object UeSpec {
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
+    }
+
+    /** Grey bars, where a list will be. Heights in dp, widths and opacity as shares of 1 */
+    public object Bars {
+        /** Rows, each as high as the one it stands for */
+        public const val ROWS: Int = 5
+        /** The bar for a title, how high */
+        public const val TITLE: Int = 12
+        /** The bar for a second line, how high */
+        public const val LINE: Int = 10
+        /** Between the two */
+        public const val GAP: Int = 8
+        /** Ink at, in light */
+        public const val LIGHT: Float = 0.08f
+        /** Ink at, in dark */
+        public const val DARK: Float = 0.1f
+        /** Rows with one line: how wide, of the room for the text */
+        public val oneWidths: List<Float> = listOf(0.24f, 0.46f, 0.58f, 0.4f, 0.66f)
+        /** Rows with two lines: the title. Then from the first again */
+        public val titleWidths: List<Float> = listOf(0.62f, 0.48f, 0.7f)
+        /** and its second line */
+        public val lineWidths: List<Float> = listOf(0.38f, 0.52f, 0.3f)
     }
 
     /** 0xAARRGGBB */
@@ -203,6 +236,11 @@ public object UeSpec {
             public const val FADE: Int = 200
             /** A toast and suggestions come up by */
             public const val RISE: Float = 8f
+        }
+
+        public object Ring {
+            /** The ring of something that works goes round once, at an even pace */
+            public const val TURN: Int = 1000
         }
 
         public object Word {
@@ -424,11 +462,23 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** The way back to everything, after a search without results. Not: Reset, Show all */
+    public fun clearSearch(language: AppLanguage): String = language.t("Clear search", "清除搜索")
+    /** Under “MacBook Pro refused access”. Not: Unauthorized, 401, 403 */
+    public fun signInThere(language: AppLanguage): String = language.t("Sign in again on the computer, then retry.", "请在电脑上重新登录后重试。")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
+    /** Why something failed, when nothing better is known. what: the computer’s name. Not: Unknown error, Timeout */
+    public fun didntAnswer(what: String, language: AppLanguage): String = language.t("${what} didn’t answer.", "${what} 没有回应。")
+    /** The computer answers with 401 or 403. what: its name. Not: The host rejected access */
+    public fun refusedAccess(what: String, language: AppLanguage): String = language.t("${what} refused access", "${what} 拒绝了访问")
+    /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
+    public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
+    /** Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: On the screen */
+    public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
     /** A search without results. Not: No results */

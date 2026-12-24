@@ -64,6 +64,17 @@ public enum PocketIonSpec {
         public static let row: CGFloat = 18
         /// In a bar, in the composer
         public static let bar: CGFloat = 20
+        /// The badge on a page with nothing to show, how high
+        public static let state: CGFloat = 28
+    }
+
+    public enum Ring {
+        /// In a line of text
+        public static let inline: CGFloat = 14
+        /// In a button, in a row, at the end of a list
+        public static let row: CGFloat = 16
+        /// Alone on a page or in a box
+        public static let alone: CGFloat = 22
     }
 
     public enum Composer {
@@ -84,6 +95,28 @@ public enum PocketIonSpec {
     public enum Limit {
         /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
         public static let pinned: Int = 5
+    }
+
+    /// Grey bars, where a list will be. Heights in points, widths and opacity as shares of 1
+    public enum Bars {
+        /// Rows, each as high as the one it stands for
+        public static let rows: Int = 5
+        /// The bar for a title, how high
+        public static let title: CGFloat = 12
+        /// The bar for a second line, how high
+        public static let line: CGFloat = 10
+        /// Between the two
+        public static let gap: CGFloat = 8
+        /// Ink at, in light
+        public static let light: Double = 0.08
+        /// Ink at, in dark
+        public static let dark: Double = 0.1
+        /// Rows with one line: how wide, of the room for the text
+        public static let oneWidths: [CGFloat] = [0.24, 0.46, 0.58, 0.4, 0.66]
+        /// Rows with two lines: the title. Then from the first again
+        public static let titleWidths: [CGFloat] = [0.62, 0.48, 0.7]
+        /// and its second line
+        public static let lineWidths: [CGFloat] = [0.38, 0.52, 0.3]
     }
 
     /// 0xRRGGBB
@@ -213,6 +246,11 @@ public enum PocketIonSpec {
             public static let fade: Double = 0.2
             /// A toast and suggestions come up by
             public static let rise: CGFloat = 8
+        }
+
+        public enum Ring {
+            /// The ring of something that works goes round once, at an even pace
+            public static let turn: Double = 1
         }
 
         public enum Word {
@@ -445,11 +483,23 @@ public enum PocketIonWords {
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    /// The way back to everything, after a search without results. Not: Reset, Show all
+    public static func clearSearch(_ language: AppLanguage) -> String { language.t("Clear search", "清除搜索") }
+    /// Under “MacBook Pro refused access”. Not: Unauthorized, 401, 403
+    public static func signInThere(_ language: AppLanguage) -> String { language.t("Sign in again on the computer, then retry.", "请在电脑上重新登录后重试。") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
+    /// Why something failed, when nothing better is known. what: the computer’s name. Not: Unknown error, Timeout
+    public static func didntAnswer(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) didn’t answer.", "\(what) 没有回应。") }
+    /// The computer answers with 401 or 403. what: its name. Not: The host rejected access
+    public static func refusedAccess(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) refused access", "\(what) 拒绝了访问") }
+    /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
+    public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
+    /// Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物. Not: On the screen
+    public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
     /// A search without results. Not: No results

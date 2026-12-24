@@ -136,9 +136,10 @@ It isn’t here yet. Grey bars, a ring, or a bar with a share. One of them.
 - Nothing stored, from the network: grey bars in the shape of what comes
 - One thing works: a ring in its place
 - A share is known: a bar with the number
-- Never two at once, never over the whole screen, never the word Loading
+- Never two at once, never over the whole screen, never the word Loading. VoiceOver and TalkBack keep one
+- Under 300 ms nothing shows. After 2 s it says Connecting to MacBook Pro, after 10 s there is a way out
 
-iPhone `PocketIonSkeletonRow, PocketIonRingSpinner` · Android `PocketIonSkeletonListCard, PocketIonBrandRingSpinner` · Watch The text itself says it
+iPhone `PocketIonSkeletonRow in PocketIonLoadingContent, PocketIonRingSpinner` · Android `PocketIonSkeletonListCard in PocketIonLoadingContent, PocketIonBrandRingSpinner` · Watch The text itself says it
 
 ### Nothing here, or it failed
 
@@ -148,6 +149,8 @@ A page or a box with nothing to show. Icon, one line that says it, one line that
 - Search: No matches for “…”, and the way back to everything
 - Failed: what, why, and Retry. Next to what failed, not in an alert
 - If a part is there, show the part and one line about the rest
+- The computer refused access: say that, with Retry. Never an empty page
+- On a page with its icon and in a box. In a sheet without both, in the middle of the free room
 
 iPhone `PocketIonStateCard` · Android `PocketIonStateCard` · Watch Two lines and one button
 
@@ -198,6 +201,13 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | In a tinted badge | 15 | 20 | `Icon.badge` |
 | In a row | 18 | 20 | `Icon.row` |
 | In a bar, in the composer | 20 | 24 | `Icon.bar` |
+| The badge on a page with nothing to show, how high | 28 | 28 | `Icon.state` |
+
+| Ring | iPhone | Android | Name |
+|---|---|---|---|
+| In a line of text | 14 | 14 | `Ring.inline` |
+| In a button, in a row, at the end of a list | 16 | 16 | `Ring.row` |
+| Alone on a page or in a box | 22 | 22 | `Ring.alone` |
 
 | Composer | iPhone | Android | Name |
 |---|---|---|---|
@@ -209,6 +219,18 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
+
+| Grey bars |  | Name |
+|---|---|---|
+| Rows, each as high as the one it stands for | 5 | `Bars.rows` |
+| The bar for a title, how high | 12 | `Bars.title` |
+| The bar for a second line, how high | 10 | `Bars.line` |
+| Between the two | 8 | `Bars.gap` |
+| Ink at, in light | 8 % | `Bars.light` |
+| Ink at, in dark | 10 % | `Bars.dark` |
+| Rows with one line: how wide, of the room for the text | 24 %, 46 %, 58 %, 40 %, 66 % | `Bars.oneWidths` |
+| Rows with two lines: the title. Then from the first again | 62 %, 48 %, 70 % | `Bars.titleWidths` |
+| and its second line | 38 %, 52 %, 30 % | `Bars.lineWidths` |
 
 ## Colours
 
@@ -314,7 +336,7 @@ That is iPhone. Android has the ripple.
 | Large text | Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 % |
 | Read aloud | Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago |
 | Colour | Never alone: a word, a glyph or a number says the same. Text 4.5 : 1 |
-| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies |
+| Reduce Motion | Fades of 200 ms, or nothing. Nothing flies. Only a ring that says something works goes on turning |
 | Touch | 44 on iPhone and Watch, 48 on Android, also when the picture is smaller |
 
 ## Motion
@@ -325,7 +347,7 @@ That is iPhone. Android has the ripple.
 | What moves | Position, size and opacity. No blur, no shadow, no colour that runs |
 | How long | 500 ms at most. Launch is the one exception: 1 s, once |
 | Nothing waits for it | What moves can be tapped, and the next change starts from where it is |
-| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo |
+| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing flies, no halo, grey bars stand still. A ring that says something works goes on turning |
 
 | Spring | Response | Damping | Android | Name |
 |---|---|---|---|---|
@@ -349,6 +371,10 @@ That is iPhone. Android has the ripple.
 |---|---|---|
 | What was grey bars becomes content. Also everything under Reduce Motion | 200 ms | `Motion.Base.fade` |
 | A toast and suggestions come up by | 8 | `Motion.Base.rise` |
+
+| Ring |  | Name |
+|---|---|---|
+| The ring of something that works goes round once, at an even pace | 1000 ms | `Motion.Ring.turn` |
 
 | Word |  | Name |
 |---|---|---|
@@ -463,7 +489,13 @@ That is iPhone. Android has the ripple.
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| Clear search | 清除搜索 | The way back to everything, after a search without results | Reset, Show all |
+| Sign in again on the computer, then retry. | 请在电脑上重新登录后重试。 | Under “MacBook Pro refused access” | Unauthorized, 401, 403 |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
+| {what} didn’t answer. | {what} 没有回应。 | Why something failed, when nothing better is known. what: the computer’s name | Unknown error, Timeout |
+| {what} refused access | {what} 拒绝了访问 | The computer answers with 401 or 403. what: its name | The host rejected access |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
+| Loading {what} | 正在加载{what} | Only read aloud, for grey bars and for a ring that stands alone. what: artifacts · 产物 | On the screen |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
 
