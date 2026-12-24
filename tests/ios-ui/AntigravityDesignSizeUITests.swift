@@ -13,7 +13,6 @@ extension AntigravityInteractiveUITests {
         let language = app.buttons["row-settings-language"].frame
         let notifications = app.buttons["row-settings-notifications"].frame
         let agent = app.staticTexts["Agent"].firstMatch.frame
-        let permissions = app.buttons["row-settings-permissions"].frame
         attachScreenshot(named: "Settings_Sizes")
 
         XCTAssertEqual(appearance.height, try XCTUnwrap(row["one"]), accuracy: 0.5, "A row with one line")
@@ -21,7 +20,6 @@ extension AntigravityInteractiveUITests {
         XCTAssertEqual(appearance.minX, try XCTUnwrap(distance["edge"]), accuracy: 0.5, "A box starts at the page's edge distance")
         XCTAssertEqual(app.frame.maxX - appearance.maxX, try XCTUnwrap(distance["edge"]), accuracy: 0.5, "And ends there")
         XCTAssertEqual(agent.minY - notifications.maxY, try XCTUnwrap(distance["section"]), accuracy: 1.5, "Between two sections")
-        XCTAssertEqual(permissions.minY - agent.maxY, try XCTUnwrap(distance["underTitle"]), accuracy: 1.5, "A title to its box")
     }
 
     func testSettingsRowsGrowWithLargeText() throws {

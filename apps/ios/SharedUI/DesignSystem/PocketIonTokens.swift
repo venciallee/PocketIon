@@ -501,7 +501,8 @@ public enum PocketIonSpacing {
     // Row & Card Heights (`v2-ds-standard`). Least heights: a row with large text grows.
     public static let listRowHeightSingle: CGFloat = PocketIonSpec.Row.one
     public static let listRowHeightSubtitle: CGFloat = PocketIonSpec.Row.two
-    public static let streamCardMinHeight: CGFloat = 52
+    /// Cards in a conversation and the rows of Settings: a row with one line too.
+    public static let streamCardMinHeight: CGFloat = listRowHeightSingle
     public static let streamCardVerticalPadding: CGFloat = s10
     public static let cardStackGap: CGFloat = s8
 

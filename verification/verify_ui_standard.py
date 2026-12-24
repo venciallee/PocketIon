@@ -84,7 +84,7 @@ TOKENS: dict[str, dict[str, tuple[str, ...]]] = {
         "PocketIonPalette": tuple(n + m for n in ("canvas", "card", "bubble", "well", "code", "ink", "body", "secondary", "muted", "ionBlue") for m in _MODES)
         + ("amberDark", "amberLightSwatch", "amberLightText", "emeraldDark", "emeraldLightSwatch", "emeraldLightText")
         + ("coralDarkSwatch", "coralDarkGlyph", "coralLightSwatch", "coralLightText"),
-        "PocketIonSpacing": ("screenHorizontalPadding", "rowLeadingInset", "rowTrailingInset", "rowLeadToTextGap", "sectionGap", "rowLeadSlotWidth", "listRowHeightSingle", "listRowHeightSubtitle"),
+        "PocketIonSpacing": ("screenHorizontalPadding", "rowLeadingInset", "rowTrailingInset", "rowLeadToTextGap", "sectionGap", "rowLeadSlotWidth", "listRowHeightSingle", "listRowHeightSubtitle", "streamCardMinHeight"),
         "PocketIonRadii": ("card", "groupInSheet", "codeBlock", "inlineChip", "sheet"),
         "IconSize": ("inline", "badge", "row", "toolbar"),
         "Button": ("fullWidthHeight", "regularHeight", "compactHeight"),
