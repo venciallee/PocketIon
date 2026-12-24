@@ -30,7 +30,7 @@ struct SidebarSignalsView: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(signal.voice(language))
-                    .accessibilityIdentifier("\(idPrefix)-\(idName(signal.filter))\(idSuffix.isEmpty ? "" : "-\(idSuffix)")")
+                    .accessibilityIdentifier(identifier(signal.filter))
                 }
             }
             .fixedSize()
@@ -63,12 +63,13 @@ struct SidebarSignalsView: View {
         }
     }
 
-    private func idName(_ filter: SidebarQuickStatusFilter) -> String {
-        switch filter {
-        case .waiting: "waiting"
-        case .failed: "failed"
-        case .running: "running"
-        case .unreadDone: "done"
+    private func identifier(_ filter: SidebarQuickStatusFilter) -> String {
+        let suffix = idSuffix.isEmpty ? "" : "-\(idSuffix)"
+        return switch filter {
+        case .waiting: "\(idPrefix)-waiting\(suffix)"
+        case .failed: "\(idPrefix)-failed\(suffix)"
+        case .running: "\(idPrefix)-running\(suffix)"
+        case .unreadDone: "\(idPrefix)-done\(suffix)"
         }
     }
 }
