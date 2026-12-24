@@ -341,6 +341,18 @@ extension AntigravityInteractiveUITests {
         attachScreenshot(named: "Code_In_Sentences")
         XCTAssertTrue(isInside, "Text and chips must stay inside the margins (left \(left) pt, right \(right) pt)")
         XCTAssertLessThan(right, 14, "Full lines must still reach the right margin (\(right) pt left)")
+
+        // The chip of a line that is nothing but code is wider than the text it is drawn with: it must not be cut.
+        let code = app.staticTexts.matching(NSPredicate(format: "label == 'swift test'")).firstMatch
+        try require(code.exists, "The line of code must be on the screen")
+        let line = Int(code.frame.minY)...Int(code.frame.maxY)
+        let pixels = try XCTUnwrap(ScreenPixels(of: app))
+        let chip = try XCTUnwrap(pixels.usedColumns(inRows: line), "The chip must be drawn")
+        let letters = try XCTUnwrap(pixels.usedColumns(inRows: line, contrast: 160), "The code must be drawn")
+        let before = letters.lowerBound - chip.lowerBound, after = chip.upperBound - letters.upperBound
+        print("[UITEST-DIAG] chip alone: \(before) pt before the letters, \(after) pt after them")
+        XCTAssertTrue((4...8).contains(before), "The chip must begin 4 pt before the code, not \(before)")
+        XCTAssertTrue((4...8).contains(after), "The chip must end 4 pt after the code, not \(after)")
     }
 
     // MARK: What the conversation says
@@ -610,14 +622,15 @@ private struct ScreenPixels {
         return Double(count) / Double(area.width * area.height)
     }
 
-    /// From the first to the last column that isn't empty in these rows. Empty is what the screen's left edge looks like.
-    func usedColumns(inRows range: ClosedRange<Int>) -> ClosedRange<Int>? {
+    /// From the first to the last column that isn't empty in these rows. Empty is what the screen's left edge looks like;
+    /// a high `contrast` leaves only letters.
+    func usedColumns(inRows range: ClosedRange<Int>, contrast: Int = 12) -> ClosedRange<Int>? {
         var used: ClosedRange<Int>?
         for y in range.clamped(to: 0...(rows - 1)) {
             let row = y * columns * 4
             for x in 0..<columns {
                 let difference = (0..<3).reduce(0) { $0 + abs(Int(bytes[row + x * 4 + $1]) - Int(bytes[row + $1])) }
-                guard difference > 12 else { continue }
+                guard difference > contrast else { continue }
                 used = min(used?.lowerBound ?? x, x)...max(used?.upperBound ?? x, x)
             }
         }
