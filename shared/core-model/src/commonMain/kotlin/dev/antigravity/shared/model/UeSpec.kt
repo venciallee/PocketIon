@@ -450,6 +450,20 @@ public object UeTime {
         VOICE,
     }
 
+    /** A page that shows times makes them again this often while it is on the screen. */
+    public const val EVERY_MS: Long = 60_000L
+
+    /** Two clocks are never quite the same: up to this far ahead of the phone’s is now, more isn’t shown. */
+    public const val AHEAD_MS: Long = 60_000L
+
+    /** [ago] for a time that may be missing. `null`, so no text and no space for it, when there is none or it is in the future. */
+    public fun agoOrNull(thenMs: Long?, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String? =
+        if (thenMs != null && isKnown(thenMs, nowMs)) ago(thenMs, nowMs, utcOffsetSeconds, language, style) else null
+
+    /** False for a time that is missing (`null`, 1970 or before) or in the future. */
+    public fun isKnown(thenMs: Long?, nowMs: Long): Boolean =
+        thenMs != null && thenMs > 0L && thenMs.floorDiv(1_000L) <= (nowMs + AHEAD_MS).floorDiv(1_000L)
+
     /** [utcOffsetSeconds] is the phone's own, at [nowMs]: `TimeZone.getDefault().getOffset(nowMs) / 1000`. */
     public fun ago(thenMs: Long, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String {
         val then = thenMs.floorDiv(1_000L)
@@ -503,6 +517,10 @@ public object UeTime {
             else -> language.t("${h}h ${m}m", "$h 小时 $m 分钟")
         }
     }
+
+    /** [took] for milliseconds: whole seconds, at least one. `null` when nobody measured it. */
+    public fun tookOrNull(milliseconds: Long?, language: AppLanguage): String? =
+        milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language) }
 
     private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val monthsFull = listOf(

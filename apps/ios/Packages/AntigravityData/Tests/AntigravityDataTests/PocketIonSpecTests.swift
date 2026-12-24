@@ -149,6 +149,36 @@ final class PocketIonSpecTests: XCTestCase {
         XCTAssertEqual(PocketIonTime.took(7200, .zhHans), "2 小时")
     }
 
+    func testATimeThatIsMissingOrInTheFutureShowsNothing() {
+        func shown(_ then: Int, _ now: Int, _ style: PocketIonTime.Style) -> String? {
+            PocketIonTime.agoOrNil(Date(timeIntervalSince1970: Double(then)), now: Date(timeIntervalSince1970: Double(now)), timeZone: TimeZone(secondsFromGMT: 0)!, style: style, .english)
+        }
+        XCTAssertNil(PocketIonTime.agoOrNil(nil, .english))
+        XCTAssertNil(PocketIonTime.agoOrNil(.distantPast, .english))
+        XCTAssertNil(PocketIonTime.agoOrNil(.distantFuture, .english))
+        XCTAssertEqual(shown(0, 1773135000, .line), nil)
+        XCTAssertEqual(shown(-86400, 1773135000, .line), nil)
+        XCTAssertEqual(shown(1773135060, 1773135000, .line), "just now")
+        XCTAssertEqual(shown(1773135061, 1773135000, .line), nil)
+        XCTAssertEqual(shown(1773100200, 1773101400, .line), "20m ago")
+        XCTAssertEqual(shown(1773134970, 1773135000, .line), "just now")
+        XCTAssertEqual(shown(1773134970, 1773135060, .line), "1m ago")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: nil, .english), nil)
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: nil, .zhHans), nil)
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: -1, .english), nil)
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: -1, .zhHans), nil)
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 0, .english), nil)
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 0, .zhHans), nil)
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 450, .english), "1s")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 450, .zhHans), "1 秒")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 2400, .english), "2s")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 2400, .zhHans), "2 秒")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 59999, .english), "59s")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 59999, .zhHans), "59 秒")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 372000, .english), "6m")
+        XCTAssertEqual(PocketIonTime.tookOrNil(milliseconds: 372000, .zhHans), "6 分钟")
+    }
+
     func testTheFirstStateThatIsTrue() {
         XCTAssertEqual(PocketIonConversationState.of(needsYou: true, running: true, failed: true, unread: true, connected: true), .needsYou)
         XCTAssertEqual(PocketIonConversationState.of(needsYou: false, running: true, failed: true, unread: true, connected: true), .running)

@@ -479,3 +479,5 @@ That is iPhone. Android has the ripple.
 | Counts | 4/7 · 99+ · +128 −14 | the same |
 
 Hours while it is the same day or less than 12 hours ago. Yesterday is the day before today, not 24 hours. From the 7th day on it is a date, with the year if it isn’t this one. Made when it is shown, from the time itself, so it never gets old.
+
+A page that shows times makes them again every minute while it is on the screen, not in the background. A time that is missing, or more than a minute ahead of the phone’s clock, isn’t shown and takes no space.

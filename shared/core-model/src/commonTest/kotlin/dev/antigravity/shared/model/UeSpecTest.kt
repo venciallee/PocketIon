@@ -152,6 +152,33 @@ class UeSpecTest {
     }
 
     @Test
+    fun aTimeThatIsMissingOrInTheFutureShowsNothing() {
+        fun shown(then: Long, now: Long): String? = UeTime.agoOrNull(then * 1_000L, now * 1_000L, 0, AppLanguage.ENGLISH, UeTime.Style.LINE)
+        assertEquals(null, UeTime.agoOrNull(null, 1L, 0, AppLanguage.ENGLISH))
+        assertEquals(null, shown(0L, 1773135000L))
+        assertEquals(null, shown(-86400L, 1773135000L))
+        assertEquals("just now", shown(1773135060L, 1773135000L))
+        assertEquals(null, shown(1773135061L, 1773135000L))
+        assertEquals("20m ago", shown(1773100200L, 1773101400L))
+        assertEquals("just now", shown(1773134970L, 1773135000L))
+        assertEquals("1m ago", shown(1773134970L, 1773135060L))
+        assertEquals(null, UeTime.tookOrNull(null, AppLanguage.ENGLISH))
+        assertEquals(null, UeTime.tookOrNull(null, AppLanguage.ZH_HANS))
+        assertEquals(null, UeTime.tookOrNull(-1L, AppLanguage.ENGLISH))
+        assertEquals(null, UeTime.tookOrNull(-1L, AppLanguage.ZH_HANS))
+        assertEquals(null, UeTime.tookOrNull(0L, AppLanguage.ENGLISH))
+        assertEquals(null, UeTime.tookOrNull(0L, AppLanguage.ZH_HANS))
+        assertEquals("1s", UeTime.tookOrNull(450L, AppLanguage.ENGLISH))
+        assertEquals("1 秒", UeTime.tookOrNull(450L, AppLanguage.ZH_HANS))
+        assertEquals("2s", UeTime.tookOrNull(2400L, AppLanguage.ENGLISH))
+        assertEquals("2 秒", UeTime.tookOrNull(2400L, AppLanguage.ZH_HANS))
+        assertEquals("59s", UeTime.tookOrNull(59999L, AppLanguage.ENGLISH))
+        assertEquals("59 秒", UeTime.tookOrNull(59999L, AppLanguage.ZH_HANS))
+        assertEquals("6m", UeTime.tookOrNull(372000L, AppLanguage.ENGLISH))
+        assertEquals("6 分钟", UeTime.tookOrNull(372000L, AppLanguage.ZH_HANS))
+    }
+
+    @Test
     fun theFirstStateThatIsTrue() {
         assertEquals(UeConversationState.NEEDS_YOU, UeConversationState.of(needsYou = true, running = true, failed = true, unread = true, connected = true))
         assertEquals(UeConversationState.RUNNING, UeConversationState.of(needsYou = false, running = true, failed = true, unread = true, connected = true))

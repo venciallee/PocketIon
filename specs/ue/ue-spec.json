@@ -477,6 +477,9 @@
       ["Counts", "4/7 · 99+ · +128 −14", "the same"]
     ],
     "note": "Hours while it is the same day or less than 12 hours ago. Yesterday is the day before today, not 24 hours. From the 7th day on it is a date, with the year if it isn’t this one. Made when it is shown, from the time itself, so it never gets old.",
+    "every": 60,
+    "ahead": 60,
+    "missing": "A page that shows times makes them again every minute while it is on the screen, not in the background. A time that is missing, or more than a minute ahead of the phone’s clock, isn’t shown and takes no space.",
     "catch": {"ios": "\\\\\\([^)]*\\)\\s?(?:m|h|d|min|hr) ago\"|\"\\\\\\(Int\\(delta|分钟前\"|小时前\"", "android": "\\$\\{?\\w+\\}?\\s?(?:m|h|d|min|hr) ago\"|分钟前\"|小时前\""}
   },
   "change": {

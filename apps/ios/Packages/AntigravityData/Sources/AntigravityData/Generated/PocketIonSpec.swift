@@ -469,6 +469,26 @@ public enum PocketIonTime {
         case voice
     }
 
+    /// Seconds. A page that shows times makes them again this often while it is on the screen.
+    public static let every: Double = 60
+    /// Seconds. Two clocks are never quite the same: up to this far ahead of the phone’s is now, more isn’t shown.
+    public static let ahead: Int = 60
+
+    /// `ago` for a time that may be missing. nil, so no text and no space for it, when there is none or it is in the future.
+    public static func agoOrNil(
+        _ then: Date?, now: Date = Date(), timeZone: TimeZone = .current, style: Style = .row, _ language: AppLanguage
+    ) -> String? {
+        guard let then, isKnown(then, now: now) else { return nil }
+        return ago(then, now: now, timeZone: timeZone, style: style, language)
+    }
+
+    /// False for a time that is missing (nil, 1970 or before) or in the future.
+    public static func isKnown(_ then: Date?, now: Date = Date()) -> Bool {
+        guard let then else { return false }
+        let at = then.timeIntervalSince1970.rounded(.down)
+        return at > 0 && at <= now.timeIntervalSince1970.rounded(.down) + Double(ahead)
+    }
+
     public static func ago(
         _ then: Date, now: Date = Date(), timeZone: TimeZone = .current, style: Style = .row, _ language: AppLanguage
     ) -> String {
@@ -522,6 +542,12 @@ public enum PocketIonTime {
         if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
         let h = s / 3_600, m = s / 60 % 60
         return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+    }
+
+    /// `took` for milliseconds: whole seconds, at least one. nil when nobody measured it.
+    public static func tookOrNil(milliseconds: Int?, _ language: AppLanguage) -> String? {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        return took(max(1, milliseconds / 1_000), language)
     }
 
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
