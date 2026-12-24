@@ -5,6 +5,9 @@ import android.util.Log
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -78,6 +81,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +134,7 @@ import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
 import dev.antigravity.android.ui.home.ConversationContextSheetScreen
 import dev.antigravity.android.ui.home.DisplayOptionsOverlayScreen
 import dev.antigravity.android.ui.home.sidebarDrawerWidth
+import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.android.ui.liveprogress.AndroidLiveUpdatesSpecGallery
 import dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
 import dev.antigravity.android.ui.liveprogress.defaultLiveProgressSpecSnapshot
@@ -153,6 +158,7 @@ import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.LaunchPage
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteHostInstance
@@ -208,6 +214,12 @@ private fun AppRoute.chatPlaceScreen(): ChatPlaceScreen = when (this) {
     else -> ChatPlaceScreen.Elsewhere
 }
 
+private fun AppRoute.launchPage(): LaunchPage = when (this) {
+    AppRoute.NewConversationHome -> LaunchPage.HOME
+    AppRoute.Pairing -> LaunchPage.WELCOME
+    else -> LaunchPage.OTHER
+}
+
 private enum class ChatOverlaySheet {
     NONE,
     ADD_CONTEXT,
@@ -251,6 +263,7 @@ fun AntigravityAppRoot(
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit = { _, onSuccess -> onSuccess() },
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit = {},
+    onLaunchPageChanged: (LaunchPage) -> Unit = {},
 ) {
     // Synchronously configure coordinator for deterministic ESDD verification scenes before Frame 0
     remember(coordinator, initialVerifyScene, initialShowcaseScene) {
@@ -377,6 +390,9 @@ fun AntigravityAppRoot(
             },
         )
     }
+    val launchPage = if (activeChatOverlay == ChatOverlaySheet.NONE) currentRoute.launchPage() else LaunchPage.OTHER
+    SideEffect { onLaunchPageChanged(launchPage) }
+    val launchMotion = LocalLaunchMotion.current
     var chatMentionTriggerNonce by remember { mutableStateOf(0) }
     var homeSearchOpenTriggerNonce by remember { mutableIntStateOf(0) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
@@ -1276,7 +1292,14 @@ fun AntigravityAppRoot(
             ) {
                 AnimatedContent(
                     targetState = currentRoute,
-                    transitionSpec = { AntigravityMotion.routeTransition(designProfile, style.reducedMotion) },
+                    transitionSpec = {
+                        // Under the launch picture Home takes Welcome's place at once, or both would be there when it opens.
+                        if (Snapshot.withoutReadObservation { launchMotion?.isCovering == true }) {
+                            ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+                        } else {
+                            AntigravityMotion.routeTransition(designProfile, style.reducedMotion)
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
