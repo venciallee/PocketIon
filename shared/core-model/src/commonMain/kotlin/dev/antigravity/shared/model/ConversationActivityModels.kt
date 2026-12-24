@@ -54,6 +54,10 @@ public data class ConversationActivityTask(
     public val subagentId: String? = null,
     public val backgroundTaskId: String? = null,
     public val canStop: Boolean = false,
+    /** 0: not known. */
+    public val startedAtEpochMs: Long = 0L,
+    /** 0: not known, or still running. */
+    public val finishedAtEpochMs: Long = 0L,
 ) {
     public val isWaiting: Boolean
         get() = status == CortexStepStatus.WAITING || status == CortexStepStatus.BLOCKED
@@ -238,6 +242,8 @@ public data class ConversationActivitySnapshot(
                                     null
                                 },
                                 canStop = false,
+                                startedAtEpochMs = step.createdAtEpochMs,
+                                finishedAtEpochMs = finishedAt(step, cmd.durationMs),
                             ),
                         )
                     }
@@ -274,6 +280,8 @@ public data class ConversationActivitySnapshot(
                                 waitingApprovalTitle = sub.waitingApprovalTitle?.trim()?.takeIf { it.isNotEmpty() },
                                 subagentId = sub.subagentId,
                                 canStop = isActive && supportsStopSubagent,
+                                startedAtEpochMs = step.createdAtEpochMs,
+                                finishedAtEpochMs = finishedAt(step),
                             ),
                         )
                     }
@@ -297,6 +305,8 @@ public data class ConversationActivitySnapshot(
                                 durationLabel = "${wf.completedAgents}/${wf.totalAgents.coerceAtLeast(1)}",
                                 stepIndex = step.stepIndex,
                                 canStop = false,
+                                startedAtEpochMs = step.createdAtEpochMs,
+                                finishedAtEpochMs = finishedAt(step),
                             ),
                         )
                     }
@@ -369,6 +379,13 @@ public data class ConversationActivitySnapshot(
                 tasks = ordered,
                 swarmBoard = finalBoard,
             )
+        }
+
+        /** The computer says when a step ended, or how long its command took. */
+        private fun finishedAt(step: CascadeStep, durationMs: Int? = null): Long = when {
+            step.completedAtEpochMs > 0L -> step.completedAtEpochMs
+            step.createdAtEpochMs > 0L && durationMs != null && durationMs > 0 -> step.createdAtEpochMs + durationMs
+            else -> 0L
         }
 
         private fun resolveCommandStatus(stepStatus: CortexStepStatus, exitCode: Int?): CortexStepStatus {
