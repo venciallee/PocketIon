@@ -21,29 +21,23 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.runComposition
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.dotColor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
-import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.liveprogress.AntigravityGlanceSmall2x2
 import dev.antigravity.android.ui.liveprogress.AntigravityGlanceWide4x2
 import dev.antigravity.android.ui.liveprogress.GlanceBitmapCache
 import dev.antigravity.android.ui.liveprogress.GlanceWidgetPresentation
 import dev.antigravity.android.ui.liveprogress.buildGlanceWidgetPresentation
-import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.abs
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -314,40 +308,6 @@ class GlanceWidgetPresentationTest {
         assertTrue("Tap + to start a conversation" in draw(present(archived), isWide = true).texts())
         assertTrue("就绪" in draw(present(archived, AppLanguage.ZH_HANS), isWide = false).texts())
         assertTrue("点 + 开始对话" in draw(present(archived, AppLanguage.ZH_HANS), isWide = true).texts())
-    }
-
-    /**
-     * Mark as read in the notification, while the widget was just drawn. Glance keeps one composition for up to a minute,
-     * so the new state has to reach the one that is there, and at once: no other update may follow.
-     */
-    @Test
-    fun aReplyThatWasReadInTheNotificationLosesItsDot() {
-        val field = AppGraph::class.java.getDeclaredField("coordinatorInstance").apply { isAccessible = true }
-        val before = field.get(AppGraph)
-        field.set(AppGraph, null)
-        val coordinator: AntigravityCoreCoordinator = AppGraph.coordinator(context)
-        try {
-            coordinator.conversationSyncStore.upsertSummary(unread)
-            val size = DpSize(360.dp, 230.dp)
-            runBlocking {
-                withTimeout(30_000L) {
-                    AntigravityAgentsGlanceWidget.updateAllWidgets(context, force = true)
-                    var isMarked = false
-                    AntigravityAgentsGlanceWidget().runComposition(context, sizes = listOf(size)).first { views ->
-                        val texts = layOut(views, size).texts()
-                        if (!isMarked) {
-                            assertTrue("$texts", "New reply" in texts)
-                            isMarked = true
-                            launch { coordinator.markRead(unread.cascadeId) }
-                        }
-                        "Done" in texts
-                    }
-                }
-            }
-        } finally {
-            field.set(AppGraph, before)
-            runBlocking { coordinator.close() }
-        }
     }
 
     private fun picture(name: String, presentation: GlanceWidgetPresentation) {

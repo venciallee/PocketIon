@@ -315,6 +315,10 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
 
 private const val ONE_LINE_TITLE_FONT_SCALE = 1.5f
 
+/** With large text two lines of title would push the word below out of the 2×2 widget. */
+private fun titleLines(context: Context): Int =
+    if (context.resources.configuration.fontScale > ONE_LINE_TITLE_FONT_SCALE) 1 else 2
+
 @Composable
 internal fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
     val context = LocalContext.current
@@ -371,8 +375,7 @@ internal fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
             ),
-            // With large text two lines of title would push the word below out of the widget.
-            maxLines = if (context.resources.configuration.fontScale > ONE_LINE_TITLE_FONT_SCALE) 1 else 2,
+            maxLines = titleLines(context),
         )
         Spacer(modifier = GlanceModifier.height(spacing.s6))
         Text(
