@@ -219,10 +219,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return recordedFeedbackEvents
     }
 
-    /// A computer that doesn't say when this conversation changed.
-    func removeTime(cascadeId: String) {
+    /// When this conversation changed, and that it was read since. nil: the computer doesn't say when.
+    func setTime(_ date: Date?, cascadeId: String) {
+        let format = ISO8601DateFormatter()
         lock.lock()
-        summariesMap[cascadeId]?["lastModifiedTime"] = nil
+        summariesMap[cascadeId]?["lastModifiedTime"] = date.map(format.string)
+        summariesMap[cascadeId]?["annotations"] = ["lastUserViewTime": format.string(from: Date())]
         lock.unlock()
     }
 
@@ -2304,7 +2306,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
     func testConversationRowShowsATimeOnlyWhenItIsKnown() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
-        server.removeTime(cascadeId: "cid-standalone-noproj")
+        server.setTime(Date(timeIntervalSinceNow: -3 * 86_400), cascadeId: "cid-sample-tracking")
+        server.setTime(nil, cascadeId: "cid-standalone-noproj")
 
         let app = launchLiveApp(serverPort: server.port)
         let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
@@ -2318,7 +2321,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         let time = app.descendants(matching: .any)["row-time-cid-sample-tracking"].firstMatch
         XCTAssertTrue(time.waitForExistence(timeout: 4), "A known time must be in the row")
-        XCTAssertEqual(time.label, "November 11", "VoiceOver says the date in full")
+        XCTAssertEqual(time.label, "3 days ago", "VoiceOver says the time in full")
         XCTAssertFalse(
             app.descendants(matching: .any)["row-time-cid-standalone-noproj"].exists,
             "A row without a time must not have a time"
