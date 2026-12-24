@@ -10,6 +10,7 @@ import dev.antigravity.shared.model.GitCommitDraft
 import dev.antigravity.shared.model.GitCommitResult
 import dev.antigravity.shared.model.PlanInlineComment
 import dev.antigravity.shared.model.PlanProposedFileChange
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.HostCapability
@@ -42,6 +43,8 @@ public data class ReviewAndVcsState(
     public val isLoadingTurnDiff: Boolean = false,
     /** Why the last live turn-diff load failed (cleared on the next attempt); `diffs` may still hold a fallback. */
     public val turnDiffLoadFailure: DiffLoadFailure? = null,
+    /** Why the last live artifacts load failed, kept until the next one has ended; `artifacts` still holds what was there. */
+    public val artifactsLoadFailure: SheetListFailure? = null,
 ) {
     public val selectedArtifact: ArtifactSnapshot?
         get() = artifacts.firstOrNull { it.artifactPath == selectedArtifactPath } ?: artifacts.firstOrNull()
@@ -81,6 +84,22 @@ public data class DiffLoadFailure(
     }
 }
 
+/** `null` when the computer doesn't have this list at all: older ones and Cloud Direct show what the steps hold. */
+public fun SheetListFailure.Companion.from(error: Throwable): SheetListFailure? {
+    val detail = error.message.orEmpty()
+    val code = (error as? AntigravityRpcError.HttpError)?.statusCode
+    val kind = when {
+        error is AntigravityRpcError.Unauthorized || code == 401 || code == 403 -> SheetListFailure.Kind.SIGN_IN
+        ProtocolCompatibilityEngine.isMethodUnimplementedError(error) -> return null
+        error !is AntigravityRpcError || code in noAnswerCodes -> SheetListFailure.Kind.NO_ANSWER
+        else -> SheetListFailure.Kind.OTHER
+    }
+    return SheetListFailure(kind, detail)
+}
+
+/** -1: the connection broke. */
+private val noAnswerCodes = setOf(-1, 408, 502, 503, 504)
+
 /**
  * Shared KMP domain store managing Implementation Plan Review (`UE11`), Turn Diff Review (`UE12`),
  * inline review comments, hunk/file reverts, and Git VCS stage/unstage/discard/commit/push.
@@ -119,6 +138,7 @@ public class ReviewAndVcsStore(
                 lastCommitResult = null,
                 lastCapabilityError = null,
                 turnDiffLoadFailure = null,
+                artifactsLoadFailure = null,
             )
         }
     }
@@ -133,19 +153,18 @@ public class ReviewAndVcsStore(
         cascadeId: String,
         fallbackSteps: List<CascadeStep> = emptyList(),
     ): List<ArtifactSnapshot> {
-        val remote = if (client != null) {
-            try {
-                client.getArtifactSnapshots(cascadeId)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (_: Throwable) {
-                // Cloud Direct and older hosts may not implement GetArtifactSnapshots; fall back to step artifacts.
-                emptyList()
-            }
-        } else {
-            emptyList()
+        var failure: SheetListFailure? = null
+        // null: nothing new came, what is there stays.
+        val remote = try {
+            client?.getArtifactSnapshots(cascadeId)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Throwable) {
+            // Cloud Direct and older hosts may not implement GetArtifactSnapshots; fall back to step artifacts.
+            failure = SheetListFailure.from(e)
+            if (failure == null) emptyList() else null
         }
-        val merged = ArtifactSnapshot.mergeUserVisible(remote = remote, steps = fallbackSteps)
+        val merged = ArtifactSnapshot.mergeUserVisible(remote = remote ?: _state.value.artifacts, steps = fallbackSteps)
         _state.update { prev ->
             val nextSelected = when {
                 merged.any { it.artifactPath == prev.selectedArtifactPath } -> prev.selectedArtifactPath
@@ -156,6 +175,7 @@ public class ReviewAndVcsStore(
                 artifacts = merged,
                 selectedArtifactPath = nextSelected,
                 lastCapabilityError = null,
+                artifactsLoadFailure = failure,
             )
         }
         return merged
@@ -237,6 +257,7 @@ public class ReviewAndVcsStore(
                 selectedDiffLineNumber = -1,
                 lastCapabilityError = null,
                 turnDiffLoadFailure = null,
+                artifactsLoadFailure = null,
             )
         }
     }
