@@ -28,6 +28,8 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** Height of the tinted badge in that room */
+        public const val BADGE: Int = 40
     }
 
     public object Corner {
@@ -87,6 +89,8 @@ public object UeSpec {
         public const val PINNED_BOTTOM: Int = 24
         /** The list fades out above it over */
         public const val PINNED_FADE: Int = 28
+        /** Tabs over its list: one track, on Android filter chips */
+        public const val TABS: Int = 32
     }
 
     /** The only distances there are. */
@@ -439,6 +443,10 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** The button under a computer that can’t be reached. Not: Connect again, Retry */
+    public fun reconnect(language: AppLanguage): String = language.t("Reconnect", "重新连接")
+    /** An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed */
+    public fun needsReview(language: AppLanguage): String = language.t("Needs review", "待审查")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -452,6 +460,10 @@ public object UeWords {
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active */
+    public fun lastSeen(what: String, language: AppLanguage): String = language.t("Last seen ${what}", "${what}在线")
+    /** The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard */
+    public fun copied(what: String, language: AppLanguage): String = language.t("${what} copied", "已复制${what}")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

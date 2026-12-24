@@ -29,6 +29,8 @@ public enum PocketIonSpec {
         public static let one: CGFloat = 52
         /// Row, two lines
         public static let two: CGFloat = 60
+        /// Height of the tinted badge in that room
+        public static let badge: CGFloat = 28
     }
 
     public enum Corner {
@@ -90,6 +92,8 @@ public enum PocketIonSpec {
         public static let pinnedFade: CGFloat = 28
         /// A list opens as high as its rows up to here, else half. Android: half, from Material
         public static let fittedMax: CGFloat = 440
+        /// Tabs over its list: one track, on Android filter chips
+        public static let tabs: CGFloat = 36
     }
 
     /// The only distances there are.
@@ -462,6 +466,10 @@ public enum PocketIonWords {
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    /// The button under a computer that can’t be reached. Not: Connect again, Retry
+    public static func reconnect(_ language: AppLanguage) -> String { language.t("Reconnect", "重新连接") }
+    /// An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed
+    public static func needsReview(_ language: AppLanguage) -> String { language.t("Needs review", "待审查") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
@@ -475,6 +483,10 @@ public enum PocketIonWords {
     public static func loading(_ what: String, _ language: AppLanguage) -> String { language.t("Loading \(what)", "正在加载\(what)") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
+    /// After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前. Not: Last online, Last active
+    public static func lastSeen(_ what: String, _ language: AppLanguage) -> String { language.t("Last seen \(what)", "\(what)在线") }
+    /// The toast after a tap that copies. what: Path · 路径. Not: Copied to clipboard
+    public static func copied(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) copied", "已复制\(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }

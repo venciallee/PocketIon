@@ -176,6 +176,7 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| Height of the tinted badge in that room | 28 | 40 | `Row.badge` |
 
 | Corner | iPhone | Android | Name |
 |---|---|---|---|
@@ -214,6 +215,7 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Under what stays at the bottom | 16 | 24 | `Sheet.pinnedBottom` |
 | The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
 | A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
+| Tabs over its list: one track, on Android filter chips | 36 | 32 | `Sheet.tabs` |
 
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
@@ -473,11 +475,15 @@ That is iPhone. Android has the ripple.
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| Reconnect | 重新连接 | The button under a computer that can’t be reached | Connect again, Retry |
+| Needs review | 待审查 | An artifact that waits for you to read it, in amber | Draft ready, Review needed |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | {what} didn’t answer. | {what} 没有回应。 | The second line when it is there but nothing came back. what: its name | Host didn’t answer, Request timed out |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| Last seen {what} | {what}在线 | After Offline, when we know it. what: a time in a line with other words, 2h ago · 2 小时前 | Last online, Last active |
+| {what} copied | 已复制{what} | The toast after a tap that copies. what: Path · 路径 | Copied to clipboard |
 
 ## Time and numbers
 
