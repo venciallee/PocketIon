@@ -242,7 +242,8 @@ class MainActivity : FragmentActivity() {
         coordinator.setAppForeground(false)
         if (!coordinator.isVerificationMode) {
             lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext) }
+                // What was read in the app loses its dot on the widget too, however recent the last update was.
+                runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext, force = true) }
             }
             val keepingLiveSyncInService = if (publishedBackgroundLiveUpdateOnLeave) {
                 publishedBackgroundLiveUpdateOnLeave = false

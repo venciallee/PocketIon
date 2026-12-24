@@ -11,6 +11,7 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSecretStore
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
+import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.pairing.detectAndroidDistributionChannel
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppDistributionChannel
@@ -161,6 +162,8 @@ object AppGraph {
                     onMarkReadNotificationClear = { cascadeId ->
                         dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
                             .clearAlertNotification(ctx, cascadeId)
+                        // The app isn't open then, so nothing else would put out the dot on the widget.
+                        appScope.launch { AntigravityAgentsGlanceWidget.updateAllWidgets(ctx, force = true) }
                     }
                 }
             }
