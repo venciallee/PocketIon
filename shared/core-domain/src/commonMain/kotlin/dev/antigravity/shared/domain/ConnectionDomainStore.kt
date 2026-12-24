@@ -1156,6 +1156,7 @@ public class ConnectionDomainStore(
             isOptimisticInitialPairing = false
             if (verifiedHost.isOnline) {
                 recordConfirmedHostOnline(verifiedHost.instanceId)
+                hostSyncHealthTracker.recordTransportState(verifiedHost.instanceId, HostTransportState.ONLINE)
                 if (handshake.latencyMs > 0) {
                     candidate.networkQualityTracker.recordControlRttSample(
                         rttMs = handshake.latencyMs.toLong(),
@@ -2752,6 +2753,7 @@ public class ConnectionDomainStore(
             heartbeatArbiter.setAuthExpired(true)
         } else if (!activeHostId.isNullOrBlank()) {
             heartbeatArbiter.markTargetOffline(activeHostId)
+            recordDirectHostDrop(activeHostId)
         }
         _state.update { prev ->
             val channel = prev.activeHost?.channel
@@ -2814,6 +2816,16 @@ public class ConnectionDomainStore(
         }
     }
 
+    /**
+     * A relay reports a dropped computer in its host list. A direct connection has no such list, so the failed
+     * request itself starts the check. Without a network the phone is what is offline, not the computer.
+     */
+    private fun recordDirectHostDrop(hostId: String) {
+        val state = _state.value
+        val isDirect = state.activeHost?.let { it.channel == RemoteConnectionChannel.DIRECT_HOST && it.instanceId == hostId } == true
+        if (isDirect && state.isDeviceNetworkReachable) hostSyncHealthTracker.recordHostListOfflineHint(hostId)
+    }
+
     public fun markInstanceOffline(
         instanceUuid: String? = null,
         errorMessage: String? = null,
@@ -2854,6 +2866,7 @@ public class ConnectionDomainStore(
         )
         if (!effectiveTargetId.isNullOrBlank()) {
             heartbeatArbiter.markTargetOffline(effectiveTargetId)
+            recordDirectHostDrop(effectiveTargetId)
         }
         _state.update { prev ->
             val targetId = instanceUuid?.takeIf { it.isNotBlank() } ?: prev.activeHost?.instanceId
