@@ -17,15 +17,18 @@ public struct PocketIonWatchApp: App {
                     store.handleWatchSceneDidBecomeActive()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
-                    if newPhase == .active {
-                        store.handleWatchSceneDidBecomeActive()
-                    } else {
-                        store.handleWatchSceneDidEnterBackground()
+                    switch newPhase {
+                    case .active: store.handleWatchSceneDidBecomeActive()
+                    case .background: store.handleWatchSceneDidEnterBackground()
+                    default: store.handleWatchSceneDidResignActive()
                     }
                 }
                 .onOpenURL { url in
                     store.handleDeepLinkURL(url)
                 }
+        }
+        .backgroundTask(.watchConnectivity) {
+            await store.finishBackgroundDelivery()
         }
 
         #if os(watchOS)

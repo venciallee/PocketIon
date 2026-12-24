@@ -70,6 +70,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var totalSteps: Int?
         public var isCloud: Bool?
         public var hostName: String?
+        /// Lets a running row count up by itself, without an update for every tick.
+        public var startedAt: Date?
         public var finishedAt: Date?
         public var isJustRead: Bool?
         public var shownAt: Date?
@@ -84,6 +86,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             totalSteps: Int? = nil,
             isCloud: Bool? = nil,
             hostName: String? = nil,
+            startedAt: Date? = nil,
             finishedAt: Date? = nil,
             isJustRead: Bool? = nil,
             shownAt: Date? = nil
@@ -97,6 +100,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.totalSteps = totalSteps
             self.isCloud = isCloud
             self.hostName = hostName
+            self.startedAt = startedAt
             self.finishedAt = finishedAt
             self.isJustRead = isJustRead
             self.shownAt = shownAt
@@ -718,9 +722,45 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         }
 
         public var formattedElapsed: String {
-            let mins = max(0, elapsedSeconds) / 60
-            let secs = max(0, elapsedSeconds) % 60
-            return String(format: "%d:%02d", mins, secs)
+            Self.clockLabel(seconds: elapsedSeconds)
+        }
+
+        private static func clockLabel(seconds: Int) -> String {
+            String(format: "%d:%02d", max(0, seconds) / 60, max(0, seconds) % 60)
+        }
+
+        /// Sets the clocks that count up by themselves to the time they show at `now`. A paused card draws
+        /// them as text, and they would jump back to the time of the last update.
+        public func stoppingClocks(at now: Date) -> ContentState {
+            func seconds(since start: Date) -> Int { max(1, Int(now.timeIntervalSince(start))) }
+            var copy = self
+            if let startedAt { copy.elapsedSeconds = seconds(since: startedAt) }
+            copy.topAgents = copy.topAgents?.map { item in
+                guard item.phase == .running, let startedAt = item.startedAt else { return item }
+                var row = item
+                row.trailingLabel = Self.clockLabel(seconds: seconds(since: startedAt))
+                return row
+            }
+            return copy
+        }
+
+        /// Whether both states look the same on screen, so that an unchanged poll sends no update. Clocks
+        /// that count up by themselves are left out; one that is drawn as text still needs its updates.
+        public func semanticBroadcastEquals(_ other: ContentState) -> Bool {
+            withoutRunningClocks == other.withoutRunningClocks
+        }
+
+        private var withoutRunningClocks: ContentState {
+            var copy = self
+            copy.shownAt = nil
+            if copy.startedAt != nil { copy.elapsedSeconds = 0 }
+            copy.topAgents = copy.topAgents?.map { item in
+                var row = item
+                row.shownAt = nil
+                if row.phase == .running, row.startedAt != nil { row.trailingLabel = "" }
+                return row
+            }
+            return copy
         }
 
         /// Ensures the serialized JSON payload stays strictly under ActivityKit's 4 KB limit.

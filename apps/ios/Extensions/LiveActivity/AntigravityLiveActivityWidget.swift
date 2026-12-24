@@ -333,6 +333,18 @@ public enum DynamicIslandExpandedLayout {
     static let buttonHeight: CGFloat = CGFloat(LiveActivityLayoutBudget.expandedActionButtonHeight)
 }
 
+/// Counts up by itself, without ActivityKit updates.
+private struct LiveActivityRunningClock: View {
+    let startedAt: Date
+    let alignment: TextAlignment
+
+    var body: some View {
+        // Bound the interval to ActivityKit's 12-hour lifespan instead of `Date.distantFuture`.
+        Text(timerInterval: startedAt...startedAt.addingTimeInterval(12 * 3600), countsDown: false)
+            .multilineTextAlignment(alignment)
+    }
+}
+
 private struct LiveActivityElapsedLabel: View {
     let state: AntigravityActivityAttributes.ContentState
     let isStale: Bool
@@ -354,10 +366,7 @@ private struct LiveActivityElapsedLabel: View {
     var body: some View {
         Group {
             if state.shouldShowLiveTimer(isStale: isStale), let startedAt = state.startedAt {
-                // Bound the interval to ActivityKit's 12-hour lifespan instead of `Date.distantFuture`.
-                let boundedEnd = startedAt.addingTimeInterval(12 * 3600)
-                Text(timerInterval: startedAt...boundedEnd, countsDown: false)
-                    .multilineTextAlignment(alignment)
+                LiveActivityRunningClock(startedAt: startedAt, alignment: alignment)
             } else {
                 Text(state.formattedElapsed)
             }
@@ -1327,11 +1336,18 @@ public struct AntigravityLiveActivityView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(LiveActivityLocale.t("Mark read", "标为已读", isChinese: isZh))
             } else {
-                Text(agent.trailingLabel)
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(LiveActivityStyle.inkSecondary)
-                    .lineLimit(1)
+                Group {
+                    if agent.phase == .running, !rowStale, let startedAt = agent.startedAt {
+                        LiveActivityRunningClock(startedAt: startedAt, alignment: .trailing)
+                            .frame(maxWidth: 64, alignment: .trailing)
+                    } else {
+                        Text(agent.trailingLabel)
+                    }
+                }
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(LiveActivityStyle.inkSecondary)
+                .lineLimit(1)
             }
         }
         .frame(height: 38)
