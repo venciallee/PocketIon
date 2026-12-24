@@ -63,6 +63,20 @@ final class ConversationListFailureTests: XCTestCase {
     }
 
     @MainActor
+    func testReconnectingComputerHasItsOwnNotice() {
+        for scope in [AgentsHostFilterScope.localHost(id: Self.hostId, name: "demo-mac"), .allHosts] {
+            let store = makeStore(channel: .directHost)
+            store.selectedHostScope = scope
+            store.failedListHostKeys = [Self.hostKey]
+            store.kmpDisplayStatusByHost = [Self.hostId: .reconnecting]
+            XCTAssertFalse(store.isSelectedConversationListMissing, "\(scope)")
+
+            store.kmpDisplayStatusByHost = [Self.hostId: .stale]
+            XCTAssertTrue(store.isSelectedConversationListMissing, "Back online, the list is still missing: \(scope)")
+        }
+    }
+
+    @MainActor
     func testRetryIsMarkedAsAskedForByTheUser() async {
         let store = makeStore()
         var flags: [Bool] = []

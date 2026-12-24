@@ -5,8 +5,8 @@ import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.protocol.HostBusinessSyncState
 
 /**
- * Whether the conversations shown for [scope] are known to be old or missing. A computer that is
- * offline ([scopeState]), or a sign-in that has expired, already has its own notice.
+ * Whether the conversations shown for [scope] are known to be old or missing. A computer that is offline
+ * or reconnecting ([scopeState]), or a sign-in that has expired, already has its own notice.
  */
 public fun ConversationSyncState.isListMissing(
     scope: AgentsHostFilterScope,
@@ -14,7 +14,7 @@ public fun ConversationSyncState.isListMissing(
     connection: ConnectionState,
 ): Boolean {
     if (connection.isDemoMode || !connection.hasPairedBackend || connection.requiresCloudSignIn) return false
-    if (scopeState == HostBusinessSyncState.UNAVAILABLE) return false
+    if (scopeState.isConnectionLost) return false
     return when (scope) {
         is AgentsHostFilterScope.LocalHost -> "host:${scope.id}" in failedListStartedAtByHostKey
         AgentsHostFilterScope.AllHosts -> connection.connectedHostIds().any { "host:$it" in failedListStartedAtByHostKey }
