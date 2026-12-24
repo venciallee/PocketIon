@@ -183,18 +183,17 @@ def is_blank_frame(img_path: Path) -> bool:
                 stat = ImageStat.Stat(body)
                 if max(stat.stddev) < 3.0:
                     return True
-                # Detect UILaunchScreen splash (legacy white OR Obsidian Dark)
+                # Detect UILaunchScreen splash (legacy white OR Obsidian Dark). The name stands at the bottom, so the
+                # band below the mark ends above it.
                 upper = rgb.crop((0, int(h * 0.10), w, int(h * 0.28)))
                 mid_lower = rgb.crop((0, int(h * 0.60), w, int(h * 0.78)))
-                lower = rgb.crop((0, int(h * 0.72), w, int(h * 0.90)))
                 u_stat = ImageStat.Stat(upper)
                 ml_stat = ImageStat.Stat(mid_lower)
-                l_stat = ImageStat.Stat(lower)
                 if (
                     max(u_stat.stddev) < 2.0
-                    and max(l_stat.stddev) < 2.0
+                    and max(ml_stat.stddev) < 2.0
                     and min(u_stat.mean) > 240.0
-                    and min(l_stat.mean) > 240.0
+                    and min(ml_stat.mean) > 240.0
                 ):
                     return True
                 if (
