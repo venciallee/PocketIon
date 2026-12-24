@@ -13,7 +13,7 @@ syncing = lambda: frame('PocketIon', CHIP['syncing'](), '', shapes(card(*WAIT, b
 no_answer = lambda: frame('PocketIon', CHIP['idle'](), '', shapes(card(*WAIT, button('Sync now'))))
 sign_in = lambda: frame('PocketIon', CHIP['unpaired'](), '', shapes(card('Sign in on iPhone', 'Open PocketIon on iPhone to sign in or pair.', button('Sync now'))))
 empty = lambda: frame('PocketIon', left_btn(), speak(), shapes(card('No active agents', 'Start one by voice.')))
-ready = lambda: frame('PocketIon', left_btn(), speak(), shapes(row(ASK(), 'Add rate limiter', 'Needs approval · 3m', sub_c=AMBER) + row(SPIN(), 'Dark mode', 'Cloud · 2 of 5') + row(DONE(), 'Fix flaky test', 'Done · 12m')))
+ready = lambda: frame('PocketIon', left_btn(), speak(), shapes(row(ASK(), 'Add rate limiter', 'Needs approval · 3m', sub_c=AMBER) + row(SPIN(), 'Dark mode', 'Cloud · 2 of 5') + row(UNREAD(), 'Fix flaky test', 'Done · 12m')))
 
 
 def before():

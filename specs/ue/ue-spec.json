@@ -1,0 +1,506 @@
+{
+  "about": "The design standard as data. Change it here, then run: python3 scripts/render-ue-spec.py. Swift, Kotlin, their tests and docs/ue/STANDARD.md are made from it, and the boards read it. Never edit those by hand.",
+  "order": [
+    [
+      "The platform",
+      "What iOS, Android or watchOS has, we use as it is: bars, menus, sheets, alerts, gestures, text sizes, haptics. It wins on how things work and on access."
+    ],
+    ["This standard", "Words, colours, states, sizes, and which part is for what. It wins on what things say and mean."],
+    ["The page", "Puts parts together. It brings no size, no colour, no word and no part of its own."]
+  ],
+  "sameness": "iPhone, Android and Watch say and mean the same. They don’t have to look the same.",
+  "platforms": {
+    "columns": ["", "iPhone", "Android", "Apple Watch"],
+    "rows": [
+      ["Material", "Liquid Glass for bars and what floats. Content is plain", "Material 3 Expressive, tonal surfaces, no glass", "Black, one grey for shapes"],
+      ["Back", "44 circle on the left, swipe from the edge", "Arrow, and the system’s back gesture", "The system’s"],
+      ["Menu, sheet, alert", "Menu, .sheet, .alert", "DropdownMenu, ModalBottomSheet, AlertDialog", "A full page"],
+      ["Least you can touch", "44", "48", "44, never under 28"],
+      ["Large text", "Dynamic Type, up to 200 %", "sp, up to 200 %", "Up to 140 %"],
+      ["The main action", "One solid button; in a bar on the right", "One filled button", "Double tap does it"],
+      ["Motion", "The system’s springs", "Material’s motion scheme", "The system’s"]
+    ],
+    "links": [
+      ["Apple, Human Interface Guidelines", "https://developer.apple.com/design/human-interface-guidelines"],
+      ["Apple, Designing for watchOS", "https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos"],
+      ["Android, Material 3 in Compose", "https://developer.android.com/develop/ui/compose/designsystems/material3"],
+      ["Android, haptics", "https://developer.android.com/develop/ui/views/haptics/haptics-principles"]
+    ]
+  },
+  "size": {
+    "distance": {
+      "edge": ["Screen edge to anything", 16, 16],
+      "inset": ["Edge of a box to what is in it, both sides", 16, 16],
+      "iconGap": ["Icon to its text", 12, 16],
+      "underTitle": ["Section title to its box, box to its note", 8, 8],
+      "section": ["Between sections", 20, 20],
+      "inline": ["Between things side by side", 8, 8],
+      "lines": ["Title to its second line", 2, 0]
+    },
+    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72]},
+    "corner": {
+      "box": ["A box", 22, 20],
+      "between": ["Between the rows of a box", 0, 4],
+      "content": ["Picture, code block", 12, 12],
+      "inText": ["Code in a sentence", 5, 4],
+      "sheet": ["A sheet", 44, 28]
+    },
+    "button": {
+      "full": ["Full width, one per page", 50, 56],
+      "bar": ["In a bar, a sheet’s header, on a page", 44, 48],
+      "row": ["In a row or a card", 36, 40],
+      "chip": ["Next to a list’s title, chips", 32, 32]
+    },
+    "icon": {"inline": ["In a line of text", 13, 16], "badge": ["In a tinted badge", 15, 20], "row": ["In a row", 18, 20], "bar": ["In a bar, in the composer", 20, 24]},
+    "composer": {
+      "height": ["One line", 50, 56],
+      "corner": ["Its corner, with one line and with more", 25, 28],
+      "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
+      "inset": ["From that button to the sides and the bottom", 7, 4]
+    }
+  },
+  "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
+  "limit": {
+    "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5]
+  },
+  "color": {
+    "canvas": ["The page", "#F4F5F7", "#08090A"],
+    "card": ["A box", "#FFFFFF", "#131416"],
+    "bubble": ["Your message", "#ECEEF1", "#18191B"],
+    "well": ["A field, a chip", "#EEF0F3", "#1D1E20"],
+    "code": ["Code", "#F6F7F9", "#0B0C0E"],
+    "ink": ["Titles, reading", "#0C0D10", "#F4F5F6"],
+    "body": ["Long text", "#2A2C31", "#D4D6DA"],
+    "secondary": ["Second line, section title", "#55585F", "#8B8D93"],
+    "muted": ["Placeholder, arrow, disabled", "#686B72", "#808288"]
+  },
+  "accent": {
+    "blue": ["Opens something, the cursor, progress", ["#255CE6", "#255CE6"], ["#8EB4FF", "#8EB4FF"]],
+    "amber": ["Needs you", ["#C27A0E", "#8F5600"], ["#F2B866", "#F2B866"]],
+    "emerald": ["Unread, online, added", ["#198754", "#157347"], ["#6FD8A6", "#6FD8A6"]],
+    "coral": ["Failed, deletes", ["#CF372E", "#C2352C"], ["#F07167", "#F48A81"]]
+  },
+  "states": [
+    {"key": "needsYou", "name": "Needs you", "accent": "amber", "dot": true, "word": ["Needs approval", "需要确认"], "voice": ["Needs approval", "需要确认"]},
+    {"key": "running", "name": "Running", "accent": null, "dot": false, "word": null, "voice": ["Running", "运行中"]},
+    {"key": "failed", "name": "Failed", "accent": "coral", "dot": true, "word": ["Failed", "失败"], "voice": ["Failed", "失败"]},
+    {"key": "unread", "name": "Unread", "accent": "emerald", "dot": true, "word": ["New reply", "新回复"], "voice": ["Unread", "未读"]},
+    {"key": "read", "name": "Read", "accent": null, "dot": false, "word": null, "voice": null},
+    {"key": "notConnected", "name": "Not connected", "accent": null, "dot": false, "word": ["Not live", "未实时同步"], "voice": ["Not live", "未实时同步"]}
+  ],
+  "wait": {
+    "press": [100, "ms", "It answers the finger", "The press shows. Nothing else moves."],
+    "show": [300, "ms", "Quicker than this: show nothing", "Then grey bars for a page, a ring for one thing. Content that is there stays."],
+    "say": [2000, "ms", "Say what is going on", "In words, with the name of the computer: Connecting to MacBook Pro."],
+    "wayOut": [10000, "ms", "Offer a way out", "Cancel, or Retry. Leaving the page never stops the work."],
+    "hold": [500, "ms", "A ring that shows stays this long", "So it never flickers."]
+  },
+  "toast": {"plain": 2000, "withAction": 3000},
+  "motion": {
+    "rules": [
+      ["The system first", "Pages, sheets, menus and alerts move the way the platform moves them. The springs here are for what we draw"],
+      ["What moves", "Position, size and opacity. No blur, no shadow, no colour that runs"],
+      ["How long", "500 ms at most. Launch is the one exception: 1 s, once"],
+      ["Nothing waits for it", "What moves can be tapped, and the next change starts from where it is"],
+      ["Reduce Motion", "On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo"]
+    ],
+    "spring": {
+      "press": ["A button goes in and out", 0.2, 1.0, "fastSpatial"],
+      "open": ["Something opens in its place", 0.32, 0.9, "defaultSpatial"],
+      "close": ["It closes again", 0.24, 1.0, "fastSpatial"],
+      "composer": ["The composer grows by a line", 0.25, 1.0, "fastSpatial"],
+      "width": ["A capsule gets wider or narrower", 0.32, 0.9, null],
+      "home": ["Home comes from 90 % to its size", 0.6, 0.8, null],
+      "icon": ["An icon lands in its row", 0.36, 0.55, null],
+      "dot": ["The dot lights up in the island", 0.35, 0.5, null]
+    },
+    "curve": {
+      "turn": ["The ring goes round once", 0.65, 0, 0.35, 1],
+      "widen": ["The ring opens", 0.4, 0.2, 0.25, 1],
+      "away": ["It turns on while it opens", 0.2, 0.6, 0.2, 1],
+      "settle": ["The ring of the mark on Home finds its place", 0.2, 0.6, 0.1, 1]
+    },
+    "value": {
+      "base": {"fade": ["What was grey bars becomes content. Also everything under Reduce Motion", 200, "ms"], "rise": ["A toast and suggestions come up by", 8, "pt"]},
+      "word": {
+        "rise": ["The old word goes up by, the new one comes from below by", 6, "pt"],
+        "leave": ["The old one fades out", 120, "ms"],
+        "after": ["The new one starts", 60, "ms"],
+        "enter": ["The new one fades in", 200, "ms"]
+      },
+      "computer": {
+        "colour": ["The dot from one colour to the next", 300, "ms"],
+        "dotToRing": ["The dot becomes a ring", 200, "ms"],
+        "ringGrow": ["The arc grows to a full circle and turns green", 220, "ms"],
+        "ringShrink": ["Then it shrinks into the dot", 180, "ms"],
+        "haloIn": ["The halo breathes in", 900, "ms"],
+        "haloOut": ["The halo breathes out", 900, "ms"],
+        "haloClose": ["It closes from where it is", 250, "ms"],
+        "halo": ["The halo across, at its largest", 24, "pt"],
+        "haloScale": ["Its size at its smallest", 0.6, "x"],
+        "haloLow": ["Its opacity at its smallest", 0.25, "x"],
+        "haloHigh": ["Its opacity at its largest", 0.95, "x"],
+        "haloLeast": ["Breaths, at least", 1, "n"],
+        "haloMost": ["Breaths, at most. After that only the word stays", 10, "n"]
+      },
+      "launch": {
+        "go": ["The ring comes off, if the stored data is there", 300, "ms"],
+        "latest": ["It comes off in any case", 800, "ms"],
+        "round": ["One more round while it waits", 900, "ms"],
+        "turnAfter": ["The first round ends this much after go", 60, "ms"],
+        "press": ["The mark is pressed", 240, "ms"],
+        "pressScale": ["to", 0.9, "x"],
+        "widen": ["The ring opens to past the corners", 700, "ms"],
+        "turnMore": ["and turns on by", 200, "deg"],
+        "beyond": ["It ends this far past a corner", 24, "pt"],
+        "line": ["Its line ends at", 1.5, "pt"],
+        "holeClear": ["Inside, Home is clear up to this part of the ring", 0.84, "x"],
+        "holeClearOther": ["The same when phone and app differ in light and dark", 0.975, "x"],
+        "colourFrom": ["The launch colour inside the ring starts to fade, from go", 160, "ms"],
+        "colourTo": ["and is gone", 320, "ms"],
+        "promptOut": ["The prompt gets small and fades, from go", 120, "ms"],
+        "wordsOut": ["The words fade, from go", 140, "ms"],
+        "homeAfter": ["Home starts to grow, from go", 100, "ms"],
+        "homeScale": ["from", 0.9, "x"],
+        "badgeAfter": ["The ring of the mark on Home starts to turn, from go", 100, "ms"],
+        "badge": ["and takes", 800, "ms"],
+        "ion": ["A dot that goes round on the ring, across", 8, "pt"],
+        "ionMost": ["Dots at most", 4, "n"],
+        "ionFrom": ["The computer’s dot starts to grow", 40, "ms"],
+        "ionTo": ["and is there", 180, "ms"],
+        "ionIn": ["The others grow, from go", 110, "ms"],
+        "swell": ["A dot that has landed swells once, to", 1.5, "x"],
+        "swellTime": ["in", 260, "ms"],
+        "iconScale": ["An icon that lands springs up from", 0.35, "x"],
+        "fade": ["Opened on another page, or Reduce Motion: the launch screen fades", 200, "ms"]
+      },
+      "signIn": {
+        "cover": ["The cover comes and goes", 200, "ms"],
+        "round": ["The ring of the mark, one round", 900, "ms"],
+        "still": ["Then it says Still opening", 5000, "ms"],
+        "stuck": ["On the relay page without cookies: show the page", 3000, "ms"],
+        "button": ["Signed in and not through: Continue", 6000, "ms"]
+      },
+      "island": {
+        "leave": ["The old ring, dot and right side fade out", 120, "ms"],
+        "pieces": ["Pieces of the new ring", 24, "n"],
+        "step": ["From one piece to the next", 30, "ms"],
+        "piece": ["One piece fades in", 160, "ms"],
+        "whole": ["The whole ring comes over them", 800, "ms"],
+        "wholeIn": ["and fades in", 200, "ms"],
+        "dot": ["The dot and the right side come", 840, "ms"],
+        "dotScale": ["The dot from", 0.2, "x"],
+        "rightIn": ["The right side fades in", 200, "ms"],
+        "all": ["All of it", 1200, "ms"]
+      }
+    }
+  },
+  "press": {"button": ["A button", 0.97, 0.88], "row": ["A row, a box", 1.0, 0.88]},
+  "parts": [
+    {
+      "key": "page",
+      "name": "Page",
+      "use": "Everything that fills the screen",
+      "holds": "Top bar, content 16 from the edges, one thing pinned at the bottom",
+      "rules": ["The content runs under the bars, never under a control", "On open it shows what the phone has stored, then what is new", "One solid button per page"],
+      "ios": "NavigationStack with PocketIonPageBar",
+      "android": "Scaffold with PocketIonTopAppBar",
+      "watch": "NavigationStack"
+    },
+    {
+      "key": "topBar",
+      "name": "Top bar",
+      "use": "Where you are, and the way back",
+      "holds": "Left: back, or the sidebar on Home. Title. Right: at most two, the last one is ••• if there is more",
+      "rules": [
+        "The title is in the bar, one line, 28 bold on iPhone, 22 on Android",
+        "Never a word that says Back or Close",
+        "A state of the page belongs in a banner, not in the bar. The computer’s capsule is the one exception"
+      ],
+      "ios": "PocketIonPageBar",
+      "android": "PocketIonTopAppBar",
+      "watch": "navigationTitle",
+      "catch": {"ios": "\\b(?:var|func) (?:\\w*[tT]opBar|\\w*[nN]avBar|\\w*[nN]avigationBar|headerBar|sheetHeaderBar|pushedHeaderBar)\\b"}
+    },
+    {
+      "key": "computer",
+      "name": "Computer",
+      "use": "Which computer, and how it is",
+      "holds": "Mark, name, state, arrow. Tap to pick another",
+      "rules": [
+        "A dot is how it is, a ring is trying, a halo is connected and catching up",
+        "What is over in 2 s isn’t shown. After that it says Syncing, after 10 s and a failed check Delayed",
+        "Delayed never goes back to Syncing. A word goes when it has been Online for 2 s",
+        "Offline and the ring don’t wait",
+        "The name stays in its place, only the word changes. Without room the name gets shorter, the state never"
+      ],
+      "ios": "PocketIonGlassHostPillLabel",
+      "android": "PocketIonHostPill",
+      "watch": "A line under the title, after the same waits"
+    },
+    {
+      "key": "composer",
+      "name": "Composer",
+      "use": "Saying something to the agent, on Home and in a conversation",
+      "holds": "Text, + and the model on the left, send on the right. What waits for you docks on top of it",
+      "rules": [
+        "One line when empty, grows to 6, then scrolls",
+        "Send, stop and speak are one button in one place, always inside the box",
+        "The + and that button never move: the text goes up a line, the model’s capsule takes its place",
+        "The microphone is as big, as heavy and as dark as the +",
+        "What you add, a command, a skill, a file, is a grey chip without a border. In a sent message it is part of the sentence: its glyph and its name, no box. The colour is only in the glyph",
+        "What you typed is never lost: not when sending fails, not when you leave"
+      ],
+      "ios": "PocketIonComposerChromeContainer",
+      "android": "PocketIonComposerChrome",
+      "watch": "Hold to speak"
+    },
+    {
+      "key": "row",
+      "name": "Row and box",
+      "use": "Lists, settings, anything you pick from",
+      "holds": "Icon, title, second line, one thing on the right",
+      "rules": ["The whole row can be tapped", "One thing on the right: a time, a value, a switch or an arrow", "The state is said in the second line, first", "In the sidebar a name starts where the words it belongs to start: 16 under a section title, 62 under a project"],
+      "ios": "PocketIonListRow in PocketIonGroupedCard",
+      "android": "PocketIonListRow in PocketIonGroupedCard",
+      "watch": "WatchTheme’s shapes"
+    },
+    {
+      "key": "button",
+      "name": "Button",
+      "use": "Doing something",
+      "holds": "One or two words that say what happens, or a glyph everyone knows",
+      "rules": [
+        "One solid button per page, never for something that deletes",
+        "Works on it: the ring takes the place of the glyph, the button keeps its size",
+        "Can’t be used now: say why beside it, don’t only grey it out"
+      ],
+      "ios": "PocketIonCapsuleButton, AntigravityGlassIconButton",
+      "android": "PocketIonPrimaryButton, PocketIonSecondaryButton, PocketIonTextActionButton, PocketIonTopBarIconButton",
+      "watch": "WatchTheme’s shapes",
+      "catch": {"ios": "AntigravityTactileButtonStyle\\(\\s*pressedScale", "android": "(?<![\\w.])(?:Button|FilledTonalButton|OutlinedButton|TextButton)\\("}
+    },
+    {
+      "key": "popup",
+      "name": "Popup",
+      "use": "Something on top of the page. Which one is for what: v2-ds-sheets",
+      "holds": "Eight kinds, one frame each, every number in PocketIonPopupSpec",
+      "rules": ["The mildest kind that does the job", "A sheet never opens another sheet"],
+      "ios": "PocketIonModalSheet and the seven others",
+      "android": "The same names",
+      "watch": "A full page"
+    },
+    {
+      "key": "loading",
+      "name": "Loading",
+      "use": "It isn’t here yet",
+      "holds": "Grey bars, a ring, or a bar with a share. One of them",
+      "rules": [
+        "Something stored: show it. After 2 s the computer’s capsule says Syncing",
+        "Nothing stored, from the network: grey bars in the shape of what comes",
+        "One thing works: a ring in its place",
+        "A share is known: a bar with the number",
+        "Never two at once, never over the whole screen, never the word Loading"
+      ],
+      "ios": "PocketIonSkeletonRow, PocketIonRingSpinner",
+      "android": "PocketIonSkeletonListCard, PocketIonBrandRingSpinner",
+      "watch": "The text itself says it",
+      "catch": {
+        "ios": "\\bProgressView\\(\\s*\\)|\\bProgressView\\(\\)|\\bAntigravity(?:RunningArcIndicator|ThinSpinner|WorkingIndicator|FourDotLoading)View\\(",
+        "android": "\\bCircularProgressIndicator\\(|\\bAntigravity(?:ThinSpinner|RunningArcIndicator|WorkingIndicator)\\("
+      }
+    },
+    {
+      "key": "nothing",
+      "name": "Nothing here, or it failed",
+      "use": "A page or a box with nothing to show",
+      "holds": "Icon, one line that says it, one line that says what to do, one button",
+      "rules": [
+        "Empty: say what will be here and how it gets here",
+        "Search: No matches for “…”, and the way back to everything",
+        "Failed: what, why, and Retry. Next to what failed, not in an alert",
+        "If a part is there, show the part and one line about the rest"
+      ],
+      "ios": "PocketIonStateCard",
+      "android": "PocketIonStateCard",
+      "watch": "Two lines and one button",
+      "catch": {
+        "ios": "\\b(?:var|func|struct) \\w*(?:[eE]mpty|[uU]navailable)\\w*(?:State|Card|View)\\b",
+        "android": "\\bfun \\w*(?:Empty|Unavailable|Retry)\\w*(?:State|Card|View|Row)\\w*\\("
+      }
+    },
+    {
+      "key": "mark",
+      "name": "The mark",
+      "use": "PocketIon, and the state of a conversation",
+      "holds": "Ring, prompt, one dot",
+      "rules": ["Always blue and gold. The dot says the state"],
+      "ios": "AntigravityBrandMark",
+      "android": "PocketIonBrandMark",
+      "watch": "WatchPocketIonMark"
+    }
+  ],
+  "result": {
+    "columns": ["What happened", "What you see", "What you feel"],
+    "rows": [
+      ["It worked, and you can see it", "The thing itself changes. Nothing else", "Nothing"],
+      ["It worked, and you can’t see it", "A toast, one line: Archived. With Undo if there is one", "Nothing"],
+      ["It worked, after you waited", "The thing changes, or a toast", "Success"],
+      ["It failed", "What it was before comes back. One line where you are, with Retry", "Error"],
+      ["It is still on its way", "It counts as done here. If it fails later, it comes back and says so", "Nothing"],
+      ["The computer isn’t there", "What is stored stays. What needs the computer says so in place. A message waits and is sent later", "Nothing"]
+    ]
+  },
+  "ask": [
+    ["You can undo it", "Do it at once. A toast with Undo", "Archive, Pin, Mark as read"],
+    [
+      "You can’t undo it, and you may not expect it",
+      "Ask first, with the system’s alert. The button names the act: Delete",
+      "Delete a conversation, remove a computer, revert a file"
+    ],
+    ["You asked for just that", "Don’t ask again", "Stop, Sign out with nothing unsent"],
+    ["The agent wants to do it", "The panel on the composer: Allow or Deny. Risky ones say why", "Commands, files outside the project"]
+  ],
+  "touch": {
+    "columns": ["When", "iPhone", "Android", "Apple Watch"],
+    "rows": [
+      ["A tap on a button, a row, a link", "none", "none", "none"],
+      ["Another value: a switch, a segment, a step of a slider", "selection", "SEGMENT_TICK, TOGGLE_ON, TOGGLE_OFF", "click"],
+      ["Send, stop, speaking starts or ends", "impact, light", "VIRTUAL_KEY", "start, stop"],
+      ["It worked, after you waited", "success", "CONFIRM", "success"],
+      ["It failed", "error", "REJECT", "failure"],
+      ["Something needs you while the app is open", "warning", "none, the notification does it", "notification"]
+    ],
+    "note": "One per act. The system adds its own for a long press and the edge of a list. Off when the phone’s haptics are off."
+  },
+  "gesture": [
+    ["Tap", "Opens it, or does what the button says"],
+    ["Touch and hold", "The same menu as •••. In text: select"],
+    ["Swipe from the edge", "Back. Never anything else"],
+    ["Pull down", "Asks the computer again. Only in lists that come from it"],
+    ["Swipe down on a sheet", "Closes it. Not once something is typed"],
+    ["Pinch, two taps", "Pictures and diagrams only"],
+    ["The rule", "Nothing can be done by a gesture alone. There is always something to tap"]
+  ],
+  "access": [
+    ["Large text", "Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 %"],
+    ["Read aloud", "Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago"],
+    ["Colour", "Never alone: a word, a glyph or a number says the same. Text 4.5 : 1"],
+    ["Reduce Motion", "Fades of 200 ms, or nothing. Nothing turns, nothing flies"],
+    ["Touch", "44 on iPhone and Watch, 48 on Android, also when the picture is smaller"]
+  ],
+  "words": {
+    "rules": [
+      ["Buttons", "One or two words, the act itself: Retry, Delete. Not OK, not Yes"],
+      ["Sentences", "Short. The thing first, then what is with it. No full stop in one line"],
+      ["Failed", "Couldn’t + what + why, then what you can do. No code, no HTTP"],
+      ["Capitals", "The first word only. Names keep theirs: Remote Control, MacBook Pro"],
+      ["Chinese", "A space between Chinese and Latin letters or numbers. Names from Antigravity stay English"],
+      ["Names", "The computer, project and conversation by their own name when there is one"]
+    ],
+    "things": [
+      {
+        "en": "computer",
+        "zh": "电脑",
+        "is": "What Antigravity runs on. The cloud one is called Cloud, 云端",
+        "not": "host, PC, desktop, machine · 主机, 桌面端, 宿主",
+        "catch": {"en": "\\b[Hh]osts?\\b|\\bPCs?\\b|\\b[Dd]esktop\\b", "zh": "主机|桌面端|宿主|PC"}
+      },
+      {
+        "en": "conversation",
+        "zh": "对话",
+        "is": "You and the agent, from the first message on",
+        "not": "chat, session, thread · 会话, 聊天",
+        "catch": {"en": "\\b[Cc]hats?\\b|(?<![Ss]ign-in )\\b[Ss]essions?\\b", "zh": "(?<!登录)会话|聊天"}
+      },
+      {
+        "en": "agent, subagent",
+        "zh": "Agent、子 Agent",
+        "is": "Who works for you",
+        "not": "worker, assistant · 代理, 智能体",
+        "catch": {"en": "\\b[Ww]orkers?\\b|\\b[Ss]ub-[Aa]gents?\\b", "zh": "子代理|智能体"}
+      },
+      {"en": "project", "zh": "项目", "is": "The folder or repository it works in", "not": "workspace · 工作区", "catch": {"en": "\\b[Ww]orkspaces?\\b", "zh": "工作区"}},
+      {"en": "artifact", "zh": "产物", "is": "What the agent made for you to look at", "not": "output, deliverable", "catch": {}},
+      {
+        "en": "automation",
+        "zh": "自动化",
+        "is": "A prompt that runs on a schedule",
+        "not": "scheduled task · 定时任务",
+        "catch": {"en": "\\b[Ss]cheduled [Tt]asks?\\b", "zh": "定时任务"}
+      }
+    ],
+    "fixed": {
+      "retry": ["Retry", "重试", "The button that does it again", "Try again"],
+      "allow": ["Allow", "允许", "Lets the agent do this one thing", "Accept, Yes"],
+      "approveAll": ["Approve all", "全部批准", "Lets it do all that waits in the list", "Allow all"],
+      "deny": ["Deny", "拒绝", "Doesn’t let it", "Reject, Decline"],
+      "stop": ["Stop", "停止", "Ends what runs", "Cancel, Abort"],
+      "cancel": ["Cancel", "取消", "Closes, nothing has changed", "Dismiss, Never mind"],
+      "done": ["Done", "完成", "Closes, what you changed is kept", "OK, Finish"],
+      "delete": ["Delete", "删除", "Gone everywhere, for good", "Remove, Erase"],
+      "remove": ["Remove", "移除", "Gone from this app, still there on the computer", "Delete"],
+      "undo": ["Undo", "撤销", "Takes back what you just did", "Restore"],
+      "online": ["Online", "在线", "The computer can be reached", "Connected"],
+      "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],
+      "syncing": ["Syncing", "正在同步", "Reached, getting what is new, for more than 2 s", "Loading, Refreshing"],
+      "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
+      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"]
+    },
+    "counts": {
+      "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
+      "unread": ["{n} unread", "{n} unread", "{n} 项未读"],
+      "running": ["{n} running", "{n} running", "{n} 项运行中"]
+    },
+    "patterns": {
+      "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],
+      "isOffline": ["{what} is offline", "{what} 已离线", "The computer can’t be reached. what: its name", "Host offline"],
+      "noMatches": ["No matches for “{what}”", "没有找到“{what}”", "A search without results", "No results"]
+    },
+    "catch": {
+      "en": {
+        "\\bFailed to\\b|\\bUnable to\\b|\\bCould not\\b|\\bCannot\\b": "Couldn’t …",
+        "\\.\\.\\.": "…",
+        "^[Tt]ry [Aa]gain$": "Retry",
+        "\\bLoading\\b": "no word, a ring or grey bars"
+      },
+      "zh": {"再试一次|重新尝试": "重试", "\\.\\.\\.|。。。": "…", "加载中|正在加载": "不写字，用圆环或灰条", "待确认|待审批|等待审批|需要批准": "需要确认"}
+    }
+  },
+  "time": {
+    "rules": [
+      ["Alone, at the right of a row", "now · 5m · 3h · Yesterday · 4d · Dec 19", "刚刚 · 5 分钟前 · 3 小时前 · 昨天 · 4 天前 · 12月19日"],
+      ["In a line with other words", "just now · 5m ago · 3h ago · yesterday · 4d ago · Dec 19", "the same"],
+      ["Read aloud", "just now · 5 minutes ago · 3 hours ago · yesterday · 4 days ago · December 19", "the same"],
+      ["While it runs", "0:42 · 6:12 · 1:04:09", "the same"],
+      ["How long it took", "42s · 6m · 1h 4m", "42 秒 · 6 分钟 · 1 小时 4 分钟"],
+      ["Counts", "4/7 · 99+ · +128 −14", "the same"]
+    ],
+    "note": "Hours while it is the same day or less than 12 hours ago. Yesterday is the day before today, not 24 hours. From the 7th day on it is a date, with the year if it isn’t this one. Made when it is shown, from the time itself, so it never gets old.",
+    "catch": {"ios": "\\\\\\([^)]*\\)\\s?(?:m|h|d|min|hr) ago\"|\"\\\\\\(Int\\(delta|分钟前\"|小时前\"", "android": "\\$\\{?\\w+\\}?\\s?(?:m|h|d|min|hr) ago\"|分钟前\"|小时前\""}
+  },
+  "change": {
+    "columns": ["What changes", "Where it is changed", "What follows by itself", "What is left to do"],
+    "rows": [
+      [
+        "A colour, a size, a word, a time, how long something waits",
+        "One line in ue-spec.json",
+        "Swift, Kotlin, their tests, this text, the boards",
+        "Look at the pictures"
+      ],
+      ["How a part looks or behaves", "Its one component on each platform", "Every page that uses it", "Look at the pictures"],
+      ["A new state of a conversation", "states in ue-spec.json", "Its colour and word. The compiler names every place that has to know it", "Those places"],
+      ["What a page does", "The page, from a board and a prompt", "Nothing", "Write it. It is made of the parts that are there"],
+      ["A part that doesn’t exist yet", "Here first, then one component on each platform", "Nothing", "Only if no part fits, and it is used in two places or more"]
+    ]
+  },
+  "check": [
+    "Which rule of the platform is it? Say it, with the link",
+    "Which parts is it made of? A new one needs its reason",
+    "iPhone, Android and, if it is there, the Watch. Light and dark",
+    "Nothing stored, much stored, failed, the computer offline",
+    "Text at 200 %, read aloud, Reduce Motion",
+    "English and Chinese, with the longest words",
+    "Changed a rule? Then ue-spec.json is in the same change"
+  ]
+}

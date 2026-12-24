@@ -81,8 +81,8 @@ rules = [('Where', 'Where it will end up: your own bubble at the end of the chat
          ('Unsend', 'Removes it from the queue; its slot says “Unsent · Re-edit” until the turn ends (like 撤回 · 重新编辑). Re-edit puts the text back into the composer — added under a draft, never over it.'),
          ('Stop', 'Stops the turn and sends what is queued next — type, then Stop = “stop and do this instead”. Unsend one first to hold it back.'),
          ('Needs you · Offline', 'The approval panel keeps the bottom slot; queued bubbles wait above it. Offline: “Sends when MacBook Pro is back”.')]
-compare = [('Same as Claude', 'A queued message is your own message in the chat, grey until it is read; it can be taken back to edit; after Stop it is sent next; “Send now”.'),
-           ('Better than Claude', 'Claude’s iOS app stacks several into one bubble (“2 waiting · Waiting for Claude to read this”) that you open to read, and the terminal takes all of them back at once (↑). Here several stay several, and each one is edited in its own slot.')]
+compare = [('As people know it', 'A queued message is your own message in the chat, grey until it is read; it can be taken back to edit; after Stop it is sent next; “Send now”.'),
+           ('Better', 'Other apps stack several into one bubble that you open to read, and take all of them back at once. Here several stay several, and each one is edited in its own slot.')]
 lst = lambda xs: ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {HAIR}; font-size: 13px; line-height: 1.45"><span style="width: 150px; flex: none; font-weight: 600">{a}</span><span style="color: {BODY}">{b}</span></div>' for a, b in xs)
 
 body = f'''
@@ -93,7 +93,7 @@ body = f'''
   <div style="display: flex; gap: 12px; align-items: flex-start">{row2}</div>
   <div style="display: flex; gap: 48px; max-width: 1460px">
     <div style="flex: 1.2; min-width: 0"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst(rules)}</div>
-    <div style="flex: 1; min-width: 0"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Compared with Claude</div>{lst(compare)}</div>
+    <div style="flex: 1; min-width: 0"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Compared with other apps</div>{lst(compare)}</div>
   </div>
 </div>'''
 page('v2-ds-queue', 'PocketIon v3 · Queued messages', body, 1560, 1860, th, bg='#0B0C0E')

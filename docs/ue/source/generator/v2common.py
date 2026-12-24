@@ -20,6 +20,11 @@ T = {
         cta_bg='#0C0D10', cta_fg='#FFFFFF', scrim='rgba(12,13,16,0.28)',
     ),
 }
+# The nine named colours and the four with a meaning come from specs/ue/ue-spec.json, like the apps' code.
+from v2spec import UE as _UE
+for _k, (_use, _light, _dark) in _UE['color'].items():
+    _n = {'secondary': 'sec'}.get(_k, _k)
+    T['light'][_n], T['dark'][_n] = _light, _dark
 # 7 closed accent slots: fill colour (dots, badges, bars) and text-safe colour (>=4.5:1)
 TONE = {
     'dark': dict(emerald=('#6FD8A6', '#6FD8A6'), blue=('#8EB4FF', '#8EB4FF'), violet=('#B794F6', '#C4A9F8'),
@@ -36,6 +41,10 @@ MONO = "font-family: 'JetBrains Mono', ui-monospace, monospace"
 def rgba(hexc, a):
     h = hexc.lstrip('#')
     return f'rgba({int(h[0:2],16)},{int(h[2:4],16)},{int(h[4:6],16)},{a})'
+
+
+for _k, (_use, _light, _dark) in _UE['accent'].items():
+    TONE['light'][_k], TONE['dark'][_k] = tuple(_light), tuple(_dark)
 
 
 def tone(theme, name, text=False):
@@ -59,6 +68,13 @@ KEEP_BARS = ('v2-ios-qr-scan', 'v2-ios-share', 'v2-ios-image-preview', 'v2-ios-l
 
 
 def page(name, title, body, w, h, theme='dark', bg=None, font_size=15, family="Inter, system-ui, -apple-system, sans-serif"):
+    from v2spec import RETIRED
+    if name in RETIRED:
+        what, now = RETIRED[name]
+        d, h, font_size, family, theme, bg = T['dark'], 180, 15, 'Inter, system-ui, -apple-system, sans-serif', 'dark', '#0B0C0E'
+        title = f'PocketIon · {what} (retired)'
+        body = (f'<div style="position: absolute; inset: 0; padding: {48 if w > 600 else 24}px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 6px"><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">{what}</h1>'
+                f'<p style="margin: 0; font-size: 15px; line-height: 22px; color: {d["sec"]}">No longer counts. What counts now: {now}.</p></div>')
     if name.startswith('v2-ios-') and name not in KEEP_BARS:
         import re
         body = re.sub(r'left: 12px; right: 12px; (top: (?:56|108)px|bottom: (?:28|90|126|130|325|425)px)', r'left: 16px; right: 16px; \1', body)
@@ -308,23 +324,66 @@ def eyebrow(theme, text, right=''):
     return f'<div style="display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px"><span style="font-size: 13px; font-weight: 600; color: {t["sec"]}">{text}</span>{r}</div>'
 
 
+# What stands for PocketIon has its colours. One colour only where the system gives it (tinted, clear, themed, status bar,
+# Lock Screen widgets, some watch faces) and for "not connected". A ring without the prompt is progress, not the mark.
+BRAND_INK = {'#F0F1F4': 'dark', '#F4F5F6': 'dark', '#0C0D10': 'light'}
+
+
 def mark(size=20, color='currentColor', sw=2.1, ring=True):
-    """PocketIon brand mark: open ring (gap at ~1-2 o'clock) + terminal prompt."""
+    """PocketIon brand mark: open ring (gap at ~1-2 o'clock) + terminal prompt. In ink it is the mark in its colours; any
+    other colour is one the system gives."""
+    if ring and color in BRAND_INK: return brand(size, BRAND_INK[color], sw)
     r = '<path d="M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92"/>' if ring else '<path d="M19.4 8.5a8.2 8.2 0 0 0-5.9-4.6" opacity=".9"/>'
     return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="{sw}" '
             f'stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="PocketIon">{r}'
             f'<path d="M8.7 9.5 11.2 12l-2.5 2.5"/><path d="M12.6 14.7h3"/></svg>')
 
 
+# The ring of the brand: blue, and gold at the gap where the ion leaves. Along the diagonal, from bottom left to top right.
+# The gold is yellower than amber, which means "needs you".
+RING_AT = (0, .35, .66, .76, 1)
+RING = {'light': ('#1746C4', '#255CE6', '#6A9DFF', '#F6CF73', '#E8A81E'), 'dark': ('#3F6FF5', '#6F9DFF', '#C3D6FF', '#FBE7B4', '#F7C750')}
+
+
+def ring_paint(theme, r=8.2, c=12, tag=''):
+    """(defs, paint) for a ring of radius r round c. The paint turns with what it is on."""
+    k, i = r / 2 ** .5, f'pi-ring-{theme}{tag}'
+    f = lambda v: f'{v:.2f}'.rstrip('0').rstrip('.')
+    stops = ''.join(f'<stop offset="{o}" stop-color="{x}"/>' for o, x in zip(RING_AT, RING[theme]))
+    return (f'<defs><linearGradient id="{i}" gradientUnits="userSpaceOnUse" x1="{f(c - k)}" y1="{f(c + k)}" x2="{f(c + k)}" y2="{f(c - k)}">{stops}</linearGradient></defs>', f'url(#{i})')
+
+
+GAP, DOT_R = (-25, 305), 1.9        # the ring's start and sweep, and the dot in its gap
+
+
+def ring_arc(start, sweep, r=8.2, c=12):
+    import math
+    p = lambda a: (c + r * math.cos(math.radians(a)), c + r * math.sin(math.radians(a)))
+    (x0, y0), (x1, y1) = p(start), p(start + sweep)
+    return f'M{x0:.2f} {y0:.2f}A{r} {r} 0 {1 if sweep > 180 else 0} 1 {x1:.2f} {y1:.2f}'
+
+
+def brand(size=20, theme='dark', sw=2.2, ink=None, dot_c=None, label='PocketIon'):
+    """The mark in its colours: the ring blue and gold, the prompt in ink. dot_c: what is going on, said by a dot in the gap."""
+    d, paint = ring_paint(theme)
+    dt = f'<circle cx="17.05" cy="5.54" r="{DOT_R}" fill="{dot_c}" stroke="none"/>' if dot_c else ''
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{ink or ("#F4F5F6" if theme == "dark" else "#0C0D10")}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="{label}" style="flex: none">'
+            f'{d}<path d="M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92" stroke="{paint}"/><path d="M8.7 9.5 11.2 12l-2.5 2.5"/><path d="M12.6 14.7h3"/>{dt}</svg>')
+
+
+def wordmark(size, color, weight=600):
+    """PocketIon with bars on its capital I, so that nobody reads Pocketlon. The shape of apps/web BrandMark.tsx."""
+    return (f'<span aria-label="PocketIon" style="display: inline-flex; align-items: baseline; font-size: {size}px; font-weight: {weight}; letter-spacing: -0.01em; color: {color}"><span>Pocket</span>'
+            f'<svg aria-hidden="true" viewBox="0 0 11 16" width="{size * .505:.2f}" height="{size * .735:.2f}" fill="{color}" style="margin: 0 {size * .04:.2f}px"><rect x=".8" width="9.4" height="2.25" rx=".65"/><rect x="4.15" width="2.7" height="16"/><rect x=".8" y="13.75" width="9.4" height="2.25" rx=".65"/></svg><span>on</span></span>')
+
+
 def app_icon(theme, size=56, radius=None):
     radius = radius or round(size * 0.225)
     if theme == 'dark':
         st = f'background: linear-gradient(180deg, #1A1B1D, #0E0F11); border: 1px solid rgba(255,255,255,0.12); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14)'
-        c = '#F4F5F6'
     else:
         st = 'background: #FFFFFF; border: 1px solid rgba(12,13,16,0.06); box-shadow: 0 4px 14px rgba(12,13,16,0.10)'
-        c = '#0C0D10'
-    return f'<span style="width: {size}px; height: {size}px; border-radius: {radius}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {st}">{mark(round(size*0.75), c, sw=2.2)}</span>'
+    return f'<span style="width: {size}px; height: {size}px; border-radius: {radius}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {st}">{brand(round(size*0.75), theme)}</span>'
 
 
 # ---------------------------------------------------------------- open-source file-type icons
@@ -528,10 +587,11 @@ S.update({
 
 
 # ---------------------------------------------------------------- composer with model chip (idle: a new turn can start)
-MODEL_NAME, MODEL_EFFORT = 'Gemini 4 Neon', 'High'
+MODEL_NAME, MODEL_EFFORT = 'Quill 4 Pro', 'High'
 
 
-def model_chip(theme, h=36, fs=14, href=None, pressed=False):
+def model_chip(theme, h=36, fs=15, href=None, pressed=False):
+    """The model in the composer: the capsule, as high as the button at the other end. Its edge stands where the text stands with one line."""
     t = T[theme]
     st = (f'height: {h}px; padding: 0 {round(h*0.28)}px 0 {round(h*0.36)}px; border-radius: {h//2}px; display: flex; align-items: center; gap: 5px; '
           f'font-size: {fs}px; font-weight: 600; color: {t["ink"]}; text-decoration: none; box-sizing: border-box; flex: none; white-space: nowrap; '
@@ -542,19 +602,45 @@ def model_chip(theme, h=36, fs=14, href=None, pressed=False):
     return f'<a href="{href}" {al} style="{st}">{inner}</a>' if href else f'<button {al} style="{st}">{inner}</button>'
 
 
+COMPOSER = {k: {'ios': v[1], 'and': v[2]} for k, v in _UE['size']['composer'].items()}      # height, corner, button, inset
+
+
 def composer_idle(theme, text=None, placeholder='Ask anything, @ files, / actions', plus_href='v2-ios-sheet-context.dc.html',
                   chip_href='v2-ios-sheet-model.dc.html', scale=1.0, pressed=False):
-    """iOS composer when a new turn can start: text on top, toolbar below (+, model chip, mic/send). Height 92."""
+    """iOS composer with two lines or more: text on top, below it the row that is there with one line too: + and the button in the same
+    place, the model's capsule where the text was. The text starts at 16, right above the +."""
     t = T[theme]
     s = lambda v: round(v * scale, 1)
-    b = s(36)
+    C = {k: v['ios'] for k, v in COMPOSER.items()}
+    b, p = s(C['button']), s(C['inset']) - 1                                        # the border is 1
+    slot = f'width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; flex: none'
     txt = (f'<span style="color: {t["ink"]}">{text}</span>' if text else f'<span style="color: {t["muted"]}">{placeholder}</span>')
-    plus = f'<a href="{plus_href}" aria-label="Add context and permissions" style="width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none; box-sizing: border-box; {glass_in(theme)}">{ic("plus", s(20), sw=2)}</a>'
-    act = (f'<button aria-label="Send" style="width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {glass_prominent(theme)}">{ic("up", s(18), sw=2.4)}</button>'
-           if text else f'<button aria-label="Dictate" style="width: {b}px; height: {b}px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; flex: none">{ic("mic", s(21))}</button>')
-    return (f'<div style="border-radius: {s(26)}px; padding: {s(12)}px {s(8)}px {s(8)}px; display: flex; flex-direction: column; gap: {s(8)}px; box-sizing: border-box; {glass(theme)}">'
-            f'<div style="padding: 0 {s(8)}px; min-height: {s(28)}px; display: flex; align-items: center; font-size: {s(16)}px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>'
-            f'<div style="display: flex; align-items: center; gap: {s(8)}px">{plus}{model_chip(theme, h=b, fs=s(14), href=chip_href, pressed=pressed)}<span style="flex: 1"></span>{act}</div></div>')
+    plus = f'<a href="{plus_href}" aria-label="Add context and permissions" style="{slot}; color: {t["ink"]}">{ic("plus", s(24), sw=2)}</a>'
+    act = (f'<button aria-label="Send" style="{slot}; box-sizing: border-box; {glass_prominent(theme)}">{ic("up", s(20), sw=2.4)}</button>'
+           if text else f'<button aria-label="Dictate" style="{slot}; color: {t["ink"]}">{ic("mic", s(24), sw=2)}</button>')
+    return (f'<div style="border-radius: {s(C["corner"])}px; padding: {s(12)}px {p}px {p}px; display: flex; flex-direction: column; gap: {s(8)}px; box-sizing: border-box; {glass(theme)}">'
+            f'<div style="padding: 0 {s(16 - C["inset"])}px; min-height: {s(28)}px; display: flex; align-items: center; font-size: {s(16)}px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>'
+            f'<div style="display: flex; align-items: center; gap: {s(8)}px">{plus}{model_chip(theme, h=b, fs=s(15), href=chip_href, pressed=pressed)}<span style="flex: 1"></span>{act}</div></div>')
+
+
+ADDED = {'automation': ('clock', 'violet', '/automation'), 'browser': ('globe', 'emerald', '/browser'), 'skill': ('sparkle', 'cyan', None)}
+
+
+def added(theme, kind, name=None, plat='ios'):
+    """A command or a skill in the composer: one grey chip, no border, no glass. The colour is only in the glyph, the same glyph in the same
+    colour as in the sidebar and the + sheet."""
+    t = T[theme]
+    g, c, n = ADDED[kind]
+    return (f'<span style="display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 10px; border-radius: {8 if plat == "and" else 16}px; background: {rgba(t["ink"], 0.06 if theme == "light" else 0.10)}; '
+            f'font-size: {15 if plat == "ios" else 14}px; font-weight: 500; color: {t["ink"]}; box-sizing: border-box; flex: none">{fi(g, 16, tone(theme, c))}{name or n}'
+            f'<button aria-label="Remove {name or n}" style="width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; color: {t["muted"]}">{ic("close", 13, sw=2.4)}</button></span>')
+
+
+def said(theme, kind, name=None):
+    """The same in a message that is sent: a word of the sentence, its glyph before it. No box, so the line keeps its height. Nothing opens, so it isn't blue."""
+    t = T[theme]
+    g, c, n = ADDED[kind]
+    return f'<span style="white-space: nowrap; font-weight: 500; color: {t["ink"]}"><span style="display: inline-flex; vertical-align: -2px; margin-right: 3px">{fi(g, 15, tone(theme, c))}</span>{name or n}</span>'
 
 
 # ---------------------------------------------------------------- one margin: 16 from the screen, 16 more inside a box
@@ -622,3 +708,29 @@ def list_action(th, kind, n=0, of=0, state='idle', plat='ios', wide=False, zh=Fa
         label = ('已批准' if zh else 'Approved') if solid else ('已读' if zh else 'Read')
     return (f'<button style="display: flex; align-items: center; justify-content: center; gap: {6 if ios else 8}px; height: {h}px; padding: 0 {13 if ios else 16}px 0 {11 if ios else 14}px; border-radius: {h // 2}px; flex: none; {"width: 100%; " if wide else ""}{look}; '
             f'font-size: {fs}px; line-height: 18px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums">{icon}{label}</button>')
+
+
+# ---------------------------------------------------------------- the header of a sheet, everywhere
+def sheet_top(th, plat, title, action='', sub='', left='close'):
+    """iPhone: a way out on the left (Close, Back or Cancel), the title in the middle, one action on the right.
+    Android: the title on the left, the action on the right; the back gesture and the handle close it."""
+    t = T[th]
+    if plat == 'ios':
+        l = (gpill(th, 'Cancel', h=44, pad='0 16px', fs=16, nested=True) if left == 'cancel' else gbtn(th, ic('back', 20, sw=2.2), 'Back', nested=True) if left == 'back'
+             else gbtn(th, ic('close', 17, sw=2.4), 'Close', nested=True))
+        s_ = f'<span style="display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; line-height: 18px; color: {t["sec"]}">{sub}</span>' if sub else ''
+        return (f'<div style="display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 44px; flex: none"><span style="justify-self: start">{l}</span>'
+                f'<span style="text-align: center"><h2 style="margin: 0; font-size: 17px; line-height: 22px; font-weight: 600">{title}</h2>{s_}</span><span style="justify-self: end">{action}</span></div>')
+    s_ = f'<span style="display: flex; align-items: center; gap: 4px; font-size: 14px; line-height: 20px; color: {t["sec"]}">{sub}</span>' if sub else ''
+    b = f'<button aria-label="Back" style="width: 48px; height: 48px; margin: 0 -4px 0 -12px; display: flex; align-items: center; justify-content: center; flex: none">{ic("arrow_back", 24, sw=2)}</button>' if left == 'back' else ''
+    return f'<div style="display: flex; align-items: center; gap: 8px; min-height: 40px; flex: none">{b}<span style="flex: 1; min-width: 0"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 400">{title}</h2>{s_}</span>{action}</div>'
+
+
+# ---------------------------------------------------------------- the system's alert (drawn here, not in the app)
+def ios_alert(th, title, message, action, danger=True):
+    t = T[th]
+    tonal = rgba(t['ink'], 0.08 if th == 'light' else 0.14)
+    b = lambda x, c: f'<button style="flex: 1; height: 48px; border-radius: 24px; background: {tonal}; color: {c}; font-size: 17px; font-weight: 600; text-align: center">{x}</button>'
+    return (f'<div aria-hidden="true" style="position: absolute; inset: 0; background: {t["scrim"]}; z-index: 8"></div><section role="alertdialog" aria-label="{title}" style="position: absolute; left: 50%; top: 50%; width: 300px; transform: translate(-50%, -50%); z-index: 9; '
+            f'border-radius: 34px; padding: 22px 16px 16px; box-sizing: border-box; {lg_sheet(th)}"><h2 style="margin: 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">{title}</h2><p style="margin: 6px 8px 18px; font-size: 15px; line-height: 20px; color: {t["sec"]}">{message}</p>'
+            f'<div style="display: flex; gap: 8px">{b("Cancel", t["ink"])}{b(action, tone(th, "coral", True) if danger else t["ink"])}</div></section>')

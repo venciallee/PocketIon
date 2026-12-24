@@ -1,0 +1,545 @@
+// Made from specs/ue/ue-spec.json by scripts/render-ue-spec.py. Don't edit: change the JSON and run the script.
+
+import CoreGraphics
+import Foundation
+
+/// Sizes, colours, waits and motion. One use, one value. Pick by use, not by number.
+public enum PocketIonSpec {
+    public enum Distance {
+        /// Screen edge to anything
+        public static let edge: CGFloat = 16
+        /// Edge of a box to what is in it, both sides
+        public static let inset: CGFloat = 16
+        /// Icon to its text
+        public static let iconGap: CGFloat = 12
+        /// Section title to its box, box to its note
+        public static let underTitle: CGFloat = 8
+        /// Between sections
+        public static let section: CGFloat = 20
+        /// Between things side by side
+        public static let inline: CGFloat = 8
+        /// Title to its second line
+        public static let lines: CGFloat = 2
+    }
+
+    public enum Row {
+        /// Room for a row’s icon
+        public static let slot: CGFloat = 34
+        /// Row, one line
+        public static let one: CGFloat = 52
+        /// Row, two lines
+        public static let two: CGFloat = 60
+    }
+
+    public enum Corner {
+        /// A box
+        public static let box: CGFloat = 22
+        /// Between the rows of a box
+        public static let between: CGFloat = 0
+        /// Picture, code block
+        public static let content: CGFloat = 12
+        /// Code in a sentence
+        public static let inText: CGFloat = 5
+        /// A sheet
+        public static let sheet: CGFloat = 44
+    }
+
+    public enum Button {
+        /// Full width, one per page
+        public static let full: CGFloat = 50
+        /// In a bar, a sheet’s header, on a page
+        public static let bar: CGFloat = 44
+        /// In a row or a card
+        public static let row: CGFloat = 36
+        /// Next to a list’s title, chips
+        public static let chip: CGFloat = 32
+    }
+
+    public enum Icon {
+        /// In a line of text
+        public static let inline: CGFloat = 13
+        /// In a tinted badge
+        public static let badge: CGFloat = 15
+        /// In a row
+        public static let row: CGFloat = 18
+        /// In a bar, in the composer
+        public static let bar: CGFloat = 20
+    }
+
+    public enum Composer {
+        /// One line
+        public static let height: CGFloat = 50
+        /// Its corner, with one line and with more
+        public static let corner: CGFloat = 25
+        /// Room for + and for send, stop and speak. The circle is as big
+        public static let button: CGFloat = 36
+        /// From that button to the sides and the bottom
+        public static let inset: CGFloat = 7
+    }
+
+    /// The only distances there are.
+    public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
+
+    /// How many a list shows before the rest
+    public enum Limit {
+        /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
+        public static let pinned: Int = 5
+    }
+
+    /// 0xRRGGBB
+    public enum Palette {
+        /// The page
+        public static let canvasLight: UInt32 = 0xF4F5F7
+        public static let canvasDark: UInt32 = 0x08090A
+        /// A box
+        public static let cardLight: UInt32 = 0xFFFFFF
+        public static let cardDark: UInt32 = 0x131416
+        /// Your message
+        public static let bubbleLight: UInt32 = 0xECEEF1
+        public static let bubbleDark: UInt32 = 0x18191B
+        /// A field, a chip
+        public static let wellLight: UInt32 = 0xEEF0F3
+        public static let wellDark: UInt32 = 0x1D1E20
+        /// Code
+        public static let codeLight: UInt32 = 0xF6F7F9
+        public static let codeDark: UInt32 = 0x0B0C0E
+        /// Titles, reading
+        public static let inkLight: UInt32 = 0x0C0D10
+        public static let inkDark: UInt32 = 0xF4F5F6
+        /// Long text
+        public static let bodyLight: UInt32 = 0x2A2C31
+        public static let bodyDark: UInt32 = 0xD4D6DA
+        /// Second line, section title
+        public static let secondaryLight: UInt32 = 0x55585F
+        public static let secondaryDark: UInt32 = 0x8B8D93
+        /// Placeholder, arrow, disabled
+        public static let mutedLight: UInt32 = 0x686B72
+        public static let mutedDark: UInt32 = 0x808288
+        /// Opens something, the cursor, progress
+        public static let blueLight: UInt32 = 0x255CE6
+        public static let blueTextLight: UInt32 = 0x255CE6
+        public static let blueDark: UInt32 = 0x8EB4FF
+        public static let blueTextDark: UInt32 = 0x8EB4FF
+        /// Needs you
+        public static let amberLight: UInt32 = 0xC27A0E
+        public static let amberTextLight: UInt32 = 0x8F5600
+        public static let amberDark: UInt32 = 0xF2B866
+        public static let amberTextDark: UInt32 = 0xF2B866
+        /// Unread, online, added
+        public static let emeraldLight: UInt32 = 0x198754
+        public static let emeraldTextLight: UInt32 = 0x157347
+        public static let emeraldDark: UInt32 = 0x6FD8A6
+        public static let emeraldTextDark: UInt32 = 0x6FD8A6
+        /// Failed, deletes
+        public static let coralLight: UInt32 = 0xCF372E
+        public static let coralTextLight: UInt32 = 0xC2352C
+        public static let coralDark: UInt32 = 0xF07167
+        public static let coralTextDark: UInt32 = 0xF48A81
+    }
+
+    /// Seconds
+    public enum Wait {
+        /// It answers the finger. The press shows. Nothing else moves.
+        public static let press: Double = 0.1
+        /// Quicker than this: show nothing. Then grey bars for a page, a ring for one thing. Content that is there stays.
+        public static let show: Double = 0.3
+        /// Say what is going on. In words, with the name of the computer: Connecting to MacBook Pro.
+        public static let say: Double = 2
+        /// Offer a way out. Cancel, or Retry. Leaving the page never stops the work.
+        public static let wayOut: Double = 10
+        /// A ring that shows stays this long. So it never flickers.
+        public static let hold: Double = 0.5
+    }
+
+    /// Milliseconds a toast stays
+    public enum Toast {
+        public static let plain: UInt64 = 2000
+        public static let withAction: UInt64 = 3000
+    }
+
+    /// What a finger on it does
+    public enum Press {
+        /// A button
+        public static let buttonScale: CGFloat = 0.97
+        public static let buttonOpacity: Double = 0.88
+        /// A row, a box
+        public static let rowScale: CGFloat = 1
+        public static let rowOpacity: Double = 0.88
+    }
+
+    /// What moves, and how. Seconds, points, shares of 1 and degrees.
+    public enum Motion {
+        public enum Spring {
+            /// A button goes in and out
+            public static let pressResponse: Double = 0.2
+            public static let pressDamping: Double = 1
+            /// Something opens in its place
+            public static let openResponse: Double = 0.32
+            public static let openDamping: Double = 0.9
+            /// It closes again
+            public static let closeResponse: Double = 0.24
+            public static let closeDamping: Double = 1
+            /// The composer grows by a line
+            public static let composerResponse: Double = 0.25
+            public static let composerDamping: Double = 1
+            /// A capsule gets wider or narrower
+            public static let widthResponse: Double = 0.32
+            public static let widthDamping: Double = 0.9
+            /// Home comes from 90 % to its size
+            public static let homeResponse: Double = 0.6
+            public static let homeDamping: Double = 0.8
+            /// An icon lands in its row
+            public static let iconResponse: Double = 0.36
+            public static let iconDamping: Double = 0.55
+            /// The dot lights up in the island
+            public static let dotResponse: Double = 0.35
+            public static let dotDamping: Double = 0.5
+        }
+
+        /// Cubic curves: x1, y1, x2, y2
+        public enum Curve {
+            /// The ring goes round once
+            public static let turn: [Double] = [0.65, 0, 0.35, 1]
+            /// The ring opens
+            public static let widen: [Double] = [0.4, 0.2, 0.25, 1]
+            /// It turns on while it opens
+            public static let away: [Double] = [0.2, 0.6, 0.2, 1]
+            /// The ring of the mark on Home finds its place
+            public static let settle: [Double] = [0.2, 0.6, 0.1, 1]
+        }
+
+        public enum Base {
+            /// What was grey bars becomes content. Also everything under Reduce Motion
+            public static let fade: Double = 0.2
+            /// A toast and suggestions come up by
+            public static let rise: CGFloat = 8
+        }
+
+        public enum Word {
+            /// The old word goes up by, the new one comes from below by
+            public static let rise: CGFloat = 6
+            /// The old one fades out
+            public static let leave: Double = 0.12
+            /// The new one starts
+            public static let after: Double = 0.06
+            /// The new one fades in
+            public static let enter: Double = 0.2
+        }
+
+        public enum Computer {
+            /// The dot from one colour to the next
+            public static let colour: Double = 0.3
+            /// The dot becomes a ring
+            public static let dotToRing: Double = 0.2
+            /// The arc grows to a full circle and turns green
+            public static let ringGrow: Double = 0.22
+            /// Then it shrinks into the dot
+            public static let ringShrink: Double = 0.18
+            /// The halo breathes in
+            public static let haloIn: Double = 0.9
+            /// The halo breathes out
+            public static let haloOut: Double = 0.9
+            /// It closes from where it is
+            public static let haloClose: Double = 0.25
+            /// The halo across, at its largest
+            public static let halo: CGFloat = 24
+            /// Its size at its smallest
+            public static let haloScale: CGFloat = 0.6
+            /// Its opacity at its smallest
+            public static let haloLow: CGFloat = 0.25
+            /// Its opacity at its largest
+            public static let haloHigh: CGFloat = 0.95
+            /// Breaths, at least
+            public static let haloLeast: Int = 1
+            /// Breaths, at most. After that only the word stays
+            public static let haloMost: Int = 10
+        }
+
+        public enum Launch {
+            /// The ring comes off, if the stored data is there
+            public static let go: Double = 0.3
+            /// It comes off in any case
+            public static let latest: Double = 0.8
+            /// One more round while it waits
+            public static let round: Double = 0.9
+            /// The first round ends this much after go
+            public static let turnAfter: Double = 0.06
+            /// The mark is pressed
+            public static let press: Double = 0.24
+            /// to
+            public static let pressScale: CGFloat = 0.9
+            /// The ring opens to past the corners
+            public static let widen: Double = 0.7
+            /// and turns on by
+            public static let turnMore: Double = 200
+            /// It ends this far past a corner
+            public static let beyond: CGFloat = 24
+            /// Its line ends at
+            public static let line: CGFloat = 1.5
+            /// Inside, Home is clear up to this part of the ring
+            public static let holeClear: CGFloat = 0.84
+            /// The same when phone and app differ in light and dark
+            public static let holeClearOther: CGFloat = 0.975
+            /// The launch colour inside the ring starts to fade, from go
+            public static let colourFrom: Double = 0.16
+            /// and is gone
+            public static let colourTo: Double = 0.32
+            /// The prompt gets small and fades, from go
+            public static let promptOut: Double = 0.12
+            /// The words fade, from go
+            public static let wordsOut: Double = 0.14
+            /// Home starts to grow, from go
+            public static let homeAfter: Double = 0.1
+            /// from
+            public static let homeScale: CGFloat = 0.9
+            /// The ring of the mark on Home starts to turn, from go
+            public static let badgeAfter: Double = 0.1
+            /// and takes
+            public static let badge: Double = 0.8
+            /// A dot that goes round on the ring, across
+            public static let ion: CGFloat = 8
+            /// Dots at most
+            public static let ionMost: Int = 4
+            /// The computer’s dot starts to grow
+            public static let ionFrom: Double = 0.04
+            /// and is there
+            public static let ionTo: Double = 0.18
+            /// The others grow, from go
+            public static let ionIn: Double = 0.11
+            /// A dot that has landed swells once, to
+            public static let swell: CGFloat = 1.5
+            /// in
+            public static let swellTime: Double = 0.26
+            /// An icon that lands springs up from
+            public static let iconScale: CGFloat = 0.35
+            /// Opened on another page, or Reduce Motion: the launch screen fades
+            public static let fade: Double = 0.2
+        }
+
+        public enum SignIn {
+            /// The cover comes and goes
+            public static let cover: Double = 0.2
+            /// The ring of the mark, one round
+            public static let round: Double = 0.9
+            /// Then it says Still opening
+            public static let still: Double = 5
+            /// On the relay page without cookies: show the page
+            public static let stuck: Double = 3
+            /// Signed in and not through: Continue
+            public static let button: Double = 6
+        }
+
+        public enum Island {
+            /// The old ring, dot and right side fade out
+            public static let leave: Double = 0.12
+            /// Pieces of the new ring
+            public static let pieces: Int = 24
+            /// From one piece to the next
+            public static let step: Double = 0.03
+            /// One piece fades in
+            public static let piece: Double = 0.16
+            /// The whole ring comes over them
+            public static let whole: Double = 0.8
+            /// and fades in
+            public static let wholeIn: Double = 0.2
+            /// The dot and the right side come
+            public static let dot: Double = 0.84
+            /// The dot from
+            public static let dotScale: CGFloat = 0.2
+            /// The right side fades in
+            public static let rightIn: Double = 0.2
+            /// All of it
+            public static let all: Double = 1.2
+        }
+    }
+}
+
+/// What a conversation says about itself, the same in lists, the mark, the island, widgets, the Watch and notifications.
+public enum PocketIonConversationState: String, CaseIterable, Sendable {
+    case needsYou
+    case running
+    case failed
+    case unread
+    case read
+    case notConnected
+
+    /// Same names as the accent slots of the design system.
+    public enum Accent: String, CaseIterable, Sendable {
+        case amber
+        case coral
+        case emerald
+    }
+
+    /// The first that is true. Not connected takes the place of needs you and running only: the others can't get old.
+    public static func of(needsYou: Bool, running: Bool, failed: Bool, unread: Bool, connected: Bool = true) -> Self {
+        if needsYou || running { return connected ? (needsYou ? .needsYou : .running) : .notConnected }
+        return failed ? .failed : unread ? .unread : .read
+    }
+
+    /// The dot on the mark and in a list, the word, the count. nil: no dot, no colour.
+    public var accent: Accent? {
+        switch self {
+        case .needsYou: return .amber
+        case .running: return nil
+        case .failed: return .coral
+        case .unread: return .emerald
+        case .read: return nil
+        case .notConnected: return nil
+        }
+    }
+
+    /// What it says. nil: nothing, or for running the step it is at.
+    public func word(_ language: AppLanguage) -> String? {
+        switch self {
+        case .needsYou: return language.t("Needs approval", "需要确认")
+        case .running: return nil
+        case .failed: return language.t("Failed", "失败")
+        case .unread: return language.t("New reply", "新回复")
+        case .read: return nil
+        case .notConnected: return language.t("Not live", "未实时同步")
+        }
+    }
+
+    /// What VoiceOver says.
+    public func voice(_ language: AppLanguage) -> String? {
+        switch self {
+        case .needsYou: return language.t("Needs approval", "需要确认")
+        case .running: return language.t("Running", "运行中")
+        case .failed: return language.t("Failed", "失败")
+        case .unread: return language.t("Unread", "未读")
+        case .read: return nil
+        case .notConnected: return language.t("Not live", "未实时同步")
+        }
+    }
+}
+
+/// Words that are the same everywhere. A new sentence takes its nouns from docs/ue/STANDARD.md.
+public enum PocketIonWords {
+    /// The button that does it again. Not: Try again
+    public static func retry(_ language: AppLanguage) -> String { language.t("Retry", "重试") }
+    /// Lets the agent do this one thing. Not: Accept, Yes
+    public static func allow(_ language: AppLanguage) -> String { language.t("Allow", "允许") }
+    /// Lets it do all that waits in the list. Not: Allow all
+    public static func approveAll(_ language: AppLanguage) -> String { language.t("Approve all", "全部批准") }
+    /// Doesn’t let it. Not: Reject, Decline
+    public static func deny(_ language: AppLanguage) -> String { language.t("Deny", "拒绝") }
+    /// Ends what runs. Not: Cancel, Abort
+    public static func stop(_ language: AppLanguage) -> String { language.t("Stop", "停止") }
+    /// Closes, nothing has changed. Not: Dismiss, Never mind
+    public static func cancel(_ language: AppLanguage) -> String { language.t("Cancel", "取消") }
+    /// Closes, what you changed is kept. Not: OK, Finish
+    public static func done(_ language: AppLanguage) -> String { language.t("Done", "完成") }
+    /// Gone everywhere, for good. Not: Remove, Erase
+    public static func delete(_ language: AppLanguage) -> String { language.t("Delete", "删除") }
+    /// Gone from this app, still there on the computer. Not: Delete
+    public static func remove(_ language: AppLanguage) -> String { language.t("Remove", "移除") }
+    /// Takes back what you just did. Not: Restore
+    public static func undo(_ language: AppLanguage) -> String { language.t("Undo", "撤销") }
+    /// The computer can be reached. Not: Connected
+    public static func online(_ language: AppLanguage) -> String { language.t("Online", "在线") }
+    /// It can’t. Not: Disconnected, Unavailable
+    public static func offline(_ language: AppLanguage) -> String { language.t("Offline", "离线") }
+    /// Reached, getting what is new, for more than 2 s. Not: Loading, Refreshing
+    public static func syncing(_ language: AppLanguage) -> String { language.t("Syncing", "正在同步") }
+    /// Behind for 10 s, and the last check failed. Not: Sync delayed, Degraded, Stale
+    public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
+    /// It was there a moment ago, the app tries again. Not: Connecting again
+    public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
+    public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
+    public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
+    /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
+    public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
+    /// The computer can’t be reached. what: its name. Not: Host offline
+    public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
+    /// A search without results. Not: No results
+    public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
+    /// 7, 99+
+    public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
+}
+
+/// Every time the app shows. Made when it is shown, from the time itself, so it never gets old.
+public enum PocketIonTime {
+    public enum Style: Sendable {
+        /// Alone at the right of a row: 5m
+        case row
+        /// In a line with other words: 5m ago
+        case line
+        /// For VoiceOver: 5 minutes ago
+        case voice
+    }
+
+    public static func ago(
+        _ then: Date, now: Date = Date(), timeZone: TimeZone = .current, style: Style = .row, _ language: AppLanguage
+    ) -> String {
+        ago(
+            thenSeconds: Int(then.timeIntervalSince1970.rounded(.down)),
+            nowSeconds: Int(now.timeIntervalSince1970.rounded(.down)),
+            utcOffsetSeconds: timeZone.secondsFromGMT(for: now),
+            style: style, language
+        )
+    }
+
+    static func ago(thenSeconds: Int, nowSeconds: Int, utcOffsetSeconds: Int, style: Style, _ language: AppLanguage) -> String {
+        let gone = max(0, nowSeconds - thenSeconds)
+        let dayThen = floorDiv(thenSeconds + utcOffsetSeconds, 86_400)
+        let dayNow = floorDiv(nowSeconds + utcOffsetSeconds, 86_400)
+        let days = max(0, dayNow - dayThen)
+        func unit(_ n: Int, _ short: String, _ long: String, _ han: String) -> String {
+            let english: String
+            switch style {
+            case .row: english = "\(n)\(short)"
+            case .line: english = "\(n)\(short) ago"
+            case .voice: english = "\(n) \(long)\(n == 1 ? "" : "s") ago"
+            }
+            return language.t(english, "\(n) \(han)前")
+        }
+        if gone < 60 { return language.t(style == .row ? "now" : "just now", "刚刚") }
+        if gone < 3_600 { return unit(gone / 60, "m", "minute", "分钟") }
+        if days == 0 || gone < 43_200 { return unit(gone / 3_600, "h", "hour", "小时") }
+        if days == 1 { return language.t(style == .row ? "Yesterday" : "yesterday", "昨天") }
+        if days < 7 { return unit(days, "d", "day", "天") }
+        let (year, month, day) = civil(dayThen)
+        let sameYear = year == civil(dayNow).year
+        let name = (style == .voice ? monthsFull : months)[month - 1]
+        return language.t(
+            sameYear ? "\(name) \(day)" : "\(name) \(day), \(year)",
+            sameYear ? "\(month)月\(day)日" : "\(year)年\(month)月\(day)日"
+        )
+    }
+
+    /// While it runs: 0:42, 6:12, 1:04:09
+    public static func clock(_ seconds: Int) -> String {
+        let s = max(0, seconds)
+        let two = { (n: Int) in n < 10 ? "0\(n)" : "\(n)" }
+        return s >= 3_600 ? "\(s / 3_600):\(two(s / 60 % 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
+    }
+
+    /// How long it took: 42s, 6m, 1h 4m
+    public static func took(_ seconds: Int, _ language: AppLanguage) -> String {
+        let s = max(0, seconds)
+        if s < 60 { return language.t("\(s)s", "\(s) 秒") }
+        if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
+        let h = s / 3_600, m = s / 60 % 60
+        return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+    }
+
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private static let monthsFull = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    ]
+
+    private static func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : (a - b + 1) / b }
+
+    /// Year, month and day of a day counted from 1970-01-01.
+    private static func civil(_ days: Int) -> (year: Int, month: Int, day: Int) {
+        let z = days + 719_468
+        let era = floorDiv(z, 146_097)
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let month = mp < 10 ? mp + 3 : mp - 9
+        return (yoe + era * 400 + (month <= 2 ? 1 : 0), month, doy - (153 * mp + 2) / 5 + 1)
+    }
+}

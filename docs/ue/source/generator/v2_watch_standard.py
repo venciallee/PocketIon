@@ -25,7 +25,7 @@ def old_home():
     g = f'height: 32px; box-sizing: border-box; border-radius: 16px; display: flex; align-items: center; {glass("dark")};'
     r = lambda m, a, b: (f'<div style="display: flex; align-items: center; gap: 9px; height: 54px; padding: 0 10px; border-radius: 18px; background: {PLAT}">{m}<span style="line-height: 1.2"><span style="display: block; font-size: 14.5px; font-weight: 600">{a}</span><span style="font-size: 12.5px; color: {SOFT}">{b}</span></span></div>')
     return (band('PocketIon', 10) + f'<div style="position: absolute; left: 14px; right: 14px; top: 34px; display: flex; gap: 8px"><span style="{g} width: 32px; padding-left: 7px">{host_icon("desktop")}</span><span style="{g} flex: 1; padding: 0 7px 0 13px; justify-content: space-between; font-size: 13px; font-weight: 600">Tap to speak{ic("mic", 16)}</span></div>'
-            f'<div style="position: absolute; left: 8px; right: 8px; top: 72px; display: flex; flex-direction: column; gap: 6px">{r(SPIN(), "Upgrade Go", "1 of 3 done")}{r(DONE(), "Ledger metrics", "Done · 40m")}{r(SPIN(), "Dark mode", "Cloud · 2 of 5")}</div>')
+            f'<div style="position: absolute; left: 8px; right: 8px; top: 72px; display: flex; flex-direction: column; gap: 6px">{r(SPIN(), "Upgrade Go", "1 of 3 done")}{r(READ(), "Ledger metrics", "Done · 40m")}{r(SPIN(), "Dark mode", "Cloud · 2 of 5")}</div>')
 
 
 PINK = '#FF5DA2'
@@ -81,7 +81,7 @@ colour = ('<div style="display: flex; flex-direction: column; gap: 18px">'
           + row_c(swatch(INK, 'Ink · #F4F5F6', 'Titles, replies, icons. Also the one white action.'), swatch(SOFT, 'Soft · #9A9CA2', 'Second lines, page names, captions.'),
                   swatch(PLAT, 'Platter · white 11%', 'Rows, cards, commands. Pressed: 16%.'), swatch('linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0.04))', 'Glass · white 10 → 4%', 'The control row and Deny. Nothing else.'),
                   swatch('linear-gradient(180deg, #1E2433 0%, #0B0D12 60%, #000 100%)', 'Backdrop', 'One gradient, black from the middle down.'))
-          + row_c(swatch(AMBER, 'Amber · #F2B866', 'It needs you. Only that.'), swatch(EMERALD, 'Emerald · #6FD8A6', 'Connected, done, allowed.'), swatch(CORAL, 'Coral · #F48A81', 'Broken, failed, not sent.'), swatch(BLUE_, 'Blue · #8EB4FF', 'Syncing.')) + '</div>')
+          + row_c(swatch(AMBER, 'Amber · #F2B866', 'It needs you. Only that.'), swatch(EMERALD, 'Emerald · #6FD8A6', 'Connected, a new reply, allowed.'), swatch(CORAL, 'Coral · #F48A81', 'Broken, failed, not sent.'), swatch(BLUE_, 'Blue · #8EB4FF', 'Syncing.')) + '</div>')
 smp = lambda st, t: f'<span style="font-family: Inter, system-ui, sans-serif; {st}; color: {INK}; white-space: nowrap">{t}</span>'
 typ = table(['', 'Looks like', 'System style', '44 mm and up', '40–42 mm', 'For'], [
     ('Read', smp(F17 + '; ' + B, 'Run on MacBook Pro?') + '<br>' + smp(F17, 'The clock race is gone.'), 'Headline · Body', '17 / 19.5', '16 / 18.5', 'The question, card headings, what to do while you speak (semibold). The agent’s reply (regular).'),

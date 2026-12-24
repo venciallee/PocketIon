@@ -135,6 +135,20 @@ def s_html(k):
             flow(k.p('Here is the page. acme is the slowest, still under the limit.'), '<div>' + web(k) + k.foot('report.html') + '</div>', k.p('Shall I add one per tenant?'))]
 
 
+LONG = [('Case', 'v0.3', 'v0.4', 'v0.5', 'v0.6', 'Goal'), ('Cold start, one request', '412 ms', '388 ms', '301 ms', '244 ms', '250 ms'), ('Cold start, two at once', '590 ms', '541 ms', '420 ms', '318 ms', '350 ms'),
+        ('Cold start, after an update', '1.9 s', '1.7 s', '1.2 s', '0.9 s', '1.0 s')]
+
+
+# The agent names an area once and leaves it empty on the rows below.
+AREAS = lambda k: [('Area', 'Check', 'Before', 'Now', 'Change'), ('Build', 'Image size', '412 MB', '286 MB', '−31%'), ('', 'Cold start, first request', '1.9 s', '0.9 s', '−53%'),
+                   ('Load', f'p99 at {k.c("2000/s")}', '4.8 ms', '3.1 ms', '−35%'), ('', f'Refused ({k.c("429")})', '212', '18', '−92%'),
+                   ('Code', f'Lines ({k.c("code_lines")})', '48,210', '41,960', '−13%'), ('', f'Never called ({k.c("deadcode")})', '37', '4', '−89%')]
+
+
+def s_groups(k):
+    return [k.bubble('How much did the cleanup bring?'), flow(k.p('Smaller or faster in every check:'), k.grouped(AREAS(k), 358 if k.plat == 'ios' else 380), k.p('Shall I write it up for the PR?'))]
+
+
 def s_table(k, x=0, cls='', count='1–3 of 8 columns'):
     w = 358 if k.plat == 'ios' else 380
     return [k.bubble('Compare all tenants.'),
@@ -187,9 +201,11 @@ def table_row(k):
     c, w = k.c, 344
     fit = k.table([('Tenant', 'Rate', 'Burst', 'p99'), ('acme', '2,000/s', '400', '3.1 ms'), ('globex', '500/s', '100', '2.4 ms'), ('initech', '200/s', '50', '2.2 ms')], (1, 2, 3))
     lst = k.records(('Check', 'Result'), [(c('go test -race ./...'), 'Passed', '214 tests, 6 new'), (c('verify.py --stage unit'), 'Passed', 'Format, static checks, unit tests'), ('Dependency scan', 'Skipped', 'No dependency changed')])
-    return [cell(k, 'It fits', 'No frame. Lines between rows, numbers right', fit), cell(k, 'Up to 3 columns, too wide', 'Becomes a list: title, short column right, the rest under it', lst),
+    long = cell(k, 'Long names', 'They wrap, in up to half of the width. Never cut', k.swipe(LONG, w // 2, count='1–3 of 6 columns', w=w, col=66))
+    return ['<div style="display: flex; flex-direction: column; gap: 28px">' + cell(k, 'It fits', 'No frame. Lines between rows, numbers right', fit) + long + '</div>', '<div style="display: flex; flex-direction: column; gap: 28px">' + cell(k, 'Up to 3 columns, too wide', 'Becomes a list: title, short column right, the rest under it', lst)
+            + cell(k, 'One name for several rows', 'It goes above them. The numbers are in view, nothing to swipe', k.grouped(AREAS(k), w)) + '</div>',
             cell(k, '4 columns or more, too wide', 'Swipe. The cut, fading column and the count say so', k.swipe(WIDE, 88, w=w)),
-            cell(k, 'Swiped to the end', 'The first column holds still. No fade: this is the end', k.swipe(WIDE, 88, 'end', count='6–8 of 8 columns', w=w))]
+            cell(k, 'Swiped to the end', 'The whole table has moved, names too. No fade: this is the end', k.swipe(WIDE, 88, 'end', count='5–8 of 8 columns', w=w))]
 
 
 def html_row(k):
@@ -240,7 +256,7 @@ def spec():
         one = lambda n, see, body: (f'<div style="width: 382px; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 13px; font-weight: 700">{n}</span><span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}">{see}</span></div>'
                                     f'<div style="width: 382px; height: {round(H_ * S)}px; border-radius: 34px; overflow: hidden; border: 1px solid {D["hair2"]}; position: relative; background: {k.t["canvas"]}; color: {k.t["ink"]}"><div style="position: absolute; left: 0; top: 0; width: {W_}px; height: {H_}px; transform: scale({S}); transform-origin: 0 0; font-family: {FAM[k.plat]}; font-size: 15px; line-height: 1.38">{body}</div></div></div>')
         scr = lambda turn: SCREEN[k.plat](k, turn)
-        phones = sect(k, title, 'In the conversation, and after “Expand”.', [one('Many columns', 'Swipe the numbers; the names stay.', scr(s_table(k))), one('Expanded', 'The same table: six columns instead of three. Turned, all eight.', full_table(k)), one('A page', 'Live, a third of the screen. It never scrolls in there.', scr(s_html(k))), one('Expanded', 'The whole page. Share it, or see its source.', full_web(k))])
+        phones = sect(k, title, 'In the conversation, and after “Expand”.', [one('Many columns', 'The whole table moves under the finger.', scr(s_table(k))), one('Expanded', 'The same table: six columns instead of three. Turned, all eight.', full_table(k)), one('A page', 'Live, a third of the screen. It never scrolls in there.', scr(s_html(k))), one('Expanded', 'The whole page. Share it, or see its source.', full_web(k))])
         if k.plat == 'and':
             return phones
         side = (f'<div style="width: 796px; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 13px; font-weight: 700">Expanded, the phone turned</span><span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}">All 8 columns, at the size of the conversation.</span></div>'
@@ -252,10 +268,11 @@ def spec():
     rules = [('Text is text', 'Headings, lists, tables, quotes, callouts, folds, formulas and footnotes have no frame and share one margin.'),
              ('One surface', 'Code, diagrams, files and sounds: one plain fill, no border, nothing framed inside it. Corner 16 on iPhone, 12 on Android.'),
              ('The thing itself', 'A picture, a page and a video are shown, not wrapped. One caption line, their name.'),
-             ('Tables', 'A table fits when every column can hold its longest name on one line. If it doesn’t: up to 3 columns become a list, 4 or more swipe.'),
+             ('Tables', 'A table fits when every column can hold its longest cell on one line, or when only the first has to wrap and still gets 40% of the width. If it doesn’t: up to 3 columns become a list, 4 or more swipe, all of them together. A name is never cut: it wraps, in up to half of the width.'),
+             ('One name for several rows', 'Agents write the name once and leave the cells under it empty. An empty column says nothing and pushes the numbers out of view. So the name goes above its rows, semibold, and its column is gone, here and expanded. It is so when, counted from the top, as many cells are empty as filled. While the table moves sideways, the name holds still at the left.'),
              ('How you know it swipes', 'The last column in view is always cut and fades out, the system’s scroll bar shows for a second, and the line under the table counts: “1–3 of 8 columns”.'),
              ('Expand', f'One button for what is shown in part, a wide table, a page or a diagram: {Chat("dark").expand()} &nbsp; {Chat("dark").expand("展开")}. It always means full screen, and it is there only when something is cut off.'),
-             ('An expanded table', 'Text at 13 on iPhone, 14 on Android, and columns only as wide as their longest cell, so twice as many show. It scrolls both ways; the names and the heads hold still. When the phone is turned the iPhone’s text is 15 again. The app never turns the screen by itself.'),
+             ('An expanded table', 'Text at 13 on iPhone, 14 on Android, and columns only as wide as their longest cell, so twice as many show. It scrolls both ways, and here the names and the heads hold still: there is room for it. When the phone is turned the iPhone’s text is 15 again. The app never turns the screen by itself.'),
              ('HTML', 'Tags the app knows look like their Markdown. A page the agent made is shown live: as tall as it is, at least 140, at most a third of the screen. Only a longer one fades, over 36. It doesn’t scroll there, and a link in it opens in the browser.'),
              ('Video', 'A still picture with a play button, as tall as the video’s own shape makes it, within the limits of a page: at least 140, at most a third of the screen. A tap plays it full screen, and it starts over at the end.'),
              ('An expanded diagram', 'Share hands a picture of the whole diagram to the system. Behind Code, Copy takes its place.'),
@@ -291,10 +308,10 @@ def motion(th='light'):
     L = K.Loop('tb', 11.5)
     N, k, t = L.N, Chat(th), T[th]
     COL = round((358 - 92) / 2.72)
-    END, MID = 7 * COL - (358 - 92), 2 * COL
+    END, MID = 92 + 7 * COL - 358, 92 + COL
     trk = L.an('transform: translateX($px)', [(0, 0), (2.2, 0), (2.9, -MID), (3.9, -MID), (4.6, -END), (5.6, -END), (6.2, 0), (N, 0)])
     ask, reply = s_table(k, 0, trk, 'COUNT')
-    cnt = ''.join(f'<span class="{L.show(*on, up=.12, down=.12)}" style="position: absolute; left: 0; top: 0; white-space: nowrap">{s_} of 8 columns</span>' for s_, on in (('1–3', ((0, 2.45), (6.0, N))), ('4–5', ((2.55, 4.15),)), ('6–8', ((4.25, 5.9),))))
+    cnt = ''.join(f'<span class="{L.show(*on, up=.12, down=.12)}" style="position: absolute; left: 0; top: 0; white-space: nowrap">{s_} of 8 columns</span>' for s_, on in (('1–3', ((0, 2.45), (6.0, N))), ('3–5', ((2.55, 4.15),)), ('5–8', ((4.25, 5.9),))))
     reply = reply.replace('COUNT', f'<span style="position: relative; display: inline-block; width: 160px; height: 18px">{cnt}</span>', 1)
     # the fade leaves at the end
     g = 'linear-gradient(90deg, #000 0, #000 calc(100% - 34px), transparent)'
@@ -316,5 +333,9 @@ def motion(th='light'):
 
 if __name__ == '__main__':
     page('v2-ios-rich-table-motion', 'PocketIon v4 · A wide table, in motion', motion(), 390, 844, 'light')
-    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 1720, 8412, 'dark')
+    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 1720, 9492, 'dark')
+    Lk, Ak = Chat('light'), Chat('dark', 'and')
+    page('v2-ios-table-groups', 'PocketIon v9 · One name for several rows', SCREEN['ios'](Chat('dark'), s_groups(Chat('dark'))), 390, 844, 'dark')
+    page('v2-ios-table-groups-light', 'PocketIon v9 · One name for several rows', SCREEN['ios'](Lk, s_groups(Lk)), 390, 844, 'light')
+    page('v2-and-table-groups', 'PocketIon v9 · One name for several rows (Android)', SCREEN['and'](Ak, s_groups(Ak)), 412, 915, 'dark', family=A.ROBOTO, font_size=16)
     print('chat render ok')

@@ -4,7 +4,7 @@ With the keyboard up, today's Home leaves the @ list one row: the composer reser
 the project/branch chips sit above it, and the list spends its height on a title, a close button, filter pills and a
 raw "HTTP 503" banner, under a 340pt cap.
 
-After (Claude / Codex): the composer is one line + its toolbar and grows only with text; the list sits on the composer
+After: the composer is one line + its toolbar and grows only with text; the list sits on the composer
 and takes all the room up to the top bar; a hint line instead of a title; the kind of each row on its right; the
 chips step aside while a list is open; a host problem is one quiet line with Retry.
 All values are synthetic placeholders (AGENTS.md)."""
@@ -42,7 +42,7 @@ def keyboard(th, h=KB):
 def home_top(th):
     t = T[th]
     return (mist(th, 130) + f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">'
-            f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "All hosts" + ic("chev_d", 14, t["sec"], 2.4), "Host", h=40, fs=15)}'
+            f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "All hosts" + ic("chev_d", 14, t["sec"], 2.4), "Host", h=44, pad="0 16px", fs=15, extra="gap: 8px;")}'
             f'{gbtn(th, ic("search", 20), "Search")}</div>')
 
 
@@ -57,9 +57,9 @@ def caret(th):
     return f'<span style="display: inline-block; width: 2px; height: 19px; background: {tone(th, "blue", True)}; vertical-align: -3px; margin-left: 1px"></span>'
 
 
-def composer(th, text_html, bottom):
+def composer(th, text_html, bottom, placeholder=''):
     """One line + toolbar = 92pt. Grows only when the text wraps (up to 6 lines, then scrolls)."""
-    return f'<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; z-index: 4">{composer_idle(th, text=text_html)}</div>'
+    return f'<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; z-index: 4">{composer_idle(th, text=text_html, placeholder=placeholder)}</div>'
 
 
 # ---------------------------------------------------------------- the list (after)
@@ -134,8 +134,8 @@ def after_idle(th):
     t = T[th]
     hero = (f'<div style="position: absolute; left: 28px; right: 28px; top: 150px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">'
             f'{app_icon(th, 44)}<span style="font-size: 22px; font-weight: 700; letter-spacing: -0.01em">What should we build?</span></div>')
-    ch = f'<div style="position: absolute; left: 12px; bottom: {C_BOTTOM + 92 + 8}px; z-index: 4">{chips(th)}</div>'
-    return home_top(th) + hero + ch + composer(th, f'<span style="color: {t["muted"]}">Ask anything, @ files, / actions</span>{caret(th)}', C_BOTTOM) + keyboard(th)
+    ch = f'<div style="position: absolute; left: 16px; bottom: {C_BOTTOM + 92 + 8}px; z-index: 4">{chips(th)}</div>'
+    return home_top(th) + hero + ch + composer(th, None, C_BOTTOM, f'{caret(th)}Ask anything, @ files, / actions') + keyboard(th)
 
 
 def after_slash(th):
@@ -261,8 +261,8 @@ nums = [('Room for the list', '218 pt', '307 pt'), ('Results visible', '1', '5')
 nt = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid {D["hair"]}; font-size: 13px"><span style="flex: 1.2; font-weight: 600">{a}</span>'
              f'<span style="flex: 1; color: {tone("dark", "coral", True)}">{b}</span><span style="flex: 1; color: {tone("dark", "emerald", True)}">{c}</span></div>' for a, b, c in nums)
 
-take = [('Claude', 'The list sits right on the composer and uses the whole height above it; each command is mono with what it does underneath; the composer is one line + a toolbar.'),
-        ('Codex', 'A hint line (“Type to search plugins and files”) instead of a title and close button; the kind of each row on its right (“Plugin”); the first row highlighted.'),
+take = [('Seen elsewhere', 'The list sits right on the composer and uses the whole height above it; each command is mono with what it does underneath; the composer is one line + a toolbar.'),
+        ('Seen elsewhere', 'A hint line (“Type to search plugins and files”) instead of a title and close button; the kind of each row on its right (“Plugin”); the first row highlighted.'),
         ('PocketIon', 'Our tokens, Liquid Glass on iOS and an M3 surface on Android; the same list for @ and /; host problems in plain words.')]
 take_html = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 80px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in take)
 

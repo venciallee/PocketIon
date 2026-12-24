@@ -12,8 +12,8 @@ Three rules for the look:
    are grey, colour otherwise means a state.
 
 A table that doesn't fit: up to three columns become a list (the first is the title, a short one sits at the right, the rest
-goes under it), as SwiftUI's Table advises for iPhone. Four or more stay a table: the first column holds still and the
-others swipe. You can tell because the last column in view is cut and fades, and the line under it counts the columns."""
+goes under it), as SwiftUI's Table advises for iPhone. Four or more stay a table and swipe, all of it together. You can tell
+because the last column in view is cut and fades, and the line under it counts the columns. Names are never cut: they wrap."""
 from v2common import *
 import io, contextlib
 with contextlib.redirect_stdout(io.StringIO()):
@@ -168,27 +168,25 @@ class Chat:
                 + ''.join('<tr>' + ''.join(cell(i, j, x) for j, x in enumerate(r)) + '</tr>' for i, r in enumerate(rows)) + '</table></div>')
 
     # ------------------------------------------------------------ tables
-    def swipe(s, rows, first=92, x=0, cls='', count='1–3 of 8 columns', w=358, word='Expand'):
-        """Many columns. The first one holds still; the rest move under it. x: how far it has been swiped (or cls: a track).
-        The columns are as wide as it takes to cut one through its text at the edge: 2.72 of them fit."""
+    def swipe(s, rows, first=92, x=0, cls='', count='1–3 of 8 columns', w=358, word='Expand', col=None):
+        """Many columns. The whole table moves, names too: it is one thing under the finger. x: how far it has been swiped (or cls: a track).
+        The columns are as wide as it takes to cut one through its text at the edge: beside the names 2.72 of them fit."""
         t, z = s.t, s.z
-        col = round((w - first) / 2.72)
+        col = col or round((w - first) / 2.72)
         n = len(rows[0])
-        def line(i, cells, fixed):
-            col_ = t['muted'] if not i else t['ink'] if fixed else t['body']
+        all_ = first + (n - 1) * col
+        def line(i, cells):
             fs = f'font-size: {z["foot"]}px; line-height: {z["footl"]}px; padding: 0 0 8px' if not i else f'font-size: {z["ws"]}px; line-height: {z["cell"]}px; padding: 10px 0'
             bd = f'{0 if i == len(rows) - 1 else 1}px solid {t["hair2"] if not i else t["hair"]}'
-            return (f'<div style="display: flex; {fs}; border-bottom: {bd}; color: {col_}; white-space: nowrap; font-variant-numeric: tabular-nums">'
-                    + ''.join(f'<span style="width: {first if fixed else col}px; flex: none; box-sizing: border-box; {"" if fixed else "text-align: right; padding-left: 12px"}">{c}</span>' for c in cells) + '</div>')
-        still = ''.join(line(i, r[:1], True) for i, r in enumerate(rows))
-        move = ''.join(line(i, r[1:], False) for i, r in enumerate(rows))
-        last = (n - 1) * col - (w - first)
+            at = lambda j: f'width: {first}px; white-space: normal; color: {t["ink"] if i else t["muted"]}' if not j else f'width: {col}px; text-align: right; padding-left: 12px'
+            return (f'<div style="display: flex; {fs}; border-bottom: {bd}; color: {t["body"] if i else t["muted"]}; white-space: nowrap; font-variant-numeric: tabular-nums">'
+                    + ''.join(f'<span style="{at(j)}; flex: none; box-sizing: border-box">{c}</span>' for j, c in enumerate(cells)) + '</div>')
+        body = ''.join(line(i, r) for i, r in enumerate(rows))
+        last = all_ - w
         x = last if x == 'end' else x
         g = f'linear-gradient(90deg, {"transparent, #000 14px" if x else "#000 0"}, {"#000" if x == last else "#000 calc(100% - 34px), transparent"})'
         fade = f'-webkit-mask-image: {g}; mask-image: {g}'
-        edge = f'box-shadow: 1px 0 0 {t["hair2"]}' if x else ''
-        return (f'<div><div style="display: flex"><div style="width: {first}px; flex: none; {edge}">{still}</div><div style="flex: 1; min-width: 0; overflow: hidden; {fade}">'
-                f'<div class="{cls}" style="width: {(n - 1) * col}px; {"" if cls else f"transform: translateX({-x}px)"}">{move}</div></div></div>{s.foot(count, word)}</div>')
+        return (f'<div><div style="overflow: hidden; {fade}"><div class="{cls}" style="width: {all_}px; {"" if cls else f"transform: translateX({-x}px)"}">{body}</div></div>{s.foot(count, word)}</div>')
 
     def table(s, rows, num=()):
         """It fits: lines between rows, no frame, on the text's own margin. Numbers right, with even digits."""
@@ -200,6 +198,24 @@ class Chat:
                     f'{f"font-size: {s.z["foot"]}px; line-height: {s.z["footl"]}px" if not i else ""}; border-bottom: {"0" if i == len(rows) - 1 else "1px"} solid {t["hair2"] if not i else t["hair"]}; font-variant-numeric: tabular-nums">{x}</td>')
         return (f'<table style="border-collapse: collapse; width: 100%; font-size: {s.z["ws"]}px; line-height: {s.z["cell"]}px">'
                 + ''.join('<tr>' + ''.join(cell(i, j, x) for j, x in enumerate(r)) + '</tr>' for i, r in enumerate(rows)) + '</table>')
+
+    def grouped(s, rows, w=358, num=None):
+        """The first column names several rows: the name goes above them and gives its room to the rest. rows: head, then
+        (name or '', cells...). What can wrap is the text; the numbers keep their width, so they are in view."""
+        t, z, n = s.t, s.z, len(rows[0]) - 1
+        num = num or tuple(range(1, n))
+        def line(i, cells, last):
+            top, bot = ('0', '8px') if not i else ('10px', '0' if last == 'end' else '10px')
+            fs = f'font-size: {z["foot"]}px; line-height: {z["footl"]}px' if not i else f'font-size: {z["ws"]}px; line-height: {z["cell"]}px'
+            bd = f'1px solid {t["hair2"]}' if not i else '0' if last else f'1px solid {t["hair"]}'
+            one = lambda j, c: f'<td style="padding: {top} 0 {bot} {16 if j else 0}px; {fs}; border-bottom: {bd}; vertical-align: top; {"width: 100%; " if not j else "white-space: nowrap; "}text-align: {"right" if j in num else "left"}; color: {t["muted"] if not i else t["ink"] if not j else t["body"]}; font-variant-numeric: tabular-nums">{c}</td>'
+            return '<tr>' + ''.join(one(j, c) for j, c in enumerate(cells)) + '</tr>'
+        out = line(0, rows[0][1:], False)
+        for i, r in enumerate(rows[1:], 1):
+            if r[0]:
+                out += f'<tr><th colspan="{n}" scope="rowgroup" style="padding: 14px 0 2px; text-align: left; font-size: {z["ws"]}px; line-height: {z["cell"]}px; font-weight: 600; color: {t["ink"]}">{r[0]}</th></tr>'
+            out += line(i, r[1:], 'end' if i == len(rows) - 1 else i + 1 < len(rows) and bool(rows[i + 1][0]))
+        return f'<table style="border-collapse: collapse; width: {w}px">{out}</table>'
 
     def records(s, head, rows):
         """It doesn't fit: one item per row. Title, the short column at the right, the rest under it."""

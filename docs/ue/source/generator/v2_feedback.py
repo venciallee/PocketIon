@@ -1,4 +1,4 @@
-"""/feedback → a GitHub issue on venciallee/PocketIon, posted as the user.
+"""/feedback → a GitHub issue on acme/pocketion, posted as the user.
 
   1  Type /fe in any composer: the menu shows /feedback under "PocketIon · not sent to the agent".
      /feedback + Send (or tap the row) opens the sheet; text after the command becomes the title.
@@ -15,7 +15,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 
 W, H = 390, 844
 AW, AH = 412, 915
-REPO, HANDLE, ISSUE = 'venciallee/PocketIon', 'alex-dev', 142
+REPO, HANDLE, ISSUE = 'acme/pocketion', 'alex-dev', 142
 APP, BUILD, AG, CONN = '1.8.2', '182', '2.42.0', 'LAN'
 DEV_I, OS_I, DEV_A, OS_A = 'iPhone 16', 'iOS 26.1', 'Pixel 9', 'Android 16'
 ERR, ERR_AGO = 'PI-STREAM-RESET · 2C91-04', '3 min ago'
@@ -82,21 +82,17 @@ def scrim(th):
 
 
 def grabber(th):
-    return f'<div style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: {T[th]["hair2"]}; flex: none"></div>'
+    # a form opens full and does not resize, so there is nothing to grab
+    return '<div style="height: 5px; flex: none"></div>'
 
 
 def big_sheet(th, inner, label, top=60):
-    return (scrim(th) + f'<section role="dialog" aria-label="{label}" style="position: absolute; left: 8px; right: 8px; top: {top}px; bottom: 8px; z-index: 5; border-radius: 34px; '
-            f'padding: 10px 18px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; {lg_sheet(th)}">{grabber(th)}{inner}</section>')
+    return (scrim(th) + f'<section role="dialog" aria-label="{label}" style="position: absolute; left: 8px; right: 8px; top: {top}px; bottom: 8px; z-index: 5; border-radius: 44px; '
+            f'padding: 6px 16px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; {lg_sheet(th)}">{grabber(th)}{inner}</section>')
 
 
-def sheet_head(th, title, sub, back=False):
-    t = T[th]
-    lead = gbtn(th, ic('back', 18, sw=2.4), 'Back', size=36, nested=True) if back else ''
-    return (f'<div style="display: flex; align-items: center; gap: 10px">{lead}'
-            f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 19px; font-weight: 700; letter-spacing: -0.01em">{title}</span>'
-            f'<span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: {t["sec"]}">{sub}</span></span>'
-            f'{gbtn(th, ic("close", 16, sw=2.4), "Close", size=36, nested=True)}</div>')
+def head_(th, title, sub, back=False):
+    return sheet_top(th, 'ios', title, sub=sub, left='back' if back else 'close')
 
 
 def public_sub(th):
@@ -176,7 +172,7 @@ def foot(th, state='ready'):
 
 def ios_sheet(th, state='ready'):
     dis = state == 'posting'
-    inner = (sheet_head(th, 'Report on GitHub', public_sub(th)) + segmented(th) + fields(th, disabled=dis)
+    inner = (head_(th, 'Report on GitHub', public_sub(th)) + segmented(th) + fields(th, disabled=dis)
              + included(th, disabled=dis) + foot(th, state))
     return ios_chat(th, cmd(th) + ' Diff view jumps to the top when a…') + big_sheet(th, inner, 'Report on GitHub')
 
@@ -199,7 +195,7 @@ def ios_preview(th):
             f'<div style="{MONO}; font-size: 11.5px; line-height: 1.6; color: {t["body"]}; white-space: pre-wrap; overflow-wrap: anywhere">{issue_md()}</div></div></div>')
     note = (f'<div style="display: flex; gap: 8px; padding: 0 4px; font-size: 12.5px; line-height: 1.45; color: {t["sec"]}"><span style="margin-top: 2px">{fi("info", 13, t["sec"])}</span>'
             f'<span>“[Bug]” is in the title because GitHub drops labels sent by people who can’t push to the repo.</span></div>')
-    inner = (sheet_head(th, 'Preview', 'Exactly what GitHub receives', back=True) + body + note
+    inner = (head_(th, 'Preview', 'Exactly what GitHub receives', back=True) + body + note
              + f'<div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px; flex: none">'
              f'<div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: {t["sec"]}">{avatar(th)}<span>Posts publicly as <span style="color: {t["ink"]}; font-weight: 600">@{HANDLE}</span></span></div>'
              + cta(th, 'Post issue', 'mono', h=50, fs=16, full=True) + '</div>')
@@ -233,7 +229,7 @@ def ios_connect(th):
     t = T[th]
     live = (f'<div role="status" style="display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: {t["sec"]}">{arc(th, 13, 1.8, t["sec"])}'
             f'<span style="flex: 1">Waiting for you to approve on GitHub…</span><span style="color: {t["muted"]}">{tnum("14:32")}</span></div>')
-    inner = (sheet_head(th, 'Connect GitHub', 'Once, so the issue is posted as you', back=True)
+    inner = (head_(th, 'Connect GitHub', 'Once, so the issue is posted as you', back=True)
              + code_box(th)
              + f'<div style="display: flex; flex-direction: column; gap: 10px; flex: none">' + steps(th, [
                  'Tap Open GitHub. It copies the code for you.',
@@ -349,15 +345,12 @@ def and_sheet_wrap(inner, label, top=None):
     pos = f'top: {top}px;' if top is not None else ''
     return (f'<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.55); z-index: 4"></div>'
             f'<section role="dialog" aria-label="{label}" style="position: absolute; left: 0; right: 0; {pos} bottom: 0; z-index: 5; border-radius: 28px 28px 0 0; background: {SHEET_BG}; '
-            f'padding: 8px 20px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px">'
+            f'padding: 0 16px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px">'
             f'<div style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: {AT["muted"]}; margin: 14px 0 6px"></div>{inner}</section>')
 
 
 def and_sheet():
-    head = (f'<div style="display: flex; align-items: flex-start; gap: 8px"><span style="flex: 1; display: flex; flex-direction: column; gap: 4px">'
-            f'<span style="font-size: 24px; line-height: 1.25">Report on GitHub</span>'
-            f'<span style="display: flex; align-items: center; gap: 6px; font-size: 14px; color: {AT["sec"]}">{fi("globe", 14, AT["sec"])}Public issue · {REPO}</span></span>'
-            f'{A.icon_btn(ic("close", 22, sw=2), "Close")}</div>')
+    head = sheet_top('dark', 'and', 'Report on GitHub', sub=f'{fi("globe", 14, AT["sec"])}Public issue · {REPO}')
     flds = f'<div style="display: flex; flex-direction: column; gap: 18px; padding-top: 6px">{m3_field("Title", TITLE)}{m3_field("What happened", DESC, True)}</div>'
     foot_ = (f'<div style="margin-top: auto; display: flex; flex-direction: column; gap: 12px">'
              f'<div style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: {AT["sec"]}">{avatar("dark", 24)}<span>Posts publicly as <span style="color: {AT["ink"]}; font-weight: 500">@{HANDLE}</span></span></div>'
@@ -441,13 +434,13 @@ never_html = ''.join(f'<div style="display: flex; gap: 8px; padding: 6px 0; bord
 rules = [('Command', '/feedback is a PocketIon command: matched by matchImmediateClientAction, handled on the phone, never sent to Antigravity. In the full “/” list it is the last group, “PocketIon”, nearest the thumb. Works offline from the host.'),
          ('One sheet', 'Large detent. Order: kind, title, what happened, Also included, Never included, who it posts as, Post issue, Open in browser instead. Closing keeps “/feedback …” in the composer, so nothing is lost.'),
          ('Show values, not categories', 'Every included value is shown as it will be sent. Two switches (Versions, Last error), on by default. Preview shows the exact title and Markdown body.'),
-         ('Public, said twice', 'Under the title (“Public issue · venciallee/PocketIon”) and above the button (“Posts publicly as @handle”).'),
-         ('Connect once', 'GitHub device flow: a one-time code, approved at github.com/login/device. Use a GitHub App “PocketIon Feedback” with Issues: write, installed only on venciallee/PocketIon, device flow enabled. The app ships the client ID only, no secret.'),
+         ('Public, said twice', 'Under the title (“Public issue · acme/pocketion”) and above the button (“Posts publicly as @handle”).'),
+         ('Connect once', 'GitHub device flow: a one-time code, approved at github.com/login/device. Use a GitHub App “PocketIon Feedback” with Issues: write, installed only on acme/pocketion, device flow enabled. The app ships the client ID only, no secret.'),
          ('Least access', 'A GitHub App user token only has permissions that both the user and the app have. An OAuth App would need public_repo, which grants read/write to code in every public repo the user can reach. Don’t use it.'),
          ('Token', 'Keychain / Android Keystore. GitHub App user tokens expire after 8 hours by default. Recommended: turn expiry off for this app, since the token can only open issues here. If it stays on, an expired token or a 401 shows Connect again with the draft kept. Disconnect lives in Settings › Help & feedback.'),
-         ('Post', 'POST /repos/venciallee/PocketIon/issues with title and body only (labels, assignees and milestone are dropped for non-maintainers). Button shows “Posting…”; a second tap is ignored.'),
+         ('Post', 'POST /repos/acme/pocketion/issues with title and body only (labels, assignees and milestone are dropped for non-maintainers). Button shows “Posting…”; a second tap is ignored.'),
          ('Failures', 'Offline or 5xx: “Nothing was posted”, Try again. Timeout after sending: “It may have posted” plus a Check on GitHub link before Try again. 401: Connect again. 403 or secondary rate limit: “GitHub asked us to slow down, try in a minute.” 410: “Issues are off for this repo”, Copy report.'),
-         ('Browser fallback', 'Open in browser instead = github.com/venciallee/PocketIon/issues/new?title=…&body=… (same text). If the URL is too long (GitHub answers 414), open with the title only and copy the body. Used when the user doesn’t want to connect, too.'),
+         ('Browser fallback', 'Open in browser instead = github.com/acme/pocketion/issues/new?title=…&body=… (same text). If the URL is too long (GitHub answers 414), open with the title only and copy the body. Used when the user doesn’t want to connect, too.'),
          ('Entry points', '/feedback in any composer · Settings › System › Help & feedback › Report an issue (replaces opening the issues page). Nothing else, no shake-to-report.'),
          ('Synthetic data', 'Boards, tests and fixtures use placeholders only (@alex-dev, #142, iPhone 16, PI-STREAM-RESET). Never real handles, hosts, paths or conversation titles (AGENTS.md).'),
          ('Sizes', 'iOS sheet: 34 pt radius, 18 pt padding, title 19/700, groups 20 pt radius, rows 15/600 + 12.5, Post 50 pt. Android: M3 bottom sheet 28 dp, outlined fields, segmented button 40 dp, filled button 56 dp.')]

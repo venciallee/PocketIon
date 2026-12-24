@@ -1,0 +1,481 @@
+<!-- Made from specs/ue/ue-spec.json by scripts/render-ue-spec.py. Don't edit: change the JSON and run the script. -->
+<!-- doc-hygiene-allow-long: generated from ue-spec.json, one place to look up every value and rule -->
+
+# The design standard
+
+For everyone who draws or builds PocketIon, people and agents. Read this before any change to what the app shows. The pictures are in `docs/ue/system`: `v2-ds-standard` (sizes, colours, states), `v2-ds-parts` (parts), `v2-ds-interaction` (how it behaves, words), `v2-ds-sheets` (popups), `v2-ds-composer-model` (the composer), `v2-ds-chat-render` (what a reply can hold).
+
+## What wins
+
+In this order, when two disagree:
+
+1. **The platform.** What iOS, Android or watchOS has, we use as it is: bars, menus, sheets, alerts, gestures, text sizes, haptics. It wins on how things work and on access.
+2. **This standard.** Words, colours, states, sizes, and which part is for what. It wins on what things say and mean.
+3. **The page.** Puts parts together. It brings no size, no colour, no word and no part of its own.
+
+iPhone, Android and Watch say and mean the same. They don’t have to look the same.
+
+|  | iPhone | Android | Apple Watch |
+|---|---|---|---|
+| Material | Liquid Glass for bars and what floats. Content is plain | Material 3 Expressive, tonal surfaces, no glass | Black, one grey for shapes |
+| Back | 44 circle on the left, swipe from the edge | Arrow, and the system’s back gesture | The system’s |
+| Menu, sheet, alert | Menu, .sheet, .alert | DropdownMenu, ModalBottomSheet, AlertDialog | A full page |
+| Least you can touch | 44 | 48 | 44, never under 28 |
+| Large text | Dynamic Type, up to 200 % | sp, up to 200 % | Up to 140 % |
+| The main action | One solid button; in a bar on the right | One filled button | Double tap does it |
+| Motion | The system’s springs | Material’s motion scheme | The system’s |
+
+[Apple, Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines) · [Apple, Designing for watchOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos) · [Android, Material 3 in Compose](https://developer.android.com/develop/ui/compose/designsystems/material3) · [Android, haptics](https://developer.android.com/develop/ui/views/haptics/haptics-principles)
+
+## When the design changes
+
+| What changes | Where it is changed | What follows by itself | What is left to do |
+|---|---|---|---|
+| A colour, a size, a word, a time, how long something waits | One line in ue-spec.json | Swift, Kotlin, their tests, this text, the boards | Look at the pictures |
+| How a part looks or behaves | Its one component on each platform | Every page that uses it | Look at the pictures |
+| A new state of a conversation | states in ue-spec.json | Its colour and word. The compiler names every place that has to know it | Those places |
+| What a page does | The page, from a board and a prompt | Nothing | Write it. It is made of the parts that are there |
+| A part that doesn’t exist yet | Here first, then one component on each platform | Nothing | Only if no part fits, and it is used in two places or more |
+
+`python3 scripts/render-ue-spec.py` after a change to `specs/ue/ue-spec.json`. CI runs it with `--check`, and `verification/verify_ui_standard.py` counts what is still made by hand: the count only goes down.
+
+Before a design or a change goes out:
+
+- Which rule of the platform is it? Say it, with the link
+- Which parts is it made of? A new one needs its reason
+- iPhone, Android and, if it is there, the Watch. Light and dark
+- Nothing stored, much stored, failed, the computer offline
+- Text at 200 %, read aloud, Reduce Motion
+- English and Chinese, with the longest words
+- Changed a rule? Then ue-spec.json is in the same change
+
+## Parts
+
+A page is made of these. Each has one component on each platform; a second one for the same use is a mistake.
+
+### Page
+
+Everything that fills the screen. Top bar, content 16 from the edges, one thing pinned at the bottom.
+
+- The content runs under the bars, never under a control
+- On open it shows what the phone has stored, then what is new
+- One solid button per page
+
+iPhone `NavigationStack with PocketIonPageBar` · Android `Scaffold with PocketIonTopAppBar` · Watch NavigationStack
+
+### Top bar
+
+Where you are, and the way back. Left: back, or the sidebar on Home. Title. Right: at most two, the last one is ••• if there is more.
+
+- The title is in the bar, one line, 28 bold on iPhone, 22 on Android
+- Never a word that says Back or Close
+- A state of the page belongs in a banner, not in the bar. The computer’s capsule is the one exception
+
+iPhone `PocketIonPageBar` · Android `PocketIonTopAppBar` · Watch navigationTitle
+
+### Computer
+
+Which computer, and how it is. Mark, name, state, arrow. Tap to pick another.
+
+- A dot is how it is, a ring is trying, a halo is connected and catching up
+- What is over in 2 s isn’t shown. After that it says Syncing, after 10 s and a failed check Delayed
+- Delayed never goes back to Syncing. A word goes when it has been Online for 2 s
+- Offline and the ring don’t wait
+- The name stays in its place, only the word changes. Without room the name gets shorter, the state never
+
+iPhone `PocketIonGlassHostPillLabel` · Android `PocketIonHostPill` · Watch A line under the title, after the same waits
+
+### Composer
+
+Saying something to the agent, on Home and in a conversation. Text, + and the model on the left, send on the right. What waits for you docks on top of it.
+
+- One line when empty, grows to 6, then scrolls
+- Send, stop and speak are one button in one place, always inside the box
+- The + and that button never move: the text goes up a line, the model’s capsule takes its place
+- The microphone is as big, as heavy and as dark as the +
+- What you add, a command, a skill, a file, is a grey chip without a border. In a sent message it is part of the sentence: its glyph and its name, no box. The colour is only in the glyph
+- What you typed is never lost: not when sending fails, not when you leave
+
+iPhone `PocketIonComposerChromeContainer` · Android `PocketIonComposerChrome` · Watch Hold to speak
+
+### Row and box
+
+Lists, settings, anything you pick from. Icon, title, second line, one thing on the right.
+
+- The whole row can be tapped
+- One thing on the right: a time, a value, a switch or an arrow
+- The state is said in the second line, first
+- In the sidebar a name starts where the words it belongs to start: 16 under a section title, 62 under a project
+
+iPhone `PocketIonListRow in PocketIonGroupedCard` · Android `PocketIonListRow in PocketIonGroupedCard` · Watch WatchTheme’s shapes
+
+### Button
+
+Doing something. One or two words that say what happens, or a glyph everyone knows.
+
+- One solid button per page, never for something that deletes
+- Works on it: the ring takes the place of the glyph, the button keeps its size
+- Can’t be used now: say why beside it, don’t only grey it out
+
+iPhone `PocketIonCapsuleButton, AntigravityGlassIconButton` · Android `PocketIonPrimaryButton, PocketIonSecondaryButton, PocketIonTextActionButton, PocketIonTopBarIconButton` · Watch WatchTheme’s shapes
+
+### Popup
+
+Something on top of the page. Which one is for what: v2-ds-sheets. Eight kinds, one frame each, every number in PocketIonPopupSpec.
+
+- The mildest kind that does the job
+- A sheet never opens another sheet
+
+iPhone `PocketIonModalSheet and the seven others` · Android `The same names` · Watch A full page
+
+### Loading
+
+It isn’t here yet. Grey bars, a ring, or a bar with a share. One of them.
+
+- Something stored: show it. After 2 s the computer’s capsule says Syncing
+- Nothing stored, from the network: grey bars in the shape of what comes
+- One thing works: a ring in its place
+- A share is known: a bar with the number
+- Never two at once, never over the whole screen, never the word Loading
+
+iPhone `PocketIonSkeletonRow, PocketIonRingSpinner` · Android `PocketIonSkeletonListCard, PocketIonBrandRingSpinner` · Watch The text itself says it
+
+### Nothing here, or it failed
+
+A page or a box with nothing to show. Icon, one line that says it, one line that says what to do, one button.
+
+- Empty: say what will be here and how it gets here
+- Search: No matches for “…”, and the way back to everything
+- Failed: what, why, and Retry. Next to what failed, not in an alert
+- If a part is there, show the part and one line about the rest
+
+iPhone `PocketIonStateCard` · Android `PocketIonStateCard` · Watch Two lines and one button
+
+### The mark
+
+PocketIon, and the state of a conversation. Ring, prompt, one dot.
+
+- Always blue and gold. The dot says the state
+
+iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPocketIonMark
+
+## Sizes
+
+| Distance | iPhone | Android | Name |
+|---|---|---|---|
+| Screen edge to anything | 16 | 16 | `Distance.edge` |
+| Edge of a box to what is in it, both sides | 16 | 16 | `Distance.inset` |
+| Icon to its text | 12 | 16 | `Distance.iconGap` |
+| Section title to its box, box to its note | 8 | 8 | `Distance.underTitle` |
+| Between sections | 20 | 20 | `Distance.section` |
+| Between things side by side | 8 | 8 | `Distance.inline` |
+| Title to its second line | 2 | 0 | `Distance.lines` |
+
+| Row | iPhone | Android | Name |
+|---|---|---|---|
+| Room for a row’s icon | 34 | 40 | `Row.slot` |
+| Row, one line | 52 | 56 | `Row.one` |
+| Row, two lines | 60 | 72 | `Row.two` |
+
+| Corner | iPhone | Android | Name |
+|---|---|---|---|
+| A box | 22 | 20 | `Corner.box` |
+| Between the rows of a box | 0 | 4 | `Corner.between` |
+| Picture, code block | 12 | 12 | `Corner.content` |
+| Code in a sentence | 5 | 4 | `Corner.inText` |
+| A sheet | 44 | 28 | `Corner.sheet` |
+
+| Button | iPhone | Android | Name |
+|---|---|---|---|
+| Full width, one per page | 50 | 56 | `Button.full` |
+| In a bar, a sheet’s header, on a page | 44 | 48 | `Button.bar` |
+| In a row or a card | 36 | 40 | `Button.row` |
+| Next to a list’s title, chips | 32 | 32 | `Button.chip` |
+
+| Icon | iPhone | Android | Name |
+|---|---|---|---|
+| In a line of text | 13 | 16 | `Icon.inline` |
+| In a tinted badge | 15 | 20 | `Icon.badge` |
+| In a row | 18 | 20 | `Icon.row` |
+| In a bar, in the composer | 20 | 24 | `Icon.bar` |
+
+| Composer | iPhone | Android | Name |
+|---|---|---|---|
+| One line | 50 | 56 | `Composer.height` |
+| Its corner, with one line and with more | 25 | 28 | `Composer.corner` |
+| Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
+| From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
+
+Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
+
+Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
+
+## Colours
+
+| Name | For | Light | Dark |
+|---|---|---|---|
+| canvas | The page | #F4F5F7 | #08090A |
+| card | A box | #FFFFFF | #131416 |
+| bubble | Your message | #ECEEF1 | #18191B |
+| well | A field, a chip | #EEF0F3 | #1D1E20 |
+| code | Code | #F6F7F9 | #0B0C0E |
+| ink | Titles, reading | #0C0D10 | #F4F5F6 |
+| body | Long text | #2A2C31 | #D4D6DA |
+| secondary | Second line, section title | #55585F | #8B8D93 |
+| muted | Placeholder, arrow, disabled | #686B72 | #808288 |
+| blue | Opens something, the cursor, progress | #255CE6 | #8EB4FF |
+| amber | Needs you | #C27A0E text #8F5600 | #F2B866 |
+| emerald | Unread, online, added | #198754 text #157347 | #6FD8A6 |
+| coral | Failed, deletes | #CF372E text #C2352C | #F07167 text #F48A81 |
+
+Colour only with a reason from the last four. What is normal has none.
+
+## States of a conversation
+
+The first that is true. The same in lists, on the mark, in the island, on the Lock Screen, in widgets, on the Watch and in notifications.
+
+| State | Colour | Dot | Word |
+|---|---|---|---|
+| Needs you | amber | yes | Needs approval · 需要确认 |
+| Running | none | no | the step it is at |
+| Failed | coral | yes | Failed · 失败 |
+| Unread | emerald | yes | New reply · 新回复 |
+| Read | none | no | none |
+| Not connected | none | no | Not live · 未实时同步 |
+
+Not connected takes the place of Needs you and Running only, and makes the whole mark grey. The dot goes out when you open the conversation or mark it as read. Finished is not a state: it is unread, then read.
+
+## From a tap to its result
+
+| After |  | What happens |
+|---|---|---|
+| 100 ms | It answers the finger | The press shows. Nothing else moves. |
+| 300 ms | Quicker than this: show nothing | Then grey bars for a page, a ring for one thing. Content that is there stays. |
+| 2000 ms | Say what is going on | In words, with the name of the computer: Connecting to MacBook Pro. |
+| 10000 ms | Offer a way out | Cancel, or Retry. Leaving the page never stops the work. |
+| 500 ms | A ring that shows stays this long | So it never flickers. |
+
+| What happened | What you see | What you feel |
+|---|---|---|
+| It worked, and you can see it | The thing itself changes. Nothing else | Nothing |
+| It worked, and you can’t see it | A toast, one line: Archived. With Undo if there is one | Nothing |
+| It worked, after you waited | The thing changes, or a toast | Success |
+| It failed | What it was before comes back. One line where you are, with Retry | Error |
+| It is still on its way | It counts as done here. If it fails later, it comes back and says so | Nothing |
+| The computer isn’t there | What is stored stays. What needs the computer says so in place. A message waits and is sent later | Nothing |
+
+A toast stays 2 s, with a button 3 s.
+
+### Ask first, or undo
+
+| When | What | For example |
+|---|---|---|
+| You can undo it | Do it at once. A toast with Undo | Archive, Pin, Mark as read |
+| You can’t undo it, and you may not expect it | Ask first, with the system’s alert. The button names the act: Delete | Delete a conversation, remove a computer, revert a file |
+| You asked for just that | Don’t ask again | Stop, Sign out with nothing unsent |
+| The agent wants to do it | The panel on the composer: Allow or Deny. Risky ones say why | Commands, files outside the project |
+
+### Under the finger
+
+| When | iPhone | Android | Apple Watch |
+|---|---|---|---|
+| A tap on a button, a row, a link | none | none | none |
+| Another value: a switch, a segment, a step of a slider | selection | SEGMENT_TICK, TOGGLE_ON, TOGGLE_OFF | click |
+| Send, stop, speaking starts or ends | impact, light | VIRTUAL_KEY | start, stop |
+| It worked, after you waited | success | CONFIRM | success |
+| It failed | error | REJECT | failure |
+| Something needs you while the app is open | warning | none, the notification does it | notification |
+
+One per act. The system adds its own for a long press and the edge of a list. Off when the phone’s haptics are off.
+
+| Press | Scale | Opacity |
+|---|---|---|
+| A button | 0.97 | 0.88 |
+| A row, a box | 1 | 0.88 |
+
+That is iPhone. Android has the ripple.
+
+### Gestures
+
+|  |  |
+|---|---|
+| Tap | Opens it, or does what the button says |
+| Touch and hold | The same menu as •••. In text: select |
+| Swipe from the edge | Back. Never anything else |
+| Pull down | Asks the computer again. Only in lists that come from it |
+| Swipe down on a sheet | Closes it. Not once something is typed |
+| Pinch, two taps | Pictures and diagrams only |
+| The rule | Nothing can be done by a gesture alone. There is always something to tap |
+
+## For everyone
+
+|  |  |
+|---|---|
+| Large text | Every page works at 200 %: rows grow, two columns become one, nothing is cut off that isn’t cut off at 100 % |
+| Read aloud | Say the thing, its state, then what a tap does. A picture without meaning is silent. Times are said in full: 5 minutes ago |
+| Colour | Never alone: a word, a glyph or a number says the same. Text 4.5 : 1 |
+| Reduce Motion | Fades of 200 ms, or nothing. Nothing turns, nothing flies |
+| Touch | 44 on iPhone and Watch, 48 on Android, also when the picture is smaller |
+
+## Motion
+
+|  |  |
+|---|---|
+| The system first | Pages, sheets, menus and alerts move the way the platform moves them. The springs here are for what we draw |
+| What moves | Position, size and opacity. No blur, no shadow, no colour that runs |
+| How long | 500 ms at most. Launch is the one exception: 1 s, once |
+| Nothing waits for it | What moves can be tapped, and the next change starts from where it is |
+| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo |
+
+| Spring | Response | Damping | Android | Name |
+|---|---|---|---|---|
+| A button goes in and out | 0.2 s | 1 | fastSpatial | `Motion.Spring.press` |
+| Something opens in its place | 0.32 s | 0.9 | defaultSpatial | `Motion.Spring.open` |
+| It closes again | 0.24 s | 1 | fastSpatial | `Motion.Spring.close` |
+| The composer grows by a line | 0.25 s | 1 | fastSpatial | `Motion.Spring.composer` |
+| A capsule gets wider or narrower | 0.32 s | 0.9 | the same | `Motion.Spring.width` |
+| Home comes from 90 % to its size | 0.6 s | 0.8 | the same | `Motion.Spring.home` |
+| An icon lands in its row | 0.36 s | 0.55 | the same | `Motion.Spring.icon` |
+| The dot lights up in the island | 0.35 s | 0.5 | the same | `Motion.Spring.dot` |
+
+| Curve | x1, y1, x2, y2 | Name |
+|---|---|---|
+| The ring goes round once | 0.65, 0, 0.35, 1 | `Motion.Curve.turn` |
+| The ring opens | 0.4, 0.2, 0.25, 1 | `Motion.Curve.widen` |
+| It turns on while it opens | 0.2, 0.6, 0.2, 1 | `Motion.Curve.away` |
+| The ring of the mark on Home finds its place | 0.2, 0.6, 0.1, 1 | `Motion.Curve.settle` |
+
+| Base |  | Name |
+|---|---|---|
+| What was grey bars becomes content. Also everything under Reduce Motion | 200 ms | `Motion.Base.fade` |
+| A toast and suggestions come up by | 8 | `Motion.Base.rise` |
+
+| Word |  | Name |
+|---|---|---|
+| The old word goes up by, the new one comes from below by | 6 | `Motion.Word.rise` |
+| The old one fades out | 120 ms | `Motion.Word.leave` |
+| The new one starts | 60 ms | `Motion.Word.after` |
+| The new one fades in | 200 ms | `Motion.Word.enter` |
+
+| Computer |  | Name |
+|---|---|---|
+| The dot from one colour to the next | 300 ms | `Motion.Computer.colour` |
+| The dot becomes a ring | 200 ms | `Motion.Computer.dotToRing` |
+| The arc grows to a full circle and turns green | 220 ms | `Motion.Computer.ringGrow` |
+| Then it shrinks into the dot | 180 ms | `Motion.Computer.ringShrink` |
+| The halo breathes in | 900 ms | `Motion.Computer.haloIn` |
+| The halo breathes out | 900 ms | `Motion.Computer.haloOut` |
+| It closes from where it is | 250 ms | `Motion.Computer.haloClose` |
+| The halo across, at its largest | 24 | `Motion.Computer.halo` |
+| Its size at its smallest | 60 % | `Motion.Computer.haloScale` |
+| Its opacity at its smallest | 25 % | `Motion.Computer.haloLow` |
+| Its opacity at its largest | 95 % | `Motion.Computer.haloHigh` |
+| Breaths, at least | 1 | `Motion.Computer.haloLeast` |
+| Breaths, at most. After that only the word stays | 10 | `Motion.Computer.haloMost` |
+
+| Launch |  | Name |
+|---|---|---|
+| The ring comes off, if the stored data is there | 300 ms | `Motion.Launch.go` |
+| It comes off in any case | 800 ms | `Motion.Launch.latest` |
+| One more round while it waits | 900 ms | `Motion.Launch.round` |
+| The first round ends this much after go | 60 ms | `Motion.Launch.turnAfter` |
+| The mark is pressed | 240 ms | `Motion.Launch.press` |
+| to | 90 % | `Motion.Launch.pressScale` |
+| The ring opens to past the corners | 700 ms | `Motion.Launch.widen` |
+| and turns on by | 200° | `Motion.Launch.turnMore` |
+| It ends this far past a corner | 24 | `Motion.Launch.beyond` |
+| Its line ends at | 1.5 | `Motion.Launch.line` |
+| Inside, Home is clear up to this part of the ring | 84 % | `Motion.Launch.holeClear` |
+| The same when phone and app differ in light and dark | 97.5 % | `Motion.Launch.holeClearOther` |
+| The launch colour inside the ring starts to fade, from go | 160 ms | `Motion.Launch.colourFrom` |
+| and is gone | 320 ms | `Motion.Launch.colourTo` |
+| The prompt gets small and fades, from go | 120 ms | `Motion.Launch.promptOut` |
+| The words fade, from go | 140 ms | `Motion.Launch.wordsOut` |
+| Home starts to grow, from go | 100 ms | `Motion.Launch.homeAfter` |
+| from | 90 % | `Motion.Launch.homeScale` |
+| The ring of the mark on Home starts to turn, from go | 100 ms | `Motion.Launch.badgeAfter` |
+| and takes | 800 ms | `Motion.Launch.badge` |
+| A dot that goes round on the ring, across | 8 | `Motion.Launch.ion` |
+| Dots at most | 4 | `Motion.Launch.ionMost` |
+| The computer’s dot starts to grow | 40 ms | `Motion.Launch.ionFrom` |
+| and is there | 180 ms | `Motion.Launch.ionTo` |
+| The others grow, from go | 110 ms | `Motion.Launch.ionIn` |
+| A dot that has landed swells once, to | 1.5 × | `Motion.Launch.swell` |
+| in | 260 ms | `Motion.Launch.swellTime` |
+| An icon that lands springs up from | 35 % | `Motion.Launch.iconScale` |
+| Opened on another page, or Reduce Motion: the launch screen fades | 200 ms | `Motion.Launch.fade` |
+
+| SignIn |  | Name |
+|---|---|---|
+| The cover comes and goes | 200 ms | `Motion.SignIn.cover` |
+| The ring of the mark, one round | 900 ms | `Motion.SignIn.round` |
+| Then it says Still opening | 5000 ms | `Motion.SignIn.still` |
+| On the relay page without cookies: show the page | 3000 ms | `Motion.SignIn.stuck` |
+| Signed in and not through: Continue | 6000 ms | `Motion.SignIn.button` |
+
+| Island |  | Name |
+|---|---|---|
+| The old ring, dot and right side fade out | 120 ms | `Motion.Island.leave` |
+| Pieces of the new ring | 24 | `Motion.Island.pieces` |
+| From one piece to the next | 30 ms | `Motion.Island.step` |
+| One piece fades in | 160 ms | `Motion.Island.piece` |
+| The whole ring comes over them | 800 ms | `Motion.Island.whole` |
+| and fades in | 200 ms | `Motion.Island.wholeIn` |
+| The dot and the right side come | 840 ms | `Motion.Island.dot` |
+| The dot from | 20 % | `Motion.Island.dotScale` |
+| The right side fades in | 200 ms | `Motion.Island.rightIn` |
+| All of it | 1200 ms | `Motion.Island.all` |
+
+## Words
+
+|  |  |
+|---|---|
+| Buttons | One or two words, the act itself: Retry, Delete. Not OK, not Yes |
+| Sentences | Short. The thing first, then what is with it. No full stop in one line |
+| Failed | Couldn’t + what + why, then what you can do. No code, no HTTP |
+| Capitals | The first word only. Names keep theirs: Remote Control, MacBook Pro |
+| Chinese | A space between Chinese and Latin letters or numbers. Names from Antigravity stay English |
+| Names | The computer, project and conversation by their own name when there is one |
+
+| Say | 说 | It is | Not |
+|---|---|---|---|
+| computer | 电脑 | What Antigravity runs on. The cloud one is called Cloud, 云端 | host, PC, desktop, machine · 主机, 桌面端, 宿主 |
+| conversation | 对话 | You and the agent, from the first message on | chat, session, thread · 会话, 聊天 |
+| agent, subagent | Agent、子 Agent | Who works for you | worker, assistant · 代理, 智能体 |
+| project | 项目 | The folder or repository it works in | workspace · 工作区 |
+| artifact | 产物 | What the agent made for you to look at | output, deliverable |
+| automation | 自动化 | A prompt that runs on a schedule | scheduled task · 定时任务 |
+
+| Button, state |  | When | Not |
+|---|---|---|---|
+| Retry | 重试 | The button that does it again | Try again |
+| Allow | 允许 | Lets the agent do this one thing | Accept, Yes |
+| Approve all | 全部批准 | Lets it do all that waits in the list | Allow all |
+| Deny | 拒绝 | Doesn’t let it | Reject, Decline |
+| Stop | 停止 | Ends what runs | Cancel, Abort |
+| Cancel | 取消 | Closes, nothing has changed | Dismiss, Never mind |
+| Done | 完成 | Closes, what you changed is kept | OK, Finish |
+| Delete | 删除 | Gone everywhere, for good | Remove, Erase |
+| Remove | 移除 | Gone from this app, still there on the computer | Delete |
+| Undo | 撤销 | Takes back what you just did | Restore |
+| Online | 在线 | The computer can be reached | Connected |
+| Offline | 离线 | It can’t | Disconnected, Unavailable |
+| Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
+| Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
+| Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
+| {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
+| No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+
+## Time and numbers
+
+| Where | English | 中文 |
+|---|---|---|
+| Alone, at the right of a row | now · 5m · 3h · Yesterday · 4d · Dec 19 | 刚刚 · 5 分钟前 · 3 小时前 · 昨天 · 4 天前 · 12月19日 |
+| In a line with other words | just now · 5m ago · 3h ago · yesterday · 4d ago · Dec 19 | the same |
+| Read aloud | just now · 5 minutes ago · 3 hours ago · yesterday · 4 days ago · December 19 | the same |
+| While it runs | 0:42 · 6:12 · 1:04:09 | the same |
+| How long it took | 42s · 6m · 1h 4m | 42 秒 · 6 分钟 · 1 小时 4 分钟 |
+| Counts | 4/7 · 99+ · +128 −14 | the same |
+
+Hours while it is the same day or less than 12 hours ago. Yesterday is the day before today, not 24 hours. From the 7th day on it is a date, with the year if it isn’t this one. Made when it is shown, from the time itself, so it never gets old.

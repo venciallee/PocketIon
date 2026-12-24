@@ -63,7 +63,7 @@ def run_stream(plat, bottom=300, extra=()):
 
 
 def ios_composer(text, chips_html='', bottom=28, focused=True, send='send'):
-    sendb = (f'<button aria-label="Send" style="width: 38px; height: 38px; border-radius: 19px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center">{ic("up", 19, sw=2.5)}</button>' if send == 'send'
+    sendb = (f'<button aria-label="Send" style="width: 38px; height: 38px; border-radius: 19px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center">{ic("up", 20, sw=2.4)}</button>' if send == 'send'
              else f'<button aria-label="Stop agent" style="width: 38px; height: 38px; border-radius: 19px; {glass_in(th)}; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: {CO}"></span></button>')
     chips_row = f'<div style="display: flex; gap: 6px; padding: 0 6px">{chips_html}</div>' if chips_html else ''
     return f'''<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; border-radius: 29px; padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; z-index: 3; {glass(th)}; {"border-color: rgba(255,255,255,0.22);" if focused else ""}">
@@ -76,13 +76,8 @@ def ios_composer(text, chips_html='', bottom=28, focused=True, send='send'):
 
 
 def and_composer(text, chips_html='', bottom=24, send='send'):
-    sendb = (f'<button aria-label="Send" style="width: 48px; height: 48px; border-radius: 16px; background: {t["cta_bg"]}; color: {t["cta_fg"]}; display: flex; align-items: center; justify-content: center; flex: none">{ic("up", 22, sw=2.4)}</button>' if send == 'send'
-             else f'<button aria-label="Stop agent" style="width: 48px; height: 48px; border-radius: 16px; background: {A_HI}; display: flex; align-items: center; justify-content: center; flex: none"><span style="width: 14px; height: 14px; border-radius: 4px; background: {CO}"></span></button>')
-    chips_row = f'<div style="display: flex; gap: 8px; padding: 4px 8px 0">{chips_html}</div>' if chips_html else ''
-    return f'''<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; display: flex; align-items: flex-end; gap: 8px">
-      <div style="flex: 1; border-radius: 28px; background: {A_HI}; padding: 8px 4px 4px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; border: 2px solid #8EB4FF">
-        {chips_row}<div style="padding: 6px 12px; font-size: 16px; line-height: 1.4">{text}</div>
-        <div style="display: flex; align-items: center; gap: 4px">{A.icon_btn(ic('plus', 22, sw=2), 'Add context and permissions', 'v2-and-add-context.dc.html')}{A.model_chip_m3()}<span style="flex: 1"></span></div></div>{sendb}</div>'''
+    chips_row = f'<div style="display: flex; gap: 8px; padding: 0 12px">{chips_html}</div>' if chips_html else ''
+    return A.input_bar_idle(text=text, top=chips_row, bottom=bottom, act=send).replace('box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">', 'box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; border: 2px solid #8EB4FF">', 1)
 
 
 def file_chip(name, key, plat):
@@ -190,7 +185,7 @@ B({'id': 'chat-menu', 'name': 'Conversation options (•••)', 'custom': chat
 
 # ================================================================== 2 · Long command: collapsed / expanded
 LONG_CMD = [
-    'docker run --rm --network host \\', '  -v "$PWD/loadtest:/work" -w /work \\', '  -e TARGET=https://staging.ledger.internal \\',
+    'docker run --rm --network host \\', '  -v "$PWD/loadtest:/work" -w /work \\', '  -e TARGET=https://staging.ledger.example \\',
     '  -e TENANTS=acme,globex,initech,umbrella \\', '  ghcr.io/acme/vegeta:12.12 \\', '  sh -c \'for t in $TENANTS; do', '    echo "POST $TARGET/transfers" |',
     '      vegeta attack -rate=2000/s -duration=30s \\', '        -header "X-Tenant: $t" |', '      vegeta report -type=hist[0,2ms,5ms,10ms];',
     '  done\' && rm -rf ./loadtest/tmp', '# 4 tenants × 60k requests']
@@ -239,10 +234,8 @@ def command_detail(plat):
     Read-only, one action (Copy). Approving never happens here: the approval panel already shows the whole
     command, so there is no "details" step, no host / reason cards, no Face ID."""
     ios = plat == 'ios'
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True) if ios else A.icon_btn(ic('close', 22, sw=2), 'Close')
-    head_ = (f'<div style="display: flex; align-items: flex-start; gap: 12px"><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">'
-             f'<span style="font-size: {17 if ios else 20}px; font-weight: {600 if ios else 400}; line-height: 1.3">Ran the load test for all four tenants</span>'
-             f'<span style="font-size: 13px; color: {t["sec"]}">Finished in 2m 4s</span></span>{close}</div>')
+    head_ = (sheet_top(th, plat, 'Command') + f'<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: {600 if ios else 400}; line-height: 1.3">Ran the load test for all four tenants</span>'
+             f'<span style="font-size: 13px; color: {t["sec"]}">Finished in 2m 4s</span></span>')
     code = (f'<div style="border-radius: 14px; background: {t["code"]}; padding: 10px 12px; {MONO}; font-size: 12px; line-height: 1.55; color: {t["body"]}; '
             f'white-space: pre-wrap; overflow-wrap: anywhere">' + '\n'.join(LONG_CMD) + '</div>')
     out = (f'<div style="padding: 0 2px; {MONO}; font-size: 11px; line-height: 1.6; color: {t["sec"]}; white-space: pre; overflow: hidden">' + '\n'.join(CMD_OUT) + '</div>')
@@ -313,18 +306,18 @@ def wave(n=44, color=None, h=36):
 def voice(plat):
     transcript = f'Use one thousand per second instead, staging is smaller than <span style="color: {t["sec"]}">prod and</span><span style="display: inline-block; width: 2px; height: 19px; background: {t["ink"]}; vertical-align: -3px; margin-left: 1px"></span>'
     if plat == 'ios':
-        bar = f'''<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; border-radius: 30px; padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; z-index: 3; {glass(th)}; border-color: rgba(255,255,255,0.22)">
-          <div style="padding: 0 10px; font-size: 16px; line-height: 1.4">{transcript}</div>
+        bar = f'''<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; border-radius: 25px; padding: 12px 6px 6px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; z-index: 3; {glass(th)}; border-color: rgba(255,255,255,0.22)">
+          <div style="padding: 0 9px; font-size: 16px; line-height: 1.4">{transcript}</div>
           <div style="display: flex; align-items: center; gap: 10px">
-            <button aria-label="Cancel recording" style="width: 40px; height: 40px; border-radius: 20px; background: {CHIP_BG}; display: flex; align-items: center; justify-content: center">{ic('close', 17, sw=2.4)}</button>
+            <button aria-label="Cancel recording" style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('close', 22, sw=2)}</button>
             {wave(30)}<span style="{MONO}; font-size: 13px; color: {t['sec']}; flex: none; margin-right: 2px">0:07</span>
-            <button aria-label="Stop and keep text" style="width: 40px; height: 40px; border-radius: 20px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: {t['cta_fg']}"></span></button></div></div>
+            <button aria-label="Stop and keep text" style="width: 36px; height: 36px; border-radius: 18px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: {t['cta_fg']}"></span></button></div></div>
           <div style="position: absolute; left: 0; right: 0; bottom: 178px; text-align: center; font-size: 12.5px; color: {t['sec']}; z-index: 3">On-device dictation · tap ■ to edit before sending</div>'''
         return mist(th, 150) + I.nav_chat(th) + I.status_strip(th, 'running') + run_stream('ios', 220) + bar
-    bar = f'''<div style="position: absolute; left: 12px; right: 12px; bottom: 24px; border-radius: 28px; background: {A_HI}; border: 2px solid #8EB4FF; padding: 12px 8px 8px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box">
-      <div style="padding: 0 10px; font-size: 16px; line-height: 1.4">{transcript}</div>
+    bar = f'''<div style="position: absolute; left: 12px; right: 12px; bottom: 24px; border-radius: 28px; background: {A_HI}; border: 2px solid #8EB4FF; padding: 14px 2px 2px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box">
+      <div style="padding: 0 12px; font-size: 16px; line-height: 1.4">{transcript}</div>
       <div style="display: flex; align-items: center; gap: 12px">{A.icon_btn(ic('close', 22, sw=2), 'Cancel recording')}{wave(40, '#8EB4FF')}<span style="{MONO}; font-size: 13px; color: {t['sec']}">0:07</span>
-      <button aria-label="Stop and keep text" style="width: 48px; height: 48px; border-radius: 16px; background: {t['cta_bg']}; display: flex; align-items: center; justify-content: center"><span style="width: 14px; height: 14px; border-radius: 4px; background: {t['cta_fg']}"></span></button></div></div>'''
+      <button aria-label="Stop and keep text" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center"><span style="width: 40px; height: 40px; border-radius: 20px; background: {t['cta_bg']}; display: flex; align-items: center; justify-content: center"><span style="width: 14px; height: 14px; border-radius: 4px; background: {t['cta_fg']}"></span></span></button></div></div>'''
     return head('and', 'running') + run_stream('and', 220) + bar
 
 
@@ -418,7 +411,7 @@ def queued_edit(plat):
     items = [P('Allowed. Running the load test against staging.', plat), toolrow(arc(th, 15), 'Load testing staging at 2000 rps…', '', plat),
              queued_bubble(QUEUE[0], plat), editing_bubble(QUEUE[1], plat), queued_bubble(QUEUE[2], plat), queued_caption(plat, 'Waits for your edit', send_now=False)]
     if plat == 'ios':
-        comp = ios_composer(Q_EDITED, edit_bar('ios')).replace(f'{ic("up", 19, sw=2.5)}', f'{ic("check", 19, sw=2.5)}').replace('aria-label="Send"', 'aria-label="Save"')
+        comp = ios_composer(Q_EDITED, edit_bar('ios')).replace(f'{ic("up", 20, sw=2.4)}', f'{ic("check", 19, sw=2.5)}').replace('aria-label="Send"', 'aria-label="Save"')
         return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', bottom=200) + comp
     comp = and_composer(Q_EDITED, edit_bar('and')).replace(f'{ic("up", 22, sw=2.4)}', f'{ic("check", 22, sw=2.4)}').replace('aria-label="Send"', 'aria-label="Save"')
     return head('and', 'running') + stream(items, 'and', bottom=210) + comp
@@ -455,7 +448,7 @@ def sheet_head(plat, tn, glyph, title, sub, right=''):
 
 
 def ios_sheet_shell(top, inner, label):
-    return (f'<section aria-label="{label}" style="position: absolute; left: 8px; right: 8px; bottom: 8px; top: {top}px; z-index: 4; border-radius: 44px; padding: 8px 18px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; {lg_sheet(th)}">'
+    return (f'<section aria-label="{label}" style="position: absolute; left: 8px; right: 8px; bottom: 8px; top: {top}px; z-index: 4; border-radius: 44px; padding: 6px 16px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; {lg_sheet(th)}">'
             f'<span aria-hidden="true" style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.28)"></span>{inner}</section>')
 
 
@@ -502,42 +495,7 @@ B({'id': 'image-preview', 'name': 'Image preview', 'custom': image_preview})
 # ================================================================== 10 · Activity center (Tasks / Swarm)
 # v3: this conversation's background tasks (long commands the agent left running, e.g. watching CI).
 # Opened from the line "2 tasks running ›" at the end of the turn; never shown as spinner rows in the steps.
-BG = [('Watching the iOS CI run', '3m', True), ('Watching the Android CI run', '3m', True), ('Watched the Go CI run', 'Passed · 4m', False)]
-
-
-def bg_row(plat, ttl, sub, running, href='#'):
-    ios = plat == 'ios'
-    lead = arc(th, 16) if running else ic('check', 16, t['muted'], 2.4)
-    if ios:
-        return (f'<a href="{href}" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px 0 16px; text-decoration: none">'
-                f'<span style="width: 22px; display: flex; justify-content: center; flex: none">{lead}</span>'
-                f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; color: {t["ink"] if running else t["sec"]}">{ttl}</span>'
-                f'<span style="font-size: 13px; color: {t["sec"]}">{sub}</span></span>{ic("chev_r", 16, t["muted"], 2.2)}</a>')
-    return (f'<a href="{href}" style="display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 0 16px; text-decoration: none; color: {t["ink"]}">'
-            f'<span style="width: 24px; display: flex; justify-content: center; flex: none">{lead}</span>'
-            f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; color: {t["ink"] if running else t["sec"]}">{ttl}</span>'
-            f'<span style="font-size: 14px; color: {t["sec"]}">{sub}</span></span>{ic("chev_r", 20, t["sec"], 2)}</a>')
-
-
-def bg_tasks(plat):
-    """Tasks sheet: running first (spinner, what it is doing, how long), then finished (grey ✓, result).
-    Tap a task: its live output. Swipe left (iOS) / long-press (Android) on a running task: Stop."""
-    ios = plat == 'ios'
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True) if ios else A.icon_btn(ic('close', 22, sw=2), 'Close')
-    head_ = (f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; font-size: {17 if ios else 22}px; font-weight: {600 if ios else 400}">Tasks</span>{close}</div>')
-    href = f'v2-{plat}-bg-task-output.dc.html'
-    div_ = f'<div style="height: 1px; background: {t["hair"]}; margin-left: {50 if ios else 56}px"></div>'
-    run = div_.join(bg_row(plat, a, b, c, href) for a, b, c in BG if c)
-    done = div_.join(bg_row(plat, a, b, c, href) for a, b, c in BG if not c)
-    card = (lambda x: f'<div style="border-radius: 18px; {lg_card(th)}; overflow: hidden">{x}</div>') if ios else (lambda x: f'<div style="border-radius: 20px; background: #26272A; overflow: hidden">{x}</div>')
-    eb = lambda x: f'<span style="padding: 0 4px; font-size: 13px; font-weight: 600; color: {t["sec"]}">{x}</span>'
-    inner = head_ + eb('Running · 2') + card(run) + eb('Finished') + card(done)
-    if ios:
-        return ios_page_behind(th, 'chat') + ios_sheet_shell(380, inner, 'Tasks')
-    return head('and', None) + run_stream('and', 120) + scrim(0.4) + and_sheet_shell(420, inner, 'Tasks')
-
-
-B({'id': 'activity', 'name': 'Tasks (background)', 'custom': bg_tasks})
+# the tasks sheet is drawn in v2_popups.py
 
 BG_CMD = 'gh run watch 1204 --interval 45'
 BG_OUT = ['$ gh run watch 1204 --interval 45', 'Refreshing run status every 45 seconds. Press Ctrl+C to quit.', '',
@@ -608,16 +566,15 @@ B({'id': 'activity-swarm', 'name': 'Activity · Swarm', 'kind': 'sheet', 'title_
 def side_question(plat):
     """/btw: ask something without stopping the agent. A plain sheet: title, the answer, one action, the input."""
     ios = plat == 'ios'
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True) if ios else A.icon_btn(ic('close', 22, sw=2), 'Close')
-    head_ = f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; font-size: {17 if ios else 20}px; font-weight: {600 if ios else 400}">Side question</span>{close}</div>'
+    head_ = sheet_top(th, plat, 'Side question')
     qa = (bub('What’s vegeta’s default request timeout?', plat)
           + f'<p style="margin: 0; font-size: {15 if ios else 16}px; line-height: 1.5; color: {t["body"]}">It’s <b style="color: {t["ink"]}">30 s</b> (<code style="{MONO}; font-size: 13px; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08)">-timeout=30s</code>). For a 5 ms p99 target, set <b style="color: {t["ink"]}">1 s</b> so stuck requests fail fast.</p>')
     pill_bg = glass_in(th) if ios else 'background: #2E3033;'
     acts = f'<div style="display: flex"><button style="display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 13.5px; font-weight: 600; {pill_bg}">{ic("up", 15, sw=2.4)}Add to chat</button></div>'
     if ios:
-        comp = f'<div style="margin-top: auto; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 4px; padding: 0 5px 0 16px; {glass_in(th)}"><span style="flex: 1; font-size: 15.5px; color: {t["muted"]}">Ask without stopping the agent</span><span style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("mic", 20)}</span></div>'
+        comp = f'<div style="margin-top: auto; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 16px; {glass_in(th)}"><span style="flex: 1; font-size: 16px; color: {t["muted"]}">Ask without stopping the agent</span><span style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}">{ic("mic", 24, sw=2)}</span></div>'
     else:
-        comp = f'<div style="margin-top: auto; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 20px; background: #2E3033"><span style="flex: 1; font-size: 16px; color: {t["muted"]}">Ask without stopping the agent</span>{A.icon_btn(ic("mic", 22), "Voice input", extra="color: " + t["sec"])}</div>'
+        comp = f'<div style="margin-top: auto; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 16px; background: #2E3033"><span style="flex: 1; font-size: 16px; color: {t["muted"]}">Ask without stopping the agent</span>{A.icon_btn(ic("mic", 24, sw=2), "Voice input", extra="color: " + t["ink"])}</div>'
     inner = head_ + qa + acts + comp
     if ios:
         return ios_page_behind(th, 'chat') + ios_sheet_shell(478, inner, 'Side question')
@@ -693,16 +650,16 @@ new_tag = f'<span style="height: 20px; padding: 0 7px; border-radius: 6px; borde
 done_btn = '<button style="height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500">Done</button>'
 catalog_note = (f'<div role="status" style="display: flex; align-items: center; gap: 10px; margin: 0 4px; font-size: 13px; line-height: 1.4; color: {t["sec"]}">{fi("info", 16, t["muted"])}'
                 '<span>Showing default catalog · Tap Refresh to sync account models</span></div>')
-model_head = (f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600">Gemini 4 Neon{new_tag}</span>'
+model_head = (f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600">Quill 4 Pro{new_tag}</span>'
               f'<span style="font-size: 13px; color: {t["sec"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Default frontier reasoning · 512K context</span></span>{ic("check", 22, sw=2.6)}</div>')
 
 B({'id': 'model', 'name': 'Model & mode', 'plats': ('and',), 'kind': 'sheet', 'title_text': 'Model',
-   'sheet': {'and_top': 48, 'and_right': A.icon_btn(ic('refresh', 21, sw=2), 'Refresh models') + done_btn, 'backdrop': 'chat'},
+   'sheet': {'and_top': 72, 'and_right': A.icon_btn(ic('refresh', 21, sw=2), 'Refresh models'), 'backdrop': 'chat'},
    'blocks': [('html', catalog_note),
               ('group', [(('badge', 'blue', 'sparkle'), 'Orchestrator', 'Splits work across agents', ('switch', False, 'm-orch'))]),
-              ('card', [('html', model_head), ('seg', ['Low', 'Medium', 'High', 'Extra High'], 3)]),
-              ('group', [(None, 'Gemini 4 Carbon', 'Strongest long-horizon coding and research', None), (None, 'Gemini 4 Argon', 'High-depth architecture & multi-file debugging', None),
-                         (None, 'Gemini 4 Hydrogen', 'Fast, dependable coding & agentic execution', None), (None, 'Claude Opus 5.5', 'Frontier reasoning for complex architecture', None),
+              ('card', [('html', model_head), ('seg', ['Low', 'Medium', 'High', 'Extra High'], 2)]),
+              ('group', [(None, 'Quill 4 Flash', 'Strongest long-horizon coding and research', None), (None, 'Quill 4 Nano', 'High-depth architecture & multi-file debugging', None),
+                         (None, 'Quill 4 Lite', 'Fast, dependable coding & agentic execution', None), (None, 'Marble 5 Large', 'Frontier reasoning for complex architecture', None),
                          (None, f'<span style="color: {t["sec"]}">More models</span>', None, ('html', ic('chev_d', 20, t['sec'], 2.2)))]),
               ('tiles', [('neutral', 'clock', '48%', 'Weekly quota'), ('neutral', 'bolt', '2 h', 'Resets in')])]})
 
@@ -719,8 +676,8 @@ B({'id': 'permissions', 'name': 'Permission preset', 'plats': ('and',), 'kind': 
    'sheet': {'and_top': 474, 'right': 'close', 'backdrop': 'chat'},
    'blocks': [('html', lambda p: '<div aria-hidden="true" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 0 4px">' + ''.join(f'<span style="height: 4px; border-radius: 2px; background: {tone(th, k)}"></span>' for k in ('emerald', 'blue', 'amber')) + '</div>'),
               ('group', [(('badge', 'emerald', 'eye'), 'Request Review', 'Every command requires approval', 'check', True),
-                         (('badge', 'blue', 'shield_check'), 'Auto', 'Sandboxed · safe commands auto-evaluated', None),
-                         (('badge', 'amber', 'shield_alert'), 'Turbo', 'Run all commands without restrictions.', ('tone', 'High risk', 'amber'))]),
+                         (('badge', 'blue', 'shield_check'), 'Auto', 'Sandboxed · runs safe commands', None),
+                         (('badge', 'amber', 'shield_alert'), 'Turbo', 'Runs all commands without asking', ('tone', 'High risk', 'amber'))]),
               ('note', 'This conversation only. Default for new conversations: Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.')]})
 
 B({'id': 'settings-permissions', 'name': 'Permission policy', 'header': {'title': 'Permissions', 'large': False},

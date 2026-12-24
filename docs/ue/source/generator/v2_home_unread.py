@@ -119,7 +119,7 @@ def ios_home(th, unread=True, n=(2, 2, 1), toast=None):
                f'<button style="font-size: 14px; font-weight: 600; padding: 0 4px">Undo</button></div>')
     return margins(mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
-    {gbtn(th, ic('sidebar', 21), 'Open sidebar')}{gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host', h=40, pad='0 12px 0 14px', fs=14)}{gbtn(th, ic('search', 20), 'Search conversations')}</div>
+    {gbtn(th, ic('sidebar', 21), 'Open sidebar')}{gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}{gbtn(th, ic('search', 20), 'Search conversations')}</div>
   <div style="position: absolute; left: 20px; right: 20px; top: 116px; display: flex; align-items: center; gap: 12px">
     {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {t['sec']}">Welcome back, Alex</span>
     <span style="font-size: 17px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap">{counts}</span></span></div>
@@ -137,9 +137,7 @@ def ios_sheet(th):
     """The whole Unread section: title with the count, the same rows, scrolling inside the sheet. No button: Mark all
     read is on Home. The same shell as the other two lists' sheets (v2_home_lists), as high as its content."""
     t = T[th]
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=40, nested=True)
-    hd = (f'<div style="display: flex; align-items: center; height: 44px; position: relative"><span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">Unread · {len(UNREAD)}</span>'
-          f'<span style="position: absolute; right: 0">{close}</span></div>')
+    hd = sheet_top(th, 'ios', f'Unread · {len(UNREAD)}')
     rows = f'<div style="border-radius: 22px; {lg_card(th)}; overflow: hidden; flex: none">{div(th).join(r_unread(th, u) for u in UNREAD)}</div>'
     scrim = f'<div aria-hidden="true" style="position: absolute; inset: 0; background: {t["scrim"]}; z-index: 4"></div>'
     sheet = (f'<section role="dialog" aria-label="Unread" style="position: absolute; left: 8px; right: 8px; top: 386px; bottom: 8px; z-index: 5; border-radius: 44px; padding: 8px 16px 20px; '
@@ -216,8 +214,7 @@ def _and_home():
 def and_sheet():
     # as high as its content: 20 under the last row, then 24 for the gesture bar
     rows = ''.join(a_unread(u, 'first' if i == 0 else ('last' if i == len(UNREAD) - 1 else 'mid')) for i, u in enumerate(UNREAD))
-    hd = (f'<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 22px">Unread · {len(UNREAD)}</span>'
-          f'<span style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic("close", 22, sw=2)}</span></div>')
+    hd = sheet_top('dark', 'and', f'Unread · {len(UNREAD)}')
     return (and_home() + f'<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.5); z-index: 4"></div>'
             f'<section role="dialog" aria-label="Unread" style="position: absolute; left: 0; right: 0; top: 373px; bottom: 0; z-index: 5; border-radius: 28px 28px 0 0; background: {CONT}; padding: 8px 16px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">'
             f'<div style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: {AT["muted"]}; margin: 14px 0 6px"></div>{hd}'

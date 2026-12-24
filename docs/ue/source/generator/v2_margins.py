@@ -21,7 +21,7 @@ def home(th, rows=ROWS, old=False):
     lst = (HU.head(th, f'Unread · {len(rows)}', HU.capsule(th, 'Mark all read')) if old else list_head(th, f'Unread · {len(rows)}', list_action(th, 'read'))) + HU.card(th, [HU.r_unread(th, r) for r in rows])
     return mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 69px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
-    {gbtn(th, ic('sidebar', 21), 'Open sidebar')}{gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host', h=40, pad='0 12px 0 14px', fs=14)}{gbtn(th, ic('search', 20), 'Search conversations')}</div>
+    {gbtn(th, ic('sidebar', 21), 'Open sidebar')}{gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}{gbtn(th, ic('search', 20), 'Search conversations')}</div>
   <div style="position: absolute; left: 28px; right: 28px; top: 140px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center">{app_icon(th, 52)}
     <div style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 15px; color: {t['sec']}">Welcome back, Alex</span>
     <h1 style="margin: 0; font-size: 27px; line-height: 1.28; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance">I’m PocketIon, your Personal Dev Agent.</h1></div></div>
@@ -114,5 +114,5 @@ def spec():
 
 
 if __name__ == '__main__':
-    page('v2-ds-margins', 'PocketIon v4 · One margin', spec(), 1700, 2280, 'dark', bg='#0B0C0E')
+    page('v2-ds-margins', 'PocketIon v4 · One margin', spec(), 1700, 2308, 'dark', bg='#0B0C0E')
     print('margins ok')

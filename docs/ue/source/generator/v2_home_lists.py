@@ -83,7 +83,7 @@ def _ios_home(lists=None):
     return mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
     {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
-    {gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, SEC, 2.4), 'Host', h=40, pad='0 12px 0 14px', fs=14)}
+    {gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, SEC, 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}
     {gbtn(th, ic('search', 20), 'Search conversations')}
   </div>
   <div style="position: absolute; left: 20px; right: 20px; top: 116px; display: flex; align-items: center; gap: 12px">
@@ -107,18 +107,17 @@ def _ios_sheet(kind):
     """The whole section in a sheet: title with the count (and Approve all for Needs you), the same rows, scrolling
     inside the sheet. It opens at the height of its content, up to the large detent. Tap a row: the sheet closes and
     the chat opens."""
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=40, nested=True)
     if kind == 'run':
         title, right, rows = f'Running · {len(RUN)}', '', [i_run(*r) for r in RUN]
     else:
         title, right, rows = f'Needs you · {len(NEED)}', capsule_(wide=True), [i_need(*n) for n in NEED]
-    head_ = f'<div style="display: flex; align-items: center; height: 44px; position: relative; flex: none"><span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">{title}</span><span style="position: absolute; right: 0">{close}</span></div>'
+    head_ = sheet_top(th, 'ios', title)
     card = f'<div style="border-radius: 22px; {lg_card(th)}; overflow: hidden; flex: none">{DIV.join(rows)}</div>'
     fade = f'<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(180deg, rgba(28,29,32,0), rgba(28,29,32,0.95))"></div>'
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column">{card}{fade if kind == "run" else ""}</div>'
     top = 150 if kind == 'run' else 389
     # Home's sheets keep Home's margin: 16 at the sides, and 16 under the button.
-    return ios_home() + SB.scrim(0.35) + SB.ios_sheet_shell(top, head_ + lst + right, title).replace('padding: 8px 18px 22px', 'padding: 8px 16px 16px', 1)
+    return ios_home() + SB.scrim(0.35) + SB.ios_sheet_shell(top, head_ + lst + right, title).replace('padding: 6px 16px 22px', 'padding: 6px 16px 16px', 1)
 
 
 # ---------------------------------------------------------------- Android
@@ -171,14 +170,13 @@ def _and_home():
 
 
 def and_sheet(kind):
-    close = A.icon_btn(ic('close', 22, sw=2), 'Close')
     if kind == 'run':
         title, right = f'Running · {len(RUN)}', ''
         rows = ''.join(a_run(r, 'first' if i == 0 else ('last' if i == len(RUN) - 1 else 'mid')) for i, r in enumerate(RUN))
     else:
         title, right = f'Needs you · {len(NEED)}', list_action(th, 'approve', 4, 5, plat='and')
         rows = ''.join(a_need(i, n, 'first' if i == 0 else ('last' if i == len(NEED) - 1 else 'mid')) for i, n in enumerate(NEED))
-    head_ = f'<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 22px">{title}</span>{right}{close}</div>'
+    head_ = sheet_top(th, 'and', title, right)
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px">{rows}</div>'
     top = 150 if kind == 'run' else 453
     return and_home() + SB.scrim(0.4) + SB.and_sheet_shell(top, head_ + lst, title)
@@ -235,5 +233,5 @@ body = f'''
   <div style="display: flex; gap: 28px; align-items: flex-start">{row}</div>
   <div style="max-width: 1240px"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''
-page('v2-ds-home-lists', 'PocketIon v3 · Home lists', body, 1240, 1100, th, bg='#0B0C0E')
+page('v2-ds-home-lists', 'PocketIon v3 · Home lists', body, 1240, 1122, th, bg='#0B0C0E')
 print('home lists ok')

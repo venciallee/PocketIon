@@ -5,8 +5,8 @@ menu (it grows out of the trigger — no arrow, no pressed disc), one list of co
 intent, and one way to say what happened (the toast in v2_menu_feedback). Chat ••• and the Home row menu show the same
 actions in the same order; each shows only what applies there.
 
-Looked at: Claude's iOS menu (grows from a glass button, groups split by hairlines, a red destructive action alone at the
-end, long labels wrap) and Linear's quiet monochrome line icons with muted counts. Drawn in PocketIon's tokens.
+Looked at: a system-style menu (grows from a glass button, groups split by hairlines, a red destructive action alone at the
+end, long labels wrap) and quiet monochrome line icons with muted counts. Drawn in PocketIon's tokens.
 All values are synthetic placeholders (AGENTS.md)."""
 from v2common import *
 import io, contextlib
@@ -128,7 +128,7 @@ def ios_home_bg(th, pressed=1):
                 f'{"opacity: 0;" if i == pressed else ""}">{dot(tone(th, tn), 8)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">{a}</span>'
                 f'<span style="font-size: 13px; color: {t["sec"]}">{b}</span></span></div>')
     head = (f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 2">'
-            f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro", "Host", h=40, fs=14)}{gbtn(th, ic("search", 20), "Search")}</div>')
+            f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro", "Host", h=44, pad="0 16px", fs=15, extra="gap: 8px;")}{gbtn(th, ic("search", 20), "Search")}</div>')
     return margins(mist(th, 150) + head + f'<div style="position: absolute; left: 16px; right: 16px; top: 132px; display: flex; flex-direction: column; gap: 8px">'
             f'<span style="font-size: 13px; font-weight: 600; color: {t["sec"]}">Running</span>{out}</div>')
 
@@ -235,8 +235,8 @@ table = (f'<table style="border-collapse: collapse; width: 100%"><tr>{th_("Group
          + ''.join('<tr>' + td_(g, True) + td_(act_cell(ic_, lab)) + td_(zh) + td_(yes('c' in w_)) + td_(yes('l' in w_)) + td_(note) + '</tr>'
                    for g, id_, lab, zh, ic_, w_, note in ACTIONS) + '</table>')
 
-take = [('Claude', 'The menu grows out of the glass button; groups split by thin lines; the one destructive action is red and alone at the end; long labels wrap.'),
-        ('Linear', 'Quiet monochrome line icons; counts and extra facts in muted text, never as badges.'),
+take = [('Seen elsewhere', 'The menu grows out of the glass button; groups split by thin lines; the one destructive action is red and alone at the end; long labels wrap.'),
+        ('Seen elsewhere', 'Quiet monochrome line icons; counts and extra facts in muted text, never as badges.'),
         ('PocketIon', 'Native menus on both platforms, our tokens, one list of actions in a fixed order, and one toast for results.')]
 take_html = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 80px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in take)
 
@@ -247,7 +247,7 @@ rules = [('Trigger', 'iOS: the 44 pt Liquid Glass circle with “ellipsis” 17 
          ('Rows', 'Leading 21 pt line icon, 17 pt label in sentence case, 46 pt rows. A subtitle only for a count (Artifacts: +128 −14). A chevron only for a submenu (Fork). Labels wrap, never truncate.'),
          ('Toggles', 'The label says what the tap will do: Pin ↔ Unpin, Mark as unread ↔ Mark as read, Archive ↔ Unarchive; the icon follows.'),
          ('Red', 'Only when data is lost (Delete), always last, with the confirm dialog that exists. Archive is not red.'),
-         ('Then', 'The menu closes, then the action runs (drop the 140 ms sleeps). If the result isn’t on screen, one toast says it (v2-ios-menu-pinned / -archived / -failed): one app-level host — iOS overlay in the shell, Android SnackbarHost in the root scaffold — fed by store.postActionFeedback(…), so Home, chat and sheets behave the same.'),
+         ('Then', 'The menu closes, then the action runs (drop the 140 ms sleeps). If the result isn’t on screen, one toast says it (v2-ios-menu-pinned / -archived / -failed): one place for the whole app — iOS overlay in the shell, Android SnackbarHost in the root scaffold — fed by store.postActionFeedback(…), so Home, chat and sheets behave the same.'),
          ('Everywhere', 'Automation, artifact, project and queued-message ••• menus use the same trigger, presentation and toast host; their own actions follow the same group idea (look · change · put away).'),
          ('Merged away', 'Android Home’s bottom sheet becomes the dropdown at the row. Its “Copy ›” (name / ID / project) becomes Copy ID; “Pin entire project” lives on the project header menu, as on iOS. “Background Tasks & Swarm” → Background tasks. Export summary and Sync latest messages are gone: the app has neither.'),
          ('Not added', 'No arrows, no pressed discs, no icon-only rows, no header pin glyph, no confirmation for Pin or Archive.')]

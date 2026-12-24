@@ -114,7 +114,7 @@ if __name__ == '__main__':
         ('Line breaks, paragraphs', 'Kept. A blank line is a gap of 8', '<b>`code`</b>', 'Monospace, no backticks'),
         ('# Heading', 'Its own line, semibold', '<b>[limiter.go](file:///…)</b>', 'limiter.go, in monospace. With a line: limiter.go:42'),
         ('**bold**', 'Semibold', '<b>A bare path</b>', 'Its last part: limiter.go, ratelimit/'),
-        ('- item, 1. item', '• or 1. on its own line', '<b>A web link</b>', 'Its words; a bare address becomes the host'),
+        ('- item, 1. item', '• or 1. on its own line', '<b>A web link</b>', 'Its words; a bare address becomes the site'),
         ('- [x] task', '✓ or ○ on its own line', '<b>Code block, table, image, diagram</b>', 'A row in its place: “Code block · Go, 24 lines”. The text goes on after it')])
     rl = rules([('Opens', 'On the latest turn, its work first. Not at the top of whatever arrived.'),
                 ('Earlier', 'Ten items at a time, asked for when one screen is left above. The Watch keeps what it has read until you leave.'),
