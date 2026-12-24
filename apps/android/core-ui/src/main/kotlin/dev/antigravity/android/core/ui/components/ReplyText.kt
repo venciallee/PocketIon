@@ -667,7 +667,8 @@ private class ReplyTextBuilder(
         content.getOrPut(id) {
             InlineTextContent(
                 Placeholder(
-                    width = with(density) { widthPx.toSp() },
+                    // Not `toSp`: that follows the curve large text grows by, and a placeholder is scaled by the factor alone.
+                    width = (widthPx / (density.density * density.fontScale)).sp,
                     height = span.fontSize,
                     placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
                 ),
