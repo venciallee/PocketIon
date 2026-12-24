@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.MarkdownContentView
@@ -57,6 +58,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.TopBarPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -247,6 +249,7 @@ fun ImplementationPlanReviewScreen(
                             icon = Icons.Rounded.Share,
                             contentDescription = tr("Share", "分享"),
                             onClick = sharePlan,
+                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-plan-share"),
                         )
                     }
@@ -255,6 +258,7 @@ fun ImplementationPlanReviewScreen(
                             icon = Icons.Rounded.MoreVert,
                             contentDescription = tr("More", "更多"),
                             onClick = { showOverflowMenu = true },
+                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-plan-more"),
                         )
                         DropdownMenu(
@@ -432,7 +436,8 @@ fun ImplementationPlanReviewScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s20, vertical = spacing.s12),
+                .padding(horizontal = spacing.s20)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
             approvalError?.let { errorText ->

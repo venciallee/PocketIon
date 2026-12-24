@@ -115,6 +115,7 @@ import dev.antigravity.shared.model.OpenSourceLicensePlatform
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
+import dev.antigravity.shared.model.TopBarPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -338,7 +339,7 @@ fun AboutPocketIonScreen(
                             .fillMaxWidth()
                             .heightIn(min = minViewportHeight)
                             .padding(horizontal = spacing.s12)
-                            .padding(top = spacing.s8, bottom = spacing.s24),
+                            .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s24),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -746,7 +747,7 @@ fun AboutFeaturesScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.s12)
-                .padding(top = spacing.s8, bottom = spacing.s28),
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.s16),
         ) {
             // 1. Current Release Highlights
@@ -934,7 +935,7 @@ fun OpenSourceLicensesScreen(
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = spacing.s12)
-                    .padding(top = spacing.s8, bottom = spacing.s28),
+                    .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s28),
                 verticalArrangement = Arrangement.spacedBy(spacing.s16),
             ) {
                 Text(

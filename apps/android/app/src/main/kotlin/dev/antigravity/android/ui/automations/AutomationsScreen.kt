@@ -57,7 +57,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,7 +104,9 @@ import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
@@ -349,6 +353,7 @@ fun AutomationsScreen(
                             contentDescription = tr("Open sidebar", "打开侧边栏"),
                             onClick = onOpenSidebar,
                             tint = colors.inkReading,
+                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-sidebar"),
                         )
                     },
@@ -358,6 +363,7 @@ fun AutomationsScreen(
                             contentDescription = tr("New automation", "新建自动化"),
                             onClick = onNewAutomation,
                             tint = colors.inkReading,
+                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-new-automation"),
                         )
                     },
@@ -367,7 +373,7 @@ fun AutomationsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8, bottom = spacing.s32),
+                        .padding(start = spacing.s16, end = spacing.s16, top = TopBarPolicy.contentTop().dp, bottom = spacing.s32),
                     verticalArrangement = Arrangement.spacedBy(spacing.s20),
                 ) {
                     if (showsFilters) {
@@ -1126,13 +1132,9 @@ fun AutomationDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = spacing.s32),
-            verticalArrangement = Arrangement.spacedBy(spacing.s4),
+                .statusBarsPadding(),
         ) {
-            // 1. Minimal Top App Bar (Board 131: Back | Edit + Overflow)
+            // 1. The name can be long, so it stands on the page and not in the bar
             PocketIonTopAppBar(
                 title = "",
                 navigationIcon = {
@@ -1147,6 +1149,7 @@ fun AutomationDetailScreen(
                         contentDescription = tr("Edit automation", "编辑自动化"),
                         onClick = { onEdit(automation.id) },
                         tint = colors.inkReading,
+                        iconSize = style.iconSizes.androidBar,
                         modifier = Modifier.testTag("btn-edit-automation"),
                     )
                     Box {
@@ -1155,6 +1158,7 @@ fun AutomationDetailScreen(
                             contentDescription = tr("Actions", "更多操作"),
                             onClick = { detailMenuExpanded = true },
                             tint = colors.inkReading,
+                            iconSize = style.iconSizes.androidBar,
                             modifier = Modifier.testTag("btn-detail-overflow-automation"),
                         )
                         PocketIonDropdownMenu(
@@ -1195,8 +1199,16 @@ fun AutomationDetailScreen(
 
             Column(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.s12),
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(
+                        start = spacing.s12,
+                        end = spacing.s12,
+                        top = TopBarPolicy.contentTop().dp,
+                        bottom = spacing.s32,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 // 2. Large Display Title (Board 131)
@@ -1204,7 +1216,10 @@ fun AutomationDetailScreen(
                     text = automation.title,
                     style = style.typography.headlineMedium.copy(lineHeight = 40.sp).wholeLines(),
                     color = colors.inkReading,
-                    modifier = Modifier.padding(horizontal = spacing.s16),
+                    modifier = Modifier
+                        .padding(horizontal = UeSpec.Distance.EDGE.dp - spacing.s12)
+                        .semantics { heading() }
+                        .testTag("automation-detail-title"),
                 )
 
                 // 3. Control Row: Emerald Switch + Active/Paused left | Run Now pill right

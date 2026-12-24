@@ -106,6 +106,7 @@ import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.JupyterCellKind
 import dev.antigravity.shared.model.JupyterNotebookDocument
+import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
@@ -327,6 +328,7 @@ fun TurnDiffReviewScreen(
                                         scope.launch { listState.animateScrollToItem(0) }
                                     }
                                 },
+                                iconSize = style.iconSizes.androidBar,
                                 modifier = Modifier.testTag("diff-summary-pill"),
                             )
                         }
@@ -335,6 +337,7 @@ fun TurnDiffReviewScreen(
                                 icon = Icons.Rounded.MoreVert,
                                 contentDescription = tr("More", "更多"),
                                 onClick = { showTopOverflow = true },
+                                iconSize = style.iconSizes.androidBar,
                                 modifier = Modifier.testTag("btn-diff-more"),
                             )
                             DropdownMenu(
@@ -790,7 +793,7 @@ private fun DiffSummaryProportionalHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = spacing.s12, end = spacing.s12, top = spacing.s8, bottom = spacing.s6),
+            .padding(start = spacing.s12, end = spacing.s12, top = TopBarPolicy.contentTop().dp, bottom = spacing.s6),
         verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Text(
@@ -1140,7 +1143,7 @@ fun PocketIonDocumentViewerFrame(
     shareTestTag: String? = null,
     onEdit: (() -> Unit)? = null,
     editTestTag: String? = null,
-    topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+    topBarActions: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -1306,6 +1309,7 @@ fun RichArtifactViewerSheet(
                     icon = Icons.Rounded.MoreVert,
                     contentDescription = tr("More", "更多"),
                     onClick = { showOverflowMenu = true },
+                    iconSize = style.iconSizes.androidBar,
                     modifier = Modifier.testTag("btn-artifact-viewer-more"),
                 )
                 DropdownMenu(
@@ -1350,7 +1354,8 @@ fun RichArtifactViewerSheet(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s20, vertical = spacing.s12),
+                .padding(horizontal = spacing.s20)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = spacing.s12),
             verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             Text(

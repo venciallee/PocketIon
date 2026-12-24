@@ -55,6 +55,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.StructuredQuestionStepItem
+import dev.antigravity.shared.model.TopBarPolicy
 import kotlinx.coroutines.launch
 
 /**
@@ -372,7 +373,8 @@ fun StructuredQuestionScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState(), reverseScrolling = true)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp)
+                .padding(top = TopBarPolicy.contentTop().dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
             // User `/plan` bubble (asymmetric r20/20/4/20 matching v3 chat user bubble)
