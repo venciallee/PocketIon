@@ -15,12 +15,14 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -44,8 +46,8 @@ class AndroidUeScreenshotTest {
         fileName: String,
         darkTheme: Boolean = true,
         touchTargetTags: List<String> = emptyList(),
+        coordinator: AntigravityCoreCoordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator(),
     ) {
-        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {
             Box(modifier = Modifier.size(width = 412.dp, height = 915.dp)) {
                 AntigravityAppRoot(
@@ -106,6 +108,37 @@ class AndroidUeScreenshotTest {
             touchTargetTags = listOf("btn-new-conversation", "btn-display-options", "btn-create-project", "drawer-settings"),
         )
     }
+
+    @Test
+    fun capture_UE01D_SIDEBAR_PINNED() = captureSidebarPinned("UE01D_SIDEBAR_PINNED", darkTheme = true)
+
+    @Test
+    fun capture_UE01D_SIDEBAR_PINNED_LIGHT() = captureSidebarPinned("UE01D_SIDEBAR_PINNED_LIGHT", darkTheme = false)
+
+    @Test
+    fun capture_UE01D_SIDEBAR_PINNED_ZH() =
+        captureSidebarPinned("UE01D_SIDEBAR_PINNED_ZH", darkTheme = false) { it.settingsStore.setAppLanguage(AppLanguage.ZH_HANS) }
+
+    @Test
+    fun capture_UE01D_SIDEBAR_PINNED_FOLDED() =
+        captureSidebarPinned("UE01D_SIDEBAR_PINNED_FOLDED", darkTheme = true) { it.workspaceStore.togglePinnedSectionCollapsed(persist = false) }
+
+    @Test
+    fun capture_UE01D_SIDEBAR_PINNED_TEXT_200() {
+        RuntimeEnvironment.setFontScale(2f)
+        captureSidebarPinned("UE01D_SIDEBAR_PINNED_TEXT_200", darkTheme = false)
+    }
+
+    private fun captureSidebarPinned(
+        fileName: String,
+        darkTheme: Boolean,
+        prepare: (AntigravityCoreCoordinator) -> Unit = {},
+    ) = capturePortraitScreen(
+        scene = EsddVerifySceneCase.SIDEBAR_DRAWER,
+        fileName = fileName,
+        darkTheme = darkTheme,
+        coordinator = SidebarPinnedFixture.coordinator(pinnedCount = 14).also(prepare),
+    )
 
     @Test
     fun capture_UE02_DISPLAY_OPTIONS() {
