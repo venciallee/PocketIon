@@ -393,7 +393,7 @@ private struct MarkdownTableName: View {
     let shown: MarkdownTableShown
     let row: Int
     var style: MarkdownTextStyle = .tableCell
-    var identifier = "markdown-table-name"
+    var identifier: String?
 
     @Environment(\.appLanguage) private var lang
 
@@ -405,7 +405,7 @@ private struct MarkdownTableName: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(shown.nameLabel(row, chinese: lang == .zhHans))
                 .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("\(identifier)-\(row)")
+                .accessibilityIdentifier(identifier ?? "markdown-table-name-\(row)")
         }
     }
 }
@@ -819,7 +819,7 @@ internal struct MarkdownTableFullScreenView: View {
                     ForEach(table.rows.indices, id: \.self) { row in
                         VStack(alignment: .leading, spacing: 0) {
                             if shown.name(row) != nil {
-                                MarkdownTableName(shown: shown, row: row, style: plan.style, identifier: "markdown-table-full-name")
+                                MarkdownTableName(shown: shown, row: row, style: plan.style, identifier: "markdown-table-full-name-\(row)")
                                     .frame(width: max(0, width - Self.sideMargin - Self.fade), alignment: .leading)
                                     .padding(.leading, Self.sideMargin)
                                     .holdsStillSideways(in: Self.space)
