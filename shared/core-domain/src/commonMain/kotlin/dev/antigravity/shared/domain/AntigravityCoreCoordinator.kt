@@ -7,10 +7,12 @@ import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AgentsQuickFilter
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.PluginWords
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
@@ -951,10 +953,12 @@ public class AntigravityCoreCoordinator(
     public val workspaceStore: WorkspaceAndAutomationStore = WorkspaceAndAutomationStore(
         preferencesStore = preferencesStore,
         onCapabilityError = ::reportCapabilityError,
+        language = ::appLanguage,
     )
 
     public val reviewStore: ReviewAndVcsStore = ReviewAndVcsStore(
         onCapabilityError = ::reportCapabilityError,
+        language = ::appLanguage,
     )
 
     public val orchestrationStore: OrchestrationAndSideChannelStore = OrchestrationAndSideChannelStore(
@@ -2712,6 +2716,8 @@ public class AntigravityCoreCoordinator(
         )
         _capabilityErrorBanner.value = trimmed
     }
+
+    private fun appLanguage(): AppLanguage = settingsStore.state.value.appearance.language
 
     private fun reportCapabilityError(message: String) {
         presentCapabilityNotice(message)
@@ -15053,6 +15059,8 @@ public class AntigravityCoreCoordinator(
             instanceUuidOverride = target?.first ?: instanceUuidOverride,
             isHostOnline = target != null,
             isLiveMode = isLiveMode,
+            hostName = (conn.knownHosts + listOfNotNull(conn.activeHost))
+                .firstOrNull { it.instanceId == cacheHostId && !it.instanceId.startsWith("cloud-") }?.hostname,
             onCommitted = { current ->
                 if (cacheHostId != null) {
                     cachedPermissionsByHostId.update { prev ->
@@ -15173,14 +15181,14 @@ public class AntigravityCoreCoordinator(
         if (!conn.hasPairedBackend) {
             return CustomizationsDesktopTarget.Offline(
                 hostName = null,
-                message = "Connect to Antigravity Desktop to view installed plugins.",
+                message = PluginWords.notPaired(appLanguage()),
                 canProbe = false,
             )
         }
         if (!conn.isDeviceNetworkReachable) {
             return CustomizationsDesktopTarget.Offline(
                 hostName = null,
-                message = "No internet connection. Reconnect to view installed plugins.",
+                message = PluginWords.noInternet(appLanguage()),
                 canProbe = false,
             )
         }
@@ -15188,7 +15196,7 @@ public class AntigravityCoreCoordinator(
         if (activeChannel == RemoteConnectionChannel.CLOUD_RELAY && conn.requiresCloudSignIn) {
             return CustomizationsDesktopTarget.Offline(
                 hostName = null,
-                message = "Google sign-in expired. Sign in again to view installed plugins.",
+                message = PluginWords.signInExpired(appLanguage()),
                 canProbe = false,
             )
         }
@@ -15200,7 +15208,7 @@ public class AntigravityCoreCoordinator(
             }
             return CustomizationsDesktopTarget.Offline(
                 hostName = conn.activeHost?.hostname?.takeIf { it.isNotBlank() },
-                message = "Connect to Antigravity Desktop to view installed plugins.",
+                message = PluginWords.notPaired(appLanguage()),
                 canProbe = true,
             )
         }
@@ -15235,7 +15243,7 @@ public class AntigravityCoreCoordinator(
             }
             return CustomizationsDesktopTarget.Offline(
                 hostName = fallbackHostName,
-                message = "$fallbackHostName is currently offline. Bring Antigravity Desktop online to view installed plugins.",
+                message = PluginWords.computerOffline(appLanguage()),
                 canProbe = true,
             )
         }
@@ -15266,7 +15274,7 @@ public class AntigravityCoreCoordinator(
             }
             return CustomizationsDesktopTarget.Offline(
                 hostName = knownHostName,
-                message = "$knownHostName is currently offline. Bring Antigravity Desktop online to inspect installed plugins.",
+                message = PluginWords.computerOffline(appLanguage()),
                 canProbe = true,
             )
         }
@@ -15291,7 +15299,7 @@ public class AntigravityCoreCoordinator(
                 } else {
                     CustomizationsDesktopTarget.Offline(
                         hostName = displayName,
-                        message = "$displayName is currently offline. Bring Antigravity Desktop online to inspect installed plugins.",
+                        message = PluginWords.computerOffline(appLanguage()),
                         canProbe = true,
                     )
                 }
@@ -15324,7 +15332,7 @@ public class AntigravityCoreCoordinator(
                 } else {
                     CustomizationsDesktopTarget.Offline(
                         hostName = null,
-                        message = "No reachable Antigravity Desktop host is online. Bring Antigravity Desktop online to view installed plugins.",
+                        message = PluginWords.noComputerOnline(appLanguage()),
                         canProbe = true,
                     )
                 }
@@ -15357,7 +15365,7 @@ public class AntigravityCoreCoordinator(
             settingsStore.setCustomizationsDisconnected(
                 scopeKey = scopeKey,
                 hostName = "Cloud",
-                message = "Cloud workspaces do not expose local Desktop plugin inventory. Manage plugins in Antigravity Desktop → Plugins.",
+                message = PluginWords.cloudProject(appLanguage()),
             )
             return CustomizationsCatalog.empty
         }
@@ -15421,7 +15429,7 @@ public class AntigravityCoreCoordinator(
                     settingsStore.setCustomizationsDisconnected(
                         scopeKey = scopeKey,
                         hostName = resolved.hostName,
-                        message = "Connect to Antigravity Desktop to view installed plugins.",
+                        message = PluginWords.notPaired(appLanguage()),
                     )
                     return CustomizationsCatalog.empty
                 }

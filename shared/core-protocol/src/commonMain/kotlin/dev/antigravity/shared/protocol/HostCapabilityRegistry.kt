@@ -1,5 +1,6 @@
 package dev.antigravity.shared.protocol
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ResilientEnumSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -615,18 +616,23 @@ public data class HostCapabilityProfile(
     }
 
     /**
-     * Honest user-facing explanation when an older PC rejects a newer mobile feature.
+     * Honest user-facing explanation when an older Antigravity rejects a newer mobile feature.
      */
-    public fun userFacingUnsupportedMessage(capability: HostCapability): String {
-        val versionPart = when {
-            parsedVersion != null -> " (${parsedVersion})"
-            !normalizedVersionString(reportedVersion).isNullOrEmpty() -> " (${normalizedVersionString(reportedVersion)})"
-            else -> ""
+    public fun userFacingUnsupportedMessage(
+        capability: HostCapability,
+        language: AppLanguage = AppLanguage.ENGLISH,
+    ): String {
+        val current = (parsedVersion?.toString() ?: normalizedVersionString(reportedVersion))
+            ?.removePrefix("v")?.takeIf { it.isNotBlank() }
+        val needed = capability.minimumRecommendedVersion?.toString()?.removePrefix("v")
+        // The list of capabilities has English titles only, so the Chinese sentence says what to do without one.
+        val need = if (needed != null) {
+            language.t("${capability.displayTitle} needs Antigravity $needed or later.", "需要 Antigravity $needed 或更高版本。")
+        } else {
+            language.t("${capability.displayTitle} needs a newer Antigravity.", "需要更新版本的 Antigravity。")
         }
-        val minHint = capability.minimumRecommendedVersion?.let { minVer ->
-            " Upgrade Antigravity Desktop to $minVer+ or connect via Mac Companion Bridge."
-        } ?: " Upgrade Antigravity Desktop or connect via Mac Companion Bridge."
-        return "${capability.displayTitle} isn't supported by this Desktop host$versionPart.$minHint"
+        val now = current?.let { language.t(" Your computer has $it.", "你的电脑上是 $it。") }.orEmpty()
+        return need + now
     }
 
     public companion object {

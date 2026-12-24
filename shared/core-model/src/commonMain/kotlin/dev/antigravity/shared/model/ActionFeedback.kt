@@ -40,7 +40,7 @@ public sealed interface HostRemovalFailure {
     }
 
     public data object HostInUse : HostRemovalFailure {
-        override val reasonEn: String = "It's in use. Sign out & disconnect instead"
+        override val reasonEn: String = "It’s in use. Sign out & disconnect instead"
         override val reasonZh: String = "正在使用中，请改用“退出登录并断开连接”"
     }
 
@@ -50,13 +50,13 @@ public sealed interface HostRemovalFailure {
     }
 
     public data class ServerError(public val statusCode: Int) : HostRemovalFailure {
-        override val reasonEn: String get() = "Google returned an error ($statusCode)"
-        override val reasonZh: String get() = "Google 服务返回错误（$statusCode）"
+        override val reasonEn: String get() = "Google had a problem"
+        override val reasonZh: String get() = "Google 服务出错"
         override val canRetry: Boolean get() = true
     }
 
     public data object Unreachable : HostRemovalFailure {
-        override val reasonEn: String = "Couldn't reach Google"
+        override val reasonEn: String = "Couldn’t reach Google"
         override val reasonZh: String = "无法连接 Google"
         override val canRetry: Boolean get() = true
     }
@@ -99,13 +99,13 @@ public data class ActionFeedback(
                 return if (trimmed.isNotEmpty()) {
                     "$trimmed is offline" to "$trimmed 已离线"
                 } else {
-                    "Host is offline" to "主机已离线"
+                    ComputerWords.isOffline(null, AppLanguage.ENGLISH) to ComputerWords.isOffline(null, AppLanguage.ZH_HANS)
                 }
             }
             if (isMethodUnimplemented) {
                 return "Needs a newer Antigravity" to "需要更新版 Antigravity"
             }
-            return "Try again" to "请重试"
+            return UeWords.retry(AppLanguage.ENGLISH) to UeWords.retry(AppLanguage.ZH_HANS)
         }
 
         public fun pendingPin(id: String, isPinning: Boolean): ActionFeedback = ActionFeedback(
@@ -133,12 +133,12 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = if (isPinning) ActionFeedbackKind.PIN else ActionFeedbackKind.UNPIN,
-            textEn = if (isPinning) "Couldn't pin \u00B7 $reasonEn" else "Couldn't unpin \u00B7 $reasonEn",
-            textZh = if (isPinning) "置顶失败 \u00B7 $reasonZh" else "取消置顶失败 \u00B7 $reasonZh",
+            textEn = if (isPinning) "Couldn’t pin \u00B7 $reasonEn" else "Couldn’t unpin \u00B7 $reasonEn",
+            textZh = if (isPinning) "无法置顶 \u00B7 $reasonZh" else "无法取消置顶 \u00B7 $reasonZh",
             action = ActionFeedbackAction(
                 id = retryActionId,
-                labelEn = "Try again",
-                labelZh = "重试",
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.ERROR,
         )
@@ -163,8 +163,8 @@ public data class ActionFeedback(
             action = if (isArchived) {
                 ActionFeedbackAction(
                     id = undoActionId,
-                    labelEn = "Undo",
-                    labelZh = "撤销",
+                    labelEn = UeWords.undo(AppLanguage.ENGLISH),
+                    labelZh = UeWords.undo(AppLanguage.ZH_HANS),
                 )
             } else {
                 null
@@ -181,12 +181,12 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = if (isArchiving) ActionFeedbackKind.ARCHIVE else ActionFeedbackKind.UNARCHIVE,
-            textEn = if (isArchiving) "Couldn't archive \u00B7 $reasonEn" else "Couldn't unarchive \u00B7 $reasonEn",
-            textZh = if (isArchiving) "归档失败 \u00B7 $reasonZh" else "取消归档失败 \u00B7 $reasonZh",
+            textEn = if (isArchiving) "Couldn’t archive \u00B7 $reasonEn" else "Couldn’t unarchive \u00B7 $reasonEn",
+            textZh = if (isArchiving) "无法归档 \u00B7 $reasonZh" else "无法取消归档 \u00B7 $reasonZh",
             action = ActionFeedbackAction(
                 id = retryActionId,
-                labelEn = "Try again",
-                labelZh = "重试",
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.ERROR,
         )
@@ -215,12 +215,12 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = ActionFeedbackKind.SYNC,
-            textEn = "Couldn't sync \u00B7 $reasonEn",
-            textZh = "同步失败 \u00B7 $reasonZh",
+            textEn = "Couldn’t sync \u00B7 $reasonEn",
+            textZh = "无法同步 \u00B7 $reasonZh",
             action = ActionFeedbackAction(
                 id = retryActionId,
-                labelEn = "Try again",
-                labelZh = "重试",
+                labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                labelZh = UeWords.retry(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.ERROR,
         )
@@ -233,13 +233,13 @@ public data class ActionFeedback(
         ): ActionFeedback = ActionFeedback(
             id = id,
             kind = ActionFeedbackKind.GENERAL,
-            textEn = "Couldn't remove ${hostName.ifBlank { "this computer" }} \u00B7 ${failure.reasonEn}",
-            textZh = "${if (hostName.isBlank()) "移除这台电脑失败" else "移除 $hostName 失败"} \u00B7 ${failure.reasonZh}",
+            textEn = "Couldn’t remove ${hostName.ifBlank { "this computer" }} \u00B7 ${failure.reasonEn}",
+            textZh = "${if (hostName.isBlank()) "无法移除这台电脑" else "无法移除 $hostName"} \u00B7 ${failure.reasonZh}",
             action = if (failure.canRetry) {
                 ActionFeedbackAction(
                     id = retryActionId,
-                    labelEn = "Try again",
-                    labelZh = "重试",
+                    labelEn = UeWords.retry(AppLanguage.ENGLISH),
+                    labelZh = UeWords.retry(AppLanguage.ZH_HANS),
                 )
             } else {
                 null
@@ -291,8 +291,8 @@ public data class ActionFeedback(
             textZh = "已将 $count 项标为已读",
             action = ActionFeedbackAction(
                 id = undoActionId,
-                labelEn = "Undo",
-                labelZh = "撤销",
+                labelEn = UeWords.undo(AppLanguage.ENGLISH),
+                labelZh = UeWords.undo(AppLanguage.ZH_HANS),
             ),
             tone = ActionFeedbackTone.SUCCESS,
         )

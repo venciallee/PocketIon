@@ -111,7 +111,7 @@ public enum class ProjectRuntimeTarget(public val displayTitle: String) {
 
     public val descriptionText: String
         get() = when (this) {
-            MAC_BOOK_PRO -> "Runs locally on your paired desktop device with direct filesystem access."
+            MAC_BOOK_PRO -> "Runs on your paired computer with direct access to its files."
             CLOUD -> "Runs in its own cloud VM and keeps working while your computer sleeps."
         }
 }
@@ -1319,9 +1319,9 @@ public data class RemoteHostInstance(
         public fun formatHostVersionAccessibilityLabel(raw: String?, language: AppLanguage): String? {
             val clean = normalizeHostVersionNumber(raw) ?: return null
             return if (language.isChinese) {
-                "Antigravity 桌面端版本 $clean"
+                "Antigravity 版本 $clean"
             } else {
-                "Antigravity Desktop version $clean"
+                "Antigravity version $clean"
             }
         }
 

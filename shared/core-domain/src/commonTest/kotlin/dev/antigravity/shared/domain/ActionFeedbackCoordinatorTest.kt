@@ -217,10 +217,10 @@ class ActionFeedbackCoordinatorTest {
             assertNull(coordinator.capabilityNotice.value)
             val feedback = coordinator.currentActionFeedback.value
             assertTrue(
-                feedback?.textEn?.startsWith("Couldn't pin \u00B7 ") == true,
-                "Expected failure toast text starting with 'Couldn't pin · ', got ${feedback?.textEn}",
+                feedback?.textEn?.startsWith("Couldn’t pin \u00B7 ") == true,
+                "Expected failure toast text starting with 'Couldn’t pin · ', got ${feedback?.textEn}",
             )
-            assertEquals("Try again", feedback?.action?.labelEn)
+            assertEquals("Retry", feedback?.action?.labelEn)
         }
     }
 

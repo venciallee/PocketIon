@@ -1,5 +1,6 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CodeActionPayload
 import dev.antigravity.shared.model.CortexStepStatus
@@ -43,7 +44,26 @@ class TurnDiffLoadFailureTest {
         assertEquals("This host does not support Turn Diff", unimplemented.detail)
         val other = DiffLoadFailure.from(AntigravityRpcError.HttpError(504, "deadline exceeded"), unsupported)
         assertEquals(DiffLoadFailure.Kind.OTHER, other.kind)
-        assertTrue(other.detail.contains("504"))
+        assertEquals("Your computer didn’t answer", other.detail)
+        assertEquals(
+            "MacBook Pro 没有响应",
+            DiffLoadFailure.from(
+                AntigravityRpcError.HttpError(504, "deadline exceeded"),
+                unsupported,
+                computer = "MacBook Pro.local",
+                language = AppLanguage.ZH_HANS,
+            ).detail,
+        )
+    }
+
+    @Test
+    fun aRefusalPassesOnWhatTheComputerSaidAndNeverACode() {
+        assertEquals("", DiffLoadFailure.from(AntigravityRpcError.Unauthorized(), "").detail)
+        assertEquals("", DiffLoadFailure.from(AntigravityRpcError.HttpError(403, ""), "").detail)
+        assertEquals(
+            "Token was revoked",
+            DiffLoadFailure.from(AntigravityRpcError.HttpError(401, """{"message":"Token was revoked"}"""), "").detail,
+        )
     }
 
     @Test

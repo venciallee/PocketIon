@@ -1,5 +1,6 @@
 package dev.antigravity.shared.domain
 
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepType
@@ -12,6 +13,7 @@ import dev.antigravity.shared.model.PlanInlineComment
 import dev.antigravity.shared.model.PlanProposedFileChange
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.currentTimeMillis
@@ -59,7 +61,7 @@ public data class DiffLoadFailure(
     public val detail: String,
 ) {
     public enum class Kind {
-        /** HTTP 401/403: the host rejected this session. */
+        /** HTTP 401/403: the computer refused access. [detail] is what it said about it, empty when it only sent a code. */
         AUTH,
 
         /** The host does not implement `GetTurnDiff`; retrying will not help. */
@@ -68,14 +70,19 @@ public data class DiffLoadFailure(
     }
 
     public companion object {
-        public fun from(error: Throwable, unsupportedMessage: String): DiffLoadFailure {
+        public fun from(
+            error: Throwable,
+            unsupportedMessage: String,
+            computer: String? = null,
+            language: AppLanguage = AppLanguage.ENGLISH,
+        ): DiffLoadFailure {
             val isAuth = error is AntigravityRpcError.Unauthorized ||
                 (error is AntigravityRpcError.HttpError && (error.statusCode == 401 || error.statusCode == 403))
             return when {
-                isAuth -> DiffLoadFailure(Kind.AUTH, error.message?.takeIf { it.isNotBlank() } ?: "Unauthorized (401/403)")
+                isAuth -> DiffLoadFailure(Kind.AUTH, ComputerFailureWords.computersOwnWords(error).orEmpty())
                 ProtocolCompatibilityEngine.isMethodUnimplementedError(error) ->
                     DiffLoadFailure(Kind.UNSUPPORTED, unsupportedMessage)
-                else -> DiffLoadFailure(Kind.OTHER, error.message?.takeIf { it.isNotBlank() } ?: "Failed to load turn diff")
+                else -> DiffLoadFailure(Kind.OTHER, ComputerFailureWords.sentence(error, computer, language))
             }
         }
     }
@@ -87,6 +94,8 @@ public data class DiffLoadFailure(
  */
 public class ReviewAndVcsStore(
     private val onCapabilityError: (String) -> Unit = {},
+    /** The language of the app, read when a failure is put into words. */
+    private val language: () -> AppLanguage = { AppLanguage.ENGLISH },
 ) {
     private val _state = MutableStateFlow(ReviewAndVcsState())
     public val state: StateFlow<ReviewAndVcsState> = _state.asStateFlow()
@@ -319,11 +328,11 @@ public class ReviewAndVcsStore(
             throw c
         } catch (e: Throwable) {
             val unsupportedMessage = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.TURN_DIFF)
+                client.capabilityProfile().userFacingUnsupportedMessage(HostCapability.TURN_DIFF, language())
             } else {
                 ""
             }
-            val failure = DiffLoadFailure.from(e, unsupportedMessage)
+            val failure = DiffLoadFailure.from(e, unsupportedMessage, language = language())
             _state.update { it.copy(turnDiffLoadFailure = failure) }
             val synthesized = if (fallbackSteps.isNotEmpty()) {
                 FilePatchDiff.synthesizeFromSteps(fallbackSteps)
