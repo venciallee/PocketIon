@@ -740,7 +740,7 @@ private final class ShortBackgroundGraceCoordinator {
                 if !store.isAppInForeground {
                     store.suspendNetworkingForBackground()
                 }
-                ShortBackgroundGraceCoordinator.shared.endTaskIfNeeded()
+                ShortBackgroundGraceCoordinator.shared.finish(store: store)
             }
         }
         guard taskId != .invalid else {
@@ -749,7 +749,7 @@ private final class ShortBackgroundGraceCoordinator {
         }
         backgroundTaskId = taskId
         store.scheduleBackgroundSuspensionWithGrace {
-            ShortBackgroundGraceCoordinator.shared.endTaskIfNeeded()
+            ShortBackgroundGraceCoordinator.shared.finish(store: store)
         }
         #else
         store.suspendNetworkingForBackground()
@@ -758,6 +758,13 @@ private final class ShortBackgroundGraceCoordinator {
 
     func cancel(store: AntigravitySessionStore) {
         store.cancelPendingBackgroundSuspension()
+        endTaskIfNeeded()
+    }
+
+    private func finish(store: AntigravitySessionStore) {
+        if !store.isAppInForeground {
+            WatchConnectivityBridge.shared.flushHeldBackPush()
+        }
         endTaskIfNeeded()
     }
 
