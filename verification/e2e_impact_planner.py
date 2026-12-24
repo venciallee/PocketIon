@@ -260,7 +260,7 @@ def classify_file(path: str) -> dict[str, Any]:
         ".github/workflows/watchos-e2e.yml",
         ".github/workflows/ios-duo-e2e.yml",
         ".github/workflows/ios-kmp-cache.yml",
-        ".github/workflows/ios-kmp-cache-retry.yml",
+        ".github/workflows/macos-queue.yml",
         ".github/workflows/history-guard.yml",
         ".github/workflows/ios-appstore-ops.yml",
         ".github/workflows/ios-release.yml",
@@ -357,6 +357,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "scripts/update-visual-showcase.py",
             "scripts/verify.py",
             "scripts/xcode_cloud.py",
+            "scripts/macos_queue.py",
             "scripts/asc_release.py",
             "scripts/release_version.py",
             "scripts/design-sync.py",
@@ -911,6 +912,12 @@ def classify_file(path: str) -> dict[str, Any]:
         res = _empty_impact("ios-uitests", "XCUITest suite changed (running all XCUITest cases)")
         res["gate3_ios_build"] = True
         res["xcuitests"] = list(ALL_XCUITESTS)
+        return res
+
+    # 13b. Any other workflow file, also a deleted one, cannot change the app
+    if norm.startswith(".github/workflows/"):
+        res = _empty_impact("ci-workflow", "Unlisted CI workflow changed (verified via Ubuntu fast gates)")
+        res["esdd_stages"] = [1]
         return res
 
     # 14. Conservative fallback for any unmapped file
@@ -1918,13 +1925,15 @@ def run_self_tests() -> None:
         changed_files=[
             ".github/workflows/ios-duo-e2e.yml",
             ".github/workflows/ios-kmp-cache.yml",
-            ".github/workflows/ios-kmp-cache-retry.yml",
+            ".github/workflows/macos-queue.yml",
+            ".github/workflows/not-listed-or-deleted.yml",
             ".github/workflows/history-guard.yml",
             ".github/workflows/ios-release.yml",
             ".github/workflows/ios-appstore-ops.yml",
             ".github/workflows/release.yml",
             "ci_scripts/ci_post_clone.sh",
             "scripts/xcode_cloud.py",
+            "scripts/macos_queue.py",
         ],
         pr_fast=True,
     )
