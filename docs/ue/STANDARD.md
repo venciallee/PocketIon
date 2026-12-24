@@ -176,6 +176,7 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| A conversation in the sidebar | 44 | 48 | `Row.conversation` |
 
 | Corner | iPhone | Android | Name |
 |---|---|---|---|

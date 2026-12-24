@@ -28,6 +28,8 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** A conversation in the sidebar */
+        public const val CONVERSATION: Int = 48
     }
 
     public object Corner {
@@ -427,6 +429,12 @@ public object UeWords {
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
+    public fun more(count: Int, language: AppLanguage): String = language.t("$count more", "还有 $count 条")
+    public fun morePinned(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more pinned conversation" else "$count more pinned conversations", "还有 $count 条已置顶对话")
+    public fun conversationsNeedYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 条等你处理")
+    public fun conversationsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 条失败")
+    public fun conversationsRunning(count: Int, language: AppLanguage): String = language.t("$count running", "$count 条运行中")
+    public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */

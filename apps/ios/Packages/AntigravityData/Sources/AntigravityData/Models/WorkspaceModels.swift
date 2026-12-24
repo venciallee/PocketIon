@@ -249,20 +249,25 @@ public enum SidebarTaskStatusHelper {
         hasFailedSend: Bool = false,
         isRetryingSend: Bool = false,
         isBackgroundWorking: Bool = false,
-        hasRunningSubagents: Bool = false
+        hasRunningSubagents: Bool = false,
+        isConnected: Bool = true
     ) -> SidebarQuickStatusFilter? {
+        // A send that failed or is tried again is the phone's own news: it is true without the computer.
         if hasFailedSend { return .failed }
         if isRetryingSend { return nil }
-        if hasPendingInteraction || status == .waiting || status == .blocked {
-            return .waiting
+        let state = PocketIonConversationState.of(
+            needsYou: hasPendingInteraction || status == .waiting || status == .blocked,
+            running: status == .inProgress || status == .pending || isBackgroundWorking || hasRunningSubagents,
+            failed: false,
+            unread: isUnread,
+            connected: isConnected
+        )
+        switch state {
+        case .needsYou: return .waiting
+        case .running: return .running
+        case .unread: return .unreadDone
+        case .failed, .read, .notConnected: return nil
         }
-        if status == .inProgress || status == .pending || isBackgroundWorking || hasRunningSubagents {
-            return .running
-        }
-        if isUnread {
-            return .unreadDone
-        }
-        return nil
     }
 
     public static func classifyConversation(
@@ -272,7 +277,8 @@ public enum SidebarTaskStatusHelper {
         hasFailedSend: Bool = false,
         isRetryingSend: Bool = false,
         isBackgroundWorking: Bool = false,
-        hasRunningSubagents: Bool = false
+        hasRunningSubagents: Bool = false,
+        isConnected: Bool = true
     ) -> SidebarQuickStatusFilter? {
         let hasPending = !(pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         return classifyConversation(
@@ -282,7 +288,8 @@ public enum SidebarTaskStatusHelper {
             hasFailedSend: hasFailedSend,
             isRetryingSend: isRetryingSend,
             isBackgroundWorking: isBackgroundWorking,
-            hasRunningSubagents: hasRunningSubagents
+            hasRunningSubagents: hasRunningSubagents,
+            isConnected: isConnected
         )
     }
 
@@ -323,7 +330,8 @@ public enum SidebarTaskStatusHelper {
     public static func countStatuses(
         _ summaries: [CascadeSummary],
         failedCascadeIds: Set<String> = [],
-        retryingCascadeIds: Set<String> = []
+        retryingCascadeIds: Set<String> = [],
+        notLiveCascadeIds: Set<String> = []
     ) -> SidebarTaskStatusCounts {
         var failed = 0
         var running = 0
@@ -335,7 +343,8 @@ public enum SidebarTaskStatusHelper {
                 pendingInteractionTitle: summary.pendingInteractionTitle,
                 isUnread: summary.isUnread,
                 hasFailedSend: failedCascadeIds.contains(summary.cascadeId),
-                isRetryingSend: retryingCascadeIds.contains(summary.cascadeId)
+                isRetryingSend: retryingCascadeIds.contains(summary.cascadeId),
+                isConnected: !notLiveCascadeIds.contains(summary.cascadeId)
             ) {
             case .failed: failed += 1
             case .running: running += 1

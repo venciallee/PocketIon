@@ -37,7 +37,7 @@
       "inline": ["Between things side by side", 8, 8],
       "lines": ["Title to its second line", 2, 0]
     },
-    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72]},
+    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72], "conversation": ["A conversation in the sidebar", 44, 48]},
     "corner": {
       "box": ["A box", 22, 20],
       "between": ["Between the rows of a box", 0, 4],
@@ -450,7 +450,13 @@
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
       "unread": ["{n} unread", "{n} unread", "{n} 项未读"],
-      "running": ["{n} running", "{n} running", "{n} 项运行中"]
+      "running": ["{n} running", "{n} running", "{n} 项运行中"],
+      "more": ["{n} more", "{n} more", "还有 {n} 条"],
+      "morePinned": ["{n} more pinned conversation", "{n} more pinned conversations", "还有 {n} 条已置顶对话"],
+      "conversationsNeedYou": ["{n} needs you", "{n} need you", "{n} 条等你处理"],
+      "conversationsFailed": ["{n} failed", "{n} failed", "{n} 条失败"],
+      "conversationsRunning": ["{n} running", "{n} running", "{n} 条运行中"],
+      "conversationsUnread": ["{n} unread", "{n} unread", "{n} 条未读"]
     },
     "patterns": {
       "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],
