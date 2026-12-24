@@ -26,6 +26,7 @@ import importlib.util
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import subprocess
@@ -380,6 +381,11 @@ def _stream_command(cmd: list[str], cwd: Path, log_path: Path) -> None:
             raise subprocess.CalledProcessError(ret, cmd)
 
 
+def _failed_uitests(log: str) -> list[str]:
+    """`Class/method` of every test case that a xcodebuild log reports as failed, in the order they ran."""
+    return list(dict.fromkeys("/".join(match) for match in re.findall(r"Test Case '-\[\w+\.(\w+) (\w+)\]' failed", log)))
+
+
 def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_state_ids: list[str]) -> dict[str, Any]:
     sys.path.insert(0, str(repo_root / "verification"))
     import e2e_impact_planner as planner
@@ -435,7 +441,12 @@ def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_sta
         elif raw_tests == ["all"]:
             xcuitests = list(planner.ALL_XCUITESTS)
         else:
+            unknown = [t for t in raw_tests if t not in planner.ALL_XCUITESTS]
+            if unknown:
+                # xcodebuild passes when a name matches no test.
+                raise SystemExit(f"No such UI test: {', '.join(unknown)}")
             xcuitests = raw_tests
+            run_watchos_sim = False
 
     if args.screens is not None:
         s_val = args.screens.strip()
@@ -810,7 +821,6 @@ def main() -> None:
         ensure_app_installed()
         t_uitest = time.monotonic()
         xcresult_path = out_dir / f"{UITEST_TARGET}.xcresult"
-        shutil.rmtree(xcresult_path, ignore_errors=True)
         if cfg["allTestsSelected"]:
             only_testing_flags = [f"-only-testing:{UITEST_TARGET}"]
             test_desc = f"ALL {len(cfg['xcuitests'])}/{total_xcuitests} XCUITest cases"
@@ -821,30 +831,40 @@ def main() -> None:
             test_desc = f"{len(cfg['xcuitests'])}/{total_xcuitests} scoped XCUITest case(s): {', '.join(cfg['xcuitests'])}"
 
         print(f"=== [3c/5] Running Real XCUITest Suite ({test_desc}) on {sim_name} ===", flush=True)
-        uitest_cmd = [
-            "xcodebuild",
-            "test-without-building",
-            "-project",
-            "PocketIon.xcodeproj",
-            "-scheme",
-            APP_SCHEME,
-            "-destination",
-            f"id={udid}",
-            "-derivedDataPath",
-            str(derived),
-            *only_testing_flags,
-            "-retry-tests-on-failure",
-            "-test-iterations",
-            "2",
-            "-test-repetition-relaunch-enabled",
-            "YES",
-            "-resultBundlePath",
-            str(xcresult_path),
-            "CODE_SIGN_IDENTITY=-",
-            "CODE_SIGNING_REQUIRED=NO",
-            "AD_HOC_CODE_SIGNING_ALLOWED=YES",
-        ]
-        _stream_command(uitest_cmd, repo_root, out_dir / "uitests.log")
+
+        def run_uitests(test_flags: list[str], result_path: Path, log_name: str) -> None:
+            shutil.rmtree(result_path, ignore_errors=True)
+            uitest_cmd = [
+                "xcodebuild",
+                "test-without-building",
+                "-project",
+                "PocketIon.xcodeproj",
+                "-scheme",
+                APP_SCHEME,
+                "-destination",
+                f"id={udid}",
+                "-derivedDataPath",
+                str(derived),
+                *test_flags,
+                "-resultBundlePath",
+                str(result_path),
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=NO",
+                "AD_HOC_CODE_SIGNING_ALLOWED=YES",
+            ]
+            _stream_command(uitest_cmd, repo_root, out_dir / log_name)
+
+        try:
+            run_uitests(only_testing_flags, xcresult_path, "uitests.log")
+        except subprocess.CalledProcessError:
+            # xcodebuild's own -retry-tests-on-failure repeats the whole suite, which takes longer than the job may.
+            failed = _failed_uitests((out_dir / "uitests.log").read_text(encoding="utf-8"))
+            print(f"  [RETRY] Once more: {', '.join(failed) or 'the whole suite, no single test failed'}", flush=True)
+            run_uitests(
+                [f"-only-testing:{UITEST_TARGET}/{test}" for test in failed] or only_testing_flags,
+                out_dir / f"{UITEST_TARGET}-retry.xcresult",
+                "uitests-retry.log",
+            )
         timings["xcuitests"] = round(time.monotonic() - t_uitest, 2)
         print(f"  [PASS] Real XCUITest Suite ({test_desc}) succeeded in {timings['xcuitests']}s.", flush=True)
     else:

@@ -138,9 +138,12 @@ public struct WatchGlassCircleButton: View {
 /// - Optional pinned bottom dock.
 public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: View, BottomDock: View>: View {
     public let title: String
+    public var titleAccessibilityId: String
     public var hasBottomDock: Bool
     public var bottomDockClearance: CGFloat?
     public var scrollable: Bool
+    public var usesFullWidthControlRow: Bool
+    public var scrollBehavior: WatchScrollBehavior?
     @ViewBuilder public var leftControl: () -> LeftControl
     @ViewBuilder public var rightControl: () -> RightControl
     @ViewBuilder public var bodyContent: () -> BodyContent
@@ -148,18 +151,24 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
 
     public init(
         title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
         hasBottomDock: Bool = false,
         bottomDockClearance: CGFloat? = nil,
         scrollable: Bool = true,
+        usesFullWidthControlRow: Bool = false,
+        scrollBehavior: WatchScrollBehavior? = nil,
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder rightControl: @escaping () -> RightControl,
         @ViewBuilder bodyContent: @escaping () -> BodyContent,
         @ViewBuilder bottomDock: @escaping () -> BottomDock
     ) {
         self.title = title
+        self.titleAccessibilityId = titleAccessibilityId
         self.hasBottomDock = hasBottomDock
         self.bottomDockClearance = bottomDockClearance
         self.scrollable = scrollable
+        self.usesFullWidthControlRow = usesFullWidthControlRow
+        self.scrollBehavior = scrollBehavior
         self.leftControl = leftControl
         self.rightControl = rightControl
         self.bodyContent = bodyContent
@@ -185,8 +194,10 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                     .accessibilityIdentifier("watch.frame.body")
                     .padding(.top, WatchMetrics.contentStartY)
                     .padding(.bottom, scrollBottomClearance)
+                    .coordinateSpace(.named(WatchScrollBehavior.contentSpace))
                 }
                 .contentMargins(.vertical, 0, for: .scrollContent)
+                .modifier(WatchScrollBehaviorModifier(behavior: scrollBehavior))
                 .mask(
                     VStack(spacing: 0) {
                         Color.clear
@@ -219,7 +230,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                     .foregroundStyle(WatchTheme.soft)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .accessibilityIdentifier("watch.frame.pageTitle")
+                    .accessibilityIdentifier(titleAccessibilityId)
                 Spacer(minLength: 64)
             }
             .padding(.leading, WatchMetrics.wordEdge)
@@ -227,10 +238,17 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
             .allowsHitTesting(false)
 
             // Pinned control row (OUTSIDE ScrollView)
-            HStack(spacing: WatchMetrics.sibling) {
-                leftControl()
-                Spacer(minLength: WatchMetrics.sibling)
-                rightControl()
+            Group {
+                if usesFullWidthControlRow {
+                    leftControl()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: WatchMetrics.sibling) {
+                        leftControl()
+                        Spacer(minLength: WatchMetrics.sibling)
+                        rightControl()
+                    }
+                }
             }
             .frame(height: WatchMetrics.control)
             .padding(.horizontal, WatchMetrics.shapeEdge)
@@ -258,6 +276,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
 public extension WatchFrame where BottomDock == EmptyView {
     init(
         title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
         scrollable: Bool = true,
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder rightControl: @escaping () -> RightControl,
@@ -265,8 +284,10 @@ public extension WatchFrame where BottomDock == EmptyView {
     ) {
         self.init(
             title: title,
+            titleAccessibilityId: titleAccessibilityId,
             hasBottomDock: false,
             scrollable: scrollable,
+            usesFullWidthControlRow: false,
             leftControl: leftControl,
             rightControl: rightControl,
             bodyContent: bodyContent,
@@ -278,13 +299,36 @@ public extension WatchFrame where BottomDock == EmptyView {
 public extension WatchFrame where RightControl == EmptyView, BottomDock == EmptyView {
     init(
         title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder bodyContent: @escaping () -> BodyContent
     ) {
         self.init(
             title: title,
+            titleAccessibilityId: titleAccessibilityId,
             hasBottomDock: false,
+            usesFullWidthControlRow: false,
             leftControl: leftControl,
+            rightControl: { EmptyView() },
+            bodyContent: bodyContent,
+            bottomDock: { EmptyView() }
+        )
+    }
+
+    init(
+        title: String,
+        titleAccessibilityId: String = "watch.frame.pageTitle",
+        scrollable: Bool = true,
+        @ViewBuilder controlRow: @escaping () -> LeftControl,
+        @ViewBuilder bodyContent: @escaping () -> BodyContent
+    ) {
+        self.init(
+            title: title,
+            titleAccessibilityId: titleAccessibilityId,
+            hasBottomDock: false,
+            scrollable: scrollable,
+            usesFullWidthControlRow: true,
+            leftControl: controlRow,
             rightControl: { EmptyView() },
             bodyContent: bodyContent,
             bottomDock: { EmptyView() }
@@ -468,6 +512,8 @@ public struct WatchMessageCard: View {
     public var iconSystemName: String?
     public var iconColor: Color
     public var buttonTitle: String?
+    public var buttonEnabled: Bool
+    public var buttonDisabledOpacity: Double
     public var buttonAccessibilityId: String?
     public var buttonAction: (() -> Void)?
 
@@ -477,6 +523,8 @@ public struct WatchMessageCard: View {
         iconSystemName: String? = nil,
         iconColor: Color = WatchTheme.coral,
         buttonTitle: String? = nil,
+        buttonEnabled: Bool = true,
+        buttonDisabledOpacity: Double = 0.35,
         buttonAccessibilityId: String? = nil,
         buttonAction: (() -> Void)? = nil
     ) {
@@ -485,6 +533,8 @@ public struct WatchMessageCard: View {
         self.iconSystemName = iconSystemName
         self.iconColor = iconColor
         self.buttonTitle = buttonTitle
+        self.buttonEnabled = buttonEnabled
+        self.buttonDisabledOpacity = buttonDisabledOpacity
         self.buttonAccessibilityId = buttonAccessibilityId
         self.buttonAction = buttonAction
     }
@@ -512,6 +562,8 @@ public struct WatchMessageCard: View {
                 if let buttonTitle, let buttonAction {
                     WatchButton(
                         buttonTitle,
+                        isEnabled: buttonEnabled,
+                        disabledOpacity: buttonDisabledOpacity,
                         enableDoubleTap: false,
                         accessibilityId: buttonAccessibilityId,
                         action: buttonAction
@@ -647,6 +699,7 @@ public struct WatchButton: View {
     public var systemName: String?
     public var isConfirmed: Bool
     public var isEnabled: Bool
+    public var disabledOpacity: Double
     public var enableDoubleTap: Bool
     public var accessibilityId: String?
     public var action: () -> Void
@@ -656,6 +709,7 @@ public struct WatchButton: View {
         systemName: String? = nil,
         isConfirmed: Bool = false,
         isEnabled: Bool = true,
+        disabledOpacity: Double = 0.45,
         enableDoubleTap: Bool = true,
         accessibilityId: String? = nil,
         action: @escaping () -> Void
@@ -664,6 +718,7 @@ public struct WatchButton: View {
         self.systemName = systemName
         self.isConfirmed = isConfirmed
         self.isEnabled = isEnabled
+        self.disabledOpacity = disabledOpacity
         self.enableDoubleTap = enableDoubleTap
         self.accessibilityId = accessibilityId
         self.action = action
@@ -692,7 +747,7 @@ public struct WatchButton: View {
             .background(
                 Capsule()
                     .fill(isConfirmed ? WatchTheme.emerald : WatchTheme.ink)
-                    .opacity(isEnabled ? 1.0 : 0.45)
+                    .opacity(isEnabled ? 1.0 : disabledOpacity)
             )
         }
         .buttonStyle(WatchTactileButtonStyle())

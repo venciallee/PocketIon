@@ -15,21 +15,23 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
+import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.MediaController
 import android.widget.VideoView
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -37,16 +39,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -54,87 +51,54 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
-import dev.antigravity.android.core.ui.icons.toMaterialIcon
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
-import dev.antigravity.shared.markdown.MarkdownDesktopOnlyLinkKind
-import dev.antigravity.shared.markdown.MarkdownEmbedKind
-import dev.antigravity.shared.model.EmbedFileCategory
-import dev.antigravity.shared.model.EmbedResourceSource
-import dev.antigravity.shared.model.ResolvedEmbedResource
-import dev.antigravity.shared.model.SemanticIcon
+import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -147,48 +111,8 @@ import kotlinx.coroutines.withContext
  */
 val LocalIsParentListScrolling = compositionLocalOf { false }
 
-/**
- * Bounded in-memory cache of rendered inline PDF thumbnail strips so scrolling off-screen and back
- * never re-writes temp files or re-runs `PdfRenderer` on the same PDF bytes.
- */
-object AndroidPdfThumbnailCache {
-    private const val MAX_ENTRIES = 24
-
-    internal data class Entry(
-        val thumbnails: List<ImageBitmap>,
-        val totalPages: Int,
-    )
-
-    private val cache = object : LinkedHashMap<String, Entry>(MAX_ENTRIES, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
-            size > MAX_ENTRIES
-    }
-
-    internal fun keyFor(bytes: ByteArray): String {
-        val sampleStep = (bytes.size / 64).coerceAtLeast(1)
-        var h = bytes.size
-        var i = 0
-        while (i < bytes.size) {
-            h = h * 31 + bytes[i].toInt()
-            i += sampleStep
-        }
-        return "${bytes.size}:$h"
-    }
-
-    internal fun peek(key: String): Entry? = synchronized(cache) { cache[key] }
-
-    internal fun put(key: String, entry: Entry) {
-        synchronized(cache) {
-            cache[key] = entry
-        }
-    }
-
-    fun clearAll() {
-        synchronized(cache) {
-            cache.clear()
-        }
-    }
-}
+/** What this cache was called when a PDF in a reply was a strip of pages; `AppGraph` clears it by this name. */
+typealias AndroidPdfThumbnailCache = AndroidEmbedFileDetailCache
 
 /**
  * Bounded in-memory cache of measured inline HTML/SVG WebView heights (in dp) so recycled chat
@@ -212,10 +136,20 @@ object AndroidInlineEmbedHeightCache {
         }
     }
 
+    private val pageColors = LruCache<String, Int>(MAX_ENTRIES)
+
+    /** What a page is drawn on, so its bottom fades into its own colour. */
+    internal fun pageColor(key: String): Int? = pageColors.get(key)
+
+    internal fun setPageColor(key: String, color: Int) {
+        pageColors.put(key, color)
+    }
+
     fun clearAll() {
         synchronized(cache) {
             cache.clear()
         }
+        pageColors.evictAll()
     }
 }
 
@@ -311,6 +245,12 @@ object AndroidEmbedHtmlWrapper {
                   if (h > 0 && (force || Math.abs(h - lastPosted) > 2) && window.__agyEmbedBridge && typeof window.__agyEmbedBridge.postHeight === 'function') {
                     lastPosted = h;
                     window.__agyEmbedBridge.postHeight(h);
+                    if (typeof window.__agyEmbedBridge.postPageColor === 'function') {
+                      var none = /^(transparent|rgba\(.*, 0\))$/;
+                      var paint = window.getComputedStyle(body).backgroundColor;
+                      if (!paint || none.test(paint)) paint = window.getComputedStyle(root).backgroundColor;
+                      if (paint && !none.test(paint)) window.__agyEmbedBridge.postPageColor(paint);
+                    }
                   }
                 } catch (e) {} finally {
                   measuring = false;
@@ -427,6 +367,17 @@ object AndroidEmbedHtmlWrapper {
     }
 }
 
+private val opaqueRgb = Regex("rgba?\\((\\d{1,3}), ?(\\d{1,3}), ?(\\d{1,3})(?:, ?1(?:\\.0)?)?\\)")
+
+/** A browser's computed colour as ARGB; null if it is see-through or no colour at all. */
+internal fun opaqueCssColor(css: String?): Int? {
+    if (css == null || css.length > 40) return null
+    val parts = opaqueRgb.matchEntire(css.trim())?.groupValues ?: return null
+    val (red, green, blue) = parts.drop(1).take(3).map { it.toInt() }
+    if (red > 255 || green > 255 || blue > 255) return null
+    return AndroidColor.rgb(red, green, blue)
+}
+
 /**
  * Bounded warm pool of sandboxed inline Android `WebView` instances keyed by content signature,
  * eliminating synchronous Chromium `WebView(ctx)` creation and `destroy()` main-thread hitches
@@ -440,6 +391,17 @@ object AndroidInlineWebViewPool {
     internal class DelegatingHeightBridge {
         @Volatile
         var onMeasuredHeight: ((Int) -> Unit)? = null
+
+        @Volatile
+        var onPageColor: ((Int) -> Unit)? = null
+
+        /** `rgb(255, 255, 255)`, as the page's own style says it. Anything else is not a colour to fade into. */
+        @JavascriptInterface
+        fun postPageColor(css: String?) {
+            val color = opaqueCssColor(css) ?: return
+            val callback = onPageColor ?: return
+            mainHandler.post { callback(color) }
+        }
 
         @JavascriptInterface
         fun postHeight(rawHeight: Double) {
@@ -455,9 +417,17 @@ object AndroidInlineWebViewPool {
         var onExternalUrl: ((String) -> Unit)? = null
         var allowedRemoteUrl: String? = null
         var injectLayoutBridgeOnFinish: Boolean = false
+        var onFinished: (() -> Unit)? = null
+        var onFailed: (() -> Unit)? = null
+
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+            super.onReceivedError(view, request, error)
+            if (request?.isForMainFrame == true && allowedRemoteUrl != null) onFailed?.invoke()
+        }
 
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
+            if (url != "about:blank") onFinished?.invoke()
             if (injectLayoutBridgeOnFinish && view != null) {
                 view.evaluateJavascript(
                     AndroidEmbedHtmlWrapper.layoutBridgeScript(scaleToFitWidth = true),
@@ -467,19 +437,42 @@ object AndroidInlineWebViewPool {
         }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-            val url = request?.url?.toString() ?: return false
-            val lower = url.lowercase()
-            if (lower.startsWith("https://antigravity.local") || lower == "about:blank") {
-                return false
+            val url = request?.url?.toString()
+            return when (
+                CloudRelayWebNavigationPolicy.decideSandboxedEmbedNavigation(
+                    rawUrl = url,
+                    isMainFrame = request?.isForMainFrame ?: true,
+                    isUserLinkTap = request?.hasGesture() == true,
+                    allowedRemoteUrl = allowedRemoteUrl,
+                )
+            ) {
+                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.ALLOW_IN_WEBVIEW -> false
+                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.OPEN_EXTERNALLY -> {
+                    if (!url.isNullOrBlank()) {
+                        onExternalUrl?.invoke(url)
+                    }
+                    true
+                }
+                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.BLOCK -> true
             }
-            if (allowedRemoteUrl != null && url == allowedRemoteUrl) {
-                return false
+        }
+
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?,
+        ): WebResourceResponse? {
+            val url = request?.url?.toString()
+            if (CloudRelayWebNavigationPolicy.shouldBlockSandboxedSubresource(url, allowedRemoteUrl)) {
+                return WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    403,
+                    "Forbidden",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0)),
+                )
             }
-            if (lower.startsWith("https://") || lower.startsWith("http://")) {
-                onExternalUrl?.invoke(url)
-                return true
-            }
-            return true
+            return null
         }
     }
 
@@ -491,6 +484,7 @@ object AndroidInlineWebViewPool {
     )
 
     private val idlePool = ArrayDeque<PooledEntry>()
+    private var hasCreatedEntry = false
 
     @SuppressLint("SetJavaScriptEnabled")
     internal fun acquire(
@@ -524,7 +518,10 @@ object AndroidInlineWebViewPool {
         entry.client.onExternalUrl = null
         entry.client.allowedRemoteUrl = null
         entry.client.injectLayoutBridgeOnFinish = false
+        entry.client.onFinished = null
+        entry.client.onFailed = null
         entry.heightBridge.onMeasuredHeight = null
+        entry.heightBridge.onPageColor = null
         (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
         entry.lastSignature = loadedSignature
         if (idlePool.size >= MAX_IDLE) {
@@ -541,10 +538,20 @@ object AndroidInlineWebViewPool {
         }
     }
 
+    /**
+     * Creates the first inline `WebView` while a chat is idle. The first one in a process loads
+     * Chromium; doing that when a card scrolls into view drops frames.
+     */
+    fun prewarm(context: Context) {
+        if (hasCreatedEntry) return
+        idlePool.addLast(createEntry(context.applicationContext))
+    }
+
     internal fun idleCountForTesting(): Int = idlePool.size
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createEntry(appContext: Context): PooledEntry {
+        hasCreatedEntry = true
         val client = DelegatingSandboxWebViewClient()
         val heightBridge = DelegatingHeightBridge()
         val wv = WebView(appContext).apply {
@@ -567,6 +574,7 @@ object AndroidInlineWebViewPool {
                 useWideViewPort = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
+            runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
             addJavascriptInterface(heightBridge, HEIGHT_BRIDGE_NAME)
             webViewClient = client
         }
@@ -577,7 +585,10 @@ object AndroidInlineWebViewPool {
         runCatching {
             entry.client.onExternalUrl = null
             entry.client.injectLayoutBridgeOnFinish = false
+            entry.client.onFinished = null
+            entry.client.onFailed = null
             entry.heightBridge.onMeasuredHeight = null
+            entry.heightBridge.onPageColor = null
             (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
             entry.webView.stopLoading()
             entry.webView.loadUrl("about:blank")
@@ -599,6 +610,9 @@ fun SandboxedHtmlWidgetWebView(
     isDarkMode: Boolean = isSystemInDarkTheme(),
     allowInternalScroll: Boolean = true,
     onMeasuredHeight: ((Int) -> Unit)? = null,
+    onPageColor: ((Int) -> Unit)? = null,
+    onFinished: (() -> Unit)? = null,
+    onFailed: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -617,6 +631,13 @@ fun SandboxedHtmlWidgetWebView(
                 Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }
+    }
+
+    // What failed isn't kept as this page: the next attempt loads it again.
+    val onPageFailed = {
+        lastLoadedSignature = ""
+        onFailed?.invoke()
+        Unit
     }
 
     DisposableEffect(allowInternalScroll) {
@@ -654,6 +675,9 @@ fun SandboxedHtmlWidgetWebView(
                     onMeasuredHeight = onMeasuredHeight,
                 )
                 pooledEntryRef = entry
+                entry.heightBridge.onPageColor = onPageColor
+                entry.client.onFinished = onFinished
+                entry.client.onFailed = onPageFailed
                 if (matchedWarm) {
                     lastLoadedSignature = signature
                     if (onMeasuredHeight != null) {
@@ -683,21 +707,45 @@ fun SandboxedHtmlWidgetWebView(
                         useWideViewPort = true
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     }
+                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                            val url = request?.url?.toString() ?: return false
-                            val lower = url.lowercase()
-                            if (lower.startsWith("https://antigravity.local") || lower == "about:blank") {
-                                return false
+                            val url = request?.url?.toString()
+                            return when (
+                                CloudRelayWebNavigationPolicy.decideSandboxedEmbedNavigation(
+                                    rawUrl = url,
+                                    isMainFrame = request?.isForMainFrame ?: true,
+                                    isUserLinkTap = request?.hasGesture() == true,
+                                    allowedRemoteUrl = remoteUrl,
+                                )
+                            ) {
+                                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.ALLOW_IN_WEBVIEW -> false
+                                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.OPEN_EXTERNALLY -> {
+                                    if (!url.isNullOrBlank()) {
+                                        openExternalUrl(url)
+                                    }
+                                    true
+                                }
+                                CloudRelayWebNavigationPolicy.EmbedNavigationDecision.BLOCK -> true
                             }
-                            if (remoteUrl != null && url == remoteUrl) {
-                                return false
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            val url = request?.url?.toString()
+                            if (CloudRelayWebNavigationPolicy.shouldBlockSandboxedSubresource(url, remoteUrl)) {
+                                return WebResourceResponse(
+                                    "text/plain",
+                                    "UTF-8",
+                                    403,
+                                    "Forbidden",
+                                    emptyMap(),
+                                    ByteArrayInputStream(ByteArray(0)),
+                                )
                             }
-                            if (lower.startsWith("https://") || lower.startsWith("http://")) {
-                                openExternalUrl(url)
-                                return true
-                            }
-                            return true
+                            return null
                         }
                     }
                     standaloneWebViewRef = this
@@ -714,6 +762,9 @@ fun SandboxedHtmlWidgetWebView(
                 entry.client.onExternalUrl = openExternalUrl
                 entry.client.injectLayoutBridgeOnFinish = onMeasuredHeight != null
                 entry.heightBridge.onMeasuredHeight = onMeasuredHeight
+                entry.heightBridge.onPageColor = onPageColor
+                entry.client.onFinished = onFinished
+                entry.client.onFailed = onPageFailed
             }
             if (lastLoadedSignature != signature && (allowInternalScroll || !isParentListScrolling)) {
                 lastLoadedSignature = signature
@@ -736,6 +787,53 @@ fun SandboxedHtmlWidgetWebView(
     )
 }
 
+/** Where a video is. It outlives the player, which turning the phone replaces. */
+private class VideoPlace(private var savedMs: Int) {
+    var player: LoopingVideoView? = null
+    val milliseconds: Int get() = player?.placeMs ?: savedMs
+
+    fun leave() {
+        savedMs = milliseconds
+        player = null
+    }
+
+    companion object {
+        val Saver = Saver<VideoPlace, Int>(save = { it.milliseconds }, restore = { VideoPlace(it) })
+    }
+}
+
+/** Android's own player, over and over. It stops with the app and stays where it was. */
+internal class LoopingVideoView(context: Context) : VideoView(context) {
+    private var place = 0
+    val placeMs: Int get() = currentPosition.takeIf { it > 0 } ?: place
+    private var isLeft = false
+
+    init {
+        // Coming back opens the video again: it goes to its place, and waits there for Play.
+        setOnPreparedListener { player ->
+            player.isLooping = true
+            if (place > 0) seekTo(place)
+            if (!isLeft) start()
+        }
+    }
+
+    fun play(uri: Uri, fromMs: Int = 0) {
+        place = fromMs
+        isLeft = false
+        setVideoURI(uri)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        // Before the system takes the surface away, and the player with it.
+        if (visibility != View.VISIBLE) {
+            isLeft = true
+            place = placeMs
+            if (isPlaying) pause()
+        }
+        super.onWindowVisibilityChanged(visibility)
+    }
+}
+
 /**
  * Native Android `VideoView` player backed by scoped cache file for binary video bytes or direct URL.
  */
@@ -749,6 +847,7 @@ fun SandboxedVideoPreviewPlayer(
     val context = LocalContext.current
     var playableUri by remember(binaryData, remoteUrl) { mutableStateOf<Uri?>(null) }
     var tempFile by remember { mutableStateOf<File?>(null) }
+    val place = rememberSaveable(fileNameHint, remoteUrl, saver = VideoPlace.Saver) { VideoPlace(0) }
 
     LaunchedEffect(binaryData, remoteUrl, fileNameHint) {
         tempFile?.delete()
@@ -792,36 +891,39 @@ fun SandboxedVideoPreviewPlayer(
         AndroidView(
             modifier = modifier.background(Color.Black),
             factory = { ctx ->
-                VideoView(ctx).apply {
+                LoopingVideoView(ctx).apply {
                     val controller = MediaController(ctx)
                     controller.setAnchorView(this)
                     setMediaController(controller)
-                    setVideoURI(uri)
-                    setOnPreparedListener { mp ->
-                        mp.isLooping = false
-                        start()
-                    }
                 }
             },
             update = { vv ->
                 if (vv.tag != uri.toString()) {
                     vv.tag = uri.toString()
-                    vv.setVideoURI(uri)
+                    vv.play(uri, fromMs = place.milliseconds)
+                    place.player = vv
                 }
+            },
+            onRelease = { vv ->
+                place.leave()
+                vv.setMediaController(null)
+                vv.stopPlayback()
             },
         )
     }
 }
 
-/**
- * Compact audio player card with deterministic 24-bar waveform and native Android [MediaPlayer]
- * playback (Board 086).
- */
+/** Bars of a sound, in dp. They stand for a recording; they aren't measured from it. */
+private val SOUND_BARS = intArrayOf(
+    6, 10, 14, 9, 18, 22, 12, 8, 16, 20, 10, 14, 24, 12, 8, 18, 14, 9, 20, 12, 7, 15, 10, 18, 8, 12,
+)
+
+/** A sound: one row with Play, bars that fill as it plays, and the time. Its name stands under it. */
 @Composable
-private fun SandboxedAudioPreviewRow(
+internal fun SandboxedAudioPreviewRow(
+    name: String,
     binaryData: ByteArray?,
     remoteUrl: String?,
-    fileNameHint: String,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -832,23 +934,13 @@ private fun SandboxedAudioPreviewRow(
     var isPlaying by remember { mutableStateOf(false) }
     var isReady by remember { mutableStateOf(false) }
     var durationMs by remember { mutableIntStateOf(0) }
-    var positionMs by remember { mutableIntStateOf(0) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val positionMs = remember { mutableIntStateOf(0) }
+    var didFail by remember { mutableStateOf(false) }
 
-    val bars = remember(fileNameHint, binaryData?.size) {
-        val seed = (fileNameHint.hashCode() xor (binaryData?.size ?: 0)).let { if (it == 0) 37 else it }
-        List(24) { idx ->
-            val v = abs((seed * (idx + 5) * 31) % 100)
-            0.22f + (v / 100f) * 0.78f
-        }
-    }
-
-    val unableToDecodeAudioLabel = tr("Unable to decode audio", "无法解码音频")
-
-    LaunchedEffect(binaryData, remoteUrl, fileNameHint) {
+    LaunchedEffect(binaryData, remoteUrl, name) {
         isReady = false
         isPlaying = false
-        errorMessage = null
+        didFail = false
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
         runCatching { tempFile?.delete() }
@@ -861,7 +953,7 @@ private fun SandboxedAudioPreviewRow(
                     mp.setDataSource(context, Uri.parse(remoteUrl))
                 } else {
                     val bytes = binaryData ?: return@withContext null
-                    val ext = fileNameHint.substringAfterLast('.', "m4a").lowercase()
+                    val ext = name.substringAfterLast('.', "m4a").lowercase()
                     val safeExt = if (ext in setOf("mp3", "wav", "m4a", "aac", "ogg", "flac")) ext else "m4a"
                     val f = File(context.cacheDir, "agy-audio-${UUID.randomUUID()}.$safeExt").apply {
                         writeBytes(bytes)
@@ -880,20 +972,20 @@ private fun SandboxedAudioPreviewRow(
         if (prepared != null) {
             prepared.setOnCompletionListener {
                 isPlaying = false
-                positionMs = 0
+                positionMs.intValue = 0
             }
             mediaPlayer = prepared
             durationMs = prepared.duration.coerceAtLeast(0)
             isReady = true
         } else {
-            errorMessage = unableToDecodeAudioLabel
+            didFail = true
         }
     }
 
     LaunchedEffect(isPlaying, mediaPlayer) {
         while (isPlaying) {
             val mp = mediaPlayer ?: break
-            positionMs = runCatching { mp.currentPosition }.getOrDefault(positionMs)
+            positionMs.intValue = runCatching { mp.currentPosition }.getOrDefault(positionMs.intValue)
             delay(120L)
         }
     }
@@ -908,30 +1000,30 @@ private fun SandboxedAudioPreviewRow(
         }
     }
 
-    val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val activeBarColor = PocketIonAccentSlot.ION_BLUE.fillColor(colors)
-    val inactiveBarColor = colors.inkMuted.copy(alpha = 0.35f)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    // The bars read the position as they are drawn, the time once a second: playing recomposes nothing else.
+    val time by remember {
+        derivedStateOf {
+            val position = positionMs.intValue
+            if (isPlaying || position > 0) formatAudioDuration(position) else formatAudioDuration(durationMs)
+        }
+    }
+    val played = colors.inkReading
+    val unplayed = remember(colors) { colors.inkReading.copy(alpha = 0.25f) }
+    ReplySurface(modifier = modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = ReplyContentMetrics.RowHeight)
+                .padding(start = 10.dp, end = ReplyContentMetrics.SurfacePadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = colors.monochromeCtaBackground,
+            Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .clickable(
-                        enabled = isReady,
-                        role = Role.Button,
-                    ) {
+                    .clip(CircleShape)
+                    .background(colors.monochromeCtaBackground)
+                    .clickable(enabled = isReady, role = Role.Button) {
                         val mp = mediaPlayer ?: return@clickable
                         if (isPlaying) {
                             runCatching { mp.pause() }
@@ -940,224 +1032,58 @@ private fun SandboxedAudioPreviewRow(
                             runCatching { mp.start() }
                             isPlaying = true
                         }
-                    },
+                    }
+                    .testTag("embed-audio-play"),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) tr("Pause audio", "暂停音频") else tr("Play audio", "播放音频"),
-                        tint = colors.monochromeCtaForeground,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                Icon(
+                    imageVector = if (isPlaying) ReplyGlyphs.Pause else ReplyGlyphs.Play,
+                    contentDescription = if (isPlaying) tr("Pause $name", "暂停 $name") else tr("Play $name", "播放 $name"),
+                    tint = colors.monochromeCtaForeground,
+                    modifier = Modifier.size(16.dp),
+                )
             }
 
-            Canvas(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(28.dp),
-            ) {
-                val barCount = bars.size
-                val gap = 3.dp.toPx()
-                val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2.dp.toPx())
-                val activeCutoff = (progress * barCount).toInt()
-                bars.forEachIndexed { index, amp ->
-                    val h = (size.height * amp).coerceAtLeast(4.dp.toPx())
-                    val x = index * (barWidth + gap)
-                    val y = (size.height - h) / 2f
-                    drawRoundRect(
-                        color = if (index <= activeCutoff && (isPlaying || positionMs > 0)) activeBarColor else inactiveBarColor,
-                        topLeft = Offset(x, y),
-                        size = Size(barWidth, h),
-                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-                    )
+            if (didFail) {
+                Text(
+                    text = tr("Unable to decode audio", "无法解码音频"),
+                    style = style.reply.note,
+                    color = colors.inkSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                        .clipToBounds(),
+                ) {
+                    val width = 3.dp.toPx()
+                    val step = 6.dp.toPx()
+                    val position = positionMs.intValue
+                    val done = if (durationMs > 0) (SOUND_BARS.size * position.toFloat() / durationMs).roundToInt() else 0
+                    val radius = CornerRadius(2.dp.toPx())
+                    SOUND_BARS.forEachIndexed { index, bar ->
+                        val height = bar.dp.toPx()
+                        drawRoundRect(
+                            color = if (index < done) played else unplayed,
+                            topLeft = Offset(index * step, (size.height - height) / 2f),
+                            size = Size(width, height),
+                            cornerRadius = radius,
+                        )
+                    }
                 }
+                Text(text = time, style = style.reply.noteNumber, color = colors.inkMuted, maxLines = 1)
             }
-
-            Text(
-                text = if (durationMs > 0) {
-                    "${formatAudioDuration(positionMs)} / ${formatAudioDuration(durationMs)}"
-                } else {
-                    "0:00"
-                },
-                style = style.typography.mono.copy(
-                    fontSize = 11.5.sp,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = colors.inkSecondary,
-            )
-        }
-        errorMessage?.let { err ->
-            Text(
-                text = err,
-                style = style.typography.bodySmall,
-                color = colors.statusError,
-            )
         }
     }
 }
 
-private fun formatAudioDuration(ms: Int): String {
+internal fun formatAudioDuration(ms: Int): String {
     val totalSeconds = (ms / 1000).coerceAtLeast(0)
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return "$minutes:${seconds.toString().padStart(2, '0')}"
-}
-
-/**
- * Compact horizontal 4-page PDF thumbnail strip for inline chat cards (Board 086).
- */
-@Composable
-private fun PdfInlineThumbnailStrip(
-    pdfBytes: ByteArray,
-    onOpenFullScreen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val pdfCacheKey = remember(pdfBytes) { AndroidPdfThumbnailCache.keyFor(pdfBytes) }
-    val initialCached = remember(pdfCacheKey) { AndroidPdfThumbnailCache.peek(pdfCacheKey) }
-    var thumbnails by remember(pdfCacheKey) { mutableStateOf(initialCached?.thumbnails ?: emptyList()) }
-    var totalPages by remember(pdfCacheKey) { mutableIntStateOf(initialCached?.totalPages ?: 0) }
-    var isRendering by remember(pdfCacheKey) { mutableStateOf(initialCached == null) }
-    val sizeLabel = remember(pdfBytes.size) {
-        Formatter.formatShortFileSize(context, pdfBytes.size.toLong())
-    }
-
-    LaunchedEffect(pdfCacheKey) {
-        val cached = AndroidPdfThumbnailCache.peek(pdfCacheKey)
-        if (cached != null) {
-            thumbnails = cached.thumbnails
-            totalPages = cached.totalPages
-            isRendering = false
-            return@LaunchedEffect
-        }
-        isRendering = true
-        val (thumbs, count) = withContext(Dispatchers.IO) {
-            var tempFile: File? = null
-            var pfd: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
-            try {
-                tempFile = File(context.cacheDir, "agy-pdf-strip-${UUID.randomUUID()}.pdf").apply {
-                    writeBytes(pdfBytes)
-                }
-                pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                renderer = PdfRenderer(pfd)
-                val count = renderer.pageCount
-                val limit = count.coerceAtMost(4)
-                val out = ArrayList<ImageBitmap>(limit)
-                for (i in 0 until limit) {
-                    renderer.openPage(i).use { page ->
-                        val targetW = 156
-                        val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val targetH = (targetW * aspect).toInt().coerceIn(120, 220)
-                        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                        bmp.eraseColor(AndroidColor.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        out.add(bmp.asImageBitmap())
-                    }
-                }
-                out to count
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                emptyList<ImageBitmap>() to 0
-            } finally {
-                runCatching { renderer?.close() }
-                runCatching { pfd?.close() }
-                runCatching { tempFile?.delete() }
-            }
-        }
-        if (thumbs.isNotEmpty() && count > 0) {
-            AndroidPdfThumbnailCache.put(pdfCacheKey, AndroidPdfThumbnailCache.Entry(thumbs, count))
-        }
-        thumbnails = thumbs
-        totalPages = count
-        isRendering = false
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenFullScreen)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (isRendering) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                PocketIonBrandRingSpinner(size = 18.dp)
-                Text(
-                    text = tr("Rendering PDF preview…", "正在渲染 PDF 预览…"),
-                    style = style.typography.secondary,
-                    color = colors.inkSecondary,
-                )
-            }
-        } else if (thumbnails.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                thumbnails.forEachIndexed { idx, bitmap ->
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        modifier = Modifier.size(width = 52.dp, height = 60.dp),
-                    ) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = tr("Page ${idx + 1}", "第 ${idx + 1} 页"),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-                if (totalPages > thumbnails.size) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        modifier = Modifier.size(width = 52.dp, height = 60.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "+${totalPages - thumbnails.size}",
-                                style = style.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = if (totalPages > 0) {
-                    tr("$totalPages pages · $sizeLabel", "$totalPages 页 · $sizeLabel")
-                } else {
-                    sizeLabel
-                },
-                style = style.typography.bodySmall,
-                color = colors.inkSecondary,
-            )
-            Text(
-                text = tr("Tap to read", "点击阅读"),
-                style = style.typography.labelMedium,
-                color = PocketIonAccentSlot.ION_BLUE.textColor(colors),
-            )
-        }
-    }
 }
 
 /**
@@ -1270,885 +1196,85 @@ fun SandboxedPdfPreviewView(
     }
 }
 
+internal enum class OpenWithResult { OPENED, NO_APP, FAILED }
+
 /**
- * Hands an Office / iWork document to another app through a read-only, single-file
- * [ArtifactPreviewFileProvider] grant. Android has no built-in Office renderer, so the user explicitly
- * picks the viewer in the system chooser (parity with iOS `QuickLookDocumentLauncher`).
+ * Hands a document to another app through a read-only, single-file [ArtifactPreviewFileProvider] grant. Android has no
+ * built-in Office renderer, so the user explicitly picks the viewer in the system chooser (parity with iOS
+ * `QuickLookDocumentLauncher`).
  */
+internal suspend fun openWithOtherApp(
+    context: Context,
+    fileName: String,
+    mimeType: String,
+    bytes: ByteArray,
+    chooserTitle: String,
+): OpenWithResult = try {
+    val file = withContext(Dispatchers.IO) { ArtifactPreviewFileProvider.writeShareableFile(context, fileName, bytes) }
+    val uri = FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
+    val viewIntent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, mimeType)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val chooser = Intent.createChooser(viewIntent, chooserTitle)
+    val activity = context.findActivity()
+    if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    (activity ?: context).startActivity(chooser)
+    OpenWithResult.OPENED
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: ActivityNotFoundException) {
+    OpenWithResult.NO_APP
+} catch (_: Exception) {
+    OpenWithResult.FAILED
+}
+
+/** An Office document opened full screen: its row, and the button that hands it to the app that can show it. */
 @Composable
-fun DocumentOpenWithCard(
+internal fun DocumentOpenWithCard(
     documentBytes: ByteArray,
     fileName: String,
     mimeType: String,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val scope = rememberCoroutineScope()
-    var errorText by remember(documentBytes) { mutableStateOf<String?>(null) }
+    var result by remember(documentBytes) { mutableStateOf(OpenWithResult.OPENED) }
     val chooserTitle = tr("Open with", "打开方式")
-    val noAppText = tr("No installed app can open this document.", "没有可打开此文档的已安装应用。")
-    val failedText = tr("Couldn't prepare the document.", "无法准备该文档。")
-    val sizeLabel = remember(documentBytes.size) { Formatter.formatShortFileSize(context, documentBytes.size.toLong()) }
-
-    Column(
-        modifier = modifier.fillMaxWidth().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ReplySurface(modifier = modifier) {
+        ReplyRow(
+            name = fileName,
+            detail = when (result) {
+                OpenWithResult.OPENED -> remember(documentBytes.size) {
+                    Formatter.formatShortFileSize(context, documentBytes.size.toLong())
+                }
+                OpenWithResult.NO_APP -> tr("No installed app can open this document.", "没有可打开此文档的已安装应用。")
+                OpenWithResult.FAILED -> tr("Couldn't prepare the document.", "无法准备该文档。")
+            },
+            trailing = {
+                ReplyRowButton(
+                    text = tr("Open with…", "用其他应用打开…"),
+                    onClick = {
+                        scope.launch {
+                            result = openWithOtherApp(context, fileName, mimeType, documentBytes, chooserTitle)
+                        }
+                    },
+                    modifier = Modifier.testTag("button-open-document-with"),
+                )
+            },
         ) {
             AntigravityFileIcon(
                 path = fileName,
-                size = 20.dp,
-                container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = fileName,
-                    style = style.typography.titleSmall,
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = sizeLabel,
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
-                )
-            }
-            Surface(
-                shape = CircleShape,
-                color = colors.surfaceWell,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 32.dp)
-                    .testTag("button-open-document-with")
-                    .clickable {
-                        scope.launch {
-                            errorText = try {
-                                val file = withContext(Dispatchers.IO) {
-                                    ArtifactPreviewFileProvider.writeShareableFile(context, fileName, documentBytes)
-                                }
-                                val uri = FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
-                                val viewIntent = Intent(Intent.ACTION_VIEW)
-                                    .setDataAndType(uri, mimeType)
-                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                val chooser = Intent.createChooser(viewIntent, chooserTitle)
-                                val activity = context.findActivity()
-                                if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                (activity ?: context).startActivity(chooser)
-                                null
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: ActivityNotFoundException) {
-                                noAppText
-                            } catch (_: Exception) {
-                                failedText
-                            }
-                        }
-                    },
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tr("Open with…", "用其他应用打开…"),
-                        style = style.typography.labelMedium,
-                        color = colors.inkReading,
-                    )
-                }
-            }
-        }
-        errorText?.let { message ->
-            Text(
-                text = message,
-                style = style.typography.bodySmall,
-                color = colors.inkSecondary,
+                size = ReplyContentMetrics.RowIcon,
+                container = AntigravityFileIconContainer.BARE,
             )
         }
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
-}
-
-/**
- * Interactive `<agent-embed>` & host-artifact preview card supporting HTML/SVG widgets,
- * images, videos, audio, PDFs, Markdown, and source-code inspection (Boards 082, 086).
- */
-@Composable
-fun MarkdownAgentEmbedCard(
-    src: String,
-    explicitTitle: String?,
-    kind: MarkdownEmbedKind,
-    isStreamingIncomplete: Boolean,
-    allowFullScreenButton: Boolean = true,
-    expandedHeightMode: Boolean = false,
-    initialResolved: ResolvedEmbedResource? = null,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    val resolver = LocalEmbedResourceResolver.current
-    val moreLoader = LocalEmbedResourceMoreLoader.current
-    val isDark = isSystemInDarkTheme()
-    val configuration = LocalConfiguration.current
-    val inlineMaxHeightDp = InlineEmbedSizingPolicy.maxInlineHeight(
-        viewportHeight = configuration.screenHeightDp.toDouble(),
-        isCompactVertical = configuration.screenHeightDp in 1 until 500,
-        isExpandedWorkbench = configuration.screenWidthDp >= 600 && configuration.screenHeightDp >= 600,
-    )
-    val inlinePlaceholderHeightDp = InlineEmbedSizingPolicy.placeholderHeight(inlineMaxHeightDp)
-    val heightCacheKey = remember(src) { "embed|${src.trim()}" }
-    var measuredWebHeightDp by remember(heightCacheKey) {
-        mutableStateOf(AndroidInlineEmbedHeightCache.height(heightCacheKey))
-    }
-    val onInlineMeasuredHeight: (Int) -> Unit = { newHeight ->
-        val previous = measuredWebHeightDp
-        if (previous == null || abs(previous - newHeight) > 2) {
-            measuredWebHeightDp = newHeight
-            if (src.isNotBlank()) {
-                AndroidInlineEmbedHeightCache.setHeight(heightCacheKey, newHeight)
-            }
-        }
-    }
-    val inlineWebHeightMetrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
-        measuredHeight = measuredWebHeightDp?.toDouble(),
-        maxInlineHeight = inlineMaxHeightDp,
-    )
-
-    val displayTitle = remember(src, explicitTitle) {
-        AntigravityMarkdownParser.humanReadableEmbedTitle(src, explicitTitle)
-    }
-    val shortName = remember(src) {
-        ResolvedEmbedResource.normalizePath(src).trimEnd('/').substringAfterLast('/')
-    }
-    val workspaceUri = LocalEmbedWorkspaceUri.current
-    val displayPath = remember(src, workspaceUri) { ResolvedEmbedResource.displayPath(src, workspaceUri) }
-    var didCopyPath by remember(src) { mutableStateOf(false) }
-    LaunchedEffect(didCopyPath) {
-        if (didCopyPath) {
-            delay(1_500)
-            didCopyPath = false
-        }
-    }
-    val copyPathLabel = tr("Copy Path", "复制路径")
-    val copyFullPath = {
-        clipboard.setText(AnnotatedString(ResolvedEmbedResource.normalizePath(src)))
-        didCopyPath = true
-    }
-
-    var resolved by remember(src, initialResolved) { mutableStateOf(initialResolved) }
-    var isLoading by remember(src) { mutableStateOf(false) }
-    var reloadNonce by remember(src) { mutableIntStateOf(0) }
-    var showSourceCode by remember(src) { mutableStateOf(false) }
-    var showFullScreen by remember(src) { mutableStateOf(false) }
-    var showImageLightbox by remember(src) { mutableStateOf(false) }
-    var playVideoInline by remember(src) { mutableStateOf(expandedHeightMode) }
-
-    LaunchedEffect(src, isStreamingIncomplete, reloadNonce) {
-        if (isStreamingIncomplete || src.isBlank()) return@LaunchedEffect
-        if (reloadNonce == 0 && resolved != null) return@LaunchedEffect
-        isLoading = true
-        resolved = try {
-            val lower = src.trim().lowercase()
-            when {
-                resolver != null -> resolver(src)
-                lower.startsWith("data:") -> ResolvedEmbedResource.decodeDataUri(src)
-                lower.startsWith("https://") || lower.startsWith("http://") -> ResolvedEmbedResource(
-                    uri = src,
-                    normalizedPath = src,
-                    mimeType = ResolvedEmbedResource.inferredMimeType(src),
-                    textContent = null,
-                    binaryData = null,
-                    source = EmbedResourceSource.DIRECT_NETWORK,
-                )
-                else -> null
-            }
-        } finally {
-            isLoading = false
-        }
-    }
-
-    val res = resolved
-    val canExpand = res != null && (
-        (!res.textContent.isNullOrEmpty() && (res.isHtml || res.isSvg)) ||
-            res.source == EmbedResourceSource.DIRECT_NETWORK ||
-            (res.isImage && res.binaryData != null) ||
-            (res.isVideo && (res.binaryData != null || res.source == EmbedResourceSource.DIRECT_NETWORK)) ||
-            (res.isPdf && res.binaryData != null) ||
-            !res.textContent.isNullOrEmpty()
-        )
-
-    if (showFullScreen) {
-        RemoteArtifactPreviewDialog(
-            uri = src,
-            explicitTitle = explicitTitle,
-            initialResolved = res,
-            onDismiss = { showFullScreen = false },
-        )
-    }
-
-    if (showImageLightbox && res != null && res.isImage && res.binaryData != null) {
-        FullScreenImagePreviewDialog(
-            items = listOf(
-                ImagePreviewItem(
-                    id = "embed-img-$src",
-                    title = displayTitle,
-                    mimeType = res.mimeType,
-                    binaryData = res.binaryData,
-                    uri = src,
-                ),
-            ),
-            initialIndex = 0,
-            onDismiss = { showImageLightbox = false },
-        )
-    }
-
-    val fillsDialogHeight = expandedHeightMode && ResolvedEmbedResource.fileCategory(src) == EmbedFileCategory.TEXT
-    val badgeShortLabel = when (kind) {
-        MarkdownEmbedKind.HTML_WIDGET -> "HTML"
-        MarkdownEmbedKind.SVG -> "SVG"
-        MarkdownEmbedKind.PDF -> "PDF"
-        MarkdownEmbedKind.VIDEO -> tr("Video", "视频")
-        MarkdownEmbedKind.AUDIO -> tr("Audio", "音频")
-        MarkdownEmbedKind.WEB_URL -> tr("Web", "网页")
-        else -> kind.displayBadge
-    }
-    val useFileIcon = kind == MarkdownEmbedKind.GENERIC || kind == MarkdownEmbedKind.DOCUMENT || kind == MarkdownEmbedKind.MARKDOWN
-    val headerAccentSlot = when (kind) {
-        MarkdownEmbedKind.HTML_WIDGET, MarkdownEmbedKind.SVG, MarkdownEmbedKind.PDF -> PocketIonAccentSlot.CORAL
-        MarkdownEmbedKind.AUDIO -> PocketIonAccentSlot.VIOLET
-        MarkdownEmbedKind.VIDEO, MarkdownEmbedKind.WEB_URL -> PocketIonAccentSlot.ION_BLUE
-        else -> PocketIonAccentSlot.NEUTRAL
-    }
-
-    Surface(
-        modifier = if (fillsDialogHeight) modifier.fillMaxSize() else modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Column(modifier = if (fillsDialogHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
-            // Board 082 / 086: 46dp header with semantic icon, title · badge, and Open Preview pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 46.dp)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (useFileIcon) {
-                    AntigravityFileIcon(
-                        path = src.ifBlank { displayTitle },
-                        size = 18.dp,
-                        container = AntigravityFileIconContainer.BARE,
-                    )
-                } else {
-                    val iconVector = when (kind) {
-                        MarkdownEmbedKind.PDF -> Icons.Rounded.PictureAsPdf
-                        MarkdownEmbedKind.VIDEO -> Icons.Rounded.Videocam
-                        MarkdownEmbedKind.AUDIO -> Icons.Rounded.GraphicEq
-                        else -> kind.semanticIcon.toMaterialIcon()
-                    }
-                    Icon(
-                        imageVector = iconVector,
-                        contentDescription = badgeShortLabel,
-                        tint = headerAccentSlot.fillColor(colors),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(
-                            if (displayPath.isEmpty()) {
-                                Modifier
-                            } else {
-                                Modifier
-                                    .pointerInput(src) { detectTapGestures(onLongPress = { copyFullPath() }) }
-                                    .semantics { onLongClick(label = copyPathLabel) { copyFullPath(); true } }
-                            },
-                        ),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            text = displayTitle,
-                            style = style.typography.titleSmall.copy(fontSize = 14.sp),
-                            color = colors.inkReading,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Text(
-                            text = "· $badgeShortLabel",
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (didCopyPath || displayPath.isNotEmpty()) {
-                        Text(
-                            text = if (didCopyPath) tr("Path copied", "已复制路径") else displayPath,
-                            style = style.typography.mono.copy(fontSize = 11.sp),
-                            color = if (didCopyPath) colors.statusDone else colors.inkMuted,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.MiddleEllipsis,
-                            modifier = Modifier.testTag("embed-display-path"),
-                        )
-                    }
-                }
-
-                if (res != null && !res.textContent.isNullOrEmpty() && (res.isHtml || res.isSvg) && expandedHeightMode) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 30.dp)
-                            .clickable(role = Role.Button) { showSourceCode = !showSourceCode },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (showSourceCode) Icons.Rounded.Visibility else Icons.Rounded.Code,
-                                contentDescription = tr("Toggle source", "切换源码"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = if (showSourceCode) tr("Preview", "预览") else tr("Code", "代码"),
-                                style = style.typography.labelMedium,
-                                color = colors.inkReading,
-                            )
-                        }
-                    }
-                }
-
-                if (allowFullScreenButton && canExpand) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 30.dp)
-                            .clickable(role = Role.Button) {
-                                if (res?.isImage == true && res.binaryData != null) {
-                                    showImageLightbox = true
-                                } else {
-                                    showFullScreen = true
-                                }
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInFull,
-                                contentDescription = tr("Open Preview", "全屏预览"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = tr("Open Preview", "全屏预览"),
-                                style = style.typography.labelMedium,
-                                color = colors.inkReading,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
-
-            // Body
-            when {
-                isStreamingIncomplete -> {
-                    // Centered streaming placeholder sized near the inline cap to minimize height jump
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(inlinePlaceholderHeightDp.dp)
-                            .background(colors.surfaceObsidian),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            PocketIonBrandRingSpinner(size = 22.dp)
-                            Text(
-                                text = tr("Streaming interactive embed…", "正在流式接收交互式组件…"),
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    }
-                }
-
-                isLoading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(inlinePlaceholderHeightDp.dp)
-                            .background(colors.surfaceObsidian),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            PocketIonBrandRingSpinner(size = 20.dp)
-                            Text(
-                                text = tr(
-                                    "Loading ${shortName.ifEmpty { "artifact" }}…",
-                                    "正在加载 ${shortName.ifEmpty { "产物" }}…",
-                                ),
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    }
-                }
-
-                showSourceCode && res?.textContent != null -> {
-                    val rawSource = res.textContent.orEmpty()
-                    ProgressiveCodePreviewBox(
-                        text = rawSource,
-                        hasMoreRemoteBytes = res.hasMoreRemoteBytes,
-                        loadedByteCount = res.nextByteOffset ?: rawSource.encodeToByteArray().size.toLong(),
-                        initialLineLimit = if (expandedHeightMode) 300 else 160,
-                        fillsAvailableHeight = fillsDialogHeight,
-                        onLoadMoreRemote = if (moreLoader != null && res.hasMoreRemoteBytes) {
-                            {
-                                val updated = moreLoader(res)
-                                if (updated != null) {
-                                    resolved = updated
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                        modifier = if (fillsDialogHeight) {
-                            Modifier.fillMaxWidth().weight(1f)
-                        } else {
-                            Modifier.fillMaxWidth().heightIn(max = if (expandedHeightMode) 520.dp else 280.dp)
-                        },
-                    )
-                }
-
-                res != null && (res.isHtml || res.isSvg) && !res.textContent.isNullOrEmpty() -> {
-                    val scaleToFitWidth = !expandedHeightMode
-                    val docHtml = remember(res.textContent, res.isSvg, isDark, scaleToFitWidth) {
-                        if (res.isSvg) {
-                            AndroidEmbedHtmlWrapper.wrapSvg(res.textContent!!, isDark, scaleToFitWidth)
-                        } else {
-                            AndroidEmbedHtmlWrapper.wrapHtml(res.textContent!!, isDark, scaleToFitWidth)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (expandedHeightMode) 560.dp else inlineWebHeightMetrics.displayHeight.dp)
-                            .background(colors.surfaceObsidian),
-                    ) {
-                        SandboxedHtmlWidgetWebView(
-                            htmlContent = docHtml,
-                            remoteUrl = null,
-                            isDarkMode = isDark,
-                            allowInternalScroll = expandedHeightMode,
-                            onMeasuredHeight = if (expandedHeightMode) null else onInlineMeasuredHeight,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (!expandedHeightMode && inlineWebHeightMetrics.isTruncated) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(36.dp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, colors.surfaceObsidian),
-                                        ),
-                                    ),
-                            )
-                        }
-                    }
-                }
-
-                res != null && res.source == EmbedResourceSource.DIRECT_NETWORK && !res.isVideo && !res.isAudio -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (expandedHeightMode) 560.dp else inlineWebHeightMetrics.displayHeight.dp)
-                            .background(colors.surfaceObsidian),
-                    ) {
-                        SandboxedHtmlWidgetWebView(
-                            htmlContent = null,
-                            remoteUrl = res.uri,
-                            isDarkMode = isDark,
-                            allowInternalScroll = expandedHeightMode,
-                            onMeasuredHeight = if (expandedHeightMode) null else onInlineMeasuredHeight,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (!expandedHeightMode && inlineWebHeightMetrics.isTruncated) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(36.dp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, colors.surfaceObsidian),
-                                        ),
-                                    ),
-                            )
-                        }
-                    }
-                }
-
-                res != null && res.isImage && res.binaryData != null -> {
-                    val imgBytes = res.binaryData!!
-                    val imgCacheKey = "embed:${src}:${imgBytes.size}"
-                    var bitmap by remember(imgCacheKey) {
-                        mutableStateOf(
-                            AntigravityAndroidImageCache.peekCachedKey(
-                                cacheKey = imgCacheKey,
-                                isThumbnail = false,
-                            ),
-                        )
-                    }
-                    var decodeFailed by remember(imgCacheKey) { mutableStateOf(false) }
-                    LaunchedEffect(imgCacheKey) {
-                        if (bitmap == null) {
-                            val decoded = withContext(Dispatchers.Default) {
-                                AntigravityAndroidImageCache.decodeBytesSync(
-                                    cacheKey = imgCacheKey,
-                                    bytes = imgBytes,
-                                    isThumbnail = false,
-                                )
-                            }
-                            if (decoded != null) {
-                                bitmap = decoded
-                                decodeFailed = false
-                            } else {
-                                decodeFailed = true
-                            }
-                        }
-                    }
-                    val renderedBitmap = bitmap
-                    if (renderedBitmap != null) {
-                        Image(
-                            bitmap = renderedBitmap,
-                            contentDescription = displayTitle,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = if (expandedHeightMode) 520.dp else 260.dp)
-                                .background(colors.surfaceCodeBlock)
-                                .clickable { showImageLightbox = true },
-                        )
-                    } else if (decodeFailed) {
-                        EmbedUnavailableFooter(
-                            src = src,
-                            reason = tr("Could not decode image data.", "无法解码图片数据。"),
-                            canRetry = resolver != null,
-                            onRetry = { reloadNonce += 1 },
-                            onCopyPath = copyFullPath,
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (expandedHeightMode) 280.dp else 180.dp)
-                                .background(colors.surfaceCodeBlock),
-                        )
-                    }
-                }
-
-                res != null && res.isVideo && (res.binaryData != null || res.source == EmbedResourceSource.DIRECT_NETWORK) -> {
-                    if (playVideoInline || expandedHeightMode) {
-                        SandboxedVideoPreviewPlayer(
-                            binaryData = res.binaryData,
-                            remoteUrl = if (res.source == EmbedResourceSource.DIRECT_NETWORK) res.uri else null,
-                            fileNameHint = shortName.ifEmpty { "video.mp4" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (expandedHeightMode) 420.dp else 200.dp),
-                        )
-                    } else {
-                        // Board 086: 120dp r12 video poster with 46dp centered play button
-                        val sizeHint = remember(res.binaryData?.size) {
-                            res.binaryData?.size?.let { Formatter.formatShortFileSize(context, it.toLong()) }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp)
-                                .height(120.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.surfaceCodeBlock)
-                                .clickable(role = Role.Button) { playVideoInline = true },
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.monochromeCtaBackground.copy(alpha = 0.92f),
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(46.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = tr("Play video", "播放视频"),
-                                        tint = colors.monochromeCtaForeground,
-                                        modifier = Modifier.size(26.dp),
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = shortName.ifEmpty { displayTitle },
-                                    style = style.typography.bodySmall,
-                                    color = colors.inkReading,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (!sizeHint.isNullOrBlank()) {
-                                    Text(
-                                        text = sizeHint,
-                                        style = style.typography.mono.copy(fontSize = 11.sp),
-                                        color = colors.inkSecondary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                res != null && res.isAudio && (res.binaryData != null || res.source == EmbedResourceSource.DIRECT_NETWORK) -> {
-                    SandboxedAudioPreviewRow(
-                        binaryData = res.binaryData,
-                        remoteUrl = if (res.source == EmbedResourceSource.DIRECT_NETWORK) res.uri else null,
-                        fileNameHint = shortName.ifEmpty { "audio.m4a" },
-                    )
-                }
-
-                res != null && res.isPdf && res.binaryData != null -> {
-                    if (expandedHeightMode) {
-                        SandboxedPdfPreviewView(
-                            pdfBytes = res.binaryData!!,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                        )
-                    } else {
-                        PdfInlineThumbnailStrip(
-                            pdfBytes = res.binaryData!!,
-                            onOpenFullScreen = { showFullScreen = true },
-                        )
-                    }
-                }
-
-                res != null && !res.textContent.isNullOrEmpty() && res.isMermaid -> {
-                    MermaidDiagramCard(
-                        source = res.textContent!!,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
-
-                res != null && !res.textContent.isNullOrEmpty() && kind == MarkdownEmbedKind.MARKDOWN -> {
-                    PocketIonMarkdownContentView(
-                        markdown = res.textContent!!,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-
-                res != null && !res.textContent.isNullOrEmpty() -> {
-                    val rawText = res.textContent.orEmpty()
-                    ProgressiveCodePreviewBox(
-                        text = rawText,
-                        hasMoreRemoteBytes = res.hasMoreRemoteBytes,
-                        loadedByteCount = res.nextByteOffset ?: rawText.encodeToByteArray().size.toLong(),
-                        initialLineLimit = if (expandedHeightMode) 300 else 140,
-                        fillsAvailableHeight = fillsDialogHeight,
-                        onLoadMoreRemote = if (moreLoader != null && res.hasMoreRemoteBytes) {
-                            {
-                                val updated = moreLoader(res)
-                                if (updated != null) {
-                                    resolved = updated
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                        modifier = if (fillsDialogHeight) {
-                            Modifier.fillMaxWidth().weight(1f)
-                        } else {
-                            Modifier.fillMaxWidth().heightIn(max = if (expandedHeightMode) 640.dp else 260.dp)
-                        },
-                    )
-                }
-
-                res != null && res.isDocument && res.binaryData?.isNotEmpty() == true -> {
-                    DocumentOpenWithCard(
-                        documentBytes = res.binaryData!!,
-                        fileName = shortName.ifEmpty { "document" },
-                        mimeType = res.mimeType,
-                    )
-                }
-
-                res?.binaryData?.isNotEmpty() == true -> {
-                    EmbedUnavailableFooter(
-                        src = src,
-                        reason = tr(
-                            "Preview isn't available for this file type. Copy the path to open it on your computer.",
-                            "暂不支持预览此文件类型。可复制路径后在电脑上打开。",
-                        ),
-                        canRetry = false,
-                        onRetry = {},
-                        onCopyPath = copyFullPath,
-                    )
-                }
-
-                else -> {
-                    val desktopKind = MarkdownDesktopOnlyLinkKind.detect(src, explicitTitle)
-                    val isDesktopOnlyPanel = kind == MarkdownEmbedKind.SIDECAR || desktopKind != null
-                    EmbedUnavailableFooter(
-                        src = src,
-                        reason = if (isDesktopOnlyPanel) {
-                            (desktopKind ?: MarkdownDesktopOnlyLinkKind.DESKTOP_PANEL).alertMessage(LocalAppLanguage.current)
-                        } else {
-                            null
-                        },
-                        canRetry = resolver != null && !isDesktopOnlyPanel,
-                        onRetry = { reloadNonce += 1 },
-                        onCopyPath = copyFullPath,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmbedUnavailableFooter(
-    src: String,
-    reason: String?,
-    canRetry: Boolean,
-    onRetry: () -> Unit,
-    onCopyPath: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val isLocalPath = src.lowercase().startsWith("file://") || src.trim().startsWith("/")
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = reason ?: if (isLocalPath) {
-                tr(
-                    "Host-local artifact on your paired machine. Tap Retry when Desktop or Cloud host is online, or copy the file path.",
-                    "此产物位于已配对主机本地。请在桌面端或云端宿主在线时点击重试，或复制文件路径。",
-                )
-            } else {
-                tr("Interactive embed preview unavailable.", "暂无法预览交互式嵌入内容。")
-            },
-            style = style.typography.secondary,
-            color = colors.inkSecondary,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (canRetry) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceWell,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    modifier = Modifier.clickable(onClick = onRetry),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = tr("Retry", "重试"),
-                            tint = colors.inkReading,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = tr("Retry", "重试"),
-                            style = style.typography.labelMedium,
-                            color = colors.inkReading,
-                        )
-                    }
-                }
-            }
-            Surface(
-                shape = CircleShape,
-                color = colors.surfaceWell,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier.clickable(onClick = onCopyPath),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = tr("Copy Path", "复制路径"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = tr("Copy Path", "复制路径"),
-                        style = style.typography.labelMedium,
-                        color = colors.inkReading,
-                    )
-                }
-            }
-        }
-    }
 }
 
 private const val CODE_PREVIEW_LINES_PER_BLOCK = 60
@@ -2177,12 +1303,11 @@ private fun buildCodePreviewChunks(
  * continuation (1:1 parity with iOS `ProgressiveCodePreviewView`).
  */
 @Composable
-private fun ProgressiveCodePreviewBox(
+internal fun ProgressiveCodePreviewBox(
     text: String,
     hasMoreRemoteBytes: Boolean,
     loadedByteCount: Long,
     initialLineLimit: Int = 300,
-    fillsAvailableHeight: Boolean = false,
     onLoadMoreRemote: (suspend () -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -2229,7 +1354,7 @@ private fun ProgressiveCodePreviewBox(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (fillsAvailableHeight) Modifier.weight(1f) else Modifier)
+                    .weight(1f)
                     .padding(14.dp),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2248,7 +1373,7 @@ private fun ProgressiveCodePreviewBox(
             SelectionContainer(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (fillsAvailableHeight) Modifier.weight(1f) else Modifier.weight(1f, fill = false)),
+                    .weight(1f),
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
@@ -2261,7 +1386,7 @@ private fun ProgressiveCodePreviewBox(
                         Text(
                             text = block,
                             style = style.typography.mono.copy(
-                                fontSize = if (fillsAvailableHeight) 12.sp else 11.5.sp,
+                                fontSize = 12.sp,
                             ),
                             color = colors.inkReading,
                             softWrap = false,
@@ -2308,46 +1433,27 @@ private fun ProgressiveCodePreviewBox(
                     )
 
                     if (hasMoreLocalLines) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surfaceWell,
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                            modifier = Modifier
-                                .testTag("button-code-load-more")
-                                .clickable { visibleLineLimit += CODE_PREVIEW_PAGE_STEP_LINES },
-                        ) {
-                            Text(
-                                text = tr("Load more", "加载更多"),
-                                style = style.typography.labelMedium,
-                                color = colors.inkReading,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        ReplyRowButton(
+                            text = tr("Load more", "加载更多"),
+                            onClick = { visibleLineLimit += CODE_PREVIEW_PAGE_STEP_LINES },
+                            modifier = Modifier.testTag("button-code-load-more"),
+                        )
+                        if (totalLines - displayedLineCount > CODE_PREVIEW_PAGE_STEP_LINES) {
+                            ReplyRowButton(
+                                text = tr("Show all", "显示全部"),
+                                onClick = { visibleLineLimit = totalLines },
+                                modifier = Modifier.testTag("button-code-show-all"),
                             )
                         }
-                        if (totalLines - displayedLineCount > CODE_PREVIEW_PAGE_STEP_LINES) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceWell,
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                modifier = Modifier
-                                    .testTag("button-code-show-all")
-                                    .clickable { visibleLineLimit = totalLines },
-                            ) {
-                                Text(
-                                    text = tr("Show all", "显示全部"),
-                                    style = style.typography.labelMedium,
-                                    color = colors.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
                     } else if (hasMoreRemoteBytes && onLoadMoreRemote != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surfaceWell,
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                            modifier = Modifier
-                                .testTag("button-code-load-more-remote")
-                                .clickable(enabled = !isLoadingRemoteMore) {
+                        ReplyRowButton(
+                            text = if (isLoadingRemoteMore) {
+                                tr("Loading…", "加载中…")
+                            } else {
+                                tr("Load more (+2 MB)", "加载更多 (+2 MB)")
+                            },
+                            onClick = {
+                                if (!isLoadingRemoteMore) {
                                     isLoadingRemoteMore = true
                                     remoteLoadFailed = false
                                     scope.launch {
@@ -2365,27 +1471,10 @@ private fun ProgressiveCodePreviewBox(
                                             remoteLoadFailed = true
                                         }
                                     }
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                if (isLoadingRemoteMore) {
-                                    PocketIonBrandRingSpinner(size = 11.dp)
                                 }
-                                Text(
-                                    text = if (isLoadingRemoteMore) {
-                                        tr("Loading…", "加载中…")
-                                    } else {
-                                        tr("Load more (+2 MB)", "加载更多 (+2 MB)")
-                                    },
-                                    style = style.typography.labelMedium,
-                                    color = colors.inkReading,
-                                )
-                            }
-                        }
+                            },
+                            modifier = Modifier.testTag("button-code-load-more-remote"),
+                        )
                     }
                 }
                 if (remoteLoadFailed) {
@@ -2397,316 +1486,6 @@ private fun ProgressiveCodePreviewBox(
                         style = style.typography.bodySmall,
                         color = colors.statusError,
                     )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Full-screen Material 3 artifact preview dialog (Board 083 — full-bleed HTML/SVG canvas with
- * 64dp `surfaceCodeBlock` top bar, Share sheet, and More menu).
- */
-@Composable
-fun RemoteArtifactPreviewDialog(
-    uri: String,
-    explicitTitle: String? = null,
-    initialResolved: ResolvedEmbedResource? = null,
-    onDismiss: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    val resolver = LocalEmbedResourceResolver.current
-    val moreLoader = LocalEmbedResourceMoreLoader.current
-    val scope = rememberCoroutineScope()
-    val isDark = isSystemInDarkTheme()
-
-    val title = remember(uri, explicitTitle) {
-        AntigravityMarkdownParser.humanReadableEmbedTitle(uri, explicitTitle)
-    }
-    val shortName = remember(uri) {
-        ResolvedEmbedResource.normalizePath(uri).trimEnd('/').substringAfterLast('/').ifBlank { "preview.html" }
-    }
-    val kind = remember(uri) { MarkdownEmbedKind.detect(uri) }
-    val isFullHeightTextFile = remember(uri) {
-        ResolvedEmbedResource.fileCategory(uri) == EmbedFileCategory.TEXT
-    }
-
-    var resolved by remember(uri, initialResolved) { mutableStateOf(initialResolved) }
-    var reloadNonce by remember(uri) { mutableIntStateOf(0) }
-    var showSourceCode by remember(uri) { mutableStateOf(false) }
-    var showOverflowMenu by remember { mutableStateOf(false) }
-
-    LaunchedEffect(uri, reloadNonce) {
-        if (reloadNonce == 0 && resolved != null) return@LaunchedEffect
-        if (resolver != null && uri.isNotBlank()) {
-            resolved = runCatching { resolver(uri) }.getOrNull() ?: resolved
-        }
-    }
-
-    val res = resolved
-    val isDirectHtmlOrWeb = res != null && (
-        ((res.isHtml || res.isSvg) && !res.textContent.isNullOrEmpty()) ||
-            (res.source == EmbedResourceSource.DIRECT_NETWORK && !res.isVideo && !res.isAudio)
-        )
-    val canShareArtifact = res != null && (!res.textContent.isNullOrEmpty() || res.binaryData?.isNotEmpty() == true)
-    val shareChooserTitle = tr("Share artifact", "分享产物")
-
-    val subtitleText = when {
-        res?.isHtml == true || res?.isSvg == true || kind == MarkdownEmbedKind.HTML_WIDGET ->
-            tr("Sandboxed preview · no network", "沙盒预览 · 无网络访问")
-        res?.isPdf == true || kind == MarkdownEmbedKind.PDF ->
-            tr("PDF document", "PDF 文档")
-        else -> kind.displayBadge
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("dialog-remote-artifact-preview"),
-            color = colors.canvasObsidian,
-            shadowElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-            ) {
-                // Board 083: 64dp surfaceCodeBlock top bar (× | Title + subtitle | Share | More)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.surfaceCodeBlock)
-                        .statusBarsPadding(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(64.dp)
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = tr("Close", "关闭"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = style.typography.titleMedium.copy(fontSize = 16.sp),
-                                color = colors.inkReading,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = subtitleText,
-                                style = style.typography.bodySmall,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        if (canShareArtifact) {
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        runCatching {
-                                            val bytes = res?.binaryData ?: res?.textContent?.encodeToByteArray() ?: return@launch
-                                            val file = withContext(Dispatchers.IO) {
-                                                ArtifactPreviewFileProvider.writeShareableFile(context, shortName, bytes)
-                                            }
-                                            val shareUri = FileProvider.getUriForFile(
-                                                context,
-                                                ArtifactPreviewFileProvider.authority(context),
-                                                file,
-                                            )
-                                            val shareIntent = Intent(Intent.ACTION_SEND)
-                                                .setType(res?.mimeType ?: "application/octet-stream")
-                                                .putExtra(Intent.EXTRA_STREAM, shareUri)
-                                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            val chooser = Intent.createChooser(shareIntent, shareChooserTitle)
-                                            val activity = context.findActivity()
-                                            if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            (activity ?: context).startActivity(chooser)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = tr("Share", "分享"),
-                                    tint = colors.inkReading,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-
-                        Box {
-                            IconButton(
-                                onClick = { showOverflowMenu = true },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = tr("More options", "更多选项"),
-                                    tint = colors.inkReading,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showOverflowMenu,
-                                onDismissRequest = { showOverflowMenu = false },
-                                containerColor = colors.surfacePopover,
-                            ) {
-                                if (res != null && !res.textContent.isNullOrEmpty() && (res.isHtml || res.isSvg)) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = if (showSourceCode) {
-                                                    tr("Rendered preview", "渲染预览")
-                                                } else {
-                                                    tr("View source", "查看源码")
-                                                },
-                                                color = colors.inkReading,
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            showSourceCode = !showSourceCode
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(tr("Copy path", "复制路径"), color = colors.inkReading) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        clipboard.setText(AnnotatedString(ResolvedEmbedResource.normalizePath(uri)))
-                                    },
-                                )
-                                if (resolver != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(tr("Reload", "重新加载"), color = colors.inkReading) },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            reloadNonce += 1
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
-                }
-
-                // Board 083: Full-bleed HTML/SVG WebView directly without double-wrapping card
-                when {
-                    isDirectHtmlOrWeb && !showSourceCode -> {
-                        val docHtml = remember(res?.textContent, res?.isSvg, isDark) {
-                            val raw = res?.textContent
-                            if (raw.isNullOrEmpty()) {
-                                null
-                            } else if (res?.isSvg == true) {
-                                AndroidEmbedHtmlWrapper.wrapSvg(raw, isDark)
-                            } else {
-                                AndroidEmbedHtmlWrapper.wrapHtml(raw, isDark)
-                            }
-                        }
-                        SandboxedHtmlWidgetWebView(
-                            htmlContent = docHtml,
-                            remoteUrl = if (docHtml == null) res?.uri else null,
-                            isDarkMode = isDark,
-                            allowInternalScroll = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .background(colors.canvasObsidian),
-                        )
-                    }
-
-                    showSourceCode && res?.textContent != null -> {
-                        val rawSource = res.textContent.orEmpty()
-                        ProgressiveCodePreviewBox(
-                            text = rawSource,
-                            hasMoreRemoteBytes = res.hasMoreRemoteBytes,
-                            loadedByteCount = res.nextByteOffset ?: rawSource.encodeToByteArray().size.toLong(),
-                            initialLineLimit = 300,
-                            fillsAvailableHeight = true,
-                            onLoadMoreRemote = if (moreLoader != null && res.hasMoreRemoteBytes) {
-                                {
-                                    val updated = moreLoader(res)
-                                    if (updated != null) {
-                                        resolved = updated
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        )
-                    }
-
-                    isFullHeightTextFile -> {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                        ) {
-                            MarkdownAgentEmbedCard(
-                                src = uri,
-                                explicitTitle = explicitTitle,
-                                kind = kind,
-                                isStreamingIncomplete = false,
-                                allowFullScreenButton = false,
-                                expandedHeightMode = true,
-                                initialResolved = res,
-                            )
-                        }
-                    }
-
-                    else -> {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState())
-                                .padding(12.dp),
-                        ) {
-                            MarkdownAgentEmbedCard(
-                                src = uri,
-                                explicitTitle = explicitTitle,
-                                kind = kind,
-                                isStreamingIncomplete = false,
-                                allowFullScreenButton = false,
-                                expandedHeightMode = true,
-                                initialResolved = res,
-                            )
-                        }
-                    }
                 }
             }
         }

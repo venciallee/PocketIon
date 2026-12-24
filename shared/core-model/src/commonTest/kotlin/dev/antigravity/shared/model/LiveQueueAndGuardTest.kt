@@ -53,6 +53,38 @@ class LiveQueueAndGuardTest {
     )
 
     @Test
+    fun namesTheRequestWhoseTextTheCardShows() {
+        fun waiting(id: String, vararg steps: CascadeStep) =
+            makeSummary(id, status = CortexStepStatus.WAITING, waitingStepIndex = 3)
+                .copy(pendingInteractionTitle = "an older request", pendingWaitingSteps = steps.toList())
+        fun step(index: Int, command: String?, status: CortexStepStatus = CortexStepStatus.WAITING) = CascadeStep(
+            cascadeId = "any",
+            stepIndex = index,
+            type = CortexStepType.RUN_COMMAND,
+            status = status,
+            runCommand = command?.let { RunCommandPayload(commandId = "cmd-$index", commandLine = it, proposedCommandLine = it, cwd = "/workspace") },
+        )
+
+        val items = LiveQueue.buildItems(
+            summaries = listOf(
+                waiting("newest-of-two", step(3, "npm test"), step(4, "npm publish")),
+                waiting("nothing-to-name"),
+                waiting("already-settled", step(5, "ls", status = CortexStepStatus.DONE)),
+            ),
+            isHostOnline = { true },
+            nowEpochMs = baseNowMs,
+            requestIdOf = { "step-${it.stepIndex}" },
+        ).associateBy { it.cascadeId }
+
+        val shown = items.getValue("newest-of-two")
+        assertTrue(shown.pendingApprovalCommand.orEmpty().contains("npm publish"))
+        assertEquals("step-4", shown.pendingApprovalRequestId)
+        assertEquals("an older request", items.getValue("nothing-to-name").pendingApprovalCommand)
+        assertNull(items.getValue("nothing-to-name").pendingApprovalRequestId)
+        assertNull(items.getValue("already-settled").pendingApprovalRequestId)
+    }
+
+    @Test
     fun ordersGroupsNeedsYouRunningFailedUnreadNewestFirstAndExcludesArchived() {
         val summaries = listOf(
             makeSummary("unread-old", status = CortexStepStatus.DONE, isUnread = true, updatedAtMs = baseNowMs - 20_000L),

@@ -121,11 +121,11 @@ final class OfflineHostManagementTests: XCTestCase {
         let deletedSoFar = await engine.deletedUuids
         XCTAssertTrue(deletedSoFar.isEmpty)
 
-        // 2. Backend 500 error preserves host and surfaces connectionErrorText
+        // 2. Backend 500 error preserves host and tells the user
         await engine.setShouldFail(true)
         let deletedFailed = await store.deleteOfflineHost(instanceUuid: "uuid-offline")
         XCTAssertFalse(deletedFailed)
-        XCTAssertNotNil(store.connectionErrorText)
+        XCTAssertEqual(store.currentActionFeedback?.tone, .error)
         XCTAssertTrue(store.availableRelayInstances.contains(where: { $0.uuid == "uuid-offline" }))
         XCTAssertTrue(store.deletingHostIds.isEmpty)
 

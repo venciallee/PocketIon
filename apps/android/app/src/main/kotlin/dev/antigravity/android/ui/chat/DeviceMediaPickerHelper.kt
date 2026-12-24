@@ -15,11 +15,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,12 +32,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
+import dev.antigravity.android.core.ui.components.PocketIonChip
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -211,70 +211,55 @@ internal fun ComposerModelAssistChip(
         formatComposerModelChipAccessibilityLabel(parts, lang)
     }
 
-    AssistChip(
+    PocketIonChip(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .height(32.dp)
             .animateContentSize(
                 animationSpec = AntigravityMotion.Composer.modelChipWidthSpec(style.reducedMotion),
             )
             .semantics { contentDescription = chipCd },
-        shape = RoundedCornerShape(style.radii.sm8),
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = Color.Transparent,
-            labelColor = colors.inkReading,
-            trailingIconContentColor = colors.inkSecondary,
-        ),
-        border = BorderStroke(1.dp, colors.cardBorder),
-        label = {
-            AnimatedContent(
-                targetState = parts,
-                transitionSpec = {
-                    val duration = if (style.reducedMotion) 0 else AntigravityMotion.Composer.MODEL_CHIP_LABEL_SWAP_MS
-                    fadeIn(tween(duration)) togetherWith fadeOut(tween((duration * 2) / 3))
-                },
-                label = "composer-model-chip-label",
-            ) { targetParts ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+        contentPadding = PaddingValues(start = style.spacing.s12, end = style.spacing.s8),
+    ) {
+        AnimatedContent(
+            targetState = parts,
+            transitionSpec = {
+                val duration = if (style.reducedMotion) 0 else AntigravityMotion.Composer.MODEL_CHIP_LABEL_SWAP_MS
+                fadeIn(tween(duration)) togetherWith fadeOut(tween((duration * 2) / 3))
+            },
+            label = "composer-model-chip-label",
+            modifier = Modifier.weight(1f, fill = false),
+        ) { targetParts ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+            ) {
+                Text(
+                    text = targetParts.name,
+                    style = style.typography.labelLarge,
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (!targetParts.effort.isNullOrBlank()) {
                     Text(
-                        text = targetParts.name,
-                        style = style.typography.labelLarge.copy(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkReading,
+                        text = "· ${targetParts.effort}",
+                        style = style.typography.bodyMedium,
+                        color = colors.inkSecondary,
                         maxLines = 1,
-                        overflow = TextOverflow.MiddleEllipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        softWrap = false,
                     )
-                    if (!targetParts.effort.isNullOrBlank()) {
-                        Text(
-                            text = "· ${targetParts.effort}",
-                            style = style.typography.labelLarge.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Normal,
-                            ),
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
                 }
             }
-        },
-        trailingIcon = {
-            Icon(
-                imageVector = Icons.Rounded.ArrowDropDown,
-                contentDescription = null,
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-        },
-    )
+        }
+        Icon(
+            imageVector = LineGlyphs.ChevronDown,
+            contentDescription = null,
+            tint = colors.inkSecondary,
+            modifier = Modifier.size(style.iconSizes.row),
+        )
+    }
 }
 
 /**

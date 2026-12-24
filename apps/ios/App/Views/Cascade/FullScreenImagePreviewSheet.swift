@@ -1613,6 +1613,8 @@ private struct ZoomableImagePageView: View {
     @State private var thumbnailImage: UIImage?
     #endif
     @State private var loadPhase: ImagePreviewLoadPhase
+    /// Set if the sign-in was the reason why there is no picture.
+    @State private var refusal: EmbedSignInRefusal?
     @State private var activeLoadTask: Task<Void, Never>? = nil
     @State private var loadGeneration: Int = 0
 
@@ -1800,6 +1802,7 @@ private struct ZoomableImagePageView: View {
         loadGeneration += 1
         let expectedGeneration = loadGeneration
         loadPhase = .loading
+        refusal = nil
 
         let currentItem = item
         let currentStore = store
@@ -1827,7 +1830,7 @@ private struct ZoomableImagePageView: View {
                             )
                         }
                     } else if let currentStore {
-                        let resolved = await currentStore.resolveEmbedResource(uri: uri)
+                        let resolved = try await currentStore.loadEmbedResource(uri: uri)
                         if Task.isCancelled || loadGeneration != expectedGeneration { return }
                         if let data = resolved?.binaryData, !data.isEmpty {
                             loadedImage = AntigravityImageCache.fullImage(
@@ -1846,6 +1849,9 @@ private struct ZoomableImagePageView: View {
                 return
             } catch {
                 loadedImage = nil
+                if !Task.isCancelled && loadGeneration == expectedGeneration {
+                    refusal = error as? EmbedSignInRefusal
+                }
             }
 
             guard !Task.isCancelled && loadGeneration == expectedGeneration else { return }
@@ -1966,7 +1972,7 @@ private struct ZoomableImagePageView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.orange)
-                        Text(lang.t("Full image unavailable", "原图加载失败"))
+                        Text(refusalText ?? lang.t("Full image unavailable", "原图加载失败"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.9))
                         Button {
@@ -2023,6 +2029,10 @@ private struct ZoomableImagePageView: View {
         #endif
     }
 
+    private var refusalText: String? {
+        refusal.map { MarkdownHostNotice.reason(store: store, language: lang, refusal: $0) }
+    }
+
     private var unavailableState: some View {
         VStack(spacing: 12) {
             Image(systemName: "photo.badge.exclamationmark")
@@ -2040,9 +2050,9 @@ private struct ZoomableImagePageView: View {
                     .padding(.horizontal, 24)
             }
             Text(
-                hasFetchableSource
+                refusalText ?? (hasFetchableSource
                     ? lang.t("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
-                    : lang.t("Image data is unavailable.", "图片数据不可用。")
+                    : lang.t("Image data is unavailable.", "图片数据不可用。"))
             )
             .font(.system(size: 12.5))
             .foregroundStyle(Color.white.opacity(0.58))

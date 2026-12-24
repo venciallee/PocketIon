@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
@@ -123,6 +124,7 @@ import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
 import dev.antigravity.android.ui.home.ConversationContextSheetScreen
 import dev.antigravity.android.ui.home.DisplayOptionsOverlayScreen
+import dev.antigravity.android.ui.home.sidebarDrawerWidth
 import dev.antigravity.android.ui.liveprogress.AndroidLiveUpdatesSpecGallery
 import dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
 import dev.antigravity.android.ui.liveprogress.defaultLiveProgressSpecSnapshot
@@ -1106,8 +1108,9 @@ fun AntigravityAppRoot(
                 .fillMaxSize()
                 .background(colors.canvasObsidian),
         ) {
-            val drawerWidthPx = remember(maxWidth, density) {
-                with(density) { (maxWidth * 0.84f).toPx().coerceAtLeast(1f) }
+            val drawerWidth = sidebarDrawerWidth(maxWidth)
+            val drawerWidthPx = remember(drawerWidth, density) {
+                with(density) { drawerWidth.toPx().coerceAtLeast(1f) }
             }
             val leadingEdgeBandPx = remember(density) {
                 with(density) { 40.dp.toPx() }
@@ -1893,7 +1896,7 @@ fun AntigravityAppRoot(
                     Surface(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(0.84f)
+                            .width(drawerWidth)
                             .align(Alignment.CenterStart)
                             .graphicsLayer {
                                 val progress = (if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value).coerceIn(0f, 1f)
@@ -2133,7 +2136,7 @@ fun AntigravityAppRoot(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = colors.inkReading,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )

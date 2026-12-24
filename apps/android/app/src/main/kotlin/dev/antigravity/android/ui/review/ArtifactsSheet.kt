@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
@@ -77,6 +76,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -175,6 +175,8 @@ fun ArtifactsSheet(
     )
 
     var isRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
+    // The cached list can be partial, so its size is shown only once the live refresh has finished.
+    var hasSettledItemCount by remember(activeCascadeId) { mutableStateOf(isVerify) }
     var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsSheetFilterTab.ALL) }
     var drilldownTarget by remember(activeCascadeId) { mutableStateOf<ArtifactsSheetDrilldown?>(null) }
 
@@ -230,6 +232,7 @@ fun ArtifactsSheet(
                 isRefreshing = false
             }
         }
+        hasSettledItemCount = true
     }
 
     val availableTabs = remember(docArtifacts.size, changedFilePaths.size, mediaArtifacts.size, linkedPrs.size) {
@@ -247,7 +250,7 @@ fun ArtifactsSheet(
         selectedTab
     }
 
-    val headerSubtitle = remember(conversationTitle, totalItemsCount, lang) {
+    val headerSubtitle = remember(conversationTitle, totalItemsCount, hasSettledItemCount, lang) {
         val countText = if (totalItemsCount == 1) {
             lang.t("1 item", "1 项")
         } else {
@@ -255,7 +258,7 @@ fun ArtifactsSheet(
         }
         buildList {
             if (conversationTitle.isNotBlank()) add(conversationTitle)
-            if (totalItemsCount > 0) add(countText)
+            if (totalItemsCount > 0 && hasSettledItemCount) add(countText)
         }.joinToString(" · ")
     }
 
@@ -610,7 +613,7 @@ fun ArtifactsSheet(
                                                                 }
                                                             }
                                                             Icon(
-                                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                                imageVector = LineGlyphs.ChevronRight,
                                                                 contentDescription = null,
                                                                 tint = colors.inkSecondary,
                                                                 modifier = Modifier.size(style.iconSizes.toolbar),
@@ -658,7 +661,7 @@ fun ArtifactsSheet(
                                                         color = colors.inkReading,
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                        imageVector = LineGlyphs.ChevronRight,
                                                         contentDescription = null,
                                                         tint = colors.inkSecondary,
                                                         modifier = Modifier.size(style.iconSizes.row),
@@ -827,7 +830,7 @@ private fun ArtifactDocumentSegmentedRow(
                 )
             }
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = LineGlyphs.ChevronRight,
                 contentDescription = null,
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(style.iconSizes.toolbar),

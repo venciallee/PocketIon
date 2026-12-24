@@ -116,6 +116,15 @@ extension AntigravitySessionStore {
         uri: String,
         cascadeId: String? = nil
     ) async -> ResolvedEmbedResource? {
+        try? await loadEmbedResource(uri: uri, cascadeId: cascadeId)
+    }
+
+    /// `resolveEmbedResource`, for a place that tells the reason of a failure. Throws `EmbedSignInRefusal` if the
+    /// file can't be had because the sign-in was refused, and `CancellationError` if it was called off.
+    public func loadEmbedResource(
+        uri: String,
+        cascadeId: String? = nil
+    ) async throws -> ResolvedEmbedResource? {
         let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -153,26 +162,43 @@ extension AntigravitySessionStore {
         }
 
         let effectiveCascadeId = cascadeId ?? activeCascadeId
-        if let engine = kmpEngine,
-           let kmpFetched = await engine.resolveEmbedResource(
-               uri: trimmed,
-               cascadeId: effectiveCascadeId
-           ) {
-            storeResolvedEmbedInCache(kmpFetched)
-            return kmpFetched
+        let refusal: EmbedSignInRefusal = activeHost.channel == .cloudRelay ? .google : .host
+        var isRefusedByEngine = false
+        // The engine has the fresher sign-in: what it couldn't find for another reason isn't a matter of the sign-in.
+        var isEngineSignedIn = false
+        if let engine = kmpEngine {
+            do {
+                if let kmpFetched = try await engine.resolveEmbedResource(
+                    uri: trimmed,
+                    cascadeId: effectiveCascadeId
+                ) {
+                    storeResolvedEmbedInCache(kmpFetched)
+                    return kmpFetched
+                }
+                isEngineSignedIn = engine.hasActiveBackendClient
+            } catch AntigravityRPCError.unauthorized {
+                isRefusedByEngine = true
+            } catch {
+                try Task.checkCancellation()
+            }
         }
 
         guard let client = rpcClient else {
+            if isRefusedByEngine { throw refusal }
             return nil
         }
         let originUuid = summaries.first(where: { $0.cascadeId == effectiveCascadeId })?.originInstanceUuid
-        if let fetched = await client.fetchRemoteArtifactResource(
-            uri: trimmed,
-            cascadeId: effectiveCascadeId,
-            instanceUuidOverride: originUuid
-        ) {
-            storeResolvedEmbedInCache(fetched)
-            return fetched
+        do {
+            if let fetched = try await client.fetchRemoteArtifactResource(
+                uri: trimmed,
+                cascadeId: effectiveCascadeId,
+                instanceUuidOverride: originUuid
+            ) {
+                storeResolvedEmbedInCache(fetched)
+                return fetched
+            }
+        } catch AntigravityRPCError.unauthorized {
+            if !isEngineSignedIn { throw refusal }
         }
         return nil
     }
@@ -209,7 +235,7 @@ extension AntigravitySessionStore {
                 return kmpChunk
             }
             if let clientRef {
-                return await clientRef.fetchRemoteArtifactResource(
+                return try? await clientRef.fetchRemoteArtifactResource(
                     uri: targetUri,
                     cascadeId: effectiveCascadeId,
                     instanceUuidOverride: originUuid,
@@ -465,13 +491,21 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// The pause that approving a plan answers. Another action that waits does not count.
+    public var pendingPlanReviewStep: CascadeStep? {
+        pendingWaitingSteps(for: activeCascadeId).last { $0.asksOnlyForReview && !$0.isSubagentWaitingStep }
+    }
+
     public func approveArtifactPlan(artifactPath: String = "/brain/implementation_plan.md") {
         if let idx = activeArtifacts.firstIndex(where: { $0.artifactPath == artifactPath }) {
             activeArtifacts[idx].requestFeedback = false
             activeArtifacts[idx].summary = "Approved · \(planComments.count) comments addressed"
         }
-        if let waiting = pendingWaitingStep {
-            resolveWaitingStep(stepIndex: waiting.stepIndex, decision: .allowOnce)
+        // Only the plan was reviewed. An action that waits separately keeps waiting in the chat.
+        if let planReview = pendingPlanReviewStep {
+            resolveWaitingStep(stepIndex: planReview.stepIndex, decision: .allowOnce)
+        } else if isLiveApprovalTarget {
+            sendMessageKeepingDraft("Approved. Please proceed with the implementation plan.")
         }
         activeRoute = .cascadeChat(activeCascadeId)
     }
@@ -2434,20 +2468,11 @@ extension AntigravitySessionStore {
         for action in actions {
             // Never replay stale queued actions from a long-past session.
             guard now.timeIntervalSince(action.createdAt) <= 600 else { continue }
-            let preferredStepIndex: Int? = action.stepIndex >= 0 ? action.stepIndex : nil
             switch action.kind {
-            case .approveWithFaceID:
-                _ = await resolveWaitingApprovalForConversation(
-                    action.cascadeId,
-                    allow: true,
-                    preferredStepIndex: preferredStepIndex
-                )
-            case .deny:
-                _ = await resolveWaitingApprovalForConversation(
-                    action.cascadeId,
-                    allow: false,
-                    preferredStepIndex: preferredStepIndex
-                )
+            case .approveWithFaceID, .deny:
+                // A queued decision does not say which request it was taken on, and another one may be
+                // waiting by now. The conversation still shows the request, so it is decided there.
+                break
             case .stopTurn:
                 _ = await cancelCascadeStreamingFromLiveActivity(action.cascadeId)
             case .markRead:
@@ -2522,17 +2547,12 @@ extension AntigravitySessionStore {
         let summary = summaries.first(where: {
             $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
         })
-        let waitingStep = stepsByCascadeId[cascadeId]?.last(where: {
-            $0.status == .waiting || $0.status == .blocked
-        })
+        let isApproval = (newStatus == .waiting || newStatus == .blocked)
+        // The text and the Allow button must be about the same request.
+        let waitingStep = isApproval ? newestWaitingStep(forCascadeId: cascadeId) : nil
         let resolvedPreview: String? = [
+            waitingStep.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) },
             pendingActionPreview,
-            waitingStep?.runCommand?.proposedCommandLine,
-            waitingStep?.runCommand?.commandLine,
-            waitingStep?.effectiveRequestedInteraction?.runCommand?.proposedCommandLine,
-            waitingStep?.effectiveRequestedInteraction?.askQuestion?.question,
-            waitingStep?.effectiveRequestedInteraction?.permission.map { "\($0.action)(\($0.target))" },
-            waitingStep?.effectiveRequestedInteraction?.rawSummary,
             summary?.pendingInteractionTitle
         ]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -2545,7 +2565,6 @@ extension AntigravitySessionStore {
         lastNotifiedAlertSignatureByCascadeId[cascadeId] = signature
 
         let isZh = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
-        let isApproval = (newStatus == .waiting || newStatus == .blocked)
         let body: String
         switch newStatus {
         case .waiting, .blocked:
@@ -2573,7 +2592,8 @@ extension AntigravitySessionStore {
             isApproval: isApproval,
             stepIndex: resolvedStepIndex,
             totalSteps: resolvedTotalSteps,
-            pendingActionPreview: resolvedPreview
+            pendingActionPreview: resolvedPreview,
+            approvalStep: waitingStep
         )
         lastNotificationEvent = (id: eventId, title: title, body: body, cascadeId: cascadeId)
         onLocalNotificationEvent?(structuredEvent)

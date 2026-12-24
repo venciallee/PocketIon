@@ -23,10 +23,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
 
 /**
  * Reusable native Material 3 navigation back button for pushed secondary screens.
@@ -91,7 +94,7 @@ fun PocketIonTopBarIconButton(
 }
 
 /**
- * Standardized Material 3 Top App Bar (`64dp` height, `titleLarge 22/28`, optional subtitle slot,
+ * Standardized Material 3 Top App Bar (`64dp` height, `titleLarge 22/28`, optional subtitle,
  * `48dp` navigation icon and trailing actions) aligned with `v2-ds-standard` and Android Boards 027/051/133.
  */
 @Composable
@@ -100,7 +103,7 @@ fun PocketIonTopAppBar(
     modifier: Modifier = Modifier,
     onNavigateBack: (() -> Unit)? = null,
     navigationIcon: (@Composable () -> Unit)? = null,
-    subtitleContent: (@Composable () -> Unit)? = null,
+    subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
@@ -124,23 +127,31 @@ fun PocketIonTopAppBar(
             modifier = Modifier
                 .weight(1f)
                 .padding(
-                    start = if (navigationIcon == null && onNavigateBack == null) spacing.s12 else spacing.s4,
+                    start = if (navigationIcon == null && onNavigateBack == null) spacing.s12 else 0.dp,
                     end = spacing.s4,
                 ),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = title,
-                style = style.typography.titleLarge,
+                style = style.typography.titleLarge.copy(lineHeight = TITLE_LINE).wholeLines(),
                 color = colors.inkReading,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitleContent != null) {
-                subtitleContent()
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = style.typography.bodyMedium.wholeLines(),
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
         actions()
     }
 }
+
+private val TITLE_LINE = 30.sp

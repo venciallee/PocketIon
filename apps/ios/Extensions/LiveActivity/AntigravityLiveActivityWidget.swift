@@ -28,18 +28,23 @@ public struct ApproveWaitingStepIntent: LiveActivityIntent {
     @Parameter(title: "Step Index")
     public var stepIndex: Int
 
+    @Parameter(title: "Request ID")
+    public var requestId: String
+
     @Parameter(title: "Shown At Epoch Ms")
     public var shownAtEpochMs: Int
 
     public init() {
         self.cascadeId = ""
         self.stepIndex = -1
+        self.requestId = ""
         self.shownAtEpochMs = 0
     }
 
-    public init(cascadeId: String, stepIndex: Int, shownAtEpochMs: Int = 0) {
+    public init(cascadeId: String, stepIndex: Int, requestId: String, shownAtEpochMs: Int = 0) {
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
+        self.requestId = requestId
         self.shownAtEpochMs = shownAtEpochMs
     }
 
@@ -47,6 +52,7 @@ public struct ApproveWaitingStepIntent: LiveActivityIntent {
         await LiveActivityIntentDispatcher.dispatchApproval(
             cascadeId: cascadeId,
             stepIndex: stepIndex,
+            requestId: requestId,
             shownAtEpochMs: shownAtEpochMs,
             approved: true
         )
@@ -66,18 +72,23 @@ public struct DenyWaitingStepIntent: LiveActivityIntent {
     @Parameter(title: "Step Index")
     public var stepIndex: Int
 
+    @Parameter(title: "Request ID")
+    public var requestId: String
+
     @Parameter(title: "Shown At Epoch Ms")
     public var shownAtEpochMs: Int
 
     public init() {
         self.cascadeId = ""
         self.stepIndex = -1
+        self.requestId = ""
         self.shownAtEpochMs = 0
     }
 
-    public init(cascadeId: String, stepIndex: Int, shownAtEpochMs: Int = 0) {
+    public init(cascadeId: String, stepIndex: Int, requestId: String, shownAtEpochMs: Int = 0) {
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
+        self.requestId = requestId
         self.shownAtEpochMs = shownAtEpochMs
     }
 
@@ -85,6 +96,7 @@ public struct DenyWaitingStepIntent: LiveActivityIntent {
         await LiveActivityIntentDispatcher.dispatchApproval(
             cascadeId: cascadeId,
             stepIndex: stepIndex,
+            requestId: requestId,
             shownAtEpochMs: shownAtEpochMs,
             approved: false
         )
@@ -179,6 +191,7 @@ private enum LiveActivityIntentDispatcher {
     static func dispatchApproval(
         cascadeId: String,
         stepIndex: Int,
+        requestId: String,
         shownAtEpochMs: Int,
         approved: Bool
     ) async {
@@ -186,11 +199,12 @@ private enum LiveActivityIntentDispatcher {
         await LiveActivityCoordinator.shared.performIntentAction(
             cascadeId: cascadeId,
             stepIndex: stepIndex >= 0 ? stepIndex : nil,
+            requestId: requestId,
             shownAtEpochMs: shownAtEpochMs > 0 ? Int64(shownAtEpochMs) : nil,
             action: approved ? .approve : .deny
         )
         #else
-        _ = (cascadeId, stepIndex, shownAtEpochMs, approved)
+        _ = (cascadeId, stepIndex, requestId, shownAtEpochMs, approved)
         #endif
     }
 
@@ -655,6 +669,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                         Button(intent: DenyWaitingStepIntent(
                             cascadeId: focusCascadeId,
                             stepIndex: state.pendingApprovalStepIndex ?? -1,
+                            requestId: state.pendingApprovalRequestId ?? "",
                             shownAtEpochMs: shownAtMs
                         )) {
                             Text(LiveActivityLocale.t("Deny", "拒绝", isChinese: isZh))
@@ -671,6 +686,7 @@ public struct AntigravityExpandedIslandBottomView: View {
                         Button(intent: ApproveWaitingStepIntent(
                             cascadeId: focusCascadeId,
                             stepIndex: state.pendingApprovalStepIndex ?? -1,
+                            requestId: state.pendingApprovalRequestId ?? "",
                             shownAtEpochMs: shownAtMs
                         )) {
                             HStack(spacing: PocketIonSpacing.s6) {
@@ -1135,6 +1151,7 @@ public struct AntigravityLiveActivityView: View {
                     Button(intent: DenyWaitingStepIntent(
                         cascadeId: focusCascadeId,
                         stepIndex: state.pendingApprovalStepIndex ?? -1,
+                        requestId: state.pendingApprovalRequestId ?? "",
                         shownAtEpochMs: shownAtMs
                     )) {
                         Text(LiveActivityLocale.t("Deny", "拒绝", isChinese: isZh))
@@ -1151,6 +1168,7 @@ public struct AntigravityLiveActivityView: View {
                     Button(intent: ApproveWaitingStepIntent(
                         cascadeId: focusCascadeId,
                         stepIndex: state.pendingApprovalStepIndex ?? -1,
+                        requestId: state.pendingApprovalRequestId ?? "",
                         shownAtEpochMs: shownAtMs
                     )) {
                         HStack(spacing: PocketIonSpacing.s6) {

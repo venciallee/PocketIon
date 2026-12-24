@@ -89,6 +89,51 @@ public struct AutomationRunRecord: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Automations that could be read, plus the hosts whose automations could not.
+public struct AutomationListResult: Sendable, Equatable {
+    public let items: [AutomationItem]
+    public let unavailableHosts: [UnavailableAutomationHost]
+
+    public init(items: [AutomationItem], unavailableHosts: [UnavailableAutomationHost] = []) {
+        self.items = items
+        self.unavailableHosts = unavailableHosts
+    }
+
+    /// Adds back what `previous` had for the hosts that could not be read this time.
+    public func itemsKeepingUnavailable(from previous: [AutomationItem]) -> [AutomationItem] {
+        guard !unavailableHosts.isEmpty else { return items }
+        let unavailableUuids = Set(unavailableHosts.map(\.instanceUuid))
+        let readKeys = Set(items.map { [$0.originInstanceUuid ?? "", $0.id] })
+        return items + previous.filter { item in
+            guard let origin = item.originInstanceUuid, unavailableUuids.contains(origin) else { return false }
+            return !readKeys.contains([origin, item.id])
+        }
+    }
+}
+
+public struct UnavailableAutomationHost: Sendable, Equatable {
+    public let instanceUuid: String
+    public let name: String
+    /// The host is known to be offline, so nothing went wrong; its automations are just not readable now.
+    public let isOffline: Bool
+    /// The host refused the read because the Google sign-in expired.
+    public let needsSignIn: Bool
+
+    public init(instanceUuid: String, name: String, isOffline: Bool = false, needsSignIn: Bool = false) {
+        self.instanceUuid = instanceUuid
+        self.name = name
+        self.isOffline = isOffline
+        self.needsSignIn = needsSignIn
+    }
+}
+
+public extension AutomationItem {
+    static let awaitingRunReportText = "Triggered · just now"
+
+    /// The host accepted "Run Now" but has not reported a run yet.
+    var isAwaitingRunReport: Bool { lastRunText == Self.awaitingRunReportText }
+}
+
 /// Scheduled, event-triggered, or paused background agent automation (`UE04`, `UE06`, `UE06B`, `UE06C`).
 /// Maps directly to Antigravity 2.0 native Sidecars (`GetSidecars`, `GetSidecarEvents`, `ManageSidecar`).
 public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
@@ -175,6 +220,12 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.recentRuns = recentRuns
         self.optionId = optionId
         self.credentialExpirationTimeEpochMs = credentialExpirationTimeEpochMs
+    }
+
+    /// The line of the lists: when it runs, then where. `scheduleSummary` holds "project · schedule · model".
+    public var listSummary: String {
+        let parts = scheduleSummary.components(separatedBy: " · ")
+        return parts.count == 3 ? "\(parts[1]) · \(parts[0])" : scheduleSummary
     }
 
     private enum CodingKeys: String, CodingKey {

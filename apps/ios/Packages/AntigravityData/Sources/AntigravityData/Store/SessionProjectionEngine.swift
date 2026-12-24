@@ -7,6 +7,8 @@ public struct ChatDisplayItemsProjection: Sendable {
     public let revision: UInt64
     public let canonicalSteps: [CascadeStep]
     public let displayItems: [CascadeDisplayItem]
+    /// `displayItems` with finished turns folded into one line each (`foldInput`): what the chat timeline draws.
+    public let foldedTimeline: FoldedTimeline
     public let harvestedEmbeds: [ResolvedEmbedResource]
 
     public init(
@@ -15,6 +17,7 @@ public struct ChatDisplayItemsProjection: Sendable {
         revision: UInt64,
         canonicalSteps: [CascadeStep],
         displayItems: [CascadeDisplayItem],
+        foldInput: TurnFoldInput = .allFinished,
         harvestedEmbeds: [ResolvedEmbedResource]
     ) {
         self.cascadeId = cascadeId
@@ -22,6 +25,7 @@ public struct ChatDisplayItemsProjection: Sendable {
         self.revision = revision
         self.canonicalSteps = canonicalSteps
         self.displayItems = displayItems
+        self.foldedTimeline = FoldedTimeline(source: displayItems, input: foldInput, preparesEnd: true)
         self.harvestedEmbeds = harvestedEmbeds
     }
 }
@@ -40,7 +44,7 @@ public struct ConversationSearchProjection: Sendable {
 }
 
 /// Dedicated background Swift `actor` that owns all CPU-intensive data projection work
-/// (`canonicalizeSteps`, `buildDisplayItems`, embed resource extraction, and search filtering)
+/// (`canonicalizeSteps`, `buildDisplayItems`, `TurnFoldPolicy.fold`, embed resource extraction, and search filtering)
 /// with monotonic `revision` and per-cascade `epoch` fencing so `@MainActor` only performs
 /// O(1) snapshot swaps and UI rendering.
 public actor SessionProjectionEngine {
@@ -63,7 +67,8 @@ public actor SessionProjectionEngine {
         cascadeId: String,
         steps: [CascadeStep],
         epoch: UInt64? = nil,
-        includeEmbedHarvest: Bool = true
+        includeEmbedHarvest: Bool = true,
+        foldInput: TurnFoldInput = .allFinished
     ) -> ChatDisplayItemsProjection? {
         let resolvedEpoch: UInt64
         if let epoch {
@@ -99,6 +104,7 @@ public actor SessionProjectionEngine {
             revision: nextRevision,
             canonicalSteps: canonical,
             displayItems: displayItems,
+            foldInput: foldInput,
             harvestedEmbeds: embeds
         )
     }

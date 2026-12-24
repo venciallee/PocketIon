@@ -256,7 +256,7 @@ public struct AntigravityGlassCapsuleButton: View {
                         .flipsForRightToLeftLayoutDirection(true)
                 }
                 Text(title)
-                    .pocketIonFont(.rowTitle, maxPointSize: 18)
+                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
                     .lineLimit(1)
             }
             .foregroundStyle(foregroundColor)

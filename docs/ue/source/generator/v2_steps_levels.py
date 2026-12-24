@@ -108,7 +108,7 @@ def today(plat='ios'):
 
 
 for plat, W_, H_ in (('ios', 390, 844), ('and', 412, 915)):
-    fam = {} if plat == 'ios' else dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+    fam = {} if plat == 'ios' else dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
     lab = '' if plat == 'ios' else 'Android '
     page(f'v2-{plat}-steps-nested', f'PocketIon v2 · {lab}Steps · levels (segment → task → step)', task_open(plat), W_, H_, th, **fam)
     page(f'v2-{plat}-steps-bg', f'PocketIon v2 · {lab}Steps · background tasks line', folded(plat), W_, H_, th, **fam)
@@ -138,7 +138,7 @@ ARROW = (f'<div aria-hidden="true" style="flex: none; width: 24px; align-self: c
          f'<svg width="24" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h18M14 2l6 6-6 6"/></svg></div>')
 row1 = (mini('✕', 'Today', 'One flat list: raw commands and paths as rows, the same command twice, background tasks as “Ran Watch…” rows with the spinner under the text.', today(), True)
         + '<div style="width: 24px; flex: none"></div>'
-        + ARROW.join([mini('①', 'Folded', 'Each run of work between two messages is one line: “Worked for 1h 24m · 6/7 ›”. A task alone is shown as itself: “Watched the Go CI run ›”.', folded('ios')),
+        + ARROW.join([mini('①', 'Folded', 'While a turn runs, the work between two notes is one line. When it ends, they become one line for the whole turn: v2-ds-chat-type.', folded('ios')),
                       mini('②', 'Segment open', 'Its plan, then its tasks in the agent’s words: “Pushed feat/rate-limiter to origin”, “Ran 4 commands, edited 1 file”.', seg_open('ios')),
                       mini('③', 'Task open', 'Its steps, one sentence each, 16 pt further in. A failed one says “· Exited with code 1”.', task_open('ios')),
                       mini('④', 'Step open', 'The whole command, wrapped, the last lines of output, Copy · Full screen. That is the deepest level.', task_open('ios', True))]))

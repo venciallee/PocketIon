@@ -1,9 +1,12 @@
 package dev.antigravity.android.core.ui.components
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -12,12 +15,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,39 +25,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,6 +53,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,31 +63,37 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import androidx.core.content.FileProvider
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.ReplyGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.MermaidDiagramMetadata
 import dev.antigravity.shared.markdown.MermaidDocumentBuilder
 import dev.antigravity.shared.markdown.MermaidRenderMode
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 private const val MERMAID_VIRTUAL_ORIGIN = "https://antigravity.local/"
 private const val MERMAID_SCRIPT_URL = "https://antigravity.local/mermaid.min.js"
@@ -193,11 +186,128 @@ private class MermaidPanWebView(context: Context) : WebView(context) {
 
 private class MermaidJsBridge(
     private val mainHandler: Handler,
+    private val picture: MermaidPicture?,
     private val onEventJson: (String) -> Unit,
 ) {
     @JavascriptInterface
     fun onEvent(json: String) {
         mainHandler.post { onEventJson(json) }
+    }
+
+    /** Megabytes of text for a large diagram, so it stays off the main thread. */
+    @JavascriptInterface
+    fun onPicture(dataUrl: String) {
+        picture?.receive(dataUrl)
+    }
+}
+
+/** Makes a picture of the whole diagram that a web view shows, whatever part of it is on screen. */
+private class MermaidPicture {
+    var webView: WebView? = null
+
+    @Volatile
+    private var pending: CompletableDeferred<String>? = null
+
+    fun receive(dataUrl: String) {
+        pending?.complete(dataUrl)
+    }
+
+    /** The diagram on [background] as a PNG, or `null` if it can't be made. */
+    suspend fun png(background: Color): ByteArray? {
+        val view = webView ?: return null
+        val drawn = CompletableDeferred<String>()
+        pending = drawn
+        try {
+            val css = "#%06X".format(background.toArgb() and 0xFFFFFF)
+            view.evaluateJavascript("$MERMAID_PICTURE_SCRIPT('$css');", null)
+            val dataUrl = withTimeoutOrNull(PICTURE_TIMEOUT_MS) { drawn.await() } ?: return null
+            if (dataUrl.isEmpty()) return null
+            return withContext(Dispatchers.Default) {
+                runCatching { Base64.decode(dataUrl.substringAfter("data:image/png;base64,"), Base64.DEFAULT) }.getOrNull()
+            }
+        } finally {
+            pending = null
+        }
+    }
+
+    private companion object {
+        const val PICTURE_TIMEOUT_MS = 10_000L
+    }
+}
+
+/**
+ * Draws the diagram again at its natural size, three pixels to a point, with 24 around it: at most 4096 pixels long and
+ * 12 megapixels in all. The page's own styles go along, and nothing is loaded.
+ */
+private const val MERMAID_PICTURE_SCRIPT = """
+(function (background) {
+  var MARGIN = 24, DENSITY = 3, MAX_SIDE = 4096, MAX_PIXELS = 12000000;
+  var SVG = 'http://www.w3.org/2000/svg';
+  function send(dataUrl) { window.AntigravityMermaidBridge.onPicture(dataUrl); }
+  try {
+    var diagram = document.querySelector('#diagram svg');
+    var box = diagram.viewBox.baseVal;
+    var width = box.width + MARGIN * 2, height = box.height + MARGIN * 2;
+    var scale = Math.min(DENSITY, MAX_SIDE / Math.max(width, height), Math.sqrt(MAX_PIXELS / (width * height)));
+    var page = document.createElementNS(SVG, 'svg');
+    page.setAttribute('width', width * scale);
+    page.setAttribute('height', height * scale);
+    page.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    var style = document.createElementNS(SVG, 'style');
+    style.textContent = document.querySelector('head style').textContent;
+    page.appendChild(style);
+    var holder = document.createElementNS(SVG, 'g');
+    holder.setAttribute('id', 'diagram');
+    var copy = diagram.cloneNode(true);
+    copy.setAttribute('x', MARGIN);
+    copy.setAttribute('y', MARGIN);
+    copy.setAttribute('width', box.width);
+    copy.setAttribute('height', box.height);
+    copy.style.width = box.width + 'px';
+    copy.style.height = box.height + 'px';
+    holder.appendChild(copy);
+    page.appendChild(holder);
+    var image = new Image();
+    image.onerror = function () { send(''); };
+    image.onload = function () {
+      try {
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        var context = canvas.getContext('2d');
+        context.fillStyle = background;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        send(canvas.toDataURL('image/png'));
+      } catch (error) { send(''); }
+    };
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(page));
+  } catch (error) { send(''); }
+})"""
+
+/** Hands the picture to the system's share sheet. `false` if there is no picture or nothing can take it. */
+private suspend fun shareMermaidPicture(context: Context, png: ByteArray?, name: String): Boolean {
+    if (png == null) return false
+    return try {
+        val file = withContext(Dispatchers.IO) {
+            ArtifactPreviewFileProvider.writeShareableFile(context, "${name.replace('/', '-')}.png", png)
+        }
+        val uri = FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("image/png")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // The share sheet shows the picture itself.
+        send.clipData = ClipData.newUri(context.contentResolver, name, uri)
+        val chooser = Intent.createChooser(send, name)
+        val activity = context.findActivity()
+        if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        (activity ?: context).startActivity(chooser)
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 }
 
@@ -216,10 +326,12 @@ private fun MermaidInteractiveWebView(
     mode: MermaidRenderMode,
     cachedDiagram: CachedAndroidMermaidDiagram?,
     zoomCommand: AndroidMermaidZoomCommand? = null,
+    picture: MermaidPicture? = null,
     onReady: (CachedAndroidMermaidDiagram) -> Unit,
     onScrollEdgeChange: (Boolean, Boolean) -> Unit,
     onZoomChange: (Double) -> Unit = {},
     onRequestFullscreen: () -> Unit = {},
+    onHold: (() -> Unit)? = null,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -244,10 +356,13 @@ private fun MermaidInteractiveWebView(
     val latestOnScrollEdge = remember { mutableStateOf(onScrollEdgeChange) }.apply { value = onScrollEdgeChange }
     val latestOnZoom = remember { mutableStateOf(onZoomChange) }.apply { value = onZoomChange }
     val latestOnFullscreen = remember { mutableStateOf(onRequestFullscreen) }.apply { value = onRequestFullscreen }
+    val latestOnHold = remember { mutableStateOf(onHold) }.apply { value = onHold }
     val latestOnError = remember { mutableStateOf(onError) }.apply { value = onError }
 
     DisposableEffect(Unit) {
         onDispose {
+            picture?.webView = null
+            picture?.receive("")
             runCatching {
                 webViewRef?.removeJavascriptInterface("AntigravityMermaidBridge")
                 webViewRef?.stopLoading()
@@ -270,6 +385,13 @@ private fun MermaidInteractiveWebView(
                 horizontalPanEnabled = canScrollXState
                 isVerticalScrollBarEnabled = isFullscreen
                 isHorizontalScrollBarEnabled = true
+                if (!isFullscreen) {
+                    // The view takes the touch before the reply around it can feel a hold.
+                    setOnLongClickListener {
+                        latestOnHold.value?.invoke()
+                        latestOnHold.value != null
+                    }
+                }
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = false
@@ -286,7 +408,7 @@ private fun MermaidInteractiveWebView(
                     loadWithOverviewMode = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 }
-                val bridge = MermaidJsBridge(mainHandler) { rawJson ->
+                val bridge = MermaidJsBridge(mainHandler, picture) { rawJson ->
                     runCatching {
                         val obj = JSONObject(rawJson)
                         when (obj.optString("type")) {
@@ -378,6 +500,7 @@ private fun MermaidInteractiveWebView(
                     }
                 }
                 webViewRef = this
+                picture?.webView = this
             }
         },
         update = { wv ->
@@ -412,406 +535,125 @@ private fun MermaidInteractiveWebView(
     )
 }
 
-/**
- * Floating bottom-right fullscreen expand pill (Board 079: `height 34dp`, `px 12dp`, `r17`,
- * `tonalButtonBackground`, auto-morphs to circular `⤢` after 2.8s).
- */
-@Composable
-private fun MermaidExpandMorphPill(
-    label: String,
-    resetToken: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    var isExpanded by remember(resetToken) { mutableStateOf(true) }
+private val DIAGRAM_EDGE_FADE = 34.dp
 
-    LaunchedEffect(resetToken) {
-        isExpanded = true
-        delay(2800L)
-        isExpanded = false
-    }
-
-    Surface(
-        modifier = modifier
-            .testTag("mermaid-expand-fullscreen-pill")
-            .animateContentSize(
-                animationSpec = AntigravityMotion.Springs.defaultSpatial(reducedMotion = style.reducedMotion),
-            ),
-        shape = CircleShape,
-        color = colors.tonalButtonBackground,
-        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-        onClick = onClick,
-    ) {
-        Row(
-            modifier = Modifier
-                .height(34.dp)
-                .padding(horizontal = if (isExpanded) spacing.s12 else spacing.s10),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.OpenInFull,
-                contentDescription = label,
-                tint = colors.inkReading,
-                modifier = Modifier.size(style.iconSizes.badge),
-            )
-            AnimatedVisibility(
-                visible = isExpanded,
-                enter = fadeIn() + expandHorizontally(),
-                exit = fadeOut() + shrinkHorizontally(),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(modifier = Modifier.width(spacing.s6))
-                    Text(
-                        text = label,
-                        style = style.typography.eyebrow,
-                        color = colors.inkReading,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
+/** Wider than the reply, or drawn smaller than it is. */
+private val CachedAndroidMermaidDiagram.isCut: Boolean
+    get() = canScrollX || naturalHeight + 24 > containerHeightDp + 1
 
 /**
- * PocketIon v2 Mermaid Diagram Card (Board 079):
- * - `r16`, `surfaceElevated`, `1dp cardBorder`
- * - `46dp` header with Ion Blue diagram icon, `"Mermaid · N groups"`, neutral `30dp` `Code` & `Copy` pills
- * - `surfaceObsidian` canvas with `46dp` right-edge fade mask, bottom-left horizontal scroll thumb,
- *   and bottom-right `Expand` morphing pill
- * - Hint footer: `"← Drag inside the card"` | `"Text stays 1:1"`
+ * A diagram on the one plain surface: drag it sideways, hold it for its source. Expand is there only if it doesn't fit.
+ * What can't be drawn is shown as the code it is.
  */
 @Composable
 internal fun MermaidDiagramCard(
     source: String,
     modifier: Modifier = Modifier,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val radii = style.radii
+    val colors = LocalPocketIonStyle.current.colors
     val isDarkMode = colors.isDark
-    val isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-
-    val metadata = remember(source) { MermaidDocumentBuilder.inspect(source) }
     val cachedInitial = remember(source, isDarkMode) { RenderedMermaidSvgCache.get(source, isDarkMode) }
-
-    var showCode by remember(source) { mutableStateOf(false) }
-    var didCopy by remember { mutableStateOf(false) }
+    var diagram by remember(source, isDarkMode) { mutableStateOf(cachedInitial) }
     var diagramHeightDp by remember(source, isDarkMode) {
-        mutableIntStateOf(cachedInitial?.containerHeightDp ?: 240)
+        mutableIntStateOf(cachedInitial?.containerHeightDp ?: 220)
     }
-    var canScrollHorizontally by remember(source, isDarkMode) {
-        mutableStateOf(cachedInitial?.canScrollX ?: false)
-    }
-    var atRightEdge by remember(source, isDarkMode) {
-        mutableStateOf(!(cachedInitial?.canScrollX ?: false))
-    }
-    var isRendering by remember(source, isDarkMode) {
-        mutableStateOf(cachedInitial == null)
-    }
-    var renderError by remember(source, isDarkMode) {
-        mutableStateOf<String?>(null)
-    }
-    var cachedDiagram by remember(source, isDarkMode) {
-        mutableStateOf(cachedInitial)
-    }
-    var showFullScreen by remember { mutableStateOf(false) }
+    var hasMoreAtRight by remember(source, isDarkMode) { mutableStateOf(cachedInitial?.canScrollX ?: false) }
+    var didFail by remember(source, isDarkMode) { mutableStateOf(false) }
+    var showsMenu by remember { mutableStateOf(false) }
+    var showsFullScreen by rememberSaveable { mutableStateOf(false) }
+    var startsWithSource by rememberSaveable { mutableStateOf(false) }
 
-    val canvasColor = colors.surfaceObsidian
-    val displayingCode = showCode || !renderError.isNullOrEmpty()
-    val headerSubtitle = remember(metadata, isChinese) {
-        if (metadata.subgraphCount > 0) {
-            if (isChinese) "· ${metadata.subgraphCount} 分组" else "· ${metadata.subgraphCount} groups"
-        } else {
-            "· ${metadata.kind.localizedLabel(isChinese = isChinese)}"
+    if (didFail) {
+        Column(modifier = modifier.testTag("mermaid-diagram-card")) {
+            PocketIonMarkdownCodeBlockCard(language = "mermaid", code = source)
+            ReplyCaption(tr("This diagram couldn't be drawn", "这张图表无法绘制"))
         }
+        return
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("mermaid-diagram-card"),
-        shape = RoundedCornerShape(radii.lg16),
-        color = colors.surfaceElevated,
-        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 46dp Card Header (Board 079)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .padding(start = spacing.s14, end = spacing.s8),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AccountTree,
-                    contentDescription = tr("Mermaid Diagram", "Mermaid 图表"),
-                    tint = PocketIonAccentSlot.ION_BLUE.textColor(colors),
-                    modifier = Modifier.size(style.iconSizes.row),
-                )
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                ) {
-                    Text(
-                        text = "Mermaid",
-                        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = headerSubtitle,
-                        style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    val height = diagramHeightDp.coerceIn(148, 340).dp
+    val shown = diagram
+    ReplySurface(modifier = modifier.testTag("mermaid-diagram-card")) {
+        MermaidInteractiveWebView(
+            source = source,
+            isDarkMode = isDarkMode,
+            canvasColor = colors.surfaceReply,
+            mode = MermaidRenderMode.INLINE_READABLE_PAN,
+            cachedDiagram = shown,
+            onReady = { rendered ->
+                if (rendered.svg.isNotEmpty()) {
+                    RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
                 }
-
-                if (renderError == null) {
-                    Surface(
-                        shape = RoundedCornerShape(radii.attachmentChip),
-                        color = colors.surfaceWell,
-                        modifier = Modifier
-                            .height(style.metrics.attachmentChipHeight)
-                            .clip(RoundedCornerShape(radii.attachmentChip))
-                            .clickable { showCode = !showCode },
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = spacing.s12),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
-                                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.inkReading,
-                            )
-                        }
-                    }
+                diagram = rendered
+                if (abs(diagramHeightDp - rendered.containerHeightDp) > 2) {
+                    diagramHeightDp = rendered.containerHeightDp
                 }
-
-                Surface(
-                    shape = RoundedCornerShape(radii.attachmentChip),
-                    color = colors.surfaceWell,
-                    modifier = Modifier
-                        .height(style.metrics.attachmentChipHeight)
-                        .clip(RoundedCornerShape(radii.attachmentChip))
-                        .clickable {
-                            clipboard.setText(AnnotatedString(source))
-                            didCopy = true
-                            scope.launch {
-                                delay(1600L)
-                                didCopy = false
-                            }
-                        },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = spacing.s12),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                    ) {
-                        Icon(
-                            imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = tr("Copy", "复制"),
-                            tint = if (didCopy) PocketIonAccentSlot.EMERALD.textColor(colors) else colors.inkReading,
-                            modifier = Modifier.size(style.iconSizes.inline),
-                        )
-                        Text(
-                            text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                            style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (didCopy) PocketIonAccentSlot.EMERALD.textColor(colors) else colors.inkReading,
-                        )
-                    }
+                hasMoreAtRight = rendered.canScrollX
+            },
+            onScrollEdgeChange = { canScroll, isAtRightEdge -> hasMoreAtRight = canScroll && !isAtRightEdge },
+            onRequestFullscreen = {
+                startsWithSource = false
+                showsFullScreen = true
+            },
+            onHold = { showsMenu = true },
+            onError = { didFail = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height),
+        )
+        if (shown == null) {
+            ReplyLoading(name = tr("Diagram", "图表"), height = height)
+        } else {
+            if (hasMoreAtRight) {
+                val fade = remember(colors) {
+                    Brush.horizontalGradient(listOf(colors.surfaceReply.copy(alpha = 0f), colors.surfaceReply))
                 }
-            }
-
-            HorizontalDivider(
-                thickness = style.metrics.dividerThickness,
-                color = colors.subtleDivider,
-            )
-
-            if (displayingCode) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.surfaceCodeBlock),
-                ) {
-                    if (renderError != null) {
-                        Row(
-                            modifier = Modifier.padding(start = spacing.s12, end = spacing.s12, top = spacing.s8),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Info,
-                                contentDescription = null,
-                                tint = colors.inkSecondary,
-                                modifier = Modifier.size(style.iconSizes.inline),
-                            )
-                            Text(
-                                text = tr(
-                                    "Showing Mermaid source (diagram syntax couldn't be rendered)",
-                                    "已回退为源码展示（当前图表语法暂无法渲染）",
-                                ),
-                                style = style.typography.bodySmall,
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    }
-                    SelectionContainer {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(spacing.s12),
-                        ) {
-                            Text(
-                                text = source.trim(),
-                                style = style.typography.mono,
-                                color = colors.inkBody,
-                            )
-                        }
-                    }
-                }
-            } else {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(diagramHeightDp.coerceIn(148, 340).dp)
-                        .background(canvasColor),
-                ) {
-                    MermaidInteractiveWebView(
-                        source = source,
-                        isDarkMode = isDarkMode,
-                        canvasColor = canvasColor,
-                        mode = MermaidRenderMode.INLINE_READABLE_PAN,
-                        cachedDiagram = cachedDiagram,
-                        onReady = { rendered ->
-                            if (rendered.svg.isNotEmpty()) {
-                                RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
-                                cachedDiagram = rendered
-                            }
-                            if (abs(diagramHeightDp - rendered.containerHeightDp) > 2) {
-                                diagramHeightDp = rendered.containerHeightDp
-                            }
-                            canScrollHorizontally = rendered.canScrollX
-                            atRightEdge = !rendered.canScrollX
-                            isRendering = false
-                            renderError = null
-                        },
-                        onScrollEdgeChange = { canScroll, rightEdge ->
-                            canScrollHorizontally = canScroll
-                            atRightEdge = rightEdge
-                        },
-                        onRequestFullscreen = {
-                            showFullScreen = true
-                        },
-                        onError = { err ->
-                            renderError = err
-                            isRendering = false
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    // Right-edge 46dp fade mask signaling horizontal overflow (Board 079)
-                    if (canScrollHorizontally && !atRightEdge && !isRendering) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight()
-                                .width(46.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(Color.Transparent, canvasColor),
-                                    ),
-                                ),
-                        )
-                    }
-
-                    // Bottom-left subtle horizontal scroll cue thumb (Board 079)
-                    if (canScrollHorizontally && !isRendering) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = spacing.s10, bottom = spacing.s6)
-                                .width(120.dp)
-                                .height(spacing.s4)
-                                .clip(RoundedCornerShape(radii.xs4))
-                                .background(colors.inkReading.copy(alpha = 0.28f)),
-                        )
-                    }
-
-                    if (isRendering && cachedDiagram == null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(canvasColor),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
-                            Spacer(modifier = Modifier.width(spacing.s8))
-                            Text(
-                                text = tr("Rendering diagram…", "正在渲染流程图…"),
-                                style = style.typography.secondary,
-                                color = colors.inkSecondary,
-                            )
-                        }
-                    }
-
-                    if (!isRendering || cachedDiagram != null) {
-                        MermaidExpandMorphPill(
-                            label = tr("Expand", "全屏缩放"),
-                            resetToken = "${source.hashCode()}-$isDarkMode-$showCode",
-                            onClick = { showFullScreen = true },
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = spacing.s10, bottom = spacing.s12),
-                        )
-                    }
-                }
-
-                // Bottom pan-hint footer (Board 079: "← Drag inside the card" | "Text stays 1:1")
-                if (canScrollHorizontally && !isRendering) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.s14, vertical = spacing.s8),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = tr("← Drag inside the card", "← 在卡片内左右拖动"),
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
-                        Text(
-                            text = tr("Text stays 1:1", "文字保持 1:1 清晰"),
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                }
+                        .align(Alignment.TopEnd)
+                        .width(DIAGRAM_EDGE_FADE)
+                        .height(height)
+                        .background(fade),
+                )
             }
+            if (shown.isCut) {
+                ReplyExpandCapsule(
+                    onClick = {
+                        startsWithSource = false
+                        showsFullScreen = true
+                    },
+                    label = tr("Expand the diagram", "展开图表"),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        // Lines of the diagram don't show through the button.
+                        .background(colors.surfaceReply, CircleShape)
+                        .testTag("mermaid-expand-fullscreen-pill"),
+                )
+            }
+        }
+        if (showsMenu) {
+            ReplyActionMenu(
+                actions = listOf(
+                    ReplyHoldAction(tr("View source", "查看源码")) {
+                        startsWithSource = true
+                        showsFullScreen = true
+                    },
+                    ReplyHoldAction(tr("Copy source", "复制源码")) { clipboard.setText(AnnotatedString(source)) },
+                ),
+                onDismiss = { showsMenu = false },
+            )
         }
     }
 
-    if (showFullScreen) {
+    if (showsFullScreen) {
         MermaidFullScreenDialog(
             source = source,
-            metadata = metadata,
-            cachedDiagram = RenderedMermaidSvgCache.get(source, isDarkMode) ?: cachedDiagram,
-            onDismiss = { showFullScreen = false },
+            metadata = remember(source) { MermaidDocumentBuilder.inspect(source) },
+            cachedDiagram = RenderedMermaidSvgCache.get(source, isDarkMode) ?: shown,
+            showsSource = startsWithSource,
+            onDismiss = { showsFullScreen = false },
         )
     }
 }
@@ -819,7 +661,8 @@ internal fun MermaidDiagramCard(
 /**
  * PocketIon v2 Mermaid Fullscreen Interactive Canvas (Board 080):
  * - `surfaceCodeBlock` background with subtle `18dp` radial dot grid.
- * - `64dp` M3 top bar (`×` Close | `"Diagram"` | `"Code"` pill | Copy icon button).
+ * - The bar of everything opened full screen: close, "Diagram" and its kind, its source, and what fits what is shown:
+ *   Share for the diagram (a picture of all of it), Copy for the source.
  * - Floating bottom `48dp` pill (`−` | `125%` mono | `+` | divider | `Fit`).
  */
 @Composable
@@ -827,6 +670,7 @@ private fun MermaidFullScreenDialog(
     source: String,
     metadata: MermaidDiagramMetadata,
     cachedDiagram: CachedAndroidMermaidDiagram?,
+    showsSource: Boolean,
     onDismiss: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -834,9 +678,14 @@ private fun MermaidFullScreenDialog(
     val spacing = style.spacing
     val isDarkMode = colors.isDark
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val picture = remember { MermaidPicture() }
+    val kindLabel = metadata.kind.localizedLabel(isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS)
+    val shareFailed = tr("Couldn't share the diagram", "无法分享这张图表")
 
-    var showCode by remember { mutableStateOf(false) }
+    var isSharing by remember { mutableStateOf(false) }
+    var showCode by remember { mutableStateOf(showsSource) }
     var didCopy by remember { mutableStateOf(false) }
     var currentZoom by remember { mutableDoubleStateOf(1.0) }
     var zoomCommand by remember { mutableStateOf<AndroidMermaidZoomCommand?>(null) }
@@ -869,57 +718,56 @@ private fun MermaidFullScreenDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                // 64dp Top App Bar (Board 080: × | Diagram | Code | Copy)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(style.metrics.minTouchTarget + spacing.s16)
-                        .background(canvasColor)
-                        .padding(horizontal = spacing.s4),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+                ReplyFullScreenBar(
+                    title = tr("Diagram", "图表"),
+                    subtitle = kindLabel,
+                    onClose = onDismiss,
+                    closeTag = "mermaid-fullscreen-close",
                 ) {
-                    PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = tr("Done", "完成"),
-                        onClick = onDismiss,
-                        tint = colors.inkReading,
-                        iconSize = style.iconSizes.androidBar,
-                    )
-
-                    Text(
-                        text = tr("Diagram", "流程图"),
-                        style = style.typography.titleLarge,
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    PocketIonTextActionButton(
-                        text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
-                        onClick = { showCode = !showCode },
-                        size = PocketIonButtonSize.SMALL_40,
-                        tint = colors.inkReading,
-                    )
-
-                    PocketIonTopBarIconButton(
-                        icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                        tint = if (didCopy) PocketIonAccentSlot.EMERALD.textColor(colors) else colors.inkReading,
-                        iconSize = style.iconSizes.composer,
-                        onClick = {
-                            clipboard.setText(AnnotatedString(source))
-                            didCopy = true
-                            scope.launch {
-                                delay(1500L)
-                                didCopy = false
-                            }
-                        },
-                    )
+                    if (renderError == null) {
+                        PocketIonTextActionButton(
+                            text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
+                            onClick = { showCode = !showCode },
+                            size = PocketIonButtonSize.SMALL_40,
+                            tint = colors.inkReading,
+                        )
+                    }
+                    if (showCode || renderError != null) {
+                        ReplyBarButton(
+                            icon = if (didCopy) ReplyGlyphs.Check else ReplyGlyphs.Copy,
+                            label = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
+                            onClick = {
+                                clipboard.setText(AnnotatedString(source))
+                                didCopy = true
+                                scope.launch {
+                                    delay(1500L)
+                                    didCopy = false
+                                }
+                            },
+                        )
+                    } else if (!activeCached?.svg.isNullOrEmpty()) {
+                        ReplyBarButton(
+                            icon = ReplyGlyphs.Share,
+                            label = tr("Share", "分享"),
+                            onClick = {
+                                if (!isSharing) {
+                                    isSharing = true
+                                    scope.launch {
+                                        try {
+                                            if (!shareMermaidPicture(context, picture.png(canvasColor), kindLabel)) {
+                                                Toast.makeText(context, shareFailed, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } finally {
+                                            isSharing = false
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("mermaid-fullscreen-share"),
+                        )
+                    }
                 }
 
                 Box(
@@ -974,6 +822,7 @@ private fun MermaidFullScreenDialog(
                             mode = MermaidRenderMode.FULLSCREEN_INTERACTIVE,
                             cachedDiagram = activeCached,
                             zoomCommand = zoomCommand,
+                            picture = picture,
                             onReady = { rendered ->
                                 if (rendered.svg.isNotEmpty()) {
                                     RenderedMermaidSvgCache.put(source, isDarkMode, rendered)
@@ -1042,7 +891,7 @@ private fun MermaidFullScreenDialog(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Add,
+                                        imageVector = LineGlyphs.Plus,
                                         contentDescription = tr("Zoom In", "放大"),
                                         tint = colors.inkReading,
                                         modifier = Modifier.size(style.iconSizes.row),

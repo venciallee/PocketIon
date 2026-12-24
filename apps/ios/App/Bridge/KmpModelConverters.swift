@@ -297,7 +297,9 @@ enum KmpModelConverters {
             latencyMs: Int(kmp.latencyMs),
             hasMoreCloudPages: kmp.hasMoreCloudPages,
             authoritativeSummaryInstanceUuids: kmp.authoritativeSummaryInstanceUuids,
-            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids
+            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids,
+            backgroundSyncInstanceUuids: kmp.backgroundSyncInstanceUuids,
+            cloudSyncsInBackground: kmp.cloudSyncsInBackground
         )
     }
 
@@ -845,7 +847,11 @@ enum KmpModelConverters {
             sourceCascadeId: step.sourceCascadeId,
             subagentRole: step.subagentRole,
             subagentTypeName: step.subagentTypeName,
-            askQuestionOptionIdByLabel: req?.askQuestion?.optionIdByLabel ?? [:]
+            askQuestionOptionIdByLabel: req?.askQuestion?.optionIdByLabel ?? [:],
+            mcpCallServerName: step.mcpToolCall?.serverName,
+            mcpCallToolName: step.mcpToolCall?.toolName,
+            mcpArgumentsPreview: step.mcpToolCall?.argumentsPreview,
+            interactionRawSummary: step.requestedInteraction?.rawSummary
         )
     }
 

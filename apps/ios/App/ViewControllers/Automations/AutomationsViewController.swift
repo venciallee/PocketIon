@@ -398,7 +398,7 @@ public struct AutomationsViewController: View {
                 AntigravityGlassIconButton(
                     systemImage: "sidebar.left",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    iconSize: PocketIonMetrics.IconSize.badge,
                     accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
                     accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
                 ) {
@@ -414,7 +414,7 @@ public struct AutomationsViewController: View {
                 AntigravityGlassIconButton(
                     systemImage: "plus",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.toolbar - 1,
+                    iconSize: PocketIonMetrics.IconSize.badge,
                     accessibilityLabel: lang.t("New Automation", "新建自动化"),
                     accessibilityIdentifier: "btn-automations-new"
                 ) {
@@ -423,7 +423,7 @@ public struct AutomationsViewController: View {
                 }
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s12)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.top, PocketIonSpacing.s6)
         .padding(.bottom, PocketIonSpacing.s6)
     }
@@ -510,10 +510,6 @@ public struct AutomationsViewController: View {
                 Capsule(style: .continuous)
                     .fill(AntigravityTheme.surfaceElevated)
             )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
         }
         .accessibilityIdentifier("automations-host-scope-picker")
     }
@@ -523,13 +519,15 @@ public struct AutomationsViewController: View {
         return PocketIonGroupedCard {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(lang.t("Create with Prompt", "用提示词创建"))
-                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 HStack(spacing: PocketIonSpacing.s8) {
                     TextField(
                         lang.t("Every weekday at 9, summarize…", "每个工作日 9 点汇总变更…"),
-                        text: $quickPromptText
+                        text: $quickPromptText,
+                        prompt: Text(lang.t("Every weekday at 9, summarize…", "每个工作日 9 点汇总变更…"))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
                     )
                     .pocketIonFont(.callout, maxPointSize: 19)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -575,7 +573,7 @@ public struct AutomationsViewController: View {
     @ViewBuilder
     private var verificationScheduledSection: some View {
         if (sectionFilter == .all || sectionFilter == .scheduled) && !scheduledAutomations.isEmpty {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 PocketIonSectionEyebrow(lang.t("Scheduled · \(scheduledAutomations.count)", "定时运行 · \(scheduledAutomations.count)")) {
                     Text(runningHostLabel.text)
                         .pocketIonFont(.footnote, maxPointSize: 15)
@@ -610,7 +608,7 @@ public struct AutomationsViewController: View {
     @ViewBuilder
     private var verificationAlwaysOnSection: some View {
         if sectionFilter == .alwaysOn {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 PocketIonSectionEyebrow(lang.t("Always on · 1", "常驻运行 · 1"))
 
                 PocketIonGroupedCard {
@@ -634,7 +632,7 @@ public struct AutomationsViewController: View {
     @ViewBuilder
     private var verificationPausedSection: some View {
         if (sectionFilter == .all || sectionFilter == .paused) && !isPausedResumed {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 PocketIonSectionEyebrow(lang.t("Paused · 1", "已暂停 · 1"))
 
                 PocketIonGroupedCard {
@@ -645,7 +643,7 @@ public struct AutomationsViewController: View {
                     ) {
                         PocketIonCapsuleButton(
                             lang.t("Resume", "恢复"),
-                            role: .secondary,
+                            role: .glass,
                             size: .compact,
                             accessibilityIdentifier: "btn-resume-paused"
                         ) {
@@ -665,6 +663,11 @@ public struct AutomationsViewController: View {
     private var liveAutomationsBody: some View {
         if let err = store.automationsErrorText, !err.isEmpty {
             automationErrorBanner(err)
+        } else if showsUnavailableHostsNotice {
+            automationErrorBanner(
+                unavailableHostsMessage,
+                needsSignIn: !store.signInRequiredAutomationHostNames.isEmpty
+            )
         }
 
         if let notice = store.cloudTriggerAuthNotice, !notice.isEmpty {
@@ -704,25 +707,14 @@ public struct AutomationsViewController: View {
                 }
                 createWithPromptCard
 
-                PocketIonStateCard(
-                    systemImage: "clock.fill",
-                    slot: .violet,
-                    title: lang.t("No automations yet", "暂无自动化任务"),
-                    message: lang.t(
-                        "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
-                        "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
-                    ),
-                    actionTitle: lang.t("New Automation", "新建自动化"),
-                    actionSystemImage: "plus",
-                    actionRole: .prominent
-                ) {
-                    editingAutomation = nil
-                    isShowingEditorSheet = true
-                }
-                .accessibilityIdentifier("btn-empty-new-automation")
-
                 if store.isLoadingAutomations && !isPullRefreshing {
                     syncingIndicatorRow
+                } else if store.hasCompleteAutomationList {
+                    emptyAutomationsCard
+                } else if !store.hasLoadedAutomations {
+                    if (store.automationsErrorText ?? "").isEmpty { notLoadedRow }
+                } else if !store.offlineAutomationHostNames.isEmpty {
+                    offlineHostsRow
                 }
             }
         } else {
@@ -744,7 +736,7 @@ public struct AutomationsViewController: View {
                     ) {
                         PocketIonCapsuleButton(
                             lang.t("Show All", "显示全部"),
-                            role: .secondary,
+                            role: .glass,
                             size: .compact
                         ) {
                             sectionFilter = .all
@@ -755,7 +747,7 @@ public struct AutomationsViewController: View {
 
             if showScheduled {
                 let hostMeta = runningHostLabel
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                     PocketIonSectionEyebrow(lang.t("Scheduled · \(store.scheduledAutomations.count)", "定时运行 · \(store.scheduledAutomations.count)")) {
                         Text(hostMeta.text)
                             .pocketIonFont(.footnote, maxPointSize: 15)
@@ -775,7 +767,7 @@ public struct AutomationsViewController: View {
             }
 
             if showAlwaysOn {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                     PocketIonSectionEyebrow(lang.t("Always on · \(store.alwaysOnAutomations.count)", "常驻运行 · \(store.alwaysOnAutomations.count)"))
 
                     PocketIonGroupedCard {
@@ -790,7 +782,7 @@ public struct AutomationsViewController: View {
             }
 
             if showPaused {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                     PocketIonSectionEyebrow(lang.t("Paused · \(store.pausedAutomations.count)", "已暂停 · \(store.pausedAutomations.count)"))
 
                     PocketIonGroupedCard {
@@ -804,6 +796,74 @@ public struct AutomationsViewController: View {
                 }
             }
         }
+    }
+
+    private var showsUnavailableHostsNotice: Bool {
+        let hasUnreadHosts = !store.unavailableAutomationHostNames.isEmpty
+            || !store.signInRequiredAutomationHostNames.isEmpty
+        return hasUnreadHosts && !store.isUnavailableAutomationsNoticeDismissed
+    }
+
+    private var unavailableHostsMessage: String {
+        let signInNames = store.signInRequiredAutomationHostNames
+        if !signInNames.isEmpty {
+            return lang.t(
+                "Sign in to Google again to load automations on \(signInNames.joined(separator: ", ")).",
+                "请重新登录 Google，以加载 \(signInNames.joined(separator: "、")) 上的自动化任务。"
+            )
+        }
+        let names = store.unavailableAutomationHostNames
+        return lang.t(
+            "Couldn't refresh automations on \(names.joined(separator: ", ")). Showing the last known list.",
+            "未能刷新 \(names.joined(separator: "、")) 上的自动化任务，当前显示上次的结果。"
+        )
+    }
+
+    private var notLoadedRow: some View {
+        PocketIonGroupedCard {
+            PocketIonListRow(
+                title: lang.t("Automations haven't loaded yet", "自动化任务尚未加载"),
+                subtitle: lang.t("Waiting for a connection to the host.", "正在等待与主机建立连接。")
+            ) {
+                PocketIonCapsuleButton(lang.t("Retry", "重试"), role: .secondary, size: .compact) {
+                    Task { await store.refreshAutomations() }
+                }
+            }
+        }
+        .accessibilityIdentifier("automations-not-loaded")
+    }
+
+    private var offlineHostsRow: some View {
+        let names = store.offlineAutomationHostNames
+        return PocketIonGroupedCard {
+            PocketIonListRow(
+                title: lang.t("No automations to show", "暂无可显示的自动化任务"),
+                subtitle: lang.t(
+                    "Can't read automations on \(names.joined(separator: ", ")) while offline.",
+                    "\(names.joined(separator: "、")) 离线，无法读取其自动化任务。"
+                )
+            )
+        }
+        .accessibilityIdentifier("automations-hosts-offline")
+    }
+
+    private var emptyAutomationsCard: some View {
+        PocketIonStateCard(
+            systemImage: "clock.fill",
+            slot: .violet,
+            title: lang.t("No automations yet", "暂无自动化任务"),
+            message: lang.t(
+                "Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.",
+                "按计划定时执行提示词，例如每天早上汇总昨天的变更。运行记录将显示在此处。"
+            ),
+            actionTitle: lang.t("New Automation", "新建自动化"),
+            actionSystemImage: "plus",
+            actionRole: .prominent
+        ) {
+            editingAutomation = nil
+            isShowingEditorSheet = true
+        }
+        .accessibilityIdentifier("btn-empty-new-automation")
     }
 
     private var syncingIndicatorRow: some View {
@@ -823,7 +883,7 @@ public struct AutomationsViewController: View {
 
     private func compactScheduleSubtitle(for item: AutomationItem) -> String {
         let base: String = {
-            let trimmed = item.scheduleSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = item.listSummary.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
             let next = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !next.isEmpty && next != "Paused" {
@@ -946,7 +1006,7 @@ public struct AutomationsViewController: View {
                 ) {
                     PocketIonCapsuleButton(
                         lang.t("Resume", "恢复"),
-                        role: .secondary,
+                        role: .glass,
                         size: .compact,
                         accessibilityIdentifier: "toggle-automation-\(item.id)"
                     ) {
@@ -985,8 +1045,8 @@ public struct AutomationsViewController: View {
 
     // MARK: - 5. Live Cloud Trigger & Error Banners (Preserved in v2 DS Styling)
 
-    private func automationErrorBanner(_ message: String) -> some View {
-        let authExpired = isAuthExpired && store.activeHost.channel == .cloudRelay
+    private func automationErrorBanner(_ message: String, needsSignIn: Bool = false) -> some View {
+        let authExpired = (isAuthExpired || needsSignIn) && store.activeHost.channel == .cloudRelay
         let slot: PocketIonAccentSlot = .coral
         return HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
             Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
@@ -1022,7 +1082,7 @@ public struct AutomationsViewController: View {
             Spacer(minLength: PocketIonSpacing.s4)
 
             Button {
-                store.automationsErrorText = nil
+                store.dismissAutomationsError()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
@@ -1495,7 +1555,7 @@ private struct AutomationEditorSheetView: View {
             PocketIonGroupedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     Text(lang.t("Name", "名称"))
-                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
                     TextField(lang.t("Untitled", "未命名"), text: $displayName)
@@ -1591,7 +1651,7 @@ private struct AutomationEditorSheetView: View {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                     HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: "clock")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
+                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkReading)
                         Text(lang.t("Scheduled", "定时执行"))
                             .pocketIonFont(.calloutSemibold, maxPointSize: 19)
@@ -1675,7 +1735,7 @@ private struct AutomationEditorSheetView: View {
             PocketIonGroupedCard(isHighlighted: isInstructionsFocused) {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     Text(lang.t("Instructions", "执行指令"))
-                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
                     TextField(
@@ -1713,12 +1773,12 @@ private struct AutomationEditorSheetView: View {
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
-                .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
+                .font(.system(size: PocketIonMetrics.IconSize.inline - 3, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .frame(height: PocketIonMetrics.Button.compactHeight)
-        .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+        .background(Capsule().fill(AntigravityTheme.surfaceSheetChip))
     }
 
     private func submitErrorBanner(_ err: String) -> some View {

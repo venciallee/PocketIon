@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,6 +43,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPermissionRiskRamp
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -175,7 +174,7 @@ fun PermissionsPresetOverlayScreen(
                 val position = PocketIonSegmentedPosition.forIndex(index, availablePresets.size)
                 val shape = pocketIonSegmentedShape(position)
                 val interactionSource = remember { MutableInteractionSource() }
-                val cardBg = if (isSelected) colors.surfaceSelectionTint else colors.surfacePopover
+                val cardBg = if (isSelected) colors.surfaceRowSelected else colors.surfacePopover
 
                 Surface(
                     onClick = {
@@ -238,9 +237,7 @@ fun PermissionsPresetOverlayScreen(
                         ) {
                             Text(
                                 text = preset.localizedTitle(lang),
-                                style = style.typography.titleMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
+                                style = style.typography.titleMedium,
                                 color = colors.inkReading,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -275,7 +272,7 @@ fun PermissionsPresetOverlayScreen(
 
                         if (isSelected) {
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = LineGlyphs.Tick,
                                 contentDescription = tr("Selected", "已选"),
                                 tint = colors.inkReading,
                                 modifier = Modifier.size(style.iconSizes.row),
@@ -306,7 +303,7 @@ fun PermissionsPresetOverlayScreen(
                     "仅作用于当前会话。新会话默认策略：设置 › 权限。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
                 )
             },
-            style = style.typography.secondary,
+            style = style.typography.bodyMedium,
             color = colors.inkSecondary,
             modifier = Modifier
                 .fillMaxWidth()
@@ -315,7 +312,7 @@ fun PermissionsPresetOverlayScreen(
                     onDismiss()
                     onOpenSettings()
                 }
-                .padding(horizontal = spacing.s4, vertical = spacing.s4)
+                .padding(horizontal = spacing.s4)
                 .testTag("preset-settings-footer"),
         )
     }

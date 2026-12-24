@@ -136,7 +136,7 @@ def main_finished():
 
 
 for plat, W_, H_ in (('ios', 390, 844), ('and', 412, 915)):
-    fam = {} if plat == 'ios' else dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+    fam = {} if plat == 'ios' else dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
     lab = '' if plat == 'ios' else 'Android '
     page(f'v2-{plat}-steps-running', f'PocketIon v2 · {lab}Steps · long turn, running', running(plat), W_, H_, th, **fam)
     page(f'v2-{plat}-steps-earlier', f'PocketIon v2 · {lab}Steps · earlier steps opened', earlier_open(plat), W_, H_, th, **fam)

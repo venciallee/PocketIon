@@ -263,7 +263,7 @@ public struct CustomizationsSettingsView: View {
         AntigravityFloatingBackBar(
             backAccessibilityLabel: lang.t("Back", "返回"),
             backAccessibilityIdentifier: "btn-back",
-            horizontalPadding: PocketIonSpacing.s12,
+            horizontalPadding: PocketIonSpacing.s16,
             onBack: {
                 if let onBack {
                     onBack()
@@ -280,7 +280,7 @@ public struct CustomizationsSettingsView: View {
                 AntigravityGlassIconButton(
                     systemImage: "arrow.clockwise",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: PocketIonMetrics.IconSize.row,
+                    iconSize: PocketIonMetrics.IconSize.badge,
                     isLoading: store.isRefreshingCustomizations,
                     accessibilityLabel: lang.t("Refresh plugins", "刷新插件列表"),
                     accessibilityIdentifier: "btn-refresh-customizations"
@@ -295,7 +295,7 @@ public struct CustomizationsSettingsView: View {
     }
 
     private var titleHeader: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             Text(
                 isGlobalMode
                     ? lang.t("Plugins", "插件")
@@ -315,7 +315,7 @@ public struct CustomizationsSettingsView: View {
                         "\(projectScopeName) · 仅查看与开关"
                     )
                 )
-                .pocketIonFont(.footnote, maxPointSize: 16)
+                .pocketIonFont(.subhead, maxPointSize: 18)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .lineLimit(1)
             }
@@ -577,13 +577,11 @@ public struct CustomizationsSettingsView: View {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                 HStack {
                     Text(lang.t("Loaded every turn", "每轮自动加载"))
-                        .pocketIonFont(.chrome, maxPointSize: 17)
-                        .fontWeight(.regular)
+                        .pocketIonFont(.subhead, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkReading)
                     Spacer()
                     Text(catalog.loadedTokensLabel)
-                        .pocketIonFont(.chrome, maxPointSize: 17)
-                        .fontWeight(.regular)
+                        .pocketIonFont(.subhead, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
 
@@ -624,7 +622,7 @@ public struct CustomizationsSettingsView: View {
         AntigravitySegmentedPill(
             options: CustomizationTab.allCases,
             selected: selectedTab,
-            minItemHeight: 34,
+            minItemHeight: 32,
             cornerRadius: 19,
             label: { tab in
                 switch tab {
@@ -721,7 +719,7 @@ public struct CustomizationsSettingsView: View {
     }
 
     private func customAgentsCompactSection(_ agents: [String]) -> some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(lang.t("Custom agents", "自定义智能体"))
             customAgentsCard(agents)
         }
@@ -754,7 +752,7 @@ public struct CustomizationsSettingsView: View {
     }
 
     private func pluginGroupSection(title: String, plugins: [PluginCatalogItem]) -> some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(title)
 
             PocketIonGroupedCard {

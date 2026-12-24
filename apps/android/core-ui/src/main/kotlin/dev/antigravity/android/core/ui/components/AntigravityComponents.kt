@@ -36,14 +36,8 @@ import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.IndeterminateCheckBox
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -101,6 +95,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import kotlin.math.ceil
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -524,7 +520,7 @@ fun HostSwitcherPill(
                 glow = isOnline,
             )
             Icon(
-                imageVector = if (isCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
+                imageVector = if (isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
                 contentDescription = null,
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(16.dp),
@@ -551,7 +547,7 @@ fun HostSwitcherPill(
                 }
             }
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = LineGlyphs.ChevronDown,
                 contentDescription = tr("Switch host", "切换主机"),
                 tint = colors.inkSecondary,
                 modifier = Modifier.size(18.dp),
@@ -617,7 +613,7 @@ fun MarkdownContentView(
             textContentColor = colors.inkSecondary,
             icon = {
                 Icon(
-                    imageVector = Icons.Rounded.Computer,
+                    imageVector = SolidGlyphs.Laptop,
                     contentDescription = null,
                     tint = colors.accentPeriwinkle,
                 )
@@ -1005,7 +1001,7 @@ private fun MarkdownBlockItem(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Extension,
+                        imageVector = SolidGlyphs.Puzzle,
                         contentDescription = tr("Plugin", "插件"),
                         tint = colors.accentPeriwinkle,
                         modifier = Modifier.size(20.dp),
@@ -1062,7 +1058,7 @@ private fun MarkdownBlockItem(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            imageVector = if (expanded) LineGlyphs.ChevronUp else LineGlyphs.ChevronDown,
                             contentDescription = if (expanded) tr("Collapse", "收起") else tr("Expand", "展开"),
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),

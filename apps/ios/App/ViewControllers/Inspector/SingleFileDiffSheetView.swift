@@ -233,7 +233,7 @@ public struct SingleFileDiffSheetView: View {
             if canToggle {
                 modeToggleRow(mode: mode)
                     .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.bottom, PocketIonSpacing.s10)
+                    .padding(.bottom, PocketIonSpacing.s12)
             }
 
             Rectangle()
@@ -334,7 +334,7 @@ public struct SingleFileDiffSheetView: View {
         }
         .padding(.horizontal, PocketIonSpacing.s14)
         .padding(.top, isEmbeddedInNavigationStack ? PocketIonSpacing.s12 : PocketIonSpacing.s16)
-        .padding(.bottom, canToggle ? PocketIonSpacing.s10 : PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
     }
 
     @ViewBuilder
@@ -352,7 +352,7 @@ public struct SingleFileDiffSheetView: View {
         HStack(spacing: PocketIonSpacing.s4) {
             if !parentDirectory.isEmpty {
                 Text(parentDirectory)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -380,7 +380,7 @@ public struct SingleFileDiffSheetView: View {
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
         }
-        .font(.system(size: 12.5, design: .monospaced))
+        .font(.system(size: 13, design: .monospaced))
         .lineLimit(1)
     }
 
@@ -524,12 +524,12 @@ public struct SingleFileDiffSheetView: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text("\(lineNumber)")
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(AntigravityTheme.inkMuted)
+                .foregroundStyle(AntigravityTheme.inkMuted.opacity(0.7))
                 .frame(width: 36, alignment: .trailing)
                 .padding(.trailing, PocketIonSpacing.s12)
 
             Text(text.isEmpty ? " " : text)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

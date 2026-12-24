@@ -298,7 +298,37 @@ public final class AntigravitySessionStore {
     public var isLoadingAutomations: Bool = false
     @ObservationIgnored internal var activeAutomationsLoadCount: Int = 0
     public var isMutatingAutomation: Bool = false
-    public var automationsErrorText: String? = nil
+    public var automationsErrorText: String? = nil {
+        didSet {
+            if automationsErrorText == nil { automationsErrorAutomationId = nil }
+        }
+    }
+    /// The automation `automationsErrorText` is about, if it is about one.
+    public internal(set) var automationsErrorAutomationId: String? = nil
+    /// Hosts whose automations could not be read last time; their last known automations stay listed.
+    public internal(set) var unavailableAutomationHosts: [UnavailableAutomationHost] = []
+    public internal(set) var isUnavailableAutomationsNoticeDismissed = false
+    /// Stays set after the user dismisses the message, because the list is still not up to date.
+    internal var didLastAutomationsReadFail = false
+    /// Changes with the set of hosts to read, so that an answer about the previous set is dropped.
+    @ObservationIgnored internal var automationsReadGeneration = 0
+    /// Hosts that failed to answer, as opposed to `offlineAutomationHostNames`.
+    public var unavailableAutomationHostNames: [String] {
+        unavailableAutomationHosts.filter { !$0.isOffline && !$0.needsSignIn }.map(\.name)
+    }
+    /// Hosts whose automations are missing until the user signs in again.
+    public var signInRequiredAutomationHostNames: [String] {
+        unavailableAutomationHosts.filter(\.needsSignIn).map(\.name)
+    }
+    public var offlineAutomationHostNames: [String] {
+        unavailableAutomationHosts.filter(\.isOffline).map(\.name)
+    }
+    /// True when every host answered, so an empty list really means that there are no automations.
+    public var hasCompleteAutomationList: Bool {
+        hasLoadedAutomations && !didLastAutomationsReadFail && unavailableAutomationHosts.isEmpty
+    }
+    /// False until the list has been read once, so an empty list is not mistaken for "no automations".
+    public var hasLoadedAutomations: Bool { lastAutomationsSyncAt != nil }
     public var isAutomationsAuthExpired: Bool = false
     public var cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState()
     public var isAuthorizingCloudTriggers: Bool = false
@@ -352,7 +382,7 @@ public final class AntigravitySessionStore {
             }
         }
     }
-    private static func sameStepArrayBuffer(_ lhs: [CascadeStep]?, _ rhs: [CascadeStep]?) -> Bool {
+    static func sameStepArrayBuffer(_ lhs: [CascadeStep]?, _ rhs: [CascadeStep]?) -> Bool {
         switch (lhs, rhs) {
         case (nil, nil): return true
         case (nil, _), (_, nil): return false
@@ -374,6 +404,7 @@ public final class AntigravitySessionStore {
             if lastObservedRawStreamingCascadeId == activeCascadeId || streamingIdleGraceCascadeId != nil {
                 reconcileStreamingIdleHysteresis()
             }
+            noteReplacedRequest(before: oldValue[activeCascadeId], after: stepsByCascadeId[activeCascadeId])
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
             // detects ANY mid-array mutation regardless of list size (39/40/41, 63/64/65, 218, 1000+)
@@ -428,6 +459,7 @@ public final class AntigravitySessionStore {
                     activeDisplayProjectionTasks.removeValue(forKey: cid)
                     projectionEpochByCascadeId[cid] = (projectionEpochByCascadeId[cid] ?? 0) &+ 1
                     displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                    foldedTimelineByCascadeId.removeValue(forKey: cid)
                     lastProjectionIdentityByCascadeId.removeValue(forKey: cid)
                 }
                 displayItemsRevisionByCascadeId[cid] = (displayItemsRevisionByCascadeId[cid] ?? 0) &+ 1
@@ -444,7 +476,14 @@ public final class AntigravitySessionStore {
     }
     /// Monotonic revision per cascade bumped whenever precomputed `displayItems` are updated.
     public internal(set) var displayItemsRevisionByCascadeId: [String: UInt64] = [:]
-    public var pendingSubagentWaitingStepsByCascadeId: [String: [CascadeStep]] = [:]
+    public var pendingSubagentWaitingStepsByCascadeId: [String: [CascadeStep]] = [:] {
+        didSet {
+            noteReplacedRequest(
+                before: oldValue[activeCascadeId],
+                after: pendingSubagentWaitingStepsByCascadeId[activeCascadeId]
+            )
+        }
+    }
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
     internal var pendingApprovalChecks: [String: PendingApprovalCheck] = [:]
     @ObservationIgnored internal var checkingApprovalIDs = Set<UUID>()
@@ -1078,6 +1117,8 @@ public final class AntigravitySessionStore {
             }
         }
     }
+    /// Relay computers removed on this device, with the removal time. See `withoutRemovedHosts(_:)`.
+    @ObservationIgnored internal var removedRelayHosts: [String: Date] = [:]
     @ObservationIgnored private var _deletingHostIds: Set<String> = []
     public var deletingHostIds: Set<String> {
         get {
@@ -1332,7 +1373,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public let launchResumeTimeline: LaunchResumeTimeline = LaunchResumeTimeline()
     internal var shortBackgroundGraceSeconds: TimeInterval = ConnectionPowerPolicy.shortBackgroundGraceSeconds
     internal var softOfflineConfirmDelaySeconds: TimeInterval = ConnectionPowerPolicy.softOfflineRecheckDelaySeconds
-    internal var automationRunNowPollDelaysSeconds: [TimeInterval] = [0.35, 0.65, 1.2, 2.0]
+    internal var automationRunNowPollDelaysSeconds: [TimeInterval] = [0.35, 0.65, 1.2, 2.0, 4.0, 8.0]
     internal var networkHandoffSettleSeconds: TimeInterval = ConnectionPowerPolicy.networkHandoffSettleSeconds
     @ObservationIgnored internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
     /// Cascade IDs whose fetched/preloaded steps confirmed an unresolved `.waiting`/`.blocked` step
@@ -1996,6 +2037,11 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var enableStreamingHysteresisInVerificationMode: Bool = false
 
     @ObservationIgnored internal var displayItemsCacheByCascadeId: [String: [CascadeDisplayItem]] = [:]
+    /// Folded timelines (`timelineDisplayItems`), each with the `turnFoldTracker.generation` it was folded at. Dropped
+    /// together with the conversation's steps.
+    @ObservationIgnored internal var foldedTimelineByCascadeId: [String: (timeline: FoldedTimeline, generation: UInt64)] = [:]
+    /// Which turns of the one open conversation stay unfolded. Starts over whenever a conversation is opened.
+    @ObservationIgnored internal var turnFoldTracker = TurnFoldTracker()
     @ObservationIgnored internal var lastProjectionIdentityByCascadeId: [String: String] = [:]
     @ObservationIgnored public internal(set) var stepContentRevisionByCascadeId: [String: UInt64] = [:]
     @ObservationIgnored internal var stepsStreamingDigestCacheByCascadeId: [String: StepsStreamingDigest] = [:]
@@ -2355,6 +2401,8 @@ public final class AntigravitySessionStore {
         let capturedIdentity = expectedIdentityKey ?? currentProjectionIdentityKey(for: cascadeId)
         activeDisplayProjectionTasks[cascadeId]?.cancel()
         let engine = projectionEngine
+        let foldInput = turnFoldInputForNextItems(of: cascadeId)
+        let foldGeneration = turnFoldTracker.generation
         let delayHook = projectionDelayHookForTesting
         activeDisplayProjectionTasks[cascadeId] = Task(priority: .userInitiated) { [weak self] in
             if let delayHook {
@@ -2364,7 +2412,8 @@ public final class AntigravitySessionStore {
                 cascadeId: cascadeId,
                 steps: steps,
                 epoch: nextEpoch,
-                includeEmbedHarvest: includeEmbedHarvest
+                includeEmbedHarvest: includeEmbedHarvest,
+                foldInput: foldInput
             )
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -2397,6 +2446,7 @@ public final class AntigravitySessionStore {
                     return
                 }
                 self.displayItemsCacheByCascadeId[cascadeId] = projection.displayItems
+                self.publishFoldedTimeline(projection.foldedTimeline, for: cascadeId, generation: foldGeneration)
                 self.lastProjectionIdentityByCascadeId[cascadeId] = capturedIdentity
                 if applyStepsToStore {
                     let oldWaiting = (self.stepsByCascadeId[cascadeId] ?? []).filter(\.isWaitingForUser).map(\.stepIndex)
@@ -2484,6 +2534,7 @@ public final class AntigravitySessionStore {
     internal var stepCacheSoftTtlSeconds: TimeInterval = 120.0
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
+    @ObservationIgnored internal var unreadRequests: [UnreadRequest] = []
     @ObservationIgnored internal var confirmedMessageMappingsByCascadeId: [String: [String: ConfirmedMessageMapping]] = [:]
     @ObservationIgnored internal var inFlightClientMessageIds: Set<String> = []
     @ObservationIgnored internal var nextSendSequence: Int64 = 0
@@ -3222,7 +3273,7 @@ public final class AntigravitySessionStore {
                 shouldClearCookiesOnNextCloudReauth = false
                 connectionErrorText = nil
                 if !snapshot.availableRelayInstances.isEmpty {
-                    availableRelayInstances = snapshot.availableRelayInstances
+                    availableRelayInstances = withoutRemovedHosts(snapshot.availableRelayInstances)
                 }
             }
             if isRelaySnapshot,
@@ -3242,7 +3293,7 @@ public final class AntigravitySessionStore {
                     hosts[idx] = updated
                 }
                 if !snapshot.availableRelayInstances.isEmpty {
-                    availableRelayInstances = snapshot.availableRelayInstances
+                    availableRelayInstances = withoutRemovedHosts(snapshot.availableRelayInstances)
                 }
                 connectionStatusText = "Syncing · \(resolvedName)..."
             }
@@ -5618,6 +5669,7 @@ public final class AntigravitySessionStore {
             stepsByCascadeId.removeValue(forKey: cid)
             confirmedServerStepsByCascadeId.removeValue(forKey: cid)
             displayItemsCacheByCascadeId.removeValue(forKey: cid)
+            foldedTimelineByCascadeId.removeValue(forKey: cid)
             overflow -= 1
         }
     }
@@ -5633,6 +5685,7 @@ public final class AntigravitySessionStore {
         for cid in Array(displayItemsCacheByCascadeId.keys) where cid != activeCascadeId {
             displayItemsCacheByCascadeId.removeValue(forKey: cid)
         }
+        foldedTimelineByCascadeId = foldedTimelineByCascadeId.filter { $0.key == activeCascadeId }
         let storeRef = projectionStore
         Task(priority: .utility) {
             await storeRef.updateProtectedCascadeIds(protected)

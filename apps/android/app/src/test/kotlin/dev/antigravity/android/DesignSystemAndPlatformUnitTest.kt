@@ -3,10 +3,7 @@ package dev.antigravity.android
 import android.content.Context
 import android.content.Intent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
@@ -15,6 +12,7 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -60,10 +58,10 @@ class DesignSystemAndPlatformUnitTest {
 
     @Test
     fun concretePermissionPresetsMapToDistinctMaterialIcons() {
-        assertEquals(Icons.Rounded.Visibility, AgentPermissionPreset.REQUEST_REVIEW.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.Eye, AgentPermissionPreset.REQUEST_REVIEW.semanticIcon.toMaterialIcon())
         assertEquals(Icons.Rounded.Lock, AgentPermissionPreset.DEFAULT_POLICY.semanticIcon.toMaterialIcon())
-        assertEquals(Icons.Rounded.VerifiedUser, AgentPermissionPreset.AUTO.semanticIcon.toMaterialIcon())
-        assertEquals(Icons.Rounded.GppMaybe, AgentPermissionPreset.TURBO.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.ShieldCheck, AgentPermissionPreset.AUTO.semanticIcon.toMaterialIcon())
+        assertEquals(SolidGlyphs.ShieldAlert, AgentPermissionPreset.TURBO.semanticIcon.toMaterialIcon())
         val uniqueIcons = listOf(
             AgentPermissionPreset.REQUEST_REVIEW,
             AgentPermissionPreset.DEFAULT_POLICY,
@@ -255,11 +253,13 @@ class DesignSystemAndPlatformUnitTest {
         val waiting = running.copy(
             phase = LiveProgressPhase.WAITING_APPROVAL,
             pendingApprovalCommand = "vegeta attack -rate=2000/s -duration=30s",
+            pendingApprovalRequestId = "request-1",
         )
         val waitingSpec = AndroidLiveUpdateBuilder.buildRenderSpec(waiting)
         assertEquals("Approve", waitingSpec.shortCriticalText)
         assertTrue(waitingSpec.requiresBiometricApprovalAction)
         assertTrue(waitingSpec.hasDenyAction)
+        assertFalse(AndroidLiveUpdateBuilder.buildRenderSpec(waiting.copy(pendingApprovalRequestId = null)).hasDenyAction)
 
         val done = running.copy(phase = LiveProgressPhase.COMPLETED)
         val doneSpec = AndroidLiveUpdateBuilder.buildRenderSpec(done)
@@ -498,6 +498,43 @@ class DesignSystemAndPlatformUnitTest {
             isChinese = false,
         )
         assertEquals(0, builtDone.actions?.size ?: 0)
+    }
+
+    @Test
+    fun denyOnAnOlderNotificationKeepsRefusingTheRequestItShowed() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fun denyIntent(requestId: String, shownAt: Long, alert: Boolean): android.app.PendingIntent {
+            fun build(requestCode: Int) = AndroidLiveUpdateBuilder.createActionPendingIntent(
+                context = context,
+                receiverClass = dev.antigravity.android.ui.liveprogress.LiveProgressActionReceiver::class.java,
+                action = AndroidLiveUpdateBuilder.ACTION_DENY,
+                cascadeId = "cas-1",
+                stepIndex = 4,
+                shownAtEpochMs = shownAt,
+                approvalRequestId = requestId,
+                requestCode = requestCode,
+            )
+            return build(
+                if (alert) {
+                    AndroidLiveUpdateBuilder.alertNotificationId("cas-1")
+                } else {
+                    AndroidLiveUpdateBuilder.actionRequestCode(AndroidLiveUpdateBuilder.ACTION_DENY, "cas-1")
+                },
+            )
+        }
+        fun sentBy(pending: android.app.PendingIntent): Pair<String?, Long> =
+            org.robolectric.Shadows.shadowOf(pending).savedIntent.let {
+                it.getStringExtra(AndroidLiveUpdateBuilder.EXTRA_APPROVAL_REQUEST_ID) to
+                    it.getLongExtra(AndroidLiveUpdateBuilder.EXTRA_SHOWN_AT_EPOCH_MS, -1L)
+            }
+
+        val card = denyIntent(requestId = "request-1", shownAt = 1_000L, alert = false)
+        val alertForTheSameRequest = denyIntent(requestId = "request-1", shownAt = 0L, alert = true)
+        val cardForTheNextRequest = denyIntent(requestId = "request-2", shownAt = 2_000L, alert = false)
+
+        assertEquals("request-1" to 1_000L, sentBy(card))
+        assertEquals("request-1" to 0L, sentBy(alertForTheSameRequest))
+        assertEquals("request-2" to 2_000L, sentBy(cardForTheNextRequest))
     }
 
     @Test

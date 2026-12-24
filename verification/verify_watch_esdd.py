@@ -226,6 +226,10 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         ("var isWholeCommand: Bool?", "whole-command approval flag"),
         ("var hostName: String?", "approval host name"),
         ("var canAllowOnWatch: Bool", "Watch allow whole-command gate"),
+        ("var showsAllHosts: Bool?", "optional All-hosts flag"),
+        ("var hostId: String?", "optional session host identifier"),
+        ("func canStartVoiceTask(", "voice task availability gate"),
+        ("func resolveNewVoiceTaskTargetDevice", "new voice task host target resolver"),
     ):
         if tok not in models_text:
             errors.append(f"WatchCompanionModels.swift missing {desc} (`{tok}`)")
@@ -243,7 +247,18 @@ def inspect_watch_spec_and_contracts(repo_root: Path = ROOT) -> dict[str, Any]:
         errors.append("WatchAppStore must not inherit NSObject alongside @Observable (use WatchSessionDelegateProxy)")
     if "WatchSessionDelegateProxy" not in store_text:
         errors.append("WatchAppStore missing WatchSessionDelegateProxy for Swift 6 WCSessionDelegate isolation")
-    for tok in ("openNewVoiceTask()", "verifyUnlockedOnWrist", "wristVerified: true", "proceedPlan("):
+    if "isAwaitingInitialSync" in store_text:
+        errors.append("WatchAppStore must replace legacy isAwaitingInitialSync with isInitialSyncRunning")
+    for tok in (
+        "openNewVoiceTask()",
+        "verifyUnlockedOnWrist",
+        "wristVerified: true",
+        "proceedPlan(",
+        "var isInitialSyncRunning: Bool",
+        "var canStartVoiceTask: Bool",
+        "var hostControlState",
+        "func selectAllHosts()",
+    ):
         if tok not in store_text:
             errors.append(f"WatchAppStore.swift missing required product-rule implementation: {tok}")
 
@@ -588,7 +603,7 @@ function render() {
         <button class="circle-btn blue" data-testid="watch.home.voiceButton" onclick="openNewVoiceTask()">&#x1F3A4;</button>
       </div>
       <div class="header-row">
-        <div class="big-title">Agents</div>
+        <div class="big-title" data-testid="watch.home.title">PocketIon</div>
         <button class="host-label" data-testid="watch.home.activeDeviceLabel" onclick="state.screen='W02_DEVICES';render()">${state.activeDeviceName}</button>
       </div>
       <div class="stack">
@@ -742,7 +757,7 @@ function render() {
       <div style="padding:8px 12px 10px;display:flex;flex-direction:column;gap:7px">
         <div style="display:flex;align-items:center;gap:7px;font-size:12.5px;color:#A0A0AA">
           <span class="icon-tile" style="width:22px;height:22px;border-radius:11px">&#x25CE;</span>
-          <span>Agents · now</span>
+          <span>PocketIon · now</span>
         </div>
         <div>
           <div class="amber" style="font-size:16px;font-weight:700" data-testid="watch.approval.title">Run this command?</div>
@@ -966,12 +981,12 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
             load_scene(sid)
             capture(sid)
 
-        # WTC-01: Agents Home
+        # WTC-01: PocketIon Home
         load_scene("W01_SESSIONS")
         txt = body_text()
-        assert "Agents" in txt and "MacBook Pro" in txt and "Rate limiter" in txt and "Approve command" in txt
+        assert "PocketIon" in txt and "MacBook Pro" in txt and "Rate limiter" in txt and "Approve command" in txt
         assert overflow_audit["W01_SESSIONS"] == 0
-        tc_results.append({"id": "WTC-01", "passed": True, "detail": "Agents Home renders all 3 status rows with 0px overflow"})
+        tc_results.append({"id": "WTC-01", "passed": True, "detail": "PocketIon Home renders all 3 status rows with 0px overflow"})
 
         # WTC-02: Devices switching + offline guard
         click_tid("watch.home.devicesButton")
@@ -979,7 +994,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         click_tid("watch.devices.row.office-imac")
         assert "Office iMac is offline" in body_text()
         click_tid("watch.devices.row.cloud")
-        assert "Agents" in body_text() and "Cloud" in body_text()
+        assert "PocketIon" in body_text() and "Cloud" in body_text()
         tc_results.append({"id": "WTC-02", "passed": True, "detail": "Offline device guarded; Cloud selection switches active host"})
 
         # WTC-03: Chat stream
@@ -1025,7 +1040,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         assert "To: Dark mode settings" in body_text()
         click_tid("watch.voice.stopButton")
         click_tid("watch.voice.sendButton")
-        assert "Sent" in body_text() and "Agents" in body_text()
+        assert "Sent" in body_text() and "PocketIon" in body_text()
         tc_results.append({"id": "WTC-07", "passed": True, "detail": "Voice input cycles target session and sends reply"})
 
         # WTC-08: Approval Allow (unlocked on wrist)
@@ -1033,7 +1048,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         txt = body_text()
         assert "Run this command?" in txt and "vegeta attack -rate=2000/s -duration=30s" in txt
         click_tid("watch.approval.allow")
-        assert "Allowed" in body_text() and "Agents" in body_text()
+        assert "Allowed" in body_text() and "PocketIon" in body_text()
         tc_results.append({"id": "WTC-08", "passed": True, "detail": "Approval Allow resolves pending command when Watch is unlocked on wrist"})
 
         # WTC-09: Approval Deny + Reply by voice
@@ -1098,7 +1113,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         p_new_task.write_bytes(base64.b64decode(shot["data"]))
         click_tid("watch.voice.sendButton")
         txt = body_text()
-        assert "New task sent" in txt and "Fix flaky webhook retries" in txt and "Agents" in txt
+        assert "New task sent" in txt and "Fix flaky webhook retries" in txt and "PocketIon" in txt
         load_scene("W04_ARTIFACT_SUMMARY", extra_query="plan=1&wristLocked=1")
         click_tid("watch.artifact.proceed")
         assert "Unlock Watch on wrist to approve" in body_text() and "Proceeding" not in body_text()
@@ -1117,7 +1132,7 @@ def run_headless_watch_e2e(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         tc_results.append({
             "id": "WTC-14",
             "passed": True,
-            "detail": "Top-right mic dispatches New task onto Agents home; Plan Proceed enforces wrist-unlock gate",
+            "detail": "Top-right mic dispatches New task onto PocketIon home; Plan Proceed enforces wrist-unlock gate",
         })
 
         # Verify zero horizontal overflow across all 8 screens

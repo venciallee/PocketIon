@@ -424,7 +424,8 @@ public sealed interface MarkdownBlock {
     public data class Table(
         override val id: Int,
         public val headers: List<List<MarkdownInline>>,
-        public val alignments: List<MarkdownTableAlignment>,
+        /** One per column; null when none is given (`---`), then numbers go right by themselves. */
+        public val alignments: List<MarkdownTableAlignment?>,
         public val rows: List<List<List<MarkdownInline>>>,
     ) : MarkdownBlock
 

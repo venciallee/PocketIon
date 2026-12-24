@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.MarkdownContentView
@@ -56,7 +55,6 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
-import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
 import kotlinx.coroutines.CancellationException
@@ -122,7 +120,8 @@ fun ImplementationPlanReviewScreen(
         }
     }
     val waitingStep = remember(chatState.activeSteps) {
-        chatState.activeSteps.lastOrNull { it.status == CortexStepStatus.WAITING }
+        // This screen shows the plan, so approving it must not run an action that waits separately.
+        chatState.activeSteps.lastOrNull { it.asksOnlyForReview }
     }
     val isAwaitingReview = isVerify || (livePlanArtifact != null && (livePlanArtifact.requestFeedback || waitingStep != null))
     val activeSummary = remember(syncState.summaries, activeCascadeId) {
@@ -241,19 +240,7 @@ fun ImplementationPlanReviewScreen(
                         modifier = Modifier.testTag("btn-back-from-plan"),
                     )
                 },
-                subtitleContent = if (headerSubtitle.isNotBlank()) {
-                    {
-                        Text(
-                            text = headerSubtitle,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                } else {
-                    null
-                },
+                subtitle = headerSubtitle,
                 actions = {
                     if (effectiveMarkdown.isNotBlank()) {
                         PocketIonTopBarIconButton(
@@ -273,7 +260,7 @@ fun ImplementationPlanReviewScreen(
                         DropdownMenu(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                         ) {
                             if (effectiveMarkdown.isNotBlank()) {
                                 DropdownMenuItem(
@@ -337,7 +324,7 @@ fun ImplementationPlanReviewScreen(
                             "Want changes? Reply in the conversation.",
                             "需要调整？直接在对话中回复即可。",
                         ),
-                        style = style.typography.secondary,
+                        style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
@@ -464,8 +451,9 @@ fun ImplementationPlanReviewScreen(
 
             Text(
                 text = metaCaption,
-                style = style.typography.secondary,
+                style = style.typography.bodySmall,
                 color = colors.inkSecondary,
+                modifier = Modifier.padding(bottom = spacing.s4),
             )
 
             if (effectiveMarkdown.isBlank() && isLoadingPlan) {

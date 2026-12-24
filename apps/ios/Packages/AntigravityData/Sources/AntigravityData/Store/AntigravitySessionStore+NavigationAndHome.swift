@@ -495,7 +495,7 @@ extension AntigravitySessionStore {
             if isCloudOnlyAllHosts && currentMatched.runtime != .cloud {
                 return !selectedProjectIsFallback && !isHostScopeSwitch
             }
-            return true
+            return !isStrandedDefaultProject(currentMatched)
         }()
         if !isHostScopeSwitch && !selectedProjectIsFallback, currentUsableInScope, let currentMatched {
             if selectedProjectId != currentMatched.id {
@@ -533,18 +533,15 @@ extension AntigravitySessionStore {
             return
         }
 
-        let preferred: ProjectWorkspace? = isCloudOnlyAllHosts
-            ? scopedNonEmpty.first(where: { $0.runtime == .cloud })
-            : scopedNonEmpty.first
-        if let preferred {
+        if let preferred = defaultProject(in: scopedNonEmpty) {
             selectedProjectId = preferred.id
             selectedWorkspaceUri = preferred.workspaceUri
             selectedProjectIsFallback = true
             return
         }
         if hasPairedBackend || isLiveBackendConnected {
-            selectedProjectId = ""
-            selectedWorkspaceUri = ""
+            if !selectedProjectId.isEmpty { selectedProjectId = "" }
+            if !selectedWorkspaceUri.isEmpty { selectedWorkspaceUri = "" }
             selectedProjectIsFallback = true
         }
     }
@@ -2017,7 +2014,8 @@ extension AntigravitySessionStore {
     }
 
     /// Permanently removes an offline local host from Google Cloud Relay (`ApiService/DeleteInstance`)
-    /// when applicable, and prunes it from in-memory + persisted host caches.
+    /// when applicable, and prunes it from in-memory + persisted host caches. Direct (LAN) hosts exist
+    /// only on this device, so removing one never calls the relay.
     ///
     /// Never deletes an actively online host or silently swallows live write RPC errors.
     @discardableResult
@@ -2032,7 +2030,8 @@ extension AntigravitySessionStore {
 
         let matchedRelay = availableRelayInstances.first(where: { $0.uuid == cleanId })
         let matchedKnown = hosts.first(where: { $0.instanceId == cleanId })
-        let resolvedName = matchedRelay?.name ?? matchedKnown?.hostname ?? cleanId
+        let listedName = matchedRelay?.name ?? matchedKnown?.hostname
+        let resolvedName = listedName ?? cleanId
         let isCurrentlyOnline: Bool = {
             if isVerificationMode {
                 return matchedRelay?.status.isReachable ?? matchedKnown?.isOnline ?? false
@@ -2040,40 +2039,45 @@ extension AntigravitySessionStore {
             return displaySyncState(for: .localHost(id: cleanId, name: resolvedName)) != .unavailable
         }()
         if isCurrentlyOnline {
-            connectionErrorText = "Cannot remove an online host. Turn off Remote Control on that computer first."
+            reportHostRemovalFailure(.hostOnline, instanceId: cleanId, hostName: listedName ?? "")
+            return false
+        }
+        guard canRemoveOfflineHost(instanceId: cleanId) else {
+            reportHostRemovalFailure(.hostInUse, instanceId: cleanId, hostName: listedName ?? "")
             return false
         }
 
         deletingHostIds.insert(cleanId)
-        connectionErrorText = nil
         defer { deletingHostIds.remove(cleanId) }
 
         let isRelayHost = matchedRelay != nil
-            || matchedKnown?.channel == .cloudRelay
-            || activeHost.channel == .cloudRelay
-        if !isVerificationMode && isRelayHost {
+            || (matchedKnown?.channel ?? activeHost.channel) == .cloudRelay
+        if !isVerificationMode {
             do {
                 if let kmpEngine {
+                    // Also drops the engine's own copy of the host; it skips the relay call for direct hosts.
                     try await kmpEngine.deleteRelayInstance(instanceUuid: cleanId)
-                } else if let client = rpcClient {
+                } else if isRelayHost, let client = rpcClient {
                     try await client.deleteRelayInstance(instanceUuid: cleanId)
                 }
             } catch is CancellationError {
                 return false
             } catch {
-                if case AntigravityRPCError.unauthorized = error {
+                let failure = Self.hostRemovalFailure(error)
+                if failure == .signInExpired {
                     isCloudReauthRequired = true
-                    connectionErrorText = "Google sign-in expired. Please sign in again to remove this host."
-                } else {
-                    connectionErrorText = error.localizedDescription.isEmpty
-                        ? "Failed to remove offline host."
-                        : error.localizedDescription
                 }
+                reportHostRemovalFailure(failure, instanceId: cleanId, hostName: listedName ?? "")
                 recordConnectionDiagnostic(
                     code: "host-delete-failed",
                     detail: "Failed removing offline host \(cleanId.prefix(8))"
                 )
                 return false
+            }
+            // Otherwise the next launch reconnects to the computer that was just removed.
+            if await savedDirectSession(instanceId: cleanId) != nil {
+                await secretStore.clearCredentials()
+                clearPairedHostLaunchHint()
             }
         }
 
@@ -2085,64 +2089,7 @@ extension AntigravitySessionStore {
             targetHostnames.insert(name)
         }
 
-        availableRelayInstances = availableRelayInstances.filter { $0.uuid != cleanId }
-        hosts = hosts.filter { $0.instanceId != cleanId }
-
-        if activeHost.instanceId == cleanId {
-            let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
-            let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
-            if let promotedRelay = availableRelayInstances.first(where: \.status.isReachable) ?? availableRelayInstances.first {
-                let nextURL = URL(string: "\(originPrefix)/r/\(promotedRelay.uuid)") ?? activeHost.endpointURL
-                let existingKnown = hosts.first(where: { $0.instanceId == promotedRelay.uuid })
-                let replacement = RemoteHostInstance(
-                    instanceId: promotedRelay.uuid,
-                    hostname: promotedRelay.name,
-                    version: promotedRelay.version.isEmpty ? (existingKnown?.version ?? "") : promotedRelay.version,
-                    channel: .cloudRelay,
-                    endpointURL: nextURL,
-                    isOnline: isDeviceNetworkReachable && promotedRelay.status.isReachable,
-                    latencyMs: existingKnown?.latencyMs ?? 0
-                )
-                activeHost = replacement
-                isLiveBackendConnected = replacement.isOnline
-                if replacement.isOnline {
-                    persistActiveRelayHostCredentialsAsync(host: replacement, authUser: activeAuthUser)
-                }
-            } else if let remainingKnown = hosts.first(where: \.isOnline) ?? hosts.first {
-                activeHost = remainingKnown
-                isLiveBackendConnected = remainingKnown.isOnline
-            } else if activeHost.channel == .cloudRelay {
-                activeHost = RemoteHostInstance(
-                    instanceId: "unpaired",
-                    hostname: "Antigravity Cloud",
-                    version: activeHost.version,
-                    channel: .cloudRelay,
-                    endpointURL: activeHost.endpointURL,
-                    isOnline: false,
-                    latencyMs: 0
-                )
-                isLiveBackendConnected = false
-            }
-        }
-
-        if case .localHost(let selectedId, _) = selectedHostScope, selectedId == cleanId {
-            if activeHost.instanceId != "unpaired" && activeHost.isOnline {
-                selectedHostScope = .localHost(id: activeHost.instanceId, name: activeHost.hostname)
-            } else if isCloudOnline && !isCloudReauthRequired {
-                selectedHostScope = .antigravityCloud
-            } else {
-                selectedHostScope = .allHosts
-            }
-            persistSelectedHostScope()
-        } else {
-            reconcileSelectedHostScopeWithHosts()
-        }
-
-        await purgeHostDataAndCaches(
-            instanceUuids: [cleanId],
-            hostnames: targetHostnames
-        )
-        await projectionStore.saveKnownHosts(pairedLocalHosts)
+        await forgetHost(cleanId, hostnames: targetHostnames, isRelayHost: isRelayHost)
         recordConnectionDiagnostic(
             code: "host-deleted",
             detail: "Removed offline host \(cleanId.prefix(8))"
@@ -2297,10 +2244,11 @@ extension AntigravitySessionStore {
     /// `ListInstances` response arrives. Removes stale Cloud Relay host shards and in-memory
     /// workspaces/projects/summaries/automations for UUIDs absent from `authoritativeInstances`,
     /// without touching Cloud runtime items, Direct LAN hosts, or offline Relay hosts still
-    /// present in `authoritativeInstances`.
+    /// present in `listedInstances`.
     internal func pruneOrphanedCloudRelayHostsIfAuthoritative(
-        _ authoritativeInstances: [RelayInstanceInfo]
+        _ listedInstances: [RelayInstanceInfo]
     ) async {
+        let authoritativeInstances = withoutRemovedHosts(listedInstances)
         guard !authoritativeInstances.isEmpty, activeHost.channel == .cloudRelay else {
             return
         }
@@ -2616,7 +2564,9 @@ extension AntigravitySessionStore {
                     authoritativeSummaryLocalHostUuids: authoritativeUuids,
                     authoritativeSummaryLocalHostNames: authoritativeNames,
                     authoritativeWorkspaceLocalHostUuids: authoritativeWorkspaceUuids,
-                    authoritativeWorkspaceLocalHostNames: authoritativeWorkspaceNames
+                    authoritativeWorkspaceLocalHostNames: authoritativeWorkspaceNames,
+                    backgroundSyncHostUuids: Set(kmpSync.backgroundSyncInstanceUuids),
+                    cloudSyncsInBackground: kmpSync.cloudSyncsInBackground
                 )
             } else {
                 guard let client = rpcClient else { stage?("skip=no-client"); return false }
@@ -2901,6 +2851,7 @@ extension AntigravitySessionStore {
         let streamBackedSatisfaction = isRelayChannel && isSummaryStreamHealthy
         func isLocalSummarySyncSatisfied(_ uuid: String) -> Bool {
             authoritativeLocalUuids.contains(uuid)
+                || result.backgroundSyncHostUuids.contains(uuid)
                 || (streamBackedSatisfaction && replacedLocalUuids.contains(uuid))
         }
         let missingLocalSummaries: Bool = {
@@ -2924,6 +2875,7 @@ extension AntigravitySessionStore {
             && cloudExpected
             && !isCloudReauthRequired
             && !result.refreshedCloud
+            && !result.cloudSyncsInBackground
             && !result.cloudWarmingUp
         hasIncompleteSummarySync = missingLocalSummaries || missingCloudSummaries
         if !hasIncompleteSummarySync {
@@ -3441,6 +3393,7 @@ extension AntigravitySessionStore {
         let hostKey = DeviceSwitchTelemetryRecorder.scopeHostKey(scope)
 
         selectedHostScope = scope
+        if didChangeScope { resetAutomationReadStatus() }
 
         // Persist scope asynchronously guarded by selectionGeneration so late Host A writes never overwrite Host B.
         Task { @MainActor [weak self] in
@@ -3905,9 +3858,12 @@ extension AntigravitySessionStore {
             )
         }
 
+        let savedSession = await savedDirectSession(instanceId: host.instanceId)
+        guard self.hostSwitchGeneration == generation else { return false }
         rpcClient = AntigravityRPCClient(
             host: host,
-            csrfToken: "csrf-antigravity-ios-session-token"
+            csrfToken: savedSession?.csrfToken ?? "csrf-antigravity-ios-session-token",
+            pinnedFingerprintSHA256: savedSession?.certFingerprintSHA256
         )
         let refreshed = await refreshConversationsForHostScope(
             targetScope,
@@ -4058,6 +4014,8 @@ extension AntigravitySessionStore {
             flushPendingStepsPersistence(for: activeCascadeId)
         }
         activeCascadeId = cascadeId
+        isAutoScrollPinnedToBottom = true
+        openTurnFold(for: cascadeId)
         if (stepsByCascadeId[cascadeId] ?? []).isEmpty,
            let peekedSteps = projectionStore.peekCachedSteps(cascadeId: cascadeId),
            !peekedSteps.isEmpty {

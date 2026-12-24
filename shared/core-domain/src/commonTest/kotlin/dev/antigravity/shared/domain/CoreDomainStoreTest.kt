@@ -4013,15 +4013,14 @@ class CoreDomainStoreTest {
 
             // Flip backend healthy before the 2.5s auto-replay fires -> must drain Outbox automatically without deadlock!
             mode = "ok"
+            fun hasQueuedBadge() = coordinator.chatState.value.stepsByCascadeId[localCid].orEmpty().any { it.isQueuedInOutbox }
             for (i in 0 until 80) {
-                if (storage.loadPendingOutbox().isEmpty()) break
+                // The replay empties the Outbox first and clears the badge right after.
+                if (storage.loadPendingOutbox().isEmpty() && !hasQueuedBadge()) break
                 delay(50L)
             }
             assertEquals(0, storage.loadPendingOutbox().size, "Auto-replay must flush Outbox without waiting for disconnect/reconnect")
-            assertFalse(
-                coordinator.chatState.value.stepsByCascadeId[localCid].orEmpty().any { it.isQueuedInOutbox },
-                "Replayed step must clear isQueuedInOutbox badge",
-            )
+            assertFalse(hasQueuedBadge(), "Replayed step must clear isQueuedInOutbox badge")
             coordinator.close()
         }
     }
@@ -10474,6 +10473,19 @@ class CoreDomainStoreTest {
     fun testIncrementalChildOnlyJetboxWaitingEmitsParentNotificationAndRoutesApproval() = runTest {
         withContext(Dispatchers.Default) {
             var capturedInteractionBody: String? = null
+            val childStepJson = """
+                {
+                  "type": "CORTEX_STEP_TYPE_GENERIC",
+                  "status": "CORTEX_STEP_STATUS_WAITING",
+                  "requestedInteraction": {
+                    "permission": {
+                      "resource": { "action": "execute_url", "target": "https://antigravity.google.com" },
+                      "suggestedPersistPattern": "google.com",
+                      "actionDescription": "Allow executing actions on this URL?"
+                    }
+                  }
+                }
+            """.trimIndent()
             val mockEngine = MockEngine { request ->
                 val path = request.url.encodedPath
                 when {
@@ -10485,6 +10497,15 @@ class CoreDomainStoreTest {
                             headers = headersOf(HttpHeaders.ContentType, "application/json"),
                         )
                     }
+                    // The Allow asks the host whether the child still waits for the same request.
+                    path.endsWith("/StreamAgentStateUpdates") -> respond(
+                        content = dev.antigravity.shared.protocol.ConnectEnvelope.encode(
+                            """{"update":{"conversationId":"cas-child-browser","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[2],"steps":[$childStepJson],"totalLength":3}}}}"""
+                                .encodeToByteArray(),
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                    )
                     else -> respond(
                         content = "{}",
                         status = HttpStatusCode.OK,
@@ -10554,17 +10575,7 @@ class CoreDomainStoreTest {
                           "waitingSteps": [
                             {
                               "stepIndex": 2,
-                              "step": {
-                                "type": "CORTEX_STEP_TYPE_GENERIC",
-                                "status": "CORTEX_STEP_STATUS_WAITING",
-                                "requestedInteraction": {
-                                  "permission": {
-                                    "resource": { "action": "execute_url", "target": "https://antigravity.google.com" },
-                                    "suggestedPersistPattern": "google.com",
-                                    "actionDescription": "Allow executing actions on this URL?"
-                                  }
-                                }
-                              }
+                              "step": $childStepJson
                             }
                           ]
                         }

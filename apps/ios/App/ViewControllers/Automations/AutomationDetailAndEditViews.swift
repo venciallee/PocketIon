@@ -12,6 +12,7 @@ public struct AutomationDetailView: View {
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPresentingEditSheet: Bool = false
+    @State private var isLeavingAfterDelete = false
     @State private var isShowingDeleteConfirm: Bool = false
     @State private var isShowingAllRuns: Bool = false
 
@@ -28,9 +29,9 @@ public struct AutomationDetailView: View {
     }
 
     private var resolvedItem: AutomationItem? {
-        if let automationId,
-           let match = store.automations.first(where: { $0.id == automationId }) {
-            return match
+        // Never fall back to a different automation: "Run Now" and "Delete" act on what is shown here.
+        if let automationId {
+            return store.automations.first(where: { $0.id == automationId })
         }
         return store.selectedAutomation
     }
@@ -127,6 +128,7 @@ public struct AutomationDetailView: View {
                             .accessibilityIdentifier("automation-detail-title")
 
                         controlsRow(for: item)
+                        actionFeedback(for: item)
                         metadataCard(for: item)
 
                         Text(displayNextRunCaption(for: item))
@@ -201,6 +203,7 @@ public struct AutomationDetailView: View {
                         },
                         onDeleted: {
                             isPresentingEditSheet = false
+                            isLeavingAfterDelete = true
                             navigateBack()
                         }
                     )
@@ -211,6 +214,7 @@ public struct AutomationDetailView: View {
                     isPresented: $isShowingDeleteConfirm
                 ) {
                     Button(lang.t("Delete", "删除"), role: .destructive) {
+                        isLeavingAfterDelete = true
                         store.deleteAutomation(item.id)
                         navigateBack()
                     }
@@ -223,6 +227,8 @@ public struct AutomationDetailView: View {
                         )
                     )
                 }
+            } else if isLeavingAfterDelete {
+                Color.clear
             } else {
                 VStack(spacing: PocketIonSpacing.s12) {
                     Spacer()
@@ -243,7 +249,7 @@ public struct AutomationDetailView: View {
                     AntigravityFloatingBackBar(
                         backAccessibilityLabel: lang.t("Back", "返回"),
                         backAccessibilityIdentifier: "btn-back-automations",
-                        horizontalPadding: PocketIonSpacing.s12,
+                        horizontalPadding: PocketIonSpacing.s16,
                         onBack: navigateBack
                     ) {
                         EmptyView()
@@ -306,7 +312,7 @@ public struct AutomationDetailView: View {
         AntigravityFloatingBackBar(
             backAccessibilityLabel: lang.t("Back", "返回"),
             backAccessibilityIdentifier: "btn-back-automations",
-            horizontalPadding: PocketIonSpacing.s12,
+            horizontalPadding: PocketIonSpacing.s16,
             onBack: navigateBack
         ) {
             AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
@@ -314,7 +320,7 @@ public struct AutomationDetailView: View {
                     AntigravityGlassIconButton(
                         systemImage: "pencil",
                         diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: PocketIonMetrics.IconSize.row,
+                        iconSize: PocketIonMetrics.IconSize.badge,
                         accessibilityLabel: lang.t("Edit", "编辑"),
                         accessibilityIdentifier: "btn-edit-automation"
                     ) {
@@ -325,7 +331,7 @@ public struct AutomationDetailView: View {
                         automationOverflowMenuActions(for: item)
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .frame(
                                 width: PocketIonMetrics.GlassControl.iconButtonSize,
@@ -390,6 +396,44 @@ public struct AutomationDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private func actionFeedback(for item: AutomationItem) -> some View {
+        if let error = store.automationActionError(for: item.id), !error.isEmpty {
+            feedbackRow(error, systemImage: "exclamationmark.triangle.fill", slot: .coral)
+                .accessibilityIdentifier("automation-detail-error")
+        } else if item.isAwaitingRunReport {
+            feedbackRow(
+                lang.t(
+                    "The host accepted this run but hasn't reported it yet. It will appear under Runs once it starts.",
+                    "主机已接受本次运行，但尚未上报记录。开始执行后会显示在下方运行记录中。"
+                ),
+                systemImage: "clock.fill",
+                slot: .amber
+            )
+            .accessibilityIdentifier("automation-detail-awaiting-run")
+        }
+    }
+
+    private func feedbackRow(_ text: String, systemImage: String, slot: PocketIonAccentSlot) -> some View {
+        HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
+            Image(systemName: systemImage)
+                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                .foregroundStyle(slot.glyphColor)
+                .accessibilityHidden(true)
+            Text(text)
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(PocketIonSpacing.s12)
+        .background(
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .fill(slot.softCarrierFill)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
     private func metadataCard(for item: AutomationItem) -> some View {
         PocketIonGroupedCard {
             Button {
@@ -428,7 +472,7 @@ public struct AutomationDetailView: View {
     }
 
     private func instructionsSection(for item: AutomationItem) -> some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             PocketIonSectionEyebrow(lang.t("Instructions", "执行指令")) {
                 Button {
                     openEdit(for: item)
@@ -446,7 +490,7 @@ public struct AutomationDetailView: View {
                     .foregroundStyle(AntigravityTheme.inkLabel)
                     .lineSpacing(3.5)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.horizontal, PocketIonSpacing.s20)
                     .padding(.vertical, PocketIonSpacing.s14)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -457,7 +501,7 @@ public struct AutomationDetailView: View {
     private func recentRunsSection(for item: AutomationItem) -> some View {
         let runs = item.recentRuns
         let visibleRuns = isShowingAllRuns ? runs : Array(runs.prefix(3))
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             PocketIonSectionEyebrow(lang.t("Runs · \(runs.count)", "运行记录 · \(runs.count)")) {
                 if runs.count > 3 {
                     Button {
@@ -515,11 +559,11 @@ public struct AutomationDetailView: View {
         let leading: PocketIonRowLeading = {
             switch run.status {
             case .succeeded:
-                return .bareSymbol(systemName: "checkmark", color: PocketIonAccentSlot.emerald.glyphColor, size: 17)
+                return .bareSymbol(systemName: "checkmark", color: PocketIonAccentSlot.emerald.glyphColor, size: PocketIonMetrics.IconSize.inline)
             case .needsReview:
                 return .statusDot(slot: .amber, diameter: 9)
             case .failed:
-                return .bareSymbol(systemName: "xmark", color: PocketIonAccentSlot.coral.glyphColor, size: 17)
+                return .bareSymbol(systemName: "xmark", color: PocketIonAccentSlot.coral.glyphColor, size: PocketIonMetrics.IconSize.inline)
             case .starting, .running:
                 return .spinner(isAnimated: true, tint: AntigravityTheme.brandRingStroke)
             }
@@ -534,7 +578,7 @@ public struct AutomationDetailView: View {
             if run.status == .failed && !hasLinkedConversation {
                 PocketIonCapsuleButton(
                     lang.t("Retry", "重试"),
-                    role: .secondary,
+                    role: .glass,
                     size: .compact,
                     accessibilityIdentifier: "btn-retry-run-\(run.id)"
                 ) {
@@ -769,7 +813,7 @@ public struct AutomationEditSheetView: View {
             PocketIonGroupedCard {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     Text(lang.t("Name", "名称"))
-                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
                     TextField(lang.t("Automation name", "自动化名称"), text: $nameText)
@@ -875,7 +919,7 @@ public struct AutomationEditSheetView: View {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                     HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: isAlwaysOnAutomation ? "bolt.fill" : "clock")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
+                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkReading)
                         Text(isAlwaysOnAutomation ? lang.t("Always on", "常驻运行") : lang.t("Scheduled", "定时执行"))
                             .pocketIonFont(.calloutSemibold, maxPointSize: 19)
@@ -964,7 +1008,7 @@ public struct AutomationEditSheetView: View {
             PocketIonGroupedCard(isHighlighted: isInstructionsFocused) {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     Text(lang.t("Instructions", "执行指令"))
-                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
 
                     TextField(
@@ -994,12 +1038,11 @@ public struct AutomationEditSheetView: View {
                 lang.t("Delete Automation", "删除自动化任务"),
                 role: .destructive,
                 size: .regular,
-                isFullWidth: true,
                 accessibilityIdentifier: "btn-delete-automation"
             ) {
                 isShowingDeleteConfirm = true
             }
-            .padding(.top, PocketIonSpacing.s4)
+            .frame(maxWidth: .infinity)
         }, footer: {
             EmptyView()
         })
@@ -1032,12 +1075,12 @@ public struct AutomationEditSheetView: View {
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
-                .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
+                .font(.system(size: PocketIonMetrics.IconSize.inline - 3, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .frame(height: PocketIonMetrics.Button.compactHeight)
-        .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+        .background(Capsule().fill(AntigravityTheme.surfaceSheetChip))
     }
 
     private func saveChanges() {
