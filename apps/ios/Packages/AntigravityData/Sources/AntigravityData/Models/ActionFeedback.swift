@@ -271,6 +271,25 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
+    /// A list that was pulled and got nothing.
+    public static func failedRefresh(
+        id: String = UUID().uuidString,
+        retryActionId: String = "retry_refresh"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .sync,
+            textEn: PocketIonWords.couldnt("refresh", .english),
+            textZh: PocketIonWords.couldnt("刷新", .zhHans),
+            action: ActionFeedbackAction(
+                id: retryActionId,
+                labelEn: PocketIonWords.retry(.english),
+                labelZh: PocketIonWords.retry(.zhHans)
+            ),
+            tone: .error
+        )
+    }
+
     public static func failedHostRemoval(
         id: String = UUID().uuidString,
         hostName: String,

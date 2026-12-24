@@ -5052,7 +5052,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // The search for the first message ends by itself. More is loaded by hand.
         let loadEarlier = app.buttons
-            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Load earlier"))
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Earlier messages"))
             .firstMatch
         XCTAssertTrue(
             loadEarlier.waitForExistence(timeout: 30),

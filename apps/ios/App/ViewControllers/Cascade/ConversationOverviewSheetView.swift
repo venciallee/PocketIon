@@ -281,13 +281,21 @@ public struct ConversationOverviewSheetView: View {
                     .padding(.horizontal, PocketIonSpacing.s12)
                     .padding(.top, PocketIonSpacing.s2)
                     .padding(.bottom, PocketIonSpacing.s24)
+                    .antigravityPullToRefreshStyle(isEnabled: isPullToRefreshEnabled)
+                }
+                .antigravityRefreshable(isEnabled: isPullToRefreshEnabled) {
+                    await store.refreshArtifactsFromPull()
                 }
                 .antigravitySoftVerticalScrollEdges()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The app's own toast is under the sheet.
+        .overlay(alignment: .bottom) { ActionFeedbackOverlay(store: store, isInSheet: true) }
         .antigravityLiquidGlassSheetSurface(isNativeSheet: isPresentedAsNativeSheet)
     }
+
+    private var isPullToRefreshEnabled: Bool { !store.isVerificationMode && store.hasPairedBackend }
 
     // MARK: - 1. Sheet Header & Segmented Filter (Boards 103 & 104)
 

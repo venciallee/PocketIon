@@ -131,23 +131,10 @@ extension AntigravitySessionStore {
         refreshJournal.record("snapshot revision=\(sidebarSnapshotRevision) scope=\(DrawerRefreshJournal.scopeTag(selectedHostScope)) pinned=\(pinned) projects=\(projects) recent=\(recent) flat=\(flat)")
     }
 
+    /// The pull on the list of conversations, in the sidebar.
     public func refreshFromDrawerPull() async {
-        let scope = selectedHostScope
-        let gesture = String(UUID().uuidString.prefix(8))
-        let start = ProcessInfo.processInfo.systemUptime
-        refreshJournal.record("\(gesture) pull \(refreshEvidence(scope))")
-        let outcome: String
-        if isLiveBackendConnected || isCloudOnline {
-            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
-            let reachable = await task.value
-            outcome = "reachable=\(reachable)"
-        } else {
-            refreshJournal.record("\(gesture) reconnect-start")
-            await reconnectNow(userInitiated: true)
-            outcome = "reconnect-return"
-        }
-        let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
-        refreshJournal.record("\(gesture) pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(refreshEvidence(selectedHostScope))")
+        let isOnline = (isLiveBackendConnected || isCloudOnline) && displaySyncState(for: selectedHostScope) != .unavailable
+        await refreshFromPull(label: "", isOnline: isOnline) { await $0.refreshFromDrawerPull() }
     }
 
     /// Handles pull-to-refresh on the Home screen inside a store-owned task so SwiftUI
@@ -157,26 +144,62 @@ extension AntigravitySessionStore {
     public func refreshFromHomePull() async {
         guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
         guard hasPairedBackend else { return }
+        await refreshFromPull(label: "home-", isOnline: displaySyncState(for: selectedHostScope) != .unavailable) {
+            await $0.refreshFromHomePull()
+        }
+    }
+
+    /// Returns when the list is new, when it failed (a toast says so), or at once while the computer is offline: the ring
+    /// goes back, and the phone goes on looking for the computer.
+    private func refreshFromPull(
+        label: String,
+        isOnline: Bool,
+        again: @escaping @MainActor (AntigravitySessionStore) async -> Void
+    ) async {
         let scope = selectedHostScope
         let gesture = String(UUID().uuidString.prefix(8))
         let start = ProcessInfo.processInfo.systemUptime
-        refreshJournal.record("\(gesture) home-pull \(refreshEvidence(scope))")
-        let isScopeOnline = displaySyncState(for: scope) != .unavailable
-        let outcome: String
-        if isScopeOnline {
-            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
-            let reachable = await task.value
-            outcome = "reachable=\(reachable)"
-        } else {
-            refreshJournal.record("\(gesture) home-reconnect-start")
-            let reconnectTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.reconnectNow(userInitiated: true)
-            }
-            await reconnectTask.value
-            outcome = "reconnect-return"
+        refreshJournal.record("\(gesture) \(label)pull \(refreshEvidence(scope))")
+        let end: @MainActor (AntigravitySessionStore, String) -> Void = { store, outcome in
+            let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            store.refreshJournal.record("\(gesture) \(label)pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(store.refreshEvidence(store.selectedHostScope))")
         }
-        let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
-        refreshJournal.record("\(gesture) home-pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(refreshEvidence(selectedHostScope))")
+        guard isOnline else {
+            refreshJournal.record("\(gesture) \(label)reconnect-start")
+            Task { @MainActor [weak self] in
+                await self?.reconnectNow(userInitiated: true)
+                if let self { end(self, "reconnect-return") }
+            }
+            return
+        }
+        let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, isUserInitiated: true, gesture: gesture)
+        let reachable = await task.value
+        end(self, "reachable=\(reachable)")
+        // A refresh that another one took over didn't fail. An offline computer says so in its own capsule.
+        guard !reachable, !task.isCancelled, selectedHostScope == scope, displaySyncState(for: scope) != .unavailable else { return }
+        postFailedRefresh(again: again)
+    }
+
+    /// Pulling Artifacts. Kotlin twin: `refreshArtifactsFromPull`.
+    public func refreshArtifactsFromPull() async {
+        let state = activeSummary.map { displaySyncState(for: $0) } ?? displaySyncState(for: selectedHostScope)
+        guard state != .unavailable else {
+            Task { @MainActor [weak self] in await self?.reconnectNow(userInitiated: true) }
+            return
+        }
+        let conversation = activeCascadeId
+        // Its own task: letting go of the gesture must not end the load.
+        await Task { @MainActor [weak self] in await self?.refreshConversationOverview() }.value
+        // Asking an older computer again for what it doesn't know wouldn't help.
+        guard activeCascadeId == conversation, let failure = turnDiffLoadFailure, failure.kind != .unsupported else { return }
+        postFailedRefresh { await $0.refreshArtifactsFromPull() }
+    }
+
+    /// One line, with Retry. For a list that was pulled and has no better place to say it.
+    internal func postFailedRefresh(again: @escaping @MainActor (AntigravitySessionStore) async -> Void) {
+        postActionFeedback(.failedRefresh(), onAction: { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in await again(self) }
+        })
     }
 }

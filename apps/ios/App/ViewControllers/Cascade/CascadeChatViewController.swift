@@ -115,7 +115,7 @@ public struct CascadeChatViewController: View {
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isTurnStopped: Bool = false
-    @State private var isHistoryPageLoadSlow: Bool = false
+    @State private var earlierMessagesTimer = EarlierMessagesTimer()
     @State private var reconnectingReadSince: Date?
 
     private var activeReadTimeout: Date? {
@@ -291,9 +291,18 @@ public struct CascadeChatViewController: View {
         return display
     }
 
+    private var activeCloudName: String {
+        (store.hasPairedBackend || store.isLiveBackendConnected) ? "Antigravity" : lang.t("Cloud", "云端")
+    }
+
+    /// The name alone. `activeHostDisplayName` says in front of Antigravity that it is offline.
+    private var activeComputerName: String {
+        isActiveSessionCloud ? activeCloudName : activeHostDisplayName
+    }
+
     private var activeHostDisplayName: String {
         if isActiveSessionCloud {
-            let base = (store.hasPairedBackend || store.isLiveBackendConnected) ? "Antigravity" : lang.t("Cloud", "云端")
+            let base = activeCloudName
             if store.hasPairedBackend && !isActiveSessionHostOnline {
                 if store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting {
                     return lang.t("Connecting · \(base)", "连接中 · \(base)")
@@ -1371,189 +1380,47 @@ public struct CascadeChatViewController: View {
     }
 
     #if canImport(UIKit)
-    /// Constant-height (`44pt`) top feedback slot so toggling between `.idle`, `.loadingLocalDelayed`,
-    /// `.loadingRemote`, `.retryableError`, `.offlineCachedOnly`, and `.exhaustedEarliest` NEVER
-    /// inserts/deletes cells, changes cell height, shifts visible messages, or interrupts fling inertia.
-    private static let topStatusSlotHeight: CGFloat = 44
-
-    @ViewBuilder
+    /// The top status row. It is always there and always as high (`EarlierMessagesPlace`), so toggling between its states
+    /// NEVER inserts/deletes cells, changes cell height, shifts visible messages, or interrupts fling inertia.
     private func historyTopStatusSlotView(
         topState: HistoryPaginationTopState,
         hiddenPrefixCount: Int,
         bufferedCachedSteps: Int,
         showExplicitLoadEarlierPill: Bool,
-        isSlow: Bool,
+        computer: String,
         scrollProxy: ScrollViewProxy,
         allItemIds: [String],
         firstRenderedItemId: String?
     ) -> some View {
-        ZStack {
-            switch topState.phase {
-            case .exhaustedEarliest:
-                HStack(spacing: 8) {
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
-                        .frame(height: 0.5)
-                    Text(lang.t("Reached earliest message", "已到达最早消息"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .fixedSize()
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
-                        .frame(height: 0.5)
-                }
-                .padding(.horizontal, 12)
-                .accessibilityIdentifier("chat-beginning-of-conversation")
-
-            case .loadingLocalDelayed, .loadingRemote:
-                let loadingLabel: String = (topState.phase == .loadingRemote && isSlow)
-                    ? lang.t("Slow network · Loading earlier messages...", "网络较慢，正在加载更早消息...")
-                    : lang.t("Loading earlier messages...", "正在加载更早消息...")
-                let accessibilityId = (topState.phase == .loadingLocalDelayed)
-                    ? "btn-load-earlier-messages"
-                    : "btn-load-earlier-server-history"
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(AntigravityTheme.textSecondary)
-                    Text(loadingLabel)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 30)
-                .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
-                )
-                .accessibilityLabel(loadingLabel)
-                .accessibilityIdentifier(accessibilityId)
-
-            case .retryableError:
-                let retryLabel = lang.t("Retry loading earlier messages", "加载失败，点击重试")
-                Button {
+        EarlierMessagesRow(
+            phase: topState.phase,
+            offersMore: showExplicitLoadEarlierPill,
+            revealsOnTap: hiddenPrefixCount > 0 || bufferedCachedSteps > 0,
+            hasHiddenMessages: hiddenPrefixCount > 0,
+            computer: computer,
+            language: lang,
+            timer: earlierMessagesTimer,
+            onLoad: {
+                if hiddenPrefixCount > 0 {
+                    loadOlderMessages(
+                        scrollProxy: scrollProxy,
+                        allItemIds: allItemIds,
+                        currentHiddenPrefixCount: hiddenPrefixCount,
+                        anchorItemId: firstRenderedItemId
+                    )
+                } else {
                     scrollBookkeeping.isAutoScrollPinnedSnapshot = false
                     store.isAutoScrollPinnedToBottom = false
-                    store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
                     dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .medium))
-                        Text(retryLabel)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(AntigravityTheme.statusError)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: 30)
-                    .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(AntigravityTheme.statusError.opacity(0.45), lineWidth: 0.75)
-                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(retryLabel)
-                .accessibilityIdentifier("btn-load-earlier-server-history")
-
-            case .offlineCachedOnly:
-                let offlineLabel = lang.t(
-                    "Offline · Showing cached messages only",
-                    "当前离线，仅显示已缓存消息"
-                )
-                HStack(spacing: 6) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(offlineLabel)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 30)
-                .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
-                )
-                .accessibilityLabel(offlineLabel)
-                .accessibilityIdentifier("btn-load-earlier-server-history")
-
-            case .idle:
-                if showExplicitLoadEarlierPill {
-                    let loadLabel = lang.t("Load earlier messages", "加载更早消息")
-                    Button {
-                        if hiddenPrefixCount > 0 {
-                            loadOlderMessages(
-                                scrollProxy: scrollProxy,
-                                allItemIds: allItemIds,
-                                currentHiddenPrefixCount: hiddenPrefixCount,
-                                anchorItemId: firstRenderedItemId
-                            )
-                        } else {
-                            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                            store.isAutoScrollPinnedToBottom = false
-                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(loadLabel)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: 30)
-                        .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(loadLabel)
-                    .accessibilityIdentifier(
-                        hiddenPrefixCount > 0 ? "btn-load-earlier-messages" : "btn-load-earlier-server-history"
-                    )
-                } else if hiddenPrefixCount > 0 || bufferedCachedSteps > 0 {
-                    Button {
-                        if hiddenPrefixCount > 0 {
-                            loadOlderMessages(
-                                scrollProxy: scrollProxy,
-                                allItemIds: allItemIds,
-                                currentHiddenPrefixCount: hiddenPrefixCount,
-                                anchorItemId: firstRenderedItemId
-                            )
-                        } else {
-                            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                            store.isAutoScrollPinnedToBottom = false
-                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                        }
-                    } label: {
-                        Color.clear
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Load earlier messages", "加载更早消息"))
-                    .accessibilityIdentifier("btn-load-earlier-messages")
-                } else {
-                    Color.clear
-                        .accessibilityHidden(true)
-                }
+            },
+            onRetry: {
+                scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                store.isAutoScrollPinnedToBottom = false
+                store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+                dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
             }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.topStatusSlotHeight)
+        )
     }
 
     #if canImport(UIKit)
@@ -1616,7 +1483,7 @@ public struct CascadeChatViewController: View {
         var spacing = ChatRowSpacingPolicy()
         let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
         if !renderedRows.isEmpty {
-            // Persistent constant-ID, constant-height (`44pt`) top status slot:
+            // Persistent constant-ID, constant-height top status slot:
             // never inserted/removed across phase transitions -> 0pt jump & 0 inertia interruption.
             entries.append(
                 .historyTopStatusSlot(
@@ -1625,7 +1492,7 @@ public struct CascadeChatViewController: View {
                     bufferedCachedSteps: bufferedCachedSteps,
                     earlierCount: firstStepIdx,
                     showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
-                    isSlow: isHistoryPageLoadSlow,
+                    computer: activeComputerName,
                     isPinnedToTop: !isTimelineContentScrollable
                         && (resolvedTopPaginationState.phase != .idle || showExplicitLoadEarlierPill)
                 )
@@ -1867,7 +1734,6 @@ public struct CascadeChatViewController: View {
         hasher.combine(hasUnloadedServerHistoryPrefix)
         hasher.combine(showExplicitLoadEarlierPill)
         hasher.combine(resolvedTopPaginationState)
-        hasher.combine(isHistoryPageLoadSlow)
         hasher.combine(isTimelineContentScrollable)
         hasher.combine(activeEarlierHistoryFailure?.message)
         hasher.combine(renderedRowsCount)
@@ -2051,6 +1917,26 @@ public struct CascadeChatViewController: View {
                 firstRenderedItemId: firstRenderedItemId
             )
         }
+        .task(id: earlierMessagesWait(timelineEntries.first)) {
+            guard let wait = earlierMessagesWait(timelineEntries.first) else { return }
+            await earlierMessagesTimer.follow(wait.phase, in: wait.conversation, began: wait.began)
+        }
+    }
+
+    /// What the timer of the top row waits for. It changes with the conversation and the phase, not with the text of a reply.
+    private struct EarlierMessagesWait: Equatable {
+        let conversation: String
+        let phase: HistoryPaginationPhase
+        let began: Int64?
+    }
+
+    private func earlierMessagesWait(_ entry: ChatTimelineEntry?) -> EarlierMessagesWait? {
+        guard case .historyTopStatusSlot(let topState, _, _, _, _, _, _) = entry else { return nil }
+        return EarlierMessagesWait(
+            conversation: store.activeCascadeId,
+            phase: topState.phase,
+            began: topState.phase == .loadingLocalDelayed ? topState.localExpandStartedAtMonotonicMs : nil
+        )
     }
 
     /// The status about earlier messages, right under the header, while the messages themselves are too few to reach it.
@@ -2065,14 +1951,14 @@ public struct CascadeChatViewController: View {
         // A pull shows its own indicator in the same place.
         if !isPullRefreshing,
            case .historyTopStatusSlot(
-               let topState, let hiddenPrefix, let bufferedCached, _, let showExplicitPill, let isSlow, isPinnedToTop: true
+               let topState, let hiddenPrefix, let bufferedCached, _, let showExplicitPill, let computer, isPinnedToTop: true
            ) = entry {
             historyTopStatusSlotView(
                 topState: topState,
                 hiddenPrefixCount: hiddenPrefix,
                 bufferedCachedSteps: bufferedCached,
                 showExplicitLoadEarlierPill: showExplicitPill,
-                isSlow: isSlow,
+                computer: computer,
                 scrollProxy: scrollProxy,
                 allItemIds: allItemIds,
                 firstRenderedItemId: firstRenderedItemId
@@ -2130,18 +2016,16 @@ public struct CascadeChatViewController: View {
         firstRenderedItemId: String?
     ) -> some View {
         switch entry {
-        case .historyTopStatusSlot(_, _, _, _, _, _, isPinnedToTop: true):
+        case .historyTopStatusSlot(_, _, _, _, _, let computer, isPinnedToTop: true):
             // Drawn over the list instead (`pinnedHistoryTopStatus`); the row keeps its height.
-            Color.clear
-                .frame(height: Self.topStatusSlotHeight)
-                .accessibilityHidden(true)
-        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill, let isSlow, _):
+            EarlierMessagesPlace(computer: computer, language: lang)
+        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill, let computer, _):
             historyTopStatusSlotView(
                 topState: topState,
                 hiddenPrefixCount: slotHiddenPrefix,
                 bufferedCachedSteps: slotBufferedCached,
                 showExplicitLoadEarlierPill: slotShowExplicitPill,
-                isSlow: isSlow,
+                computer: computer,
                 scrollProxy: scrollProxy,
                 allItemIds: allItemIds,
                 firstRenderedItemId: firstRenderedItemId
@@ -3637,14 +3521,6 @@ public struct CascadeChatViewController: View {
                         dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
                     }
                 }
-            }
-            .task(id: store.activeHistoryPaginationTopState.phase == .loadingRemote) {
-                isHistoryPageLoadSlow = false
-                guard store.activeHistoryPaginationTopState.phase == .loadingRemote else { return }
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                guard !Task.isCancelled,
-                      store.activeHistoryPaginationTopState.phase == .loadingRemote else { return }
-                isHistoryPageLoadSlow = true
             }
             .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
                 if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {
@@ -6099,6 +5975,7 @@ private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
         context.coordinator.onAttachScrollView = onAttachScrollView
         context.coordinator.action = action
         context.coordinator.refreshControl.contentTop = contentTop
+        context.coordinator.refreshControl.language = AppLanguage.fromTag(context.environment.locale.identifier)
         context.coordinator.sync(from: uiView)
     }
 
@@ -6128,7 +6005,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         bufferedCachedSteps: Int,
         earlierCount: Int,
         showExplicitLoadEarlierPill: Bool = false,
-        isSlow: Bool = false,
+        computer: String = "",
         /// A short conversation: the messages are down at the input box, the status stays under the header.
         isPinnedToTop: Bool = false
     )
@@ -6345,6 +6222,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var collectionView: TimelineCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private var refreshControlInstance: AntigravityRefreshControl?
+    var refreshLanguage: AppLanguage = .english
 
     private struct PendingDeferredUpdate {
         let cascadeId: String
@@ -7637,6 +7515,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         self.canSupportPullToRefresh = canSupport
         self.isPullToRefreshEnabled = isEnabled
         defer {
+            refreshControlInstance?.language = refreshLanguage
             // A pull that would refresh nothing shows nothing.
             refreshControlInstance?.isOrbSuppressed = !isEnabled && !isPerformingRefresh
         }
@@ -8131,6 +8010,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onScrollViewportChanged = onScrollViewportChanged
         uiViewController.onRecordAnchorDrift = onRecordAnchorDrift
         uiViewController.onTopStallStateChanged = onTopStallStateChanged
+        uiViewController.refreshLanguage = AppLanguage.fromTag(context.environment.locale.identifier)
         uiViewController.configureCell = makeCellConfigurator()
         onAttachController(uiViewController)
         uiViewController.update(
