@@ -50,6 +50,8 @@ import dev.antigravity.android.AppGraph
 import dev.antigravity.android.MainActivity
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.ui.time.PageNow
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
@@ -87,14 +89,20 @@ internal data class GlanceWidgetPresentation(
  * Pure Kotlin presentation mapper for [AntigravityAgentsGlanceWidget] (Board 143):
  * - Sorts by urgency (`WAITING`/`BLOCKED` -> `IN_PROGRESS`/`PENDING` -> recency), taking top 3.
  * - Never includes raw shell commands or tool arguments (titles + step counts only).
- * - Preserves offline host visibility with grey ring + `"<HostName> offline · <age>"`.
+ * - Preserves offline host visibility with grey ring + `"<HostName> offline · 4m ago"`, without a time only the words.
  */
 internal fun buildGlanceWidgetPresentation(
     summaries: List<CascadeSummary>,
     isHostOnline: (CascadeSummary) -> Boolean,
     isUnsentDraft: (CascadeSummary) -> Boolean,
+    nowMs: Long,
+    utcOffsetSeconds: Int,
+    language: AppLanguage,
     fallbackHostName: String? = null,
 ): GlanceWidgetPresentation {
+    val now = PageNow(nowMs, utcOffsetSeconds)
+    fun offlineLine(host: String, summary: CascadeSummary): String =
+        now.after(language.t("$host offline", "$host 离线"), summary.updatedAtEpochMs, language)
     val nonArchived = summaries.filter { summary ->
         !summary.isArchived && !isUnsentDraft(summary)
     }
@@ -164,7 +172,6 @@ internal fun buildGlanceWidgetPresentation(
         val hostLabel = summary.originHostName?.takeIf { it.isNotBlank() }
             ?: fallbackHostName?.takeIf { it.isNotBlank() }
             ?: if (summary.isCloud) "Cloud" else "Host"
-        val age = summary.relativeTimeLabel.takeIf { it.isNotBlank() } ?: "now"
 
         val compactSubtitle = when (status) {
             GlanceRowStatus.NEEDS_YOU -> "Needs approval"
@@ -175,13 +182,13 @@ internal fun buildGlanceWidgetPresentation(
                 else -> "Running"
             }
             GlanceRowStatus.DONE -> "Done"
-            GlanceRowStatus.OFFLINE -> "$hostLabel offline · $age"
+            GlanceRowStatus.OFFLINE -> offlineLine(hostLabel, summary)
         }
         val trailingLabel = when (status) {
             GlanceRowStatus.NEEDS_YOU -> "Review"
             GlanceRowStatus.RUNNING -> stepRatio ?: "Running"
             GlanceRowStatus.DONE -> "Done"
-            GlanceRowStatus.OFFLINE -> age
+            GlanceRowStatus.OFFLINE -> now.ago(summary.updatedAtEpochMs, language).orEmpty()
         }
         GlanceWidgetRowModel(
             cascadeId = summary.cascadeId,
@@ -197,8 +204,7 @@ internal fun buildGlanceWidgetPresentation(
             val host = first.originHostName?.takeIf { it.isNotBlank() }
                 ?: fallbackHostName?.takeIf { it.isNotBlank() }
                 ?: "Desktop"
-            val age = first.relativeTimeLabel.takeIf { it.isNotBlank() } ?: "4m"
-            "$host offline · $age"
+            offlineLine(host, first)
         }
     } else {
         null
@@ -228,20 +234,24 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val coordinator = runCatching { AppGraph.coordinator(context) }.getOrNull()
-        val summaries = coordinator?.syncState?.value?.summaries.orEmpty()
-        val activeHostName = coordinator?.connectionState?.value?.activeHost?.hostname
-        val presentation = buildGlanceWidgetPresentation(
-            summaries = summaries,
-            isHostOnline = { summary ->
-                coordinator == null || coordinator.isVerificationMode || coordinator.isHostOnlineForSummary(summary)
-            },
-            isUnsentDraft = { summary ->
-                coordinator != null && coordinator.isUnsentLocalNewConversation(summary.cascadeId)
-            },
-            fallbackHostName = activeHostName,
-        )
 
         provideContent {
+            // Read here, so that the times are right whenever the widget is drawn. It is drawn when the app
+            // updates it, and otherwise only every 30 minutes.
+            val now = PageNow.read()
+            val presentation = buildGlanceWidgetPresentation(
+                summaries = coordinator?.syncState?.value?.summaries.orEmpty(),
+                isHostOnline = { summary ->
+                    coordinator == null || coordinator.isVerificationMode || coordinator.isHostOnlineForSummary(summary)
+                },
+                isUnsentDraft = { summary ->
+                    coordinator != null && coordinator.isUnsentLocalNewConversation(summary.cascadeId)
+                },
+                nowMs = now.nowMs,
+                utcOffsetSeconds = now.utcOffsetSeconds,
+                language = coordinator?.settingsStore?.state?.value?.appearance?.language ?: AppLanguage.ENGLISH,
+                fallbackHostName = coordinator?.connectionState?.value?.activeHost?.hostname,
+            )
             GlanceTheme {
                 val size = LocalSize.current
                 if (size.width < WIDE_BREAKPOINT_WIDTH) {
@@ -499,7 +509,9 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                             maxLines = 1,
                             modifier = GlanceModifier.defaultWeight(),
                         )
-                        Spacer(modifier = GlanceModifier.width(spacing.s8))
+                        if (row.trailingLabel.isNotEmpty()) {
+                            Spacer(modifier = GlanceModifier.width(spacing.s8))
+                        }
                         if (row.status == GlanceRowStatus.NEEDS_YOU) {
                             // Board 143 + Board 001: ONLY "needs you" gets a button, monochrome white pill
                             Box(
@@ -521,7 +533,7 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                                     maxLines = 1,
                                 )
                             }
-                        } else {
+                        } else if (row.trailingLabel.isNotEmpty()) {
                             Text(
                                 text = row.trailingLabel,
                                 style = TextStyle(
