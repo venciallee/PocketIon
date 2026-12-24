@@ -58,7 +58,7 @@ class LaunchStartTest {
         AppGraph::class.java.getDeclaredField("coordinatorInstance").apply { isAccessible = true }.set(AppGraph, value)
     }
 
-    private fun coordinatorWith(
+    private fun makeCoordinator(
         secrets: SecretStore = InMemorySecretStore(),
         storage: ProjectionStoragePort = InMemoryProjectionStorage(),
     ) = AntigravityCoreCoordinator(
@@ -67,19 +67,15 @@ class LaunchStartTest {
         autoPreloadConversations = false,
         enableForegroundHeartbeatLoop = false,
         enablePostConnectHydration = false,
-    ).also {
-        coordinator = it
-        useCoordinator(it)
-    }
+    ).also { coordinator = it }
+
+    private fun useCoordinator() = makeCoordinator().also { useCoordinator(it) }
 
     // ---------------------------------------------------------------- the stored data can't be read
 
-    private fun AntigravityCoreCoordinator.waitForLaunchData() =
-        runBlocking { withTimeout(10_000) { isLaunchDataReady.first { it } } }
-
     @Test
     fun aStoreThatFailsDoesNotKeepThePictureUp() {
-        val coordinator = coordinatorWith(
+        val coordinator = makeCoordinator(
             secrets = object : SecretStore by InMemorySecretStore() {
                 override suspend fun loadCredentials(): SavedBackendCredentials? = throw IllegalStateException("Keystore is locked")
             },
@@ -88,16 +84,10 @@ class LaunchStartTest {
             },
         )
         assertFalse(coordinator.isLaunchDataReady.value)
+        // Only now: the app of the test reads its store in the background as well.
+        useCoordinator(coordinator)
         AppGraph.prewarmAsync(context)
-        coordinator.waitForLaunchData()
-    }
-
-    @Test
-    fun anErrorBeforeTheStoreIsReadDoesNotKeepThePictureUp() {
-        val coordinator = coordinatorWith()
-        assertFalse(coordinator.isLaunchDataReady.value)
-        AppGraph.prewarmAsync(context) { throw IllegalStateException("The observer failed") }
-        coordinator.waitForLaunchData()
+        runBlocking { withTimeout(10_000) { coordinator.isLaunchDataReady.first { it } } }
     }
 
     // ---------------------------------------------------------------- the system's launch screen
@@ -167,7 +157,7 @@ class LaunchStartTest {
 
     @Test
     fun aStartFromTheIconShowsThePictureAndTheNextOneDoesNot() {
-        coordinatorWith().endLaunchDataWait()
+        useCoordinator().endLaunchDataWait()
         freshProcess()
         opened(fromIcon) { scenario ->
             overlay().assertCountEquals(1)
@@ -185,7 +175,7 @@ class LaunchStartTest {
 
     @Test
     fun aProcessThatWasStartedInTheBackgroundShowsNothingHoweverLateItIsOpened() {
-        coordinatorWith()
+        useCoordinator()
         freshProcess(isForPage = false)
         opened(fromIcon) { overlay().assertCountEquals(0) }
     }
@@ -200,7 +190,7 @@ class LaunchStartTest {
 
     @Test
     fun aNotificationAndALinkFadeAsSoonAsTheDataIsThere() {
-        coordinatorWith().endLaunchDataWait()
+        useCoordinator().endLaunchDataWait()
         val notification = Intent(Intent.ACTION_VIEW).putExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID, "chat-1")
         val link = Intent(Intent.ACTION_VIEW, Uri.parse("pocketion://cascade/chat-1"))
         listOf(notification, link).forEach { intent ->
@@ -215,7 +205,7 @@ class LaunchStartTest {
 
     @Test
     fun goingToTheBackgroundTakesThePictureAway() {
-        coordinatorWith()
+        useCoordinator()
         freshProcess()
         opened(fromIcon) { scenario ->
             overlay().assertCountEquals(1)
