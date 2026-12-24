@@ -65,7 +65,7 @@ ARROW = (f'<div aria-hidden="true" style="flex: none; width: 28px; align-self: c
 steps = [
     ('①', 'Home', 'One row says what needs you. Nothing else competes.', 'Tap the row', board_body('v2-ios-home')),
     ('②', 'Needs you', 'The question, what it touches, Deny · Allow — right above the composer.', 'Allow  ·  or type what to do instead', board_body('v2-ios-chat')),
-    ('③', 'Running', 'The plan is the progress; one live line with the clock. Nothing to do.', 'Watch, or leave — it keeps going', board_body('v2-ios-steps-plan')),
+    ('③', 'Running', 'One live line with the clock; tapped, the plan and the steps are under it. Nothing to do.', 'Watch, or leave — it keeps going', board_body('v2-ios-steps-plan')),
     ('④', 'It asks', 'One question in the same place as the approval. Its pick is first.', 'Pick · Submit  ·  or type your own', asks_body()),
     ('⑤', 'Done', '“Worked for 6m ›” folds the work. The answer and its actions.', 'Read · reply', done_body()),
 ]

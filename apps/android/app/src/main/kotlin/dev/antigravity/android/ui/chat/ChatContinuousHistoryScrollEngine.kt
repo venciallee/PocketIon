@@ -1,5 +1,7 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.unit.Density
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
 import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
@@ -76,6 +78,23 @@ internal object AndroidChatHistoryPagingConstants {
 }
 
 internal const val CHAT_TOP_STATUS_SLOT_KEY: String = "chat-history-top-status-slot"
+
+/**
+ * Places a conversation that is shorter than the screen. The messages sit above the input box, so the answer stays where
+ * it is when the work folds. The status about earlier messages, always the first item, stays at the top of the list
+ * instead of coming down with them.
+ */
+internal object ChatShortListArrangement : Arrangement.Vertical {
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        var bottom = totalSize
+        for (index in sizes.indices.reversed()) {
+            bottom -= sizes[index]
+            outPositions[index] = bottom
+        }
+        if (sizes.size > 1) outPositions[0] = 0
+    }
+}
+
 internal const val CHAT_TOP_LOADING_TAG: String = "chat-history-top-loading"
 internal const val CHAT_TOP_SENTINEL_KEY: String = "chat-load-earlier-sentinel"
 internal const val CHAT_TOP_SERVER_HISTORY_KEY: String = "chat-load-earlier-server-history"
@@ -1972,7 +1991,6 @@ internal fun areActiveChatStatesEquivalentForScreen(
         previous.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
         previous.collapsedLiveEvidenceGroupIds == incoming.collapsedLiveEvidenceGroupIds &&
         previous.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
-        previous.expandedStepPlanGroupIds == incoming.expandedStepPlanGroupIds &&
         previous.draftInputText == incoming.draftInputText &&
         previous.pendingDraftConversation == incoming.pendingDraftConversation &&
         previous.composerWorkflowCommand == incoming.composerWorkflowCommand &&
@@ -2026,7 +2044,6 @@ internal fun shouldDeferStreamingChatStateDuringScroll(
         current.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
         current.collapsedLiveEvidenceGroupIds == incoming.collapsedLiveEvidenceGroupIds &&
         current.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
-        current.expandedStepPlanGroupIds == incoming.expandedStepPlanGroupIds &&
         current.draftInputText == incoming.draftInputText &&
         current.pendingDraftConversation == incoming.pendingDraftConversation &&
         current.composerWorkflowCommand == incoming.composerWorkflowCommand &&

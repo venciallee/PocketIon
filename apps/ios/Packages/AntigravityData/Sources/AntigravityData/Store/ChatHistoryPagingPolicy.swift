@@ -1838,6 +1838,15 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         return .idle
     }
 
+    /// Returns the top state of exactly `scope`. The same chat can still have a load under an earlier host, channel or
+    /// connection, and its answer is dropped on arrival, so that load must not show as this one.
+    public func topStateFor(scope: ChatPagingScopeKey) -> HistoryPaginationTopState {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let state = statesByConversationKey[scope.conversationKey], state.lastScopeKey == scope else { return .idle }
+        return state.currentTopState
+    }
+
     /// Returns a snapshot map of all tracked `HistoryPaginationTopState` entries keyed by `cascadeId`.
     public func topStateSnapshotByCascadeId() -> [String: HistoryPaginationTopState] {
         lock.lock()

@@ -3094,15 +3094,6 @@ extension AntigravitySessionStore {
         timelineInteractionRevision &+= 1
     }
 
-    public func toggleStepPlanExpanded(groupId: String) {
-        if expandedStepPlanGroupIds.contains(groupId) {
-            expandedStepPlanGroupIds.remove(groupId)
-        } else {
-            expandedStepPlanGroupIds.insert(groupId)
-        }
-        timelineInteractionRevision &+= 1
-    }
-
     public func isTerminalOutputExpanded(for step: CascadeStep) -> Bool {
         expandedTerminalStepIds.contains(step.id)
     }

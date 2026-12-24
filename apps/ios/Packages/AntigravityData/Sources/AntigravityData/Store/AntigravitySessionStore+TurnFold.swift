@@ -145,7 +145,7 @@ extension AntigravitySessionStore {
     /// "If you had a part of the work open, or had scrolled up."
     private func isReaderInLastTurn(of cascadeId: String) -> Bool {
         if !isAutoScrollPinnedToBottom { return true }
-        guard !(expandedEvidenceGroupIds.isEmpty && expandedStepPlanGroupIds.isEmpty && expandedTerminalStepIds.isEmpty) else {
+        guard !(expandedEvidenceGroupIds.isEmpty && expandedTerminalStepIds.isEmpty) else {
             return false
         }
         let question = TurnFoldTracker.questionStepIndex(ofLastTurnIn: shownTimelineSource(for: cascadeId)) ?? -1
@@ -160,7 +160,6 @@ extension AntigravitySessionStore {
             return index > question
         }
         return expandedEvidenceGroupIds.contains(where: isInLastTurn)
-            || expandedStepPlanGroupIds.contains(where: isInLastTurn)
             || expandedTerminalStepIds.contains(where: isInLastTurn)
     }
 }

@@ -259,7 +259,6 @@ public data class CascadeChatState(
     public val expandedEvidenceGroupIds: Set<String> = emptySet(),
     public val collapsedLiveEvidenceGroupIds: Set<String> = emptySet(),
     public val additionalEvidenceStepsByGroup: Map<String, Int> = emptyMap(),
-    public val expandedStepPlanGroupIds: Set<String> = emptySet(),
     public val draftInputText: String = "",
     public val homeDraftInputText: String = "",
     public val draftsByCascadeId: Map<String, String> = emptyMap(),
@@ -2110,17 +2109,6 @@ public class CascadeChatDomainStore(
         _state.update { prev ->
             val counts = prev.additionalEvidenceStepsByGroup
             prev.copy(additionalEvidenceStepsByGroup = counts + (groupId to ((counts[groupId] ?: 0) + 30)))
-        }
-    }
-
-    public fun toggleStepPlanExpanded(groupId: String) {
-        _state.update { prev ->
-            val next = if (groupId in prev.expandedStepPlanGroupIds) {
-                prev.expandedStepPlanGroupIds - groupId
-            } else {
-                prev.expandedStepPlanGroupIds + groupId
-            }
-            prev.copy(expandedStepPlanGroupIds = next)
         }
     }
 

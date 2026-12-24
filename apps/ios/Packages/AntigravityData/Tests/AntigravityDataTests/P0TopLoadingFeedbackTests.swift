@@ -852,6 +852,60 @@ struct P0TopLoadingFeedbackTests {
         #expect((store.stepsByCascadeId[cid]?.first?.stepIndex ?? 170) < 170)
     }
 
+    @Test("With the chat open, a dropped opening backfill runs once more and then stops")
+    @MainActor
+    func droppedOpeningBackfillDoesNotRepeatOnEveryLiveUpdate() async {
+        let cid = "cas-backfill-dropped"
+        let engine = TopFeedbackMockKmpEngine()
+        engine.asyncPageHandler = { _, _, _, _ in throw CancellationError() }
+        let store = makeTestStore(cascadeId: cid, initialRange: 0..<0, knownTotalStepCount: 180, engine: engine)
+        store.isVerificationMode = false
+        let toolTail = (170..<180).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .viewFile,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(idx).swift", startLine: 1, endLine: 40)
+            )
+        }
+        store.confirmedServerStepsByCascadeId[cid] = toolTail
+        store.stepsByCascadeId[cid] = toolTail
+
+        // Every live update of a running turn asks for the backfill again.
+        for _ in 0..<6 {
+            store.scheduleInitialWindowBackfillIfNeeded(cascadeId: cid, loadedSteps: toolTail, summary: store.routingSummary(for: cid))
+            await store.processOnlyInitialBackfillTask?.value
+        }
+        #expect(await engine.recorder.loadEarlierCalls.count == 2)
+        #expect(store.historyPaginationTopState(for: cid).phase == .idle)
+    }
+
+    @Test("A load under an earlier host never shows as the load of the current one")
+    func topStateBelongsToExactScope() {
+        let engine = ChatHistoryScrollPagingEngine()
+        func scope(host: String, generation: Int64) -> ChatPagingScopeKey {
+            ChatPagingScopeKey(
+                accountKey: "acct",
+                channel: "cloudRelay",
+                hostId: host,
+                cascadeId: "cas-two-hosts",
+                connectionGeneration: generation
+            )
+        }
+        let range = StepInterval(startInclusive: 80, endExclusive: 170)
+        engine.markRemoteRequestStarted(
+            scope: scope(host: "old", generation: 1),
+            range: range,
+            triggerSource: .explicitTopOrRetry,
+            oldestLoadedStepIndex: 170
+        )
+        #expect(engine.topStateFor(scope: scope(host: "old", generation: 1)).phase == .loadingRemote)
+        #expect(engine.topStateFor(scope: scope(host: "new", generation: 1)).phase == .idle)
+        #expect(engine.topStateFor(scope: scope(host: "old", generation: 2)).phase == .idle)
+    }
+
     @Test("A late cancellation never clears a newer load")
     func lateCancellationKeepsNewerLoad() {
         let engine = ChatHistoryScrollPagingEngine()

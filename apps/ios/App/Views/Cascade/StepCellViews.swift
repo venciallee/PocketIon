@@ -1315,10 +1315,7 @@ public struct InlineCommandApprovalCardView: View {
 
 // MARK: - Live Trajectory Step Cell Views (Preserved & Expanded for Full Compatibility)
 
-/// Read-only live TODO checklist hairline box rendered from Antigravity `update_steps` payloads
-/// (UE v3 `v2-ios-steps-plan` / `v2_process.py` `plan()`).
-/// Displays a single transparent hairline box with one row per item — no card fill, no header,
-/// and no progress bar or count. Tapping the box opens plan review when `onOpenPlanReview` is provided.
+/// The mark of the plan item that a running turn is at.
 private struct StepPlanFourDotIndicatorView: View {
     let isAnimated: Bool
     let tint: Color
@@ -1333,8 +1330,8 @@ private struct StepPlanFourDotIndicatorView: View {
         let animate = isAnimated && !reduceMotion
         // Drive the 2x2 dot pulse with a self-contained `TimelineView` + `Canvas` instead of
         // `withAnimation(.repeatForever)` in `.onAppear`: repeating SwiftUI transactions inside
-        // `UICollectionView` `UIHostingConfiguration` cells leak onto the enclosing `StepPlanCardView`
-        // / `Button` and cause the entire TODO card to flash in opacity.
+        // `UICollectionView` `UIHostingConfiguration` cells leak onto the enclosing `Button` and make the whole
+        // list flash.
         Group {
             if animate {
                 TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
@@ -1378,130 +1375,6 @@ private struct StepPlanFourDotIndicatorView: View {
                 Path(ellipseIn: CGRect(x: originX + d + s, y: originY + d + s, width: d, height: d)),
                 with: .color(colorA)
             )
-        }
-    }
-}
-
-public struct StepPlanCardView: View {
-    public let plan: StepPlanPayload
-    public let isLive: Bool
-    public let groupId: String
-    public let onOpenPlanReview: (() -> Void)?
-    @Environment(\.appLanguage) private var lang
-    @Environment(\.displayScale) private var displayScale
-
-    public init(
-        plan: StepPlanPayload,
-        isLive: Bool,
-        groupId: String,
-        onOpenPlanReview: (() -> Void)? = nil
-    ) {
-        self.plan = plan
-        self.isLive = isLive
-        self.groupId = groupId
-        self.onOpenPlanReview = onOpenPlanReview
-    }
-
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let box = VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(plan.steps.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .center, spacing: 10) {
-                    statusIcon(for: item.status)
-                    Text(item.title)
-                        .font(.footnote)
-                        .foregroundStyle(textColor(for: item.status))
-                        .strikethrough(item.status == .skipped, color: AntigravityTheme.inkMuted)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 28, alignment: .leading)
-            }
-        }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(
-            shape
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1.0 / max(1.0, displayScale))
-        )
-        .contentShape(shape)
-
-        Group {
-            if let onOpenPlanReview {
-                Button {
-                    AntigravityHaptics.selection()
-                    onOpenPlanReview()
-                } label: {
-                    box
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(lang.t("Opens plan review", "打开计划详情"))
-                .accessibilityIdentifier("card-step-plan-\(groupId)")
-            } else {
-                box
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("card-step-plan-\(groupId)")
-            }
-        }
-        .transaction { $0.animation = nil }
-    }
-
-    @ViewBuilder
-    private func statusIcon(for status: StepPlanStatus) -> some View {
-        switch status {
-        case .done:
-            ZStack {
-                Circle()
-                    .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.4)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .frame(width: 10, height: 10)
-            }
-            .frame(width: 16, height: 16)
-        case .inProgress:
-            StepPlanFourDotIndicatorView(
-                isAnimated: isLive,
-                tint: AntigravityTheme.inkReading
-            )
-            .frame(width: 16, height: 16)
-        case .pending:
-            Circle()
-                .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.4)
-                .frame(width: 16, height: 16)
-        case .skipped:
-            ZStack {
-                Circle()
-                    .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.4)
-                Image(systemName: "minus")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .frame(width: 10, height: 10)
-            }
-            .frame(width: 16, height: 16)
-        case .failed:
-            ZStack {
-                Circle()
-                    .strokeBorder(PocketIonAccentSlot.coral.textColor, lineWidth: 1.4)
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                    .frame(width: 10, height: 10)
-            }
-            .frame(width: 16, height: 16)
-        }
-    }
-
-    private func textColor(for status: StepPlanStatus) -> Color {
-        switch status {
-        case .inProgress:
-            return AntigravityTheme.inkReading
-        case .done, .pending, .skipped:
-            return AntigravityTheme.inkMuted
-        case .failed:
-            return PocketIonAccentSlot.coral.textColor
         }
     }
 }
@@ -2763,7 +2636,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     public let currentStep: CascadeStep?
     public let resolvedOutcome: CascadeEvidenceGroupOutcome
     public let isExpanded: Bool
-    public let isPlanExpanded: Bool
+    /// The reader opened this turn's work. A plan without steps opens too, and there are no rows under it then.
+    public let isOpen: Bool
     public let isTrailingItem: Bool
     public let isCascadeStreaming: Bool
     public let shouldAnimateLive: Bool
@@ -2771,7 +2645,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     public let turnStartedAt: Date?
     public let lang: AppLanguage
     public let onToggleExpanded: () -> Void
-    public let onTogglePlanExpanded: () -> Void
     public let onOpenPlanReview: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -2783,7 +2656,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             && lhs.currentStep == rhs.currentStep
             && lhs.resolvedOutcome == rhs.resolvedOutcome
             && lhs.isExpanded == rhs.isExpanded
-            && lhs.isPlanExpanded == rhs.isPlanExpanded
+            && lhs.isOpen == rhs.isOpen
             && lhs.isTrailingItem == rhs.isTrailingItem
             && lhs.isCascadeStreaming == rhs.isCascadeStreaming
             && lhs.shouldAnimateLive == rhs.shouldAnimateLive
@@ -2800,7 +2673,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         currentStep: CascadeStep? = nil,
         resolvedOutcome: CascadeEvidenceGroupOutcome? = nil,
         isExpanded: Bool,
-        isPlanExpanded: Bool,
+        isOpen: Bool,
         isTrailingItem: Bool,
         isCascadeStreaming: Bool,
         shouldAnimateLive: Bool,
@@ -2808,7 +2681,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         turnStartedAt: Date? = nil,
         lang: AppLanguage,
         onToggleExpanded: @escaping () -> Void,
-        onTogglePlanExpanded: @escaping () -> Void,
         onOpenPlanReview: (() -> Void)? = nil
     ) {
         self.groupId = groupId
@@ -2818,7 +2690,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         self.currentStep = currentStep
         self.resolvedOutcome = resolvedOutcome ?? metadata.outcome
         self.isExpanded = isExpanded
-        self.isPlanExpanded = isPlanExpanded
+        self.isOpen = isOpen || isExpanded
         self.isTrailingItem = isTrailingItem
         self.isCascadeStreaming = isCascadeStreaming
         self.shouldAnimateLive = shouldAnimateLive
@@ -2826,7 +2698,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         self.turnStartedAt = turnStartedAt
         self.lang = lang
         self.onToggleExpanded = onToggleExpanded
-        self.onTogglePlanExpanded = onTogglePlanExpanded
         self.onOpenPlanReview = onOpenPlanReview
     }
 
@@ -2834,8 +2705,13 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         isTrailingItem && isCascadeStreaming
     }
 
-    private var canExpandActions: Bool {
-        stepCount > 0
+    /// The turn's to-do list. It always opens with the work, whether the turn is running or over.
+    private var plan: StepPlanPayload? {
+        metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
+    }
+
+    private var canOpen: Bool {
+        stepCount > 0 || plan != nil
     }
 
     private var baseDurationSeconds: Int {
@@ -2872,30 +2748,24 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     }
 
     public var body: some View {
-        let plan = metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 0) {
-            if isActivelyRunning {
-                if let plan {
-                    StepPlanCardView(
-                        plan: plan,
-                        isLive: shouldAnimateLive || hasActiveStep,
-                        groupId: groupId,
-                        onOpenPlanReview: onOpenPlanReview
-                    )
-                    .padding(.top, ChatRowSpacingPolicy.lineTop)
-                }
-                if currentStep != nil || trimmedActiveFocus != nil || hasActiveStep {
-                    runningCurrentStepRow(for: currentStep)
-                }
-            } else {
+            if !isActivelyRunning {
                 // Finished / stopped / failed turn ("Worked for 1h 30m · 6 edits, 12 commands ›").
-                workLine(hasPlan: plan != nil)
+                workLine
+            } else if currentStep != nil || trimmedActiveFocus != nil || hasActiveStep || plan != nil {
+                runningCurrentStepRow(for: currentStep)
+            }
 
-                if let plan, isExpanded || isPlanExpanded {
-                    FinishedStepPlanView(plan: plan, groupId: groupId, onOpenPlanReview: onOpenPlanReview)
-                        // The rail goes on under it; without one, the next message does.
-                        .padding(.bottom, isExpanded ? StepsRailMetrics.planBottomSpacing : ChatRowSpacingPolicy.message)
-                }
+            if let plan, isOpen {
+                StepPlanListView(
+                    plan: plan,
+                    groupId: groupId,
+                    isRunning: isActivelyRunning,
+                    isAnimated: shouldAnimateLive,
+                    onOpenPlanReview: onOpenPlanReview
+                )
+                // The rail goes on under it; without one, the next message does.
+                .padding(.bottom, isExpanded ? StepsRailMetrics.planBottomSpacing : ChatRowSpacingPolicy.message)
             }
         }
     }
@@ -2907,10 +2777,15 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         }), !cleanFocus.isEmpty {
             return StepSentence(text: cleanFocus)
         }
-        if isExpanded && canExpandActions {
+        if isOpen && canOpen {
             return StepSentence(text: lang.t("Working…", "执行中…"))
         }
         guard let step else {
+            let currentItem = plan?.steps.first { $0.status == .inProgress }?.title
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let currentItem, !currentItem.isEmpty {
+                return StepSentence(text: currentItem)
+            }
             return StepSentence(text: lang.t("Thinking…", "思考中…"))
         }
         return step.stepSentence(workspacePath: workspacePath, isChinese: isZh)
@@ -2919,7 +2794,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     @ViewBuilder
     private func runningCurrentStepRow(for step: CascadeStep?) -> some View {
         let sentence = runningStepSentence(for: step)
-        let rowChevron: StepsRailChevronDirection? = canExpandActions ? (isExpanded ? .down : .right) : nil
+        let rowChevron: StepsRailChevronDirection? = canOpen ? (isOpen ? .down : .right) : nil
         let content = StepsLiveLineView(
             sentence: sentence,
             chevron: rowChevron,
@@ -2929,7 +2804,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             lang: lang
         )
 
-        if canExpandActions {
+        if canOpen {
             Button {
                 AntigravityHaptics.selection()
                 triggerToggleExpanded()
@@ -2937,7 +2812,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                 content
             }
             .buttonStyle(.plain)
-            .accessibilityValue(openStateLabel(isExpanded))
+            .accessibilityValue(openStateLabel(isOpen))
             .accessibilityIdentifier("row-running-step-\(groupId)")
         } else {
             content
@@ -2950,10 +2825,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     }
 
     @ViewBuilder
-    private func workLine(hasPlan: Bool) -> some View {
+    private var workLine: some View {
         let type = MarkdownTextStyle.cell.metrics(at: textSize)
-        let isExpandable = canExpandActions || hasPlan
-        let isOpen = isExpanded || (!canExpandActions && isPlanExpanded)
         let label = HStack(alignment: .center, spacing: StepsRailMetrics.chevronLeadingGap) {
             Text(
                 metadata.formatFoldTitle(
@@ -2968,19 +2841,15 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             .lineLimit(1)
             .truncationMode(.tail)
 
-            if isExpandable {
+            if canOpen {
                 StepsRailChevronView(isOpen: isOpen, scale: type.scale)
             }
         }
         .stepsLineFrame(scale: type.scale)
 
-        if isExpandable {
+        if canOpen {
             Button {
-                if canExpandActions {
-                    triggerToggleExpanded()
-                } else {
-                    onTogglePlanExpanded()
-                }
+                triggerToggleExpanded()
             } label: {
                 label
             }
@@ -2994,10 +2863,13 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     }
 }
 
-/// The plan as it opens with the work line of a finished turn: plain rows without a box, what is done steps back.
-private struct FinishedStepPlanView: View {
+/// The to-do list (`update_steps`) of a turn, as it opens with its work: plain rows without a box, what is done steps back.
+private struct StepPlanListView: View {
     let plan: StepPlanPayload
     let groupId: String
+    /// In a turn that is over, an item that was in progress is one that isn't done.
+    let isRunning: Bool
+    let isAnimated: Bool
     let onOpenPlanReview: (() -> Void)?
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
@@ -3058,6 +2930,8 @@ private struct FinishedStepPlanView: View {
                 Circle()
                     .strokeBorder(AntigravityTheme.inkMuted, lineWidth: StepsRailMetrics.ringStrokeWidth)
                 glyph("minus", color: AntigravityTheme.inkMuted, scale: scale)
+            case .inProgress where isRunning:
+                StepPlanFourDotIndicatorView(isAnimated: isAnimated, tint: AntigravityTheme.inkReading)
             case .inProgress, .pending:
                 Circle()
                     .strokeBorder(AntigravityTheme.inkMuted, lineWidth: StepsRailMetrics.ringStrokeWidth)
@@ -3076,6 +2950,7 @@ private struct FinishedStepPlanView: View {
     private func textColor(for status: StepPlanStatus) -> Color {
         switch status {
         case .done, .skipped: return AntigravityTheme.inkMuted
+        case .inProgress where isRunning: return AntigravityTheme.inkReading
         case .inProgress, .pending: return AntigravityTheme.inkLabel
         case .failed: return PocketIonAccentSlot.coral.textColor
         }
@@ -3084,6 +2959,7 @@ private struct FinishedStepPlanView: View {
     private func statusLabel(for status: StepPlanStatus) -> String {
         switch status {
         case .done: return lang.t("Done", "已完成")
+        case .inProgress where isRunning: return lang.t("In progress", "进行中")
         case .inProgress, .pending: return lang.t("Not done", "未完成")
         case .skipped: return lang.t("Skipped", "已跳过")
         case .failed: return lang.t("Failed", "失败")
