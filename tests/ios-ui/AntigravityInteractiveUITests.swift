@@ -4692,6 +4692,71 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: Composer (`v2-ds-composer-model`) — A tap on the input box brings the keyboard and a second line. The + and
+    /// the one button keep their place in the box: the text goes up a line, the model takes its place, and everything
+    /// comes back when the keyboard goes.
+    func testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(app.buttons["host-switcher-pill"].firstMatch.waitForExistence(timeout: 12), "Home must appear on launch")
+
+        let greeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
+        checkInputBoxOpensInPlace(in: app, page: "Home") { greeting.tap() }
+
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
+        checkInputBoxOpensInPlace(in: app, page: "Conversation") {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30)).tap()
+        }
+    }
+
+    private func checkInputBoxOpensInPlace(in app: XCUIApplication, page: String, close: () -> Void) {
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        let plus = app.buttons[PocketIonAccessibilityID.Composer.addContext].firstMatch
+        let mic = app.buttons[PocketIonAccessibilityID.Composer.mic].firstMatch
+        let send = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
+        let model = app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8), "\(page): the input box must exist")
+        XCTAssertTrue(mic.waitForExistence(timeout: 4), "\(page): an empty input box must offer the microphone")
+
+        let closedPlus = plus.frame
+        let closedMic = mic.frame
+        XCTAssertFalse(model.exists, "\(page): one line has no room for the model")
+        XCTAssertEqual(input.frame.midY, closedPlus.midY, accuracy: 3, "\(page): closed, the text is beside the +")
+        XCTAssertGreaterThanOrEqual(input.frame.minX, closedPlus.maxX - 2, "\(page): the text must not run under the +")
+        XCTAssertLessThanOrEqual(input.frame.maxX, closedMic.minX + 2, "\(page): the text must not run under the microphone")
+
+        input.tap()
+        XCTAssertTrue(model.waitForExistence(timeout: 5), "\(page): the open input box must show the model")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) { input.frame.maxY <= plus.frame.minY + 2 },
+            "\(page): open, the text must be a line above the + (text \(input.frame), + \(plus.frame))"
+        )
+        XCTAssertEqual(plus.frame.midX, closedPlus.midX, accuracy: 1, "\(page): the + must not move sideways")
+        XCTAssertEqual(mic.frame.midX, closedMic.midX, accuracy: 1, "\(page): the microphone must not move sideways")
+        XCTAssertEqual(plus.frame.midY, mic.frame.midY, accuracy: 1, "\(page): the + and the microphone share one row")
+        XCTAssertGreaterThanOrEqual(model.frame.minX, plus.frame.maxX - 1, "\(page): the model must not cover the +")
+        XCTAssertLessThanOrEqual(model.frame.maxX, mic.frame.minX + 1, "\(page): the model must not cover the microphone")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            XCTAssertLessThan(plus.frame.maxY, keyboard.frame.minY, "\(page): the input box must be above the keyboard")
+        }
+
+        input.typeText("Retry budget")
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "\(page): a draft must offer Send")
+        XCTAssertEqual(send.frame.midX, closedMic.midX, accuracy: 1, "\(page): Send must be where the microphone was")
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Retry budget".count))
+        XCTAssertTrue(mic.waitForExistence(timeout: 5), "\(page): without a draft the microphone must come back")
+
+        close()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5) {
+                !model.exists && abs(input.frame.midY - plus.frame.midY) <= 3 && abs(plus.frame.midY - closedPlus.midY) <= 2
+            },
+            "\(page): the closed input box must come back to one line (text \(input.frame), + \(plus.frame), before \(closedPlus))"
+        )
+    }
+
     /// Domain: Turn Diff Review (`UE12`) — Diff lines are read-only; tapping a line must not reveal an inline
     /// comment composer or "Send to agent" action, and the footer tap-line hint is removed.
     func testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent() throws {

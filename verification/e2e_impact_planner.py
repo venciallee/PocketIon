@@ -50,6 +50,7 @@ ALL_XCUITESTS: list[str] = [
     "testLiveAddContextWebParityEndToEnd",
     "testQueuedMessagesInlineBubblesAndSendNowOrder",
     "testExpandedComposerModelChipShowsFullNameWithoutClipping",
+    "testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat",
     "testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent",
     "testStepsV4RailRunningDoneOpenAndWaiting",
     "testTopHostSwitcherMenuHorizontalStability",
@@ -822,6 +823,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testLiveAddContextWebParityEndToEnd",
             "testQueuedMessagesInlineBubblesAndSendNowOrder",
             "testExpandedComposerModelChipShowsFullNameWithoutClipping",
+            "testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
         ]
