@@ -1,0 +1,53 @@
+package dev.antigravity.shared.model
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/** Swift twin: `PocketIonComputerWordsTests.swift`. */
+class ComputerWordsTest {
+    private val en = AppLanguage.ENGLISH
+    private val zh = AppLanguage.ZH_HANS
+
+    @Test
+    fun aStandInIsNoName() {
+        for (raw in listOf(null, "", "  ", "Desktop", "Antigravity Desktop", "Desktop host", "PC", "local", "桌面端", "Offline · Desktop")) {
+            assertNull(ComputerWords.name(raw), "raw: $raw")
+            assertEquals("This computer", ComputerWords.label(raw, en))
+            assertEquals("这台电脑", ComputerWords.label(raw, zh))
+        }
+        assertEquals("MacBook Pro", ComputerWords.name(" MacBook Pro.local "))
+        assertEquals("云端", ComputerWords.label("Antigravity Cloud", zh))
+        assertEquals("Cloud", ComputerWords.label("云端", en))
+    }
+
+    @Test
+    fun sentencesSayTheNameOrYourComputer() {
+        assertEquals("MacBook Pro is offline", ComputerWords.isOffline("MacBook Pro", en))
+        assertEquals("MacBook Pro 已离线", ComputerWords.isOffline("MacBook Pro", zh))
+        assertEquals("Your computer is offline", ComputerWords.isOffline("Desktop", en))
+        assertEquals("你的电脑已离线", ComputerWords.isOffline(null, zh))
+        assertEquals("云端没有响应", ComputerWords.didntAnswer("Cloud", zh))
+        assertEquals("书房的电脑拒绝了访问", ComputerWords.refusedAccess("书房的电脑", zh))
+        assertEquals("Your computer refused access", ComputerWords.refusedAccess(null, en))
+    }
+
+    @Test
+    fun fillKeepsTheSpaceOnlyWhereOneBelongs() {
+        val install = "请在 {name} 上的 Antigravity 中安装插件。"
+        assertEquals("请在 MacBook Pro 上的 Antigravity 中安装插件。", ComputerWords.fill(install, "MacBook Pro", zh))
+        assertEquals("请在你的电脑上的 Antigravity 中安装插件。", ComputerWords.fill(install, null, zh))
+        assertEquals("与 Antigravity 你的电脑同步", ComputerWords.fill("与 Antigravity {name} 同步", null, zh))
+        assertEquals("Runs on your computer. Your computer must be on.", ComputerWords.fill("Runs on {name}. {name} must be on.", null, en))
+        assertEquals("No computer here", ComputerWords.fill("No computer here", "MacBook Pro", en))
+    }
+
+    @Test
+    fun thePluginCardNamesWhatIsWrong() {
+        assertEquals("MacBook Pro is offline", PluginWords.disconnectedTitle("MacBook Pro", en))
+        assertEquals("Not connected", PluginWords.disconnectedTitle(null, en))
+        assertEquals("插件在你的电脑上", PluginWords.disconnectedTitle("Cloud", zh))
+        assertEquals("Your computer can’t list its plugins yet", PluginWords.unsupportedTitle("Antigravity Desktop", en))
+        assertEquals("你的电脑暂时无法列出插件", PluginWords.unsupportedTitle(null, zh))
+    }
+}
