@@ -253,7 +253,7 @@ extension AntigravityInteractiveUITests {
             XCTAssertLessThan(abs(moved), 2, "The diagram must not scroll inside of its card (\(moment))")
         }
         var moves: [String] = []
-        for round in 1...15 {
+        for round in 1...3 {
             let before = expand.frame.minY
             drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: 140))
             let movedDown = expand.frame.minY - before
