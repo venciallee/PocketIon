@@ -206,6 +206,14 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| Top | iPhone | Android | Name |
+|---|---|---|---|
+| Room on top of a conversation, the same in every state | 44 | 44 | `Top.place` |
+| What it says there about earlier messages | 30 | 34 | `Top.capsule` |
+| The ring there, alone or before the words | 14 | 14 | `Top.ring` |
+| The ring of a list that is pulled, with what is around it | 40 | 44 | `Top.refresh` |
+| The page rests this much lower while it refreshes | 60 | 0 | `Top.room` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
@@ -325,7 +333,7 @@ That is iPhone. Android has the ripple.
 | What moves | Position, size and opacity. No blur, no shadow, no colour that runs |
 | How long | 500 ms at most. Launch is the one exception: 1 s, once |
 | Nothing waits for it | What moves can be tapped, and the next change starts from where it is |
-| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo |
+| Reduce Motion | On iPhone and Watch, and with animations off on Android: a fade of 200 ms, or nothing. Nothing turns, nothing flies, no halo. One exception: the ring on top of a list goes on, it says that something works |
 
 | Spring | Response | Damping | Android | Name |
 |---|---|---|---|---|

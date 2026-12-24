@@ -76,6 +76,19 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Top {
+        /** Room on top of a conversation, the same in every state */
+        public const val PLACE: Int = 44
+        /** What it says there about earlier messages */
+        public const val CAPSULE: Int = 34
+        /** The ring there, alone or before the words */
+        public const val RING: Int = 14
+        /** The ring of a list that is pulled, with what is around it */
+        public const val REFRESH: Int = 44
+        /** The page rests this much lower while it refreshes */
+        public const val ROOM: Int = 0
+    }
+
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 

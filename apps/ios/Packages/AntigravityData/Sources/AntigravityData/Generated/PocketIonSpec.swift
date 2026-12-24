@@ -77,6 +77,19 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Top {
+        /// Room on top of a conversation, the same in every state
+        public static let place: CGFloat = 44
+        /// What it says there about earlier messages
+        public static let capsule: CGFloat = 30
+        /// The ring there, alone or before the words
+        public static let ring: CGFloat = 14
+        /// The ring of a list that is pulled, with what is around it
+        public static let refresh: CGFloat = 40
+        /// The page rests this much lower while it refreshes
+        public static let room: CGFloat = 60
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
