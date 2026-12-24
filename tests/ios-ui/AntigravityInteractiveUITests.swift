@@ -261,8 +261,8 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     }
 
     private var streamedTailByCascadeId: [String: Int] = [:]
-    /// One turn that has run for 900 steps, with a to-do list. The live stream carries only its end, as a real
-    /// Desktop does for a long conversation; the message that started it is far above.
+    /// One turn that has run for 900 steps, with a to-do list. The live stream carries only the steps that were
+    /// asked for, else its end, as a real Desktop does; the message that started it is far above.
     func seedLongRunningTurn() {
         let cid = "cid-long-turn"
         var steps: [[String: Any]] = [[
@@ -748,17 +748,35 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
-    private func streamConversationId(in bodyData: Data) -> String {
+    private func streamRequest(in bodyData: Data) -> [String: Any] {
         var requestJson = bodyData
         if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
             requestJson = requestJson.dropFirst(5)
         }
-        let request = (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
+        return (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
+    }
+
+    private func streamConversationId(in bodyData: Data) -> String {
+        let request = streamRequest(in: bodyData)
         return (request["conversationId"] as? String) ?? (request["cascadeId"] as? String) ?? ""
     }
 
-    private func agentStateFrame(cid: String, status: String, steps: [[String: Any]], tail: Int? = nil) -> Data {
-        let sent = Array(steps.indices.suffix(tail ?? steps.count))
+    /// The steps a request asks for. A negative start counts from the end; without bounds only the last `tail` go out.
+    private func requestedSteps(in bodyData: Data, count: Int, tail: Int) -> Range<Int> {
+        let bounds = streamRequest(in: bodyData)["initialStepsPageBounds"] as? [String: Any]
+        let start = (bounds?["startIndex"] as? Int) ?? -tail
+        let lower = min(max(start < 0 ? count + start : start, 0), count)
+        let upper = min((bounds?["endIndexExclusive"] as? Int) ?? count, count)
+        return lower..<max(lower, upper)
+    }
+
+    private func agentStateFrame(
+        cid: String,
+        status: String,
+        steps: [[String: Any]],
+        range: Range<Int>? = nil
+    ) -> Data {
+        let sent = Array(range ?? steps.indices)
         let update: [String: Any] = [
             "update": [
                 "conversationId": cid,
@@ -970,7 +988,8 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             let runStatus = (summariesMap[cid]?["status"] as? String) ?? "CASCADE_RUN_STATUS_IDLE"
             let tail = streamedTailByCascadeId[cid]
             lock.unlock()
-            var frame = cid.isEmpty ? Data() : agentStateFrame(cid: cid, status: runStatus, steps: steps, tail: tail)
+            let range = tail.map { requestedSteps(in: bodyData, count: steps.count, tail: $0) }
+            var frame = cid.isEmpty ? Data() : agentStateFrame(cid: cid, status: runStatus, steps: steps, range: range)
             frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
             frame.append(contentsOf: "{}".utf8)
             return (200, "application/connect+json", frame)
@@ -4843,20 +4862,27 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Pull-to-refresh on Home must trigger a live GetAllCascadeTrajectories sync"
         )
 
-        // 3. While the computer takes its time, the spinner rests above the greeting and its badge.
+        // 3. While the computer takes its time, the spinner rests between the bar and the greeting with its badge.
+        //    After a gesture XCTest waits until the app it was sent to is still, which here is the end of the
+        //    refresh. So this pull is sent to SpringBoard: it lands on the app in front all the same.
         let spinner = app.descendants(matching: .any)["antigravity-pull-refresh-orb"].firstMatch
         XCTAssertTrue(waitUntilCondition(timeout: 20) { !spinner.exists }, "The first refresh must end")
         server.setHandshakePaused(true)
         defer { server.setHandshakePaused(false) }
-        pullStart.press(forDuration: 0.05, thenDragTo: pullEnd)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+            .press(
+                forDuration: 0.05,
+                thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+            )
         XCTAssertTrue(spinner.waitForExistence(timeout: 5), "The spinner must stay while the refresh runs")
         XCTAssertTrue(waitUntilResting(spinner, for: 0.6, timeout: 6), "The spinner must come to rest")
         attachScreenshot(named: "Home_Refresh_Spinner")
         let hello = app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch
-        // The badge has no label of its own: it is 52 points high and ends 14 points above the first line.
+        // With two lists the badge stands beside this line, and both start 10 points under the top of the list.
         XCTAssertLessThanOrEqual(
             spinner.frame.maxY,
-            hello.frame.minY - 66,
+            hello.frame.minY - 10,
             "The spinner must not cover the greeting (spinner=\(spinner.frame), hello=\(hello.frame))"
         )
         XCTAssertGreaterThanOrEqual(
