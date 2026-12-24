@@ -63,6 +63,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
@@ -653,8 +654,65 @@ public class CascadeChatDomainStore(
     private var draftPersistJob: Job? = null
     private var pendingDraftPersist: Pair<String, Map<String, String>>? = null
     internal var draftPersistDebounceMs: Long = 400L
-    private val activeSyncGenerationByCascadeId = MutableStateFlow<Map<String, Long>>(emptyMap())
-    private var nextSyncGeneration: Long = 0L
+    /**
+     * The foreground step reads of one chat. Several can overlap: a deep link and the route it opens each
+     * read, and either can be cancelled. The newest read that is running or has answered owns the chat.
+     * One that was cancelled or failed owns nothing, so it must not make the answer of an older read stale.
+     */
+    private data class StepReads(
+        val running: Set<Long> = emptySet(),
+        val lastAnswered: Long = 0L,
+    ) {
+        fun hasNewerRunning(generation: Long): Boolean = running.any { it > generation }
+
+        /** A newer read has answered, or the chat was removed while this read ran. */
+        fun isSuperseded(generation: Long): Boolean =
+            lastAnswered > generation || (lastAnswered != generation && generation !in running)
+
+        fun isCurrent(generation: Long): Boolean = !isSuperseded(generation) && !hasNewerRunning(generation)
+
+        /** Some read is still going to bring something newer than what is shown. */
+        val isAwaitingAnswer: Boolean get() = running.any { it > lastAnswered }
+    }
+
+    private val stepReadsByCascadeId = MutableStateFlow<Map<String, StepReads>>(emptyMap())
+    private val lastSyncGeneration = MutableStateFlow(0L)
+
+    private fun stepReads(cascadeId: String): StepReads = stepReadsByCascadeId.value[cascadeId] ?: StepReads()
+
+    /**
+     * Takes the chat for the answer of [generation]. While a newer read is running, waits for how that
+     * one ends: its answer makes this one stale, its cancellation or failure does not. Its steps are
+     * stored by then, so the caller of a stale read can be given those.
+     */
+    private suspend fun claimStepAnswer(cascadeId: String, generation: Long): Boolean {
+        while (true) {
+            val all = stepReadsByCascadeId.first { all -> all[cascadeId]?.hasNewerRunning(generation) != true }
+            val reads = all[cascadeId] ?: return false
+            if (reads.isSuperseded(generation)) return false
+            val claimed = all + (cascadeId to reads.copy(lastAnswered = generation))
+            if (stepReadsByCascadeId.compareAndSet(all, claimed)) return true
+        }
+    }
+
+    private fun endStepRead(cascadeId: String, generation: Long) {
+        stepReadsByCascadeId.update { all ->
+            val reads = all[cascadeId] ?: return@update all
+            all + (cascadeId to reads.copy(running = reads.running - generation))
+        }
+    }
+
+    /** Takes back the loading marks of a chat whose read was cancelled, unless another read still needs them. */
+    internal fun clearLoadingStateUnlessReading(cascadeId: String) {
+        _state.update { prev ->
+            if (prev.activeCascadeId != cascadeId || stepReads(cascadeId).isAwaitingAnswer) {
+                prev
+            } else {
+                prev.copy(isLoadingSteps = false, isSyncingLatestSteps = false)
+            }
+        }
+    }
+
     private var nextTimelineRevision: Long = 0L
     private var activePeekHydrationJob: Job? = null
     private val syncedMarkersByCascadeId = MutableStateFlow<Map<String, SyncedTrajectoryMarker>>(emptyMap())
@@ -1052,7 +1110,7 @@ public class CascadeChatDomainStore(
         lastRepairReasonByCascadeId.update { it - cascadeId }
         syncedMarkersByCascadeId.update { it - cascadeId }
         pendingOptimisticTurnsByCascadeId.update { it - cascadeId }
-        activeSyncGenerationByCascadeId.update { it - cascadeId }
+        stepReadsByCascadeId.update { it - cascadeId }
         lastRealUserAccessEpochMsByCascadeId.update { it - cascadeId }
         userVisitCountByCascadeId.update { it - cascadeId }
         preloadOnlyCascadeIds.update { it - cascadeId }
@@ -1988,7 +2046,7 @@ public class CascadeChatDomainStore(
     public fun removeLocalDraftState(cascadeId: String) {
         if (cascadeId.isBlank()) return
         pendingOptimisticTurnsByCascadeId.update { it - cascadeId }
-        activeSyncGenerationByCascadeId.update { it - cascadeId }
+        stepReadsByCascadeId.update { it - cascadeId }
         syncedMarkersByCascadeId.update { it - cascadeId }
         _state.update { prev ->
             val clearingActive = prev.activeCascadeId == cascadeId
@@ -3966,7 +4024,7 @@ public class CascadeChatDomainStore(
         // If the conversation moved to a newer generation on another host/reset, only allow non-destructive
         // index-matched patches where the step identity still matches and never touch loading state.
         val generationMatches = expectedGeneration == null ||
-            activeSyncGenerationByCascadeId.value[cascadeId] == expectedGeneration
+            stepReads(cascadeId).isCurrent(expectedGeneration)
         var changed = false
         val updated = existing.map { cur ->
             val candidate = patchByIndex[cur.stepIndex] ?: return@map cur
@@ -4041,12 +4099,83 @@ public class CascadeChatDomainStore(
             clearLoadingState(cascadeId)
             return localSteps
         }
-        val generation = fetchMutex.withLock {
-            nextSyncGeneration += 1L
-            val gen = nextSyncGeneration
-            activeSyncGenerationByCascadeId.update { it + (cascadeId to gen) }
-            gen
+        // Does not suspend, so a cancelled caller cannot get between the marks it has set and the read that clears them.
+        val generation = lastSyncGeneration.updateAndGet { it + 1L }
+        stepReadsByCascadeId.update { all ->
+            val reads = all[cascadeId] ?: StepReads()
+            all + (cascadeId to reads.copy(running = reads.running + generation))
         }
+        return try {
+            readSteps(
+                generation = generation,
+                client = client,
+                cascadeId = cascadeId,
+                knownStepCount = knownStepCount,
+                isCloud = isCloud,
+                instanceUuidOverride = instanceUuidOverride,
+                summaryStatus = summaryStatus,
+                summaryUpdatedAtEpochMs = summaryUpdatedAtEpochMs,
+                forceRefresh = forceRefresh,
+                bypassIdleCache = bypassIdleCache,
+                preferTailOnly = preferTailOnly,
+                allowFullHistory = allowFullHistory,
+                showLatestSyncIndicator = showLatestSyncIndicator,
+                isWithinOptimisticSendWindow = isWithinOptimisticSendWindow,
+                hasIncompleteSummarySync = hasIncompleteSummarySync,
+                deadlineBudget = deadlineBudget,
+                stepCountKnowledge = stepCountKnowledge,
+                parentOpId = parentOpId,
+                selectionGeneration = selectionGeneration,
+                deferNonCriticalWireRepair = deferNonCriticalWireRepair,
+                onDeferredRepairCandidates = onDeferredRepairCandidates,
+                onOpenStage = onOpenStage,
+                onPartialSteps = onPartialSteps,
+                onPartialStatus = onPartialStatus,
+            )
+        } catch (e: CancellationException) {
+            val wasSuperseded = stepReads(cascadeId).isSuperseded(generation)
+            endStepRead(cascadeId, generation)
+            if (!wasSuperseded) clearLoadingStateUnlessReading(cascadeId)
+            throw e
+        } finally {
+            endStepRead(cascadeId, generation)
+            _state.update { prev ->
+                if (cascadeId in prev.inFlightForegroundSyncCascadeIds && !stepReads(cascadeId).isAwaitingAnswer) {
+                    prev.copy(inFlightForegroundSyncCascadeIds = prev.inFlightForegroundSyncCascadeIds - cascadeId)
+                } else {
+                    prev
+                }
+            }
+        }
+    }
+
+    /** One read of [syncSteps], which registers it as [generation] before and ends it after. */
+    private suspend fun readSteps(
+        generation: Long,
+        client: AntigravityKmpRpcClient?,
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Boolean,
+        instanceUuidOverride: String?,
+        summaryStatus: CortexStepStatus?,
+        summaryUpdatedAtEpochMs: Long,
+        forceRefresh: Boolean,
+        bypassIdleCache: Boolean,
+        preferTailOnly: Boolean,
+        allowFullHistory: Boolean,
+        showLatestSyncIndicator: Boolean,
+        isWithinOptimisticSendWindow: Boolean,
+        hasIncompleteSummarySync: Boolean,
+        deadlineBudget: OperationDeadlineBudget?,
+        stepCountKnowledge: StepCountKnowledge?,
+        parentOpId: String?,
+        selectionGeneration: Long?,
+        deferNonCriticalWireRepair: Boolean,
+        onDeferredRepairCandidates: ((steps: List<CascadeStep>, generation: Long) -> Unit)?,
+        onOpenStage: ((stage: String, source: String?, sharedTaskId: Long?) -> Unit)?,
+        onPartialSteps: (suspend (List<CascadeStep>) -> Unit)?,
+        onPartialStatus: (suspend (CortexStepStatus?, Int?) -> Unit)?,
+    ): List<CascadeStep> {
         var existingSteps = _state.value.stepsByCascadeId[cascadeId].orEmpty()
         if (existingSteps.isNotEmpty()) {
             onOpenStage?.invoke("memHit", "mem", null)
@@ -4067,7 +4196,7 @@ public class CascadeChatDomainStore(
                 existingSteps = mergedCached
             } else if (existingSteps.isEmpty()) {
                 _state.update {
-                    if (it.activeCascadeId == cascadeId) {
+                    if (it.activeCascadeId == cascadeId && !stepReads(cascadeId).isSuperseded(generation)) {
                         val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
                         it.copy(
                             isLoadingSteps = true,
@@ -4186,7 +4315,8 @@ public class CascadeChatDomainStore(
             )
         if (needsHistoryBackfillIndicator || shouldShowStaleRevalidationPill) {
             _state.update {
-                if (it.activeCascadeId == cascadeId) {
+                // A newer read may have answered while this one was at the disk. Nothing would take the marks back.
+                if (it.activeCascadeId == cascadeId && !stepReads(cascadeId).isSuperseded(generation)) {
                     val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
                     val keepFailedApprovalError = it.stepLoadErrorText?.startsWith("Approval failed:") == true &&
                         existingSteps.any { s -> s.isWaitingForUser }
@@ -4201,7 +4331,13 @@ public class CascadeChatDomainStore(
             }
         }
 
-        _state.update { it.copy(inFlightForegroundSyncCascadeIds = it.inFlightForegroundSyncCascadeIds + cascadeId) }
+        _state.update {
+            if (stepReads(cascadeId).isSuperseded(generation)) {
+                it
+            } else {
+                it.copy(inFlightForegroundSyncCascadeIds = it.inFlightForegroundSyncCascadeIds + cascadeId)
+            }
+        }
 
         return try {
             activeClient.operationTrace.recordCacheLookup(CacheLookupTier.MISS)
@@ -4217,7 +4353,7 @@ public class CascadeChatDomainStore(
                 val syncHostKey = instanceUuidOverride?.takeIf { it.isNotBlank() } ?: activeClient.host.instanceId
                 val handlePartial: suspend (List<CascadeStep>) -> Unit = { partial ->
                     if (partial.isNotEmpty()) {
-                        if (activeSyncGenerationByCascadeId.value[cascadeId] != generation) {
+                        if (!stepReads(cascadeId).isCurrent(generation)) {
                             activeClient.operationTrace.recordStaleResponseDropped()
                         } else {
                             val hasReadable = partial.any { it.hasReadableConversationText }
@@ -4285,7 +4421,7 @@ public class CascadeChatDomainStore(
                     )
                 }
                 // Guard against stale/superseded responses overwriting newer displayed messages (P0-1).
-                if (activeSyncGenerationByCascadeId.value[cascadeId] != generation) {
+                if (!claimStepAnswer(cascadeId, generation)) {
                     activeClient.operationTrace.recordStaleResponseDropped()
                     return@withContext _state.value.stepsByCascadeId[cascadeId].orEmpty()
                 }
@@ -4408,7 +4544,7 @@ public class CascadeChatDomainStore(
                     } else {
                         it.lastFailedSendByCascadeId
                     }
-                    if (it.activeCascadeId == cascadeId && activeSyncGenerationByCascadeId.value[cascadeId] == generation) {
+                    if (it.activeCascadeId == cascadeId && stepReads(cascadeId).isCurrent(generation)) {
                         val keepFailedSendError = !shouldClearFailed && nextFailedMap.containsKey(cascadeId)
                         val keepFailedApprovalError = !remoteAdvanced &&
                             it.stepLoadErrorText?.startsWith("Approval failed:") == true &&
@@ -4439,18 +4575,6 @@ public class CascadeChatDomainStore(
                 if (mergedSteps.isNotEmpty()) mergedSteps else remoteSteps
             }
         } catch (e: CancellationException) {
-            if (activeSyncGenerationByCascadeId.value[cascadeId] == generation) {
-                _state.update {
-                    if (it.activeCascadeId == cascadeId) {
-                        it.copy(
-                            isLoadingSteps = false,
-                            isSyncingLatestSteps = false,
-                        )
-                    } else {
-                        it
-                    }
-                }
-            }
             throw e
         } catch (e: Throwable) {
             val isLocalHostOfflineError = !isCloud && isLocalHostOfflineSyncError(e)
@@ -4458,7 +4582,7 @@ public class CascadeChatDomainStore(
                 (e.message?.lowercase()?.let { it.contains("timed out") || it.contains("timeout") } == true)
             val formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
             _state.update {
-                if (it.activeCascadeId == cascadeId && activeSyncGenerationByCascadeId.value[cascadeId] == generation) {
+                if (it.activeCascadeId == cascadeId && stepReads(cascadeId).isCurrent(generation)) {
                     val existingForChat = it.stepsByCascadeId[cascadeId].orEmpty()
                     val hasServerSteps = existingForChat.any { s -> s.type != CortexStepType.USER_INPUT }
                     val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId) && !it.stepLoadErrorText.isNullOrBlank()
@@ -4493,16 +4617,6 @@ public class CascadeChatDomainStore(
                 }
             }
             throw e
-        } finally {
-            if (activeSyncGenerationByCascadeId.value[cascadeId] == generation) {
-                _state.update { prev ->
-                    if (cascadeId in prev.inFlightForegroundSyncCascadeIds) {
-                        prev.copy(inFlightForegroundSyncCascadeIds = prev.inFlightForegroundSyncCascadeIds - cascadeId)
-                    } else {
-                        prev
-                    }
-                }
-            }
         }
     }
 

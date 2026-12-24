@@ -6763,6 +6763,41 @@ public class AntigravityCoreCoordinator(
         showLatestSyncIndicator: Boolean = false,
         selectAsActive: Boolean = true,
     ): List<CascadeStep> {
+        var hasStoreTakenOver = false
+        return try {
+            syncStepsMarkingChat(
+                cascadeId = cascadeId,
+                knownStepCount = knownStepCount,
+                isCloud = isCloud,
+                instanceUuidOverride = instanceUuidOverride,
+                forceRefresh = forceRefresh,
+                bypassIdleCache = bypassIdleCache,
+                preferTailOnly = preferTailOnly,
+                allowFullHistory = allowFullHistory,
+                showLatestSyncIndicator = showLatestSyncIndicator,
+                selectAsActive = selectAsActive,
+                onStoreRead = { hasStoreTakenOver = true },
+            )
+        } catch (e: CancellationException) {
+            // The store clears the marks of the reads it runs. Cancelled before that, nobody else would.
+            if (!hasStoreTakenOver) chatStore.clearLoadingStateUnlessReading(cascadeId)
+            throw e
+        }
+    }
+
+    private suspend fun syncStepsMarkingChat(
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Boolean,
+        instanceUuidOverride: String?,
+        forceRefresh: Boolean,
+        bypassIdleCache: Boolean,
+        preferTailOnly: Boolean,
+        allowFullHistory: Boolean,
+        showLatestSyncIndicator: Boolean,
+        selectAsActive: Boolean,
+        onStoreRead: () -> Unit,
+    ): List<CascadeStep> {
         if (selectAsActive) {
             chatStore.setActiveCascade(cascadeId, markSyncingLatest = showLatestSyncIndicator)
         } else if (showLatestSyncIndicator) {
@@ -6977,6 +7012,7 @@ public class AntigravityCoreCoordinator(
             var didEmitPartial = false
             recordChatOpenStage(cascadeId, "sync")
             val isWithinOptimisticSendWindow = (optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L) > currentTimeMillis()
+            onStoreRead()
             val steps = chatStore.syncSteps(
                 client = client,
                 cascadeId = cascadeId,
