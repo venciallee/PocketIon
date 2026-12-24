@@ -64,8 +64,14 @@ def why_outdated(run: dict[str, Any], workflow: str, api: Api) -> str | None:
         pulls = api(f"pulls?{urlencode({'state': 'open', 'head': f'{owner}:{branch}'})}")
         if not any(pull["head"]["sha"] == run["head_sha"] for pull in pulls):
             return "its PR is closed or has newer commits"
-    elif not any(ref["ref"] == f"refs/heads/{branch}" for ref in api(f"git/matching-refs/heads/{quote(branch)}")):
+        return None
+    refs = api(f"git/matching-refs/heads/{quote(branch)}")
+    tip = next((ref["object"]["sha"] for ref in refs if ref["ref"] == f"refs/heads/{branch}"), None)
+    if tip is None:
         return "its branch is gone"
+    # Someone asked for a manual run of that very commit. Newer commits on main bring a batch of their own.
+    if event != "workflow_dispatch" and tip != run["head_sha"]:
+        return "its branch has newer commits"
     return None
 
 
@@ -143,7 +149,7 @@ def run_self_test() -> int:
     }
 
     def calls(action: Callable[[Api], int], run: dict[str, Any], jobs: list[dict[str, Any]], newest: int = 1,
-              pull_sha: str = "new", refs: tuple[str, ...] = (), broken: bool = False) -> tuple[int, list[str]]:
+              tip: str = "new", refs: tuple[str, ...] = (), broken: bool = False) -> tuple[int, list[str]]:
         posted: list[str] = []
 
         def api(path: str, method: str = "GET") -> Any:
@@ -155,10 +161,10 @@ def run_self_test() -> int:
             if "/jobs" in path:
                 return {"jobs": jobs}
             if path.startswith("pulls?"):
-                return [{"head": {"sha": pull_sha}}]
+                return [{"head": {"sha": tip}}]
             if path.startswith("git/"):
                 assert " " not in path
-                return [{"ref": f"refs/heads/{ref}"} for ref in refs]
+                return [{"ref": f"refs/heads/{ref}", "object": {"sha": tip}} for ref in refs]
             if "status=failure" in path:
                 return {"workflow_runs": [run] if RETRIED[0] in path else []}
             if "per_page=1&" in path or path.endswith("per_page=1"):
@@ -173,11 +179,15 @@ def run_self_test() -> int:
     assert calls(retry, base, dropped) == again
     assert calls(retry, base, [plan, job("failure", 9)]) == (0, [])
     assert calls(retry, base, dropped, newest=2) == (0, []), "a newer run replaces it"
-    assert calls(retry, base, dropped, pull_sha="newer") == (0, []), "an old commit is not retried"
+    assert calls(retry, base, dropped, tip="newer") == (0, []), "an old commit is not retried"
     assert calls(retry, {**base, "run_attempt": MAX_ATTEMPTS}, dropped) == (0, [])
     manual = {**base, "event": "workflow_dispatch"}
     assert calls(retry, manual, dropped, refs=("fix/a b",)) == again
     assert calls(retry, manual, dropped, refs=("fix/a b-2",)) == (0, []), "a deleted branch is not retried"
+    assert calls(retry, manual, dropped, tip="newer", refs=("fix/a b",)) == again, "a release run keeps its commit"
+    pushed = {**base, "event": "push"}
+    assert calls(retry, pushed, dropped, refs=("fix/a b",)) == again
+    assert calls(retry, pushed, dropped, tip="newer", refs=("fix/a b",)) == (0, []), "the next batch covers it"
     assert calls(retry, base, dropped, broken=True)[0] == 1, "a refused re-run must show"
 
     def merged(api: Api) -> int:
