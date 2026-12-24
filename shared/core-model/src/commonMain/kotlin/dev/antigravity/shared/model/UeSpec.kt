@@ -424,6 +424,8 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** Only read aloud: the button you tapped is at it, the ring says it to the eye. Not: Loading, Processing, Please wait */
+    public fun working(language: AppLanguage): String = language.t("Working", "正在处理")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")

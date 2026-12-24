@@ -114,7 +114,7 @@ iPhone `PocketIonListRow in PocketIonGroupedCard` · Android `PocketIonListRow i
 Doing something. One or two words that say what happens, or a glyph everyone knows.
 
 - One solid button per page, never for something that deletes
-- Works on it: the ring takes the place of the glyph, the button keeps its size
+- Works on it: the ring takes the place of the words or the glyph, the button keeps its size
 - Can’t be used now: say why beside it, don’t only grey it out
 
 iPhone `PocketIonCapsuleButton, AntigravityGlassIconButton` · Android `PocketIonPrimaryButton, PocketIonSecondaryButton, PocketIonTextActionButton, PocketIonTopBarIconButton` · Watch WatchTheme’s shapes
@@ -463,6 +463,7 @@ That is iPhone. Android has the ripple.
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| Working | 正在处理 | Only read aloud: the button you tapped is at it, the ring says it to the eye | Loading, Processing, Please wait |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |

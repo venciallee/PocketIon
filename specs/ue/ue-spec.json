@@ -272,7 +272,7 @@
       "holds": "One or two words that say what happens, or a glyph everyone knows",
       "rules": [
         "One solid button per page, never for something that deletes",
-        "Works on it: the ring takes the place of the glyph, the button keeps its size",
+        "Works on it: the ring takes the place of the words or the glyph, the button keeps its size",
         "Can’t be used now: say why beside it, don’t only grey it out"
       ],
       "ios": "PocketIonCapsuleButton, AntigravityGlassIconButton",
@@ -445,7 +445,8 @@
       "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],
       "syncing": ["Syncing", "正在同步", "Reached, getting what is new, for more than 2 s", "Loading, Refreshing"],
       "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
-      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"]
+      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
+      "working": ["Working", "正在处理", "Only read aloud: the button you tapped is at it, the ring says it to the eye", "Loading, Processing, Please wait"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
