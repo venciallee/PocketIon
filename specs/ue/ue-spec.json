@@ -445,7 +445,9 @@
       "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],
       "syncing": ["Syncing", "正在同步", "Reached, getting what is new, for more than 2 s", "Loading, Refreshing"],
       "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
-      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"]
+      "connecting": ["Connecting", "正在连接", "Read aloud while the ring turns for the first time", "Loading"],
+      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
+      "noNetwork": ["No Network", "无网络", "The phone itself has no network. In place of the name", "No internet, Offline"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],

@@ -422,8 +422,12 @@ public object UeWords {
     public fun syncing(language: AppLanguage): String = language.t("Syncing", "正在同步")
     /** Behind for 10 s, and the last check failed. Not: Sync delayed, Degraded, Stale */
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
+    /** Read aloud while the ring turns for the first time. Not: Loading */
+    public fun connecting(language: AppLanguage): String = language.t("Connecting", "正在连接")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** The phone itself has no network. In place of the name. Not: No internet, Offline */
+    public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")

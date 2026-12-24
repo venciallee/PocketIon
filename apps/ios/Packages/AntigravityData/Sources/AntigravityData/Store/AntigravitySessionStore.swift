@@ -1403,6 +1403,8 @@ public final class AntigravitySessionStore {
     /// so leaf Home status pills can re-render without broad store invalidations.
     public var syncHealthRevision: Int = 0
     internal var kmpDisplayStatusByHost: [String: HostBusinessSyncState] = [:]
+    @ObservationIgnored internal var hostStatusPresenter = HostStatusPresenter()
+    @ObservationIgnored internal var isFollowingHostStatus = false
 
     /// `true` when the summary push stream degraded after repeated weak-network failures and
     /// unary HTTP short-polling fallback is actively keeping conversations synchronized.

@@ -1,0 +1,108 @@
+package dev.antigravity.shared.domain
+
+import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
+import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.HostSyncHealth
+
+/** Why a computer is being tried or can't be reached, for the word next to its name. */
+public enum class HostStatusReason { NONE, RECONNECTING, NO_NETWORK, SIGN_IN }
+
+public data class HostStatusInput(
+    public val fact: HostFact,
+    public val reason: HostStatusReason = HostStatusReason.NONE,
+)
+
+public data class HostStatusShown(
+    public val state: HostShown,
+    public val reason: HostStatusReason = HostStatusReason.NONE,
+)
+
+/**
+ * One [HostStatusSettler] for each computer, one for the cloud and one for all of them, by [statusKey].
+ * The waits belong to the computer: picking another one shows that one as it stands.
+ * Swift twin: `HostStatusBoard.swift`, same cases.
+ */
+public data class HostStatusBoard(
+    private val settlers: Map<String, HostStatusSettler> = emptyMap(),
+    public val shown: Map<String, HostStatusShown> = emptyMap(),
+) {
+    /** When to ask again without a new fact, or null. */
+    public val wakeAtMs: Long?
+        get() = settlers.values.mapNotNull { it.wakeAtMs }.minOrNull()
+
+    /** A computer that isn't among [inputs] any more is forgotten. */
+    public fun next(inputs: Map<String, HostStatusInput>, now: Long): HostStatusBoard {
+        val nextSettlers = inputs.mapValues { (key, input) -> (settlers[key] ?: HostStatusSettler()).next(input.fact, now) }
+        val nextShown = inputs.mapNotNull { (key, input) ->
+            nextSettlers.getValue(key).shown?.let { key to HostStatusShown(it, reasonFor(it, input, shown[key])) }
+        }.toMap()
+        return HostStatusBoard(nextSettlers, nextShown)
+    }
+
+    /** The reason belongs to what is shown, not to what is known: a ring that is held keeps its own. */
+    private fun reasonFor(state: HostShown, input: HostStatusInput, before: HostStatusShown?): HostStatusReason = when {
+        state == HostShown.TRYING && input.fact == HostFact.TRYING -> input.reason
+        state == HostShown.OFFLINE && input.fact == HostFact.OFFLINE -> input.reason
+        state == before?.state -> before.reason
+        else -> HostStatusReason.NONE
+    }
+}
+
+/** A computer that was paired without an id is known by its name. */
+public val AgentsHostFilterScope.statusKey: String
+    get() = when (this) {
+        AgentsHostFilterScope.AllHosts -> "all"
+        AgentsHostFilterScope.AntigravityCloud -> "cloud"
+        is AgentsHostFilterScope.LocalHost -> "host:" + id.ifBlank { name }
+    }
+
+/** What is known about [scope] right now. Connecting wins over syncing. */
+public fun ConnectionState.hostStatusInput(
+    scope: AgentsHostFilterScope,
+    health: Map<String, HostSyncHealth>,
+    verification: Boolean = false,
+): HostStatusInput {
+    if (verification || !hasPairedBackend) return HostStatusInput(HostFact.ONLINE)
+    if (!isDeviceNetworkReachable) return HostStatusInput(HostFact.OFFLINE, HostStatusReason.NO_NETWORK)
+    if (scope.statusKey == selectedHostScope.statusKey && isTryingSelectedHost) return HostStatusInput(HostFact.TRYING)
+    return when (displaySyncState(scope, health)) {
+        HostBusinessSyncState.FRESH -> HostStatusInput(HostFact.ONLINE)
+        HostBusinessSyncState.UNKNOWN, HostBusinessSyncState.SYNCING -> HostStatusInput(HostFact.BEHIND)
+        HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> HostStatusInput(HostFact.LATE)
+        HostBusinessSyncState.RECONNECTING -> HostStatusInput(HostFact.TRYING, HostStatusReason.RECONNECTING)
+        HostBusinessSyncState.UNAVAILABLE -> HostStatusInput(
+            HostFact.OFFLINE,
+            if (isSignInNeeded(scope, health)) HostStatusReason.SIGN_IN else HostStatusReason.NONE,
+        )
+    }
+}
+
+/** What is known about every computer the app can show, by [statusKey]. */
+public fun ConnectionState.hostStatusInputs(
+    health: Map<String, HostSyncHealth>,
+    verification: Boolean = false,
+): Map<String, HostStatusInput> {
+    val scopes = listOf(AgentsHostFilterScope.AllHosts, AgentsHostFilterScope.AntigravityCloud) +
+        availableRelayInstances.map { AgentsHostFilterScope.LocalHost(it.uuid, it.name) } +
+        (knownHosts + listOfNotNull(activeHost)).map { AgentsHostFilterScope.LocalHost(it.instanceId, it.hostname) } +
+        selectedHostScope
+    return scopes.associate { it.statusKey to hostStatusInput(it, health, verification) }
+}
+
+private val ConnectionState.isTryingSelectedHost: Boolean
+    get() {
+        if (isSwitchingHost || verifyingTargetHostId != null) return true
+        // The cloud answers over the relay on its own, so it doesn't wait for a computer to connect.
+        val cloudAnswers = selectedHostScope == AgentsHostFilterScope.AntigravityCloud && isCloudOnline && !requiresCloudSignIn
+        return !isConnected && !cloudAnswers && (isConnecting || lifecyclePhase is ConnectionLifecyclePhase.Connecting)
+    }
+
+/** The sign-in belongs to the relay: a computer on the local network is reached without it. */
+private fun ConnectionState.isSignInNeeded(scope: AgentsHostFilterScope, health: Map<String, HostSyncHealth>): Boolean {
+    if (requiresCloudSignIn && activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) return true
+    val host = scope as? AgentsHostFilterScope.LocalHost ?: return false
+    val key = resolveReachableRelayInstance(host.id, host.name)?.uuid ?: host.id
+    return health[key]?.authInvalidated == true
+}

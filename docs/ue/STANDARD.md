@@ -462,7 +462,9 @@ That is iPhone. Android has the ripple.
 | Offline | 离线 | It can’t | Disconnected, Unavailable |
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
+| Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |

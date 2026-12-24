@@ -25,8 +25,7 @@ extension AntigravitySessionStore {
                     displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname))
                 }
             }
-            guard let first = states.first else { return .unavailable }
-            return states.allSatisfy { $0 == first } ? first : .degraded
+            return Self.stateOfAll(states)
         case .antigravityCloud:
             let online = activeHost.channel == .cloudRelay ? isCloudOnline : (isLiveBackendConnected && activeHost.isOnline)
             guard online else { return .unavailable }
@@ -52,6 +51,13 @@ extension AntigravitySessionStore {
             let state = hostSyncHealthTracker.displayState(for: snapshot, hasRunning: hasRunning)
             return state == .unknown ? .syncing : state
         }
+    }
+
+    /// Computers that are only at different points of a sync aren't a problem. One that is late or refuses the app is.
+    private static func stateOfAll(_ states: [HostBusinessSyncState]) -> HostBusinessSyncState {
+        guard let first = states.first else { return .unavailable }
+        if states.allSatisfy({ $0 == first }) { return first }
+        return states.contains { [.stale, .degraded, .unavailable].contains($0) } ? .degraded : .syncing
     }
 
     /// Only the cloud is left. A computer that is just reconnecting does not count as gone.
