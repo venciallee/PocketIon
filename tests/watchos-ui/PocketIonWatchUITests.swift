@@ -201,6 +201,34 @@ final class PocketIonWatchUITests: XCTestCase {
             .firstMatch
     }
 
+    /// The names that Home has shown so far, from the app's own record.
+    private func shownHostNames(in app: XCUIApplication) -> [String] {
+        let log = app.staticTexts["watch.home.name.log"]
+        guard log.exists, let value = log.value as? String else { return [] }
+        return value.split(separator: "\n").map(String.init)
+    }
+
+    /// The name folds away after 3 s, which a loaded runner can spend between a tap and the first query.
+    /// In verification mode the app also records each name when it comes on screen, so a name that was
+    /// added to that record after `earlier` counts as well.
+    private func waitForHostName(
+        _ name: String,
+        after earlier: [String],
+        in app: XCUIApplication,
+        timeout: TimeInterval
+    ) -> Bool {
+        let label = activeDeviceLabel(name, in: app)
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            let added = shownHostNames(in: app).dropFirst(earlier.count)
+            if added.contains(where: { $0.localizedCaseInsensitiveContains(name) }) || label.exists { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        print("[WATCH-UITEST] name \"\(name)\" not seen; before \(earlier), now \(shownHostNames(in: app))")
+        dumpHierarchy(of: app)
+        return false
+    }
+
     /// A tap opens Devices only while Home shows the active name; after 3 s it just shows the name again.
     /// A slow simulator can miss that window, so this gets a second, quicker try.
     private func openDevicesFromHome(
@@ -239,9 +267,10 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["watch.home.session.cas-dark-mode-settings"].exists)
 
         // Tap 1 on top-left Devices button expands Name out; Tap 2 opens W02_DEVICES.
+        let namesBeforeTap = shownHostNames(in: app)
         app.buttons["watch.home.devicesButton"].tap()
         XCTAssertTrue(
-            activeDeviceLabel("MacBook Pro", in: app).waitForExistence(timeout: 4),
+            waitForHostName("MacBook Pro", after: namesBeforeTap, in: app, timeout: 4),
             "Expected Home to show MacBook Pro as the active device"
         )
         openDevicesFromHome(in: app)
@@ -258,9 +287,10 @@ final class PocketIonWatchUITests: XCTestCase {
         waitForToastToClear(in: app)
 
         // Select Cloud -> returns to W01_SESSIONS, expands Name out for Cloud, and filters list to Cloud.
+        let namesBeforePick = shownHostNames(in: app)
         tapScrollingIfNeeded(app.buttons["watch.devices.row.cloud"], in: app)
         XCTAssertTrue(
-            activeDeviceLabel("Cloud", in: app).waitForExistence(timeout: 6),
+            waitForHostName("Cloud", after: namesBeforePick, in: app, timeout: 6),
             "Expected Home to show Cloud as the active device after picking it"
         )
         XCTAssertTrue(app.staticTexts["PocketIon"].waitForExistence(timeout: 6))

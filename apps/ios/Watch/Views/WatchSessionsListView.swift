@@ -255,6 +255,9 @@ public struct WatchSessionsListView: View {
                     .animation(textAnimation, value: isNameOut)
                     .accessibilityLabel(hostLabelText)
                     .accessibilityIdentifier("watch.home.activeDeviceLabel")
+                    .onChange(of: hostLabelText, initial: true) { _, name in
+                        store.recordHostNameShown(name)
+                    }
                 }
             }
             .frame(width: width, height: WatchMetrics.control, alignment: .leading)

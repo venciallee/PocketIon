@@ -4734,21 +4734,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping btn-close-unread-sheet must dismiss home-unread-sheet"
         )
 
+        // The toast is there for 3 seconds, and a busy simulator needs most of them for one look at the screen.
+        // So Undo comes first, and what Mark all read leaves behind is looked at in a second round.
+        markAllReadButton.tap()
+        app.buttons["Undo"].firstMatch.tap()
+        XCTAssertTrue(
+            unreadHeader.waitForExistence(timeout: 5),
+            "Tapping Undo on the Mark all read toast must restore the Home Unread section"
+        )
+
+        XCTAssertTrue(
+            markAllReadButton.waitForExistence(timeout: 5),
+            "The restored Home Unread section must offer Mark all read again"
+        )
         markAllReadButton.tap()
         XCTAssertTrue(
             waitForNonExistence(unreadHeader, timeout: 5),
             "Tapping Mark all read must immediately collapse the Home Unread section"
-        )
-
-        let undoButton = app.buttons["Undo"].firstMatch
-        XCTAssertTrue(
-            undoButton.waitForExistence(timeout: 5),
-            "Tapping Mark all read must present a toast with an Undo action"
-        )
-        undoButton.tap()
-        XCTAssertTrue(
-            unreadHeader.waitForExistence(timeout: 5),
-            "Tapping Undo on the Mark all read toast must restore the Home Unread section"
         )
     }
 

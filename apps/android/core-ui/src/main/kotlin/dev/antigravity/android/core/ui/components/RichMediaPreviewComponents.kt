@@ -88,6 +88,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -823,13 +825,15 @@ internal class LoopingVideoView(context: Context) : VideoView(context) {
         setVideoURI(uri)
     }
 
+    /** Has to come before the system takes the surface away, and the player with it. */
+    fun leave() {
+        isLeft = true
+        place = placeMs
+        if (isPlaying) pause()
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
-        // Before the system takes the surface away, and the player with it.
-        if (visibility != View.VISIBLE) {
-            isLeft = true
-            place = placeMs
-            if (isPlaying) pause()
-        }
+        if (visibility != View.VISIBLE) leave()
         super.onWindowVisibilityChanged(visibility)
     }
 }
@@ -878,6 +882,9 @@ fun SandboxedVideoPreviewPlayer(
             tempFile = null
         }
     }
+
+    // A stopping activity can lose its surfaces before its windows are told that they are gone.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { place.player?.leave() }
 
     val uri = playableUri
     if (uri == null) {

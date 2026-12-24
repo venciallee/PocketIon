@@ -621,6 +621,7 @@ class ReplyMediaEmulatorE2eTest {
 
     private fun report(): String = listOf(
         "on top: ${shell("dumpsys activity activities").lines().filter { "ResumedActivity" in it }}",
+        "focus: ${shell("dumpsys window").lines().filter { "mCurrentFocus" in it }}",
         "active window: ${runCatching { phone.rootInActiveWindow?.packageName }.getOrNull()}",
         "player: ${runCatching { player() }.getOrNull()?.let { "playing ${it.isPlaying}, at ${it.position} of ${it.length}" }}",
         "asked of the computer: ${computer.log.takeLast(60)}",

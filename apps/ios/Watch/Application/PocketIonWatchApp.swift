@@ -103,7 +103,16 @@ public struct WatchRootContainerView: View {
         }
         .overlay(alignment: .topLeading) {
             if store.isVerificationMode {
-                WatchVerificationToastLog(messages: store.verificationToastLog)
+                WatchVerificationLog(
+                    label: "Toast log",
+                    identifier: "watch.toast.log",
+                    entries: store.verificationToastLog
+                )
+                WatchVerificationLog(
+                    label: "Name log",
+                    identifier: "watch.home.name.log",
+                    entries: store.verificationHostNameLog
+                )
             }
         }
         .watchBackdrop()
@@ -128,9 +137,11 @@ public struct WatchRootContainerView: View {
     }
 }
 
-/// Invisible record of the toasts shown in verification mode.
-private struct WatchVerificationToastLog: View {
-    let messages: [String]
+/// Invisible record of what was on screen only for a few seconds in verification mode.
+private struct WatchVerificationLog: View {
+    let label: String
+    let identifier: String
+    let entries: [String]
 
     var body: some View {
         Text(" ")
@@ -139,8 +150,8 @@ private struct WatchVerificationToastLog: View {
             .frame(width: 1, height: 1)
             .clipped()
             .allowsHitTesting(false)
-            .accessibilityLabel("Toast log")
-            .accessibilityValue(messages.joined(separator: "\n"))
-            .accessibilityIdentifier("watch.toast.log")
+            .accessibilityLabel(label)
+            .accessibilityValue(entries.joined(separator: "\n"))
+            .accessibilityIdentifier(identifier)
     }
 }
