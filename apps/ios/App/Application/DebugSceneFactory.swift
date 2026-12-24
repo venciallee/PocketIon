@@ -161,6 +161,14 @@ public enum DebugSceneFactory {
         return nil
     }
 
+    /// `--ui-language en|zh-Hans`: the app has its own language setting, so `-AppleLanguages` alone doesn't change a scene.
+    public static func launchLanguageOverride(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> AppLanguage? {
+        guard let flag = arguments.firstIndex(of: "--ui-language"), flag + 1 < arguments.count else { return nil }
+        return AppLanguage.fromTag(arguments[flag + 1])
+    }
+
     /// Resolves optional `?appearance=light|dark|system` query item on `antigravity://verify/<case>` deep links.
     public static func resolveDeepLinkAppearance(_ url: URL) -> AppAppearanceMode? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -222,6 +230,15 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case connectHost = "UE00B_CONNECT_HOST"
     case globalSearch = "UE01C_GLOBAL_SEARCH"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
+    case artifactsLoading = "UE07C_ARTIFACTS_LOADING"
+    case artifactsEmpty = "UE07C_ARTIFACTS_EMPTY"
+    case artifactsFailed = "UE07C_ARTIFACTS_FAILED"
+    case artifactsOffline = "UE07C_ARTIFACTS_OFFLINE"
+    case sheetSearch = "UE20_SHEET_SEARCH"
+    case sheetForm = "UE20_SHEET_FORM"
+    case sheetFormTyped = "UE20_SHEET_FORM_TYPED"
+    case sheetShort = "UE20_SHEET_SHORT"
+    case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
@@ -244,6 +261,24 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .globalSearch
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
+        case "ue07c-loading", "artifacts-loading":
+            return .artifactsLoading
+        case "ue07c-empty", "artifacts-empty":
+            return .artifactsEmpty
+        case "ue07c-failed", "artifacts-failed":
+            return .artifactsFailed
+        case "ue07c-offline", "artifacts-offline":
+            return .artifactsOffline
+        case "ue20-search", "sheet-search":
+            return .sheetSearch
+        case "ue20-form", "sheet-form":
+            return .sheetForm
+        case "ue20-form-typed", "sheet-form-typed":
+            return .sheetFormTyped
+        case "ue20-short", "sheet-short":
+            return .sheetShort
+        case "ue20-short-pinned", "sheet-short-pinned":
+            return .sheetShortPinned
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":

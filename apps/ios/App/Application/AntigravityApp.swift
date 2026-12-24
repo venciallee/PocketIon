@@ -39,9 +39,10 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
             initialStore.isInitialSessionCheckComplete = true
-            if showcaseCase == .conversationOverview || showcaseCase == .liveActivityLive {
+            if showcaseCase == .liveActivityLive || showcaseCase.isSheet {
                 initialStore.configureForVerifyScene(.chatAndComposer)
             }
+            showcaseCase.setUpArtifacts(in: initialStore)
         } else if isSettingsVerify {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             initialStore.selectedTab = .agents
@@ -76,6 +77,9 @@ public struct AntigravityApp: App {
         }
         if let appearanceOverride {
             initialStore.appearancePreferences.appearanceMode = appearanceOverride
+        }
+        if launchCase != nil || showcaseCase != nil, let language = DebugSceneFactory.launchLanguageOverride() {
+            initialStore.appearancePreferences.language = language
         }
         self._store = State(initialValue: initialStore)
         self._activeVerifyCase = State(initialValue: launchCase)
