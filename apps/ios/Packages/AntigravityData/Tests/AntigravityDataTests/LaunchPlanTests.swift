@@ -1,0 +1,252 @@
+import Foundation
+import Testing
+@testable import AntigravityData
+
+/// The twin of `LaunchPlanTest.kt`: the same cases and the same reference numbers. Times are in milliseconds here.
+@Suite("Launch: the plan of the ring, its ions and Home")
+struct LaunchPlanTests {
+    private let width = 390.0
+    private let height = 844.0
+
+    private func ring(go: Double?) -> LaunchRing {
+        LaunchRing(startRadius: 24.6, startLine: 6.6, reach: hypot(width, height) / 2, go: go.map { $0 / 1_000 })
+    }
+
+    private func show(
+        isFirst: Bool = true,
+        startedInBackground: Bool = false,
+        isStaged: Bool = false,
+        page: LaunchPage = .home,
+        reduceMotion: Bool = false
+    ) -> LaunchShow {
+        LaunchShow.of(
+            isFirst: isFirst,
+            startedInBackground: startedInBackground,
+            isStaged: isStaged,
+            page: page,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    private func rows(_ count: Int) -> [LaunchMark] {
+        (0...count).map { LaunchMark(order: $0, x: 40, y: 80 * Double($0), kind: .dot) }
+    }
+
+    private func isNear(_ expected: Double, _ actual: Double, _ within: Double) -> Bool {
+        abs(expected - actual) <= within
+    }
+
+    // MARK: What a start shows
+
+    @Test
+    func whatAStartShows() {
+        #expect(show() == .open)
+        #expect(show(page: .welcome) == .open)
+        #expect(show(page: .other) == .fade)
+        #expect(show(reduceMotion: true) == .fade)
+        #expect(show(isFirst: false) == .nothing)
+        #expect(show(startedInBackground: true) == .nothing)
+        #expect(show(isStaged: true) == .nothing)
+        #expect(show(isFirst: false, page: .other, reduceMotion: true) == .nothing)
+    }
+
+    @Test
+    func itGoesWithTheStoredData() {
+        #expect(LaunchPlan.goAt(show: .open, readyAt: 0.05) == 0.3)
+        #expect(LaunchPlan.goAt(show: .open, readyAt: 0.5) == 0.5)
+        #expect(LaunchPlan.goAt(show: .open, readyAt: nil) == 0.8)
+        #expect(LaunchPlan.goAt(show: .open, readyAt: 2) == 0.8)
+        #expect(LaunchPlan.goAt(show: .fade, readyAt: 0.05) == 0.05)
+        #expect(LaunchPlan.goAt(show: .fade, readyAt: nil) == 0.8)
+    }
+
+    @Test
+    func onlyWhatWaitsGetsAnIon() {
+        #expect(LaunchPlan.ions(rows(0), page: .home).map(\.order) == [0])
+        #expect(LaunchPlan.ions(rows(1), page: .home).map(\.order) == [0, 1])
+        #expect(LaunchPlan.ions(rows(5).reversed(), page: .home).map(\.order) == [0, 1, 2, 3])
+        #expect(LaunchPlan.ions(rows(5), page: .welcome).isEmpty)
+        #expect(LaunchPlan.ions(rows(5), page: .other).isEmpty)
+    }
+
+    // MARK: The ring
+
+    @Test
+    func theRingIsPressedThenOpensPastTheCorners() {
+        let ring = ring(go: 300)
+        #expect(isNear(24.6, ring.radius(0), 0.001))
+        #expect(isNear(6.6, ring.line(0), 0.001))
+        #expect(isNear(22.14, ring.radius(0.24), 0.001))
+        #expect(isNear(22.14, ring.radius(0.3), 0.001))
+        #expect(isNear(5.94, ring.line(0.3), 0.001))
+        #expect(isNear(hypot(width, height) / 2 + 24, ring.radius(1), 0.01))
+        #expect((1.5...2).contains(ring.line(1)))
+        let radii = stride(from: 0.3, through: 1, by: 0.004).map { ring.radius($0) }
+        #expect(radii == radii.sorted())
+        #expect(!LaunchPlan.isOpen(0.699))
+        #expect(LaunchPlan.isOpen(0.7))
+        #expect(LaunchPlan.isDone(1))
+    }
+
+    @Test
+    func oneRoundAndTwoHundredDegreesMore() {
+        #expect(isNear(0, LaunchPlan.turn(0, go: 0.3), 0.001))
+        #expect(isNear(180, LaunchPlan.turn(0.18, go: 0.3), 0.1))
+        #expect(isNear(560, LaunchPlan.turn(1, go: 0.3), 0.01))
+    }
+
+    @Test(arguments: [300, 301, 340, 420, 500, 799, 800])
+    func theRingNeverStopsOrJumpsWhereverItGoes(go: Int) {
+        var before = LaunchPlan.turn(0, go: nil)
+        for ms in 1...(go + 700) {
+            let now = LaunchPlan.turn(Double(ms) / 1_000, go: ms <= go ? nil : Double(go) / 1_000)
+            #expect(now >= before - 0.01, "goes back at \(ms)")
+            #expect(now - before < 4, "jumps at \(ms): \(now - before)")
+            if (60...go).contains(ms) { #expect(now - before > 0.35, "stands still at \(ms): \(now - before)") }
+            before = now
+        }
+        #expect(isNear(360, LaunchPlan.turn(1.7, go: nil) - LaunchPlan.turn(0.8, go: nil), 0.1))
+    }
+
+    // MARK: The ions
+
+    @Test(arguments: [300.0, 500, 800])
+    func everyIonEndsAtItsMark(go: Double) throws {
+        let x = width / 2
+        let y = height / 2
+        let edges = [(-x, -y), (0, -y), (x, -y), (x, 0), (x, y), (0, y), (-x, y), (-x, 0)]
+        for (n, (markX, markY)) in edges.enumerated() {
+            for ion in 0...3 {
+                let ring = ring(go: go)
+                let lands = try #require(ring.landsAt(x: markX, y: markY))
+                #expect(lands > go / 1_000 && lands < go / 1_000 + 0.7, "mark \(n) lands at \(lands)")
+                let scale = LaunchPlan.homeScale(lands - go / 1_000)
+                let last = ring.ion(ion, lands, x: markX, y: markY, landsAt: lands)
+                #expect(isNear(markX * scale, last.x, 0.6), "mark \(n), ion \(ion), x")
+                #expect(isNear(markY * scale, last.y, 0.6), "mark \(n), ion \(ion), y")
+                #expect(ring.ionScale(ion, lands, landsAt: lands) == 0)
+            }
+        }
+    }
+
+    @Test
+    func anIonStaysOnTheRingAndGoesRoundOneWay() throws {
+        let ring = ring(go: 300)
+        let lands = try #require(ring.landsAt(x: -154, y: -180))
+        for ion in 0...3 {
+            var before: CGPoint?
+            var way = 0.0
+            for time in stride(from: 0.3, through: lands, by: 0.002) {
+                let now = ring.ion(ion, time, x: -154, y: -180, landsAt: lands)
+                #expect(isNear(ring.radius(time), hypot(now.x, now.y), 0.01), "off the ring at \(time)")
+                if let last = before {
+                    let step = atan2(last.x * now.y - last.y * now.x, last.x * now.x + last.y * now.y) * 180 / .pi
+                    #expect(step >= -0.01, "goes back at \(time)")
+                    way += step
+                }
+                before = now
+            }
+            #expect((175.0...540).contains(way), "ion \(ion) goes \(way) degrees")
+        }
+    }
+
+    @Test
+    func theComputersIonWaitsInTheGapAndTheOthersComeAtGo() throws {
+        let waiting = ring(go: nil)
+        #expect(waiting.ionScale(0, 0.04, landsAt: nil) == 0)
+        #expect(waiting.ionScale(0, 0.18, landsAt: nil) == 1)
+        #expect(waiting.ionScale(1, 0.7, landsAt: nil) == 0)
+        #expect(waiting.landsAt(x: 10, y: 10) == nil)
+        let start = waiting.waitingIon(0)
+        // The middle of the gap: 52.5 degrees above three o'clock.
+        #expect(isNear(24.6 * 0.60876, start.x, 0.01))
+        #expect(isNear(-24.6 * 0.79335, start.y, 0.01))
+
+        let going = ring(go: 500)
+        let still = waiting.waitingIon(0.5)
+        let lands = try #require(going.landsAt(x: -60, y: -340))
+        let leaving = going.ion(0, 0.5, x: -60, y: -340, landsAt: lands)
+        #expect(isNear(still.x, leaving.x, 0.01))
+        #expect(isNear(still.y, leaving.y, 0.01))
+        #expect(going.ionScale(2, 0.5, landsAt: 0.9) == 0)
+        #expect(isNear(1, going.ionScale(2, 0.61, landsAt: 0.9), 0.000_001))
+        let places = (0...3).map { going.ion($0, 0.5, x: 0, y: -300, landsAt: 0.9) }
+        for a in places.indices {
+            for b in 0..<a {
+                #expect(hypot(places[a].x - places[b].x, places[a].y - places[b].y) > 8, "ions \(a) and \(b) touch")
+            }
+        }
+    }
+
+    @Test
+    func aMarkIsHiddenUntilItsIonIsThere() {
+        for kind in LaunchMarkKind.allCases {
+            #expect(LaunchPlan.markScale(kind, sinceLanding: -0.001) == 0)
+            #expect(isNear(1, LaunchPlan.markScale(kind, sinceLanding: 1), 0.005))
+        }
+        #expect(isNear(1, LaunchPlan.markScale(.dot, sinceLanding: 0), 0.001))
+        #expect(isNear(1.5, LaunchPlan.markScale(.dot, sinceLanding: 0.13), 0.001))
+        #expect(isNear(1, LaunchPlan.markScale(.dot, sinceLanding: 0.26), 0.001))
+        #expect(isNear(0.35, LaunchPlan.markScale(.icon, sinceLanding: 0), 0.001))
+    }
+
+    // MARK: Home and the launch picture
+
+    @Test
+    func homeGrowsAndTheLaunchPictureLeaves() {
+        #expect(isNear(0.9, LaunchPlan.homeScale(0.1), 0.000_001))
+        #expect(isNear(1, LaunchPlan.homeScale(1), 0.0002))
+        #expect(LaunchPlan.badgeTurn(0.1) == -360)
+        #expect(isNear(0, LaunchPlan.badgeTurn(0.9), 0.000_001))
+        #expect(LaunchPlan.colour(0.16) == 1)
+        #expect(LaunchPlan.colour(0.32) == 0)
+        #expect(LaunchPlan.words(0.14) == 0)
+        #expect(LaunchPlan.prompt(0.12) == 0)
+        #expect(isNear(0.9, LaunchPlan.promptScale(0.3, go: 0.3), 0.001))
+        #expect(isNear(0.4, LaunchPlan.promptScale(0.42, go: 0.3), 0.001))
+        #expect(LaunchPlan.fade(0) == 1)
+        #expect(LaunchPlan.fade(0.2) == 0)
+        #expect(LaunchPlan.holeClear(sameAppearance: true) == 0.84)
+        #expect(LaunchPlan.holeClear(sameAppearance: false) == 0.975)
+    }
+
+    /// The same numbers are in `LaunchPlanTest.kt`: a screen of 390 x 844, a mark 154 left of the middle and 180 above it.
+    @Test
+    func theNumbersOfBothPlatforms() throws {
+        let ring = ring(go: 300)
+        // ms, radius, line, turn, Home, ring of the badge
+        let shown: [(Double, Double, Double, Double, Double, Double)] = [
+            (320, 23.253, 5.769, 373.625, 0.9, -360),
+            (400, 32.044, 4.803, 450.483, 0.9, -360),
+            (500, 72.598, 3.217, 507.914, 0.931, -198.319),
+            (700, 318.805, 2.026, 548.397, 0.992, -47.768),
+        ]
+        for (ms, radius, line, turn, home, badge) in shown {
+            let time = ms / 1_000
+            #expect(isNear(radius, ring.radius(time), 0.02), "radius at \(ms)")
+            #expect(isNear(line, ring.line(time), 0.002), "line at \(ms)")
+            #expect(isNear(turn, LaunchPlan.turn(time, go: 0.3), 0.02), "turn at \(ms)")
+            #expect(isNear(home, LaunchPlan.homeScale(time - 0.3), 0.001), "Home at \(ms)")
+            #expect(isNear(badge, LaunchPlan.badgeTurn(time - 0.3), 0.02), "badge at \(ms)")
+        }
+
+        let lands = try #require(ring.landsAt(x: -154, y: -180))
+        #expect(isNear(633.17, lands * 1_000, 0.1))
+        #expect(isNear(721.36, try #require(ring.landsAt(x: -60, y: -340)) * 1_000, 0.1))
+        let places = [(25.35, 7.80), (-24.52, -10.12), (12.95, 23.15), (-10.75, -24.25)]
+        for (ion, (x, y)) in places.enumerated() {
+            let at = ring.ion(ion, 0.36, x: -154, y: -180, landsAt: lands)
+            #expect(isNear(x, at.x, 0.05), "ion \(ion), x")
+            #expect(isNear(y, at.y, 0.05), "ion \(ion), y")
+        }
+
+        #expect(isNear(490.20, LaunchPlan.turn(0.65, go: nil), 0.05))
+        #expect(isNear(547.46, LaunchPlan.turn(0.7, go: 0.65), 0.05))
+        #expect(isNear(702.20, LaunchPlan.turn(1.35, go: 0.65), 0.05))
+        #expect(isNear(4.72, self.ring(go: nil).waitingIon(0.65).x, 0.03))
+        #expect(isNear(21.63, self.ring(go: nil).waitingIon(0.65).y, 0.03))
+        for (ms, scale) in [(100.0, 0.809), (200, 1.0788), (400, 0.9915)] {
+            #expect(isNear(scale, LaunchPlan.markScale(.icon, sinceLanding: ms / 1_000), 0.001), "icon after \(ms)")
+        }
+    }
+}
