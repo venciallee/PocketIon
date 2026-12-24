@@ -12,6 +12,18 @@ public enum AntigravityPullToRefreshMetrics {
     /// Maximum rubber-band over-pull normalized progress.
     public static let maxProgress: CGFloat = 1.35
 
+    /// Room a running refresh keeps open above the content.
+    public static let restingHeight: CGFloat = 60.0
+
+    /// Centre of the orb in the coordinates of the list: the middle of the room that a refresh opens above the
+    /// content. A list that keeps more room than that above its content gives `visibleTop`, the edge its header
+    /// ends at; the orb then stays under the header instead of next to the content.
+    public static func orbCenterY(contentTop: CGFloat, visibleTop: CGFloat?) -> CGFloat {
+        let aboveContent = contentTop - restingHeight / 2
+        guard let visibleTop else { return aboveContent }
+        return min(aboveContent, visibleTop + restingHeight / 2)
+    }
+
     /// Normalizes a raw pull distance (in pt) into `[0, maxProgress]`.
     public static func progress(forPullDistance distance: CGFloat) -> CGFloat {
         guard distance > 0 else { return 0 }
@@ -221,29 +233,48 @@ private struct AntigravityPullToRefreshOrbHostView: View {
     }
 }
 
-/// Drop-in `UIRefreshControl` subclass that preserves 100% of UIKit's native scroll rubber-banding,
-/// contentInset pinning, and collapse physics while replacing the legacy system spinner with
-/// `AntigravityPullToRefreshOrbView` (Liquid Glass on iOS 26+, frosted material on iOS 18–25).
+/// Shows the orb of one list and keeps it above the content.
+///
+/// The orb is a subview of the scroll view, not of the `UIRefreshControl`. The control changes its own height while
+/// it is pulled and let go, and does not report every change: an orb placed in it stayed where the pull had ended,
+/// half under the content. Above the content its place is fixed.
 @MainActor
-public final class AntigravityRefreshControl: UIRefreshControl {
+private final class AntigravityRefreshOrbPresenter {
+    /// Where the content starts, for a list that keeps the room of its header inside the content.
+    var contentTop: CGFloat = 0 {
+        didSet { if contentTop != oldValue { update() } }
+    }
+
+    /// Room of the header above a list whose content may start lower than right under it.
+    var visibleTopInset: CGFloat? {
+        didSet { if visibleTopInset != oldValue { update() } }
+    }
+
+    /// The list can be pulled, but nothing would be refreshed.
+    var isSuppressed: Bool = false {
+        didSet { if isSuppressed != oldValue { update() } }
+    }
+
+    private static let canvasSize: CGFloat = 56
+
     private let visualState = AntigravityRefreshVisualState()
-    private var hostingController: UIHostingController<AntigravityPullToRefreshOrbHostView>?
-    private var hasTriggeredThresholdHaptic: Bool = false
+    private var host: UIHostingController<AntigravityPullToRefreshOrbHostView>?
+    private weak var scrollView: UIScrollView?
+    private weak var refreshControl: UIRefreshControl?
+    private var offsetObservation: NSKeyValueObservation?
+    private var hasTriggeredThresholdHaptic = false
+    private var isSettledReadScheduled = false
 
-    public override init() {
-        super.init()
-        configureVisualHost()
-    }
-
-    public required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        configureVisualHost()
-    }
-
-    private func configureVisualHost() {
-        tintColor = .clear
-        backgroundColor = .clear
-        clipsToBounds = false
+    func attach(to scrollView: UIScrollView, refreshControl: UIRefreshControl) {
+        if self.scrollView === scrollView, self.refreshControl === refreshControl {
+            update()
+            return
+        }
+        detach()
+        self.scrollView = scrollView
+        self.refreshControl = refreshControl
+        refreshControl.tintColor = .clear
+        refreshControl.backgroundColor = .clear
 
         let host = UIHostingController(rootView: AntigravityPullToRefreshOrbHostView(state: visualState))
         host.view.backgroundColor = .clear
@@ -251,102 +282,169 @@ public final class AntigravityRefreshControl: UIRefreshControl {
         host.view.isUserInteractionEnabled = false
         host.view.clipsToBounds = false
         host.safeAreaRegions = []
-        addSubview(host.view)
-        hostingController = host
+        scrollView.insertSubview(host.view, at: 0)
+        self.host = host
 
+        offsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+            guard let self else { return }
+            MainActor.assumeIsolated { self.offsetDidChange() }
+        }
+        place()
+        hideNativeSpinner()
+        update()
+    }
+
+    func detach() {
+        offsetObservation?.invalidate()
+        offsetObservation = nil
+        host?.view.removeFromSuperview()
+        host = nil
+        scrollView = nil
+        refreshControl = nil
+        visualState.isRefreshing = false
+        visualState.isVisible = false
+        visualState.progress = 0
+        hasTriggeredThresholdHaptic = false
+    }
+
+    private func offsetDidChange() {
+        update()
+        // The control may still say that it refreshes while the list already goes back.
+        guard visualState.isVisible, !isSettledReadScheduled else { return }
+        isSettledReadScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isSettledReadScheduled = false
+            self.update()
+        }
+    }
+
+    func update() {
+        guard let scrollView, let refreshControl, host != nil else { return }
+        let isRefreshing = refreshControl.isRefreshing && !isSuppressed
+        let pullDistance = isRefreshing
+            ? AntigravityPullToRefreshMetrics.restingHeight
+            : max(0, -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top))
+        let isVisible = isRefreshing || (pullDistance > 2 && !isSuppressed)
+        // Ordinary scrolling ends here.
+        guard isVisible || visualState.isVisible else { return }
+
+        let progress = AntigravityPullToRefreshMetrics.progress(forPullDistance: isVisible ? pullDistance : 0)
+        if isVisible {
+            hideNativeSpinner()
+            place()
+        }
+        if !isRefreshing, isVisible, progress >= 1, !hasTriggeredThresholdHaptic {
+            hasTriggeredThresholdHaptic = true
+            AntigravityHaptics.lightImpact()
+        } else if !isRefreshing, pullDistance <= 4 {
+            hasTriggeredThresholdHaptic = false
+        }
+
+        if visualState.isRefreshing != isRefreshing {
+            visualState.isRefreshing = isRefreshing
+        }
+        if visualState.isVisible != isVisible {
+            visualState.isVisible = isVisible
+        }
+        if abs(visualState.progress - progress) > 0.005 {
+            visualState.progress = progress
+        }
+    }
+
+    private func place() {
+        guard let scrollView, let view = host?.view else { return }
+        let size = Self.canvasSize
+        let centerY = AntigravityPullToRefreshMetrics.orbCenterY(
+            contentTop: contentTop,
+            visibleTop: visibleTopInset.map { scrollView.contentOffset.y + $0 }
+        )
+        let frame = CGRect(
+            x: scrollView.bounds.width / 2 - size / 2,
+            y: centerY - size / 2,
+            width: size,
+            height: size
+        )
+        if view.frame != frame {
+            view.frame = frame
+        }
+    }
+
+    private func hideNativeSpinner() {
+        for subview in refreshControl?.subviews ?? [] where !subview.isHidden || subview.alpha != 0 {
+            subview.isHidden = true
+            subview.alpha = 0
+        }
+    }
+}
+
+/// Drop-in `UIRefreshControl` subclass that preserves 100% of UIKit's native scroll rubber-banding,
+/// contentInset pinning, and collapse physics while replacing the legacy system spinner with
+/// `AntigravityPullToRefreshOrbView` (Liquid Glass on iOS 26+, frosted material on iOS 18–25).
+@MainActor
+public final class AntigravityRefreshControl: UIRefreshControl {
+    private let orb = AntigravityRefreshOrbPresenter()
+
+    /// Where the content starts, for a list that keeps the room of its header inside the content.
+    public var contentTop: CGFloat {
+        get { orb.contentTop }
+        set { orb.contentTop = newValue }
+    }
+
+    /// Room of the header above a list whose content may start lower than right under it.
+    public var visibleTopInset: CGFloat? {
+        get { orb.visibleTopInset }
+        set { orb.visibleTopInset = newValue }
+    }
+
+    /// The list can be pulled, but nothing would be refreshed: no orb.
+    public var isOrbSuppressed: Bool {
+        get { orb.isSuppressed }
+        set { orb.isSuppressed = newValue }
+    }
+
+    public override init() {
+        super.init()
+        configure()
+    }
+
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configure()
+    }
+
+    private func configure() {
+        tintColor = .clear
+        backgroundColor = .clear
         addTarget(self, action: #selector(handleNativeValueChanged), for: .valueChanged)
     }
 
-    private func suppressLegacySpinnerSubviews() {
-        let hostView = hostingController?.view
-        for subview in subviews where subview !== hostView {
-            if !subview.isHidden {
-                subview.isHidden = true
-            }
-            if subview.alpha != 0 {
-                subview.alpha = 0
-            }
-            if subview.layer.opacity != 0 {
-                subview.layer.opacity = 0
-            }
+    public override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if let scrollView = superview as? UIScrollView {
+            orb.attach(to: scrollView, refreshControl: self)
+        } else {
+            orb.detach()
         }
-    }
-
-    public override func didAddSubview(_ subview: UIView) {
-        super.didAddSubview(subview)
-        suppressLegacySpinnerSubviews()
-        if let hostView = hostingController?.view, subview !== hostView {
-            bringSubviewToFront(hostView)
-        }
-    }
-
-    public override func didMoveToWindow() {
-        super.didMoveToWindow()
-        suppressLegacySpinnerSubviews()
-    }
-
-    @objc private func handleNativeValueChanged() {
-        suppressLegacySpinnerSubviews()
-        visualState.isRefreshing = true
-        visualState.isVisible = true
-        visualState.progress = 1.0
-    }
-
-    public override func beginRefreshing() {
-        super.beginRefreshing()
-        suppressLegacySpinnerSubviews()
-        visualState.isRefreshing = true
-        visualState.isVisible = true
-        visualState.progress = 1.0
-    }
-
-    public override func endRefreshing() {
-        super.endRefreshing()
-        suppressLegacySpinnerSubviews()
-        visualState.isRefreshing = false
-        hasTriggeredThresholdHaptic = false
     }
 
     public override func layoutSubviews() {
         super.layoutSubviews()
+        orb.update()
+    }
 
-        // Suppress UIKit's legacy daisy-wheel spinner subviews while keeping our hosted orb visible.
-        suppressLegacySpinnerSubviews()
-        let hostView = hostingController?.view
+    @objc private func handleNativeValueChanged() {
+        orb.update()
+    }
 
-        if let hostView {
-            let orbCanvasSize: CGFloat = 56
-            let centerY = max(bounds.midY, orbCanvasSize * 0.5)
-            hostView.frame = CGRect(
-                x: bounds.midX - orbCanvasSize * 0.5,
-                y: centerY - orbCanvasSize * 0.5,
-                width: orbCanvasSize,
-                height: orbCanvasSize
-            )
-            bringSubviewToFront(hostView)
-        }
+    public override func beginRefreshing() {
+        super.beginRefreshing()
+        orb.update()
+    }
 
-        let pullDistance = max(0, max(bounds.height, -frame.origin.y))
-        let nextProgress = AntigravityPullToRefreshMetrics.progress(forPullDistance: pullDistance)
-        let activeRefreshing = isRefreshing
-        let nextVisible = activeRefreshing || pullDistance > 2.0
-
-        if !activeRefreshing && nextProgress >= 1.0 && !hasTriggeredThresholdHaptic {
-            hasTriggeredThresholdHaptic = true
-            AntigravityHaptics.lightImpact()
-        } else if !activeRefreshing && pullDistance <= 4.0 {
-            hasTriggeredThresholdHaptic = false
-        }
-
-        if visualState.isRefreshing != activeRefreshing {
-            visualState.isRefreshing = activeRefreshing
-        }
-        if visualState.isVisible != nextVisible {
-            visualState.isVisible = nextVisible
-        }
-        if abs(visualState.progress - nextProgress) > 0.005 {
-            visualState.progress = nextProgress
-        }
+    public override func endRefreshing() {
+        super.endRefreshing()
+        orb.update()
     }
 }
 
@@ -373,13 +471,10 @@ private struct AntigravityScrollViewRefreshSkinBridge: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject {
         var isEnabled: Bool
-        private let visualState = AntigravityRefreshVisualState()
-        private var hostingController: UIHostingController<AntigravityPullToRefreshOrbHostView>?
+        private let orb = AntigravityRefreshOrbPresenter()
         private weak var observedScrollView: UIScrollView?
         private weak var skinnedRefreshControl: UIRefreshControl?
         private var scrollViewRefreshControlObs: NSKeyValueObservation?
-        private var refreshControlBoundsObs: NSKeyValueObservation?
-        private var hasTriggeredThresholdHaptic: Bool = false
 
         init(isEnabled: Bool) {
             self.isEnabled = isEnabled
@@ -393,16 +488,13 @@ private struct AntigravityScrollViewRefreshSkinBridge: UIViewRepresentable {
                 scrollViewRefreshControlObs = nil
                 detachSkinFromRefreshControl()
                 observedScrollView = resolvedScrollView
-                scrollViewRefreshControlObs = resolvedScrollView.observe(\.refreshControl, options: [.initial, .new]) { [weak self] scrollView, _ in
-                    Task { @MainActor [weak self, weak scrollView] in
-                        guard let self, let scrollView else { return }
-                        self.attachSkin(to: scrollView.refreshControl)
+                scrollViewRefreshControlObs = resolvedScrollView.observe(\.refreshControl, options: [.initial, .new]) { [weak self] _, _ in
+                    Task { @MainActor [weak self] in
+                        self?.attachSkinToCurrentRefreshControl()
                     }
                 }
             }
-            if let scrollView = observedScrollView {
-                attachSkin(to: scrollView.refreshControl)
-            }
+            attachSkinToCurrentRefreshControl()
         }
 
         func detach() {
@@ -413,22 +505,14 @@ private struct AntigravityScrollViewRefreshSkinBridge: UIViewRepresentable {
         }
 
         private func detachSkinFromRefreshControl() {
-            refreshControlBoundsObs?.invalidate()
-            refreshControlBoundsObs = nil
-            if let current = skinnedRefreshControl {
-                current.removeTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
-            }
-            hostingController?.view.removeFromSuperview()
-            hostingController = nil
+            skinnedRefreshControl?.removeTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
             skinnedRefreshControl = nil
-            visualState.isRefreshing = false
-            visualState.isVisible = false
-            visualState.progress = 0
-            hasTriggeredThresholdHaptic = false
+            orb.detach()
         }
 
-        private func attachSkin(to refreshControl: UIRefreshControl?) {
-            guard isEnabled, let refreshControl else {
+        private func attachSkinToCurrentRefreshControl() {
+            guard let scrollView = observedScrollView else { return }
+            guard isEnabled, let refreshControl = scrollView.refreshControl else {
                 detachSkinFromRefreshControl()
                 return
             }
@@ -438,86 +522,13 @@ private struct AntigravityScrollViewRefreshSkinBridge: UIViewRepresentable {
             if skinnedRefreshControl !== refreshControl {
                 detachSkinFromRefreshControl()
                 skinnedRefreshControl = refreshControl
-                refreshControl.tintColor = .clear
-                refreshControl.backgroundColor = .clear
-                refreshControl.clipsToBounds = false
-
-                let host = UIHostingController(rootView: AntigravityPullToRefreshOrbHostView(state: visualState))
-                host.view.backgroundColor = .clear
-                host.view.isOpaque = false
-                host.view.isUserInteractionEnabled = false
-                host.view.clipsToBounds = false
-                host.safeAreaRegions = []
-                refreshControl.addSubview(host.view)
-                hostingController = host
-
                 refreshControl.addTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
-                refreshControlBoundsObs = refreshControl.observe(\.bounds, options: [.initial, .new]) { [weak self] _, _ in
-                    Task { @MainActor [weak self] in
-                        self?.updateSkinMetrics()
-                    }
-                }
             }
-            updateSkinMetrics()
+            orb.attach(to: scrollView, refreshControl: refreshControl)
         }
 
         @objc private func handleValueChanged() {
-            visualState.isRefreshing = true
-            visualState.isVisible = true
-            visualState.progress = 1.0
-            updateSkinMetrics()
-        }
-
-        private func updateSkinMetrics() {
-            guard let refreshControl = skinnedRefreshControl,
-                  let hostView = hostingController?.view else { return }
-
-            for subview in refreshControl.subviews where subview !== hostView {
-                if !subview.isHidden {
-                    subview.isHidden = true
-                }
-                if subview.alpha != 0 {
-                    subview.alpha = 0
-                }
-                if subview.layer.opacity != 0 {
-                    subview.layer.opacity = 0
-                }
-            }
-
-            let orbCanvasSize: CGFloat = 56
-            let centerY = max(refreshControl.bounds.midY, orbCanvasSize * 0.5)
-            let desiredFrame = CGRect(
-                x: refreshControl.bounds.midX - orbCanvasSize * 0.5,
-                y: centerY - orbCanvasSize * 0.5,
-                width: orbCanvasSize,
-                height: orbCanvasSize
-            )
-            if hostView.frame != desiredFrame {
-                hostView.frame = desiredFrame
-            }
-            refreshControl.bringSubviewToFront(hostView)
-
-            let pullDistance = max(0, max(refreshControl.bounds.height, -refreshControl.frame.origin.y))
-            let nextProgress = AntigravityPullToRefreshMetrics.progress(forPullDistance: pullDistance)
-            let activeRefreshing = refreshControl.isRefreshing
-            let nextVisible = activeRefreshing || pullDistance > 2.0
-
-            if !activeRefreshing && nextProgress >= 1.0 && !hasTriggeredThresholdHaptic {
-                hasTriggeredThresholdHaptic = true
-                AntigravityHaptics.lightImpact()
-            } else if !activeRefreshing && pullDistance <= 4.0 {
-                hasTriggeredThresholdHaptic = false
-            }
-
-            if visualState.isRefreshing != activeRefreshing {
-                visualState.isRefreshing = activeRefreshing
-            }
-            if visualState.isVisible != nextVisible {
-                visualState.isVisible = nextVisible
-            }
-            if abs(visualState.progress - nextProgress) > 0.005 {
-                visualState.progress = nextProgress
-            }
+            orb.update()
         }
 
         private func findEnclosingScrollView(from view: UIView) -> UIScrollView? {

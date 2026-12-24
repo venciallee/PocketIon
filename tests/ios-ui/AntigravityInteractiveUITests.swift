@@ -260,6 +260,66 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
+    private var streamedTailByCascadeId: [String: Int] = [:]
+    /// One turn that has run for 900 steps, with a to-do list. The live stream carries only its end, as a real
+    /// Desktop does for a long conversation; the message that started it is far above.
+    func seedLongRunningTurn() {
+        let cid = "cid-long-turn"
+        var steps: [[String: Any]] = [[
+            "stepIndex": 0,
+            "type": "CORTEX_STEP_TYPE_USER_INPUT",
+            "status": "CORTEX_STEP_STATUS_DONE",
+            "userInput": ["items": [["text": "Move the sample app to the new storage"]]]
+        ]]
+        for index in 1..<898 {
+            steps.append([
+                "stepIndex": index,
+                "type": "CORTEX_STEP_TYPE_VIEW_FILE",
+                "status": "CORTEX_STEP_STATUS_DONE",
+                "viewFile": [
+                    "absolutePathUri": "file:///Users/dev/sample_app_ai/internal/tag/file\(index).go",
+                    "startLine": 1,
+                    "endLine": 40
+                ]
+            ])
+        }
+        steps.append([
+            "stepIndex": 898,
+            "type": "CORTEX_STEP_TYPE_GENERIC",
+            "status": "CORTEX_STEP_STATUS_DONE",
+            "generic": [
+                "toolName": "update_steps",
+                "args": ["steps": #"[{"status":"done","title":"Find the old calls"},{"status":"in_progress","title":"Move the calls"},{"status":"pending","title":"Run the checks"}]"#]
+            ]
+        ])
+        steps.append([
+            "stepIndex": 899,
+            "type": "CORTEX_STEP_TYPE_VIEW_FILE",
+            "status": "CORTEX_STEP_STATUS_IN_PROGRESS",
+            "viewFile": [
+                "absolutePathUri": "file:///Users/dev/sample_app_ai/internal/tag/last.go",
+                "startLine": 1,
+                "endLine": 40
+            ]
+        ])
+        lock.lock()
+        defer { lock.unlock() }
+        trajectoriesByCascadeId[cid] = steps
+        streamedTailByCascadeId[cid] = 30
+        summariesMap[cid] = [
+            "summary": "Long running turn",
+            "stepCount": steps.count,
+            "status": "CASCADE_RUN_STATUS_RUNNING",
+            "lastModifiedTime": "2026-11-11T08:59:30.000000000Z",
+            "workspaces": [
+                [
+                    "workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai",
+                    "gitBranch": "main"
+                ]
+            ]
+        ]
+    }
+
     func setHandshakePaused(_ paused: Bool) {
         handshakeCondition.lock()
         handshakePaused = paused
@@ -697,16 +757,17 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return (request["conversationId"] as? String) ?? (request["cascadeId"] as? String) ?? ""
     }
 
-    private func agentStateFrame(cid: String, status: String, steps: [[String: Any]]) -> Data {
+    private func agentStateFrame(cid: String, status: String, steps: [[String: Any]], tail: Int? = nil) -> Data {
+        let sent = Array(steps.indices.suffix(tail ?? steps.count))
         let update: [String: Any] = [
             "update": [
                 "conversationId": cid,
                 "status": status,
                 "mainTrajectoryUpdate": [
                     "stepsUpdate": [
-                        "indices": Array(0..<steps.count),
+                        "indices": sent,
                         "totalLength": steps.count,
-                        "steps": steps
+                        "steps": sent.map { steps[$0] }
                     ]
                 ]
             ]
@@ -907,8 +968,9 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             lock.lock()
             let steps = trajectoriesByCascadeId[cid] ?? []
             let runStatus = (summariesMap[cid]?["status"] as? String) ?? "CASCADE_RUN_STATUS_IDLE"
+            let tail = streamedTailByCascadeId[cid]
             lock.unlock()
-            var frame = cid.isEmpty ? Data() : agentStateFrame(cid: cid, status: runStatus, steps: steps)
+            var frame = cid.isEmpty ? Data() : agentStateFrame(cid: cid, status: runStatus, steps: steps, tail: tail)
             frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
             frame.append(contentsOf: "{}".utf8)
             return (200, "application/connect+json", frame)
@@ -4780,6 +4842,81 @@ final class AntigravityInteractiveUITests: XCTestCase {
             },
             "Pull-to-refresh on Home must trigger a live GetAllCascadeTrajectories sync"
         )
+
+        // 3. While the computer takes its time, the spinner rests above the greeting and its badge.
+        let spinner = app.descendants(matching: .any)["antigravity-pull-refresh-orb"].firstMatch
+        XCTAssertTrue(waitUntilCondition(timeout: 20) { !spinner.exists }, "The first refresh must end")
+        server.setHandshakePaused(true)
+        defer { server.setHandshakePaused(false) }
+        pullStart.press(forDuration: 0.05, thenDragTo: pullEnd)
+        XCTAssertTrue(spinner.waitForExistence(timeout: 5), "The spinner must stay while the refresh runs")
+        XCTAssertTrue(waitUntilResting(spinner, for: 0.6, timeout: 6), "The spinner must come to rest")
+        attachScreenshot(named: "Home_Refresh_Spinner")
+        let hello = app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch
+        // The badge has no label of its own: it is 52 points high and ends 14 points above the first line.
+        XCTAssertLessThanOrEqual(
+            spinner.frame.maxY,
+            hello.frame.minY - 66,
+            "The spinner must not cover the greeting (spinner=\(spinner.frame), hello=\(hello.frame))"
+        )
+        XCTAssertGreaterThanOrEqual(
+            spinner.frame.minY,
+            hostPill.frame.maxY - 1,
+            "The spinner must rest below the bar (spinner=\(spinner.frame), bar=\(hostPill.frame))"
+        )
+        server.setHandshakePaused(false)
+        XCTAssertTrue(waitUntilCondition(timeout: 20) { !spinner.exists }, "The spinner must leave with the refresh")
+    }
+
+    /// A turn that has run for hundreds of steps: the history status stays at the top and settles into an offer to
+    /// load more, and the to-do list is under the steps, not beside them.
+    func testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps() throws {
+        let server = try EmbeddedDesktopMockServer()
+        server.seedLongRunningTurn()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.buttons["home-running-cid-long-turn"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45), "The running conversation must be on Home")
+        XCTAssertTrue(waitUntilResting(row))
+        row.tap()
+        let title = app.staticTexts["chat-nav-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        XCTAssertEqual(title.label, "Long running turn", "The tapped row must open its own conversation")
+
+        // The search for the first message ends by itself. More is loaded by hand.
+        let loadEarlier = app.buttons
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "btn-load-earlier-server-history", "Load earlier"))
+            .firstMatch
+        XCTAssertTrue(
+            loadEarlier.waitForExistence(timeout: 30),
+            "Loading must end in an offer to load more (\(server.requestLogSnapshot(last: 12)))"
+        )
+        XCTAssertTrue(waitUntilResting(loadEarlier, for: 2), "The status must not come and go while the turn runs")
+        XCTAssertLessThan(
+            loadEarlier.frame.minY,
+            title.frame.maxY + 90,
+            "The status must be at the top of the conversation (status=\(loadEarlier.frame), title=\(title.frame))"
+        )
+
+        let runningLine = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "row-running-step-")).firstMatch
+        XCTAssertTrue(runningLine.waitForExistence(timeout: 10), "The running turn must have its live line")
+        let toDoList = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-step-plan-")).firstMatch
+        XCTAssertFalse(toDoList.exists, "The to-do list must not stand outside the steps")
+        attachScreenshot(named: "Long_Turn_Closed")
+
+        runningLine.tap()
+        XCTAssertTrue(toDoList.waitForExistence(timeout: 6), "The to-do list must open with the steps")
+        XCTAssertTrue(waitForTextContaining("Run the checks", in: app, timeout: 4))
+        XCTAssertTrue(waitUntilResting(toDoList, for: 0.6, timeout: 6))
+        XCTAssertGreaterThan(
+            toDoList.frame.minY,
+            runningLine.frame.minY,
+            "The to-do list must be under the line (list=\(toDoList.frame), line=\(runningLine.frame))"
+        )
+        attachScreenshot(named: "Long_Turn_Open")
     }
 
     /// A computer that is online but whose conversation list does not load: the sidebar and Home say so and

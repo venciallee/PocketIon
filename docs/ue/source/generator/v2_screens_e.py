@@ -122,7 +122,7 @@ def steps_plan(plat):
     steps = [('done', 'Read router and middleware'), ('done', 'Add token bucket + Redis store'), ('done', 'Wire into POST /transfers'), ('done', 'Table-driven tests with -race'),
              ('run', 'Load test at 2000 rps'), ('todo', 'Write PR description'), ('todo', 'Open PR')]
     mark_ = {'done': ic('check', 14, EM, 2.8), 'run': arc(th, 13), 'todo': f'<span style="width: 10px; height: 10px; border-radius: 5px; border: 1.5px solid {t["muted"]}"></span>'}
-    # Progress lives only in the status strip; the plan card is the list itself (no second bar / count).
+    # Progress lives only in the status strip; the plan is the list itself, under the opened line (no second bar / count).
     import v2_process as PR
     PR.PLAT = 'and' if plat == 'and' else 'ios'
     plan = PR.plan(th, steps, href=f'v2-{"ios" if plat == "ios" else "and"}-artifacts.dc.html')
@@ -130,9 +130,9 @@ def steps_plan(plat):
     # v3: workflows, subagents and swarms are steps like any other — one grey sentence in the step list,
     # never a card of their own. The running one is the live line.
     PR.PLAT = 'and' if plat == 'and' else 'ios'
-    live = PR.live(th, 'Load testing in a subagent…', clock='2m 41s')
+    live = PR.live(th, 'Load testing in a subagent…', clock='2m 41s', open_=True)
     PR.PLAT = 'ios'
-    items = [P('Load test is next. Here’s the plan:', plat), plan, live]
+    items = [P('Load test is next.', plat), f'<div style="display: flex; flex-direction: column">{live}{plan}</div>']
     return page_with(items, plat, 'running')
 
 

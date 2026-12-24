@@ -228,7 +228,6 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepDisplayPathFormatter
-import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -1557,7 +1556,7 @@ fun CascadeChatScreen(
             // Only asked when a turn ends; scrolling or opening a group must not fold anything by itself.
             isReaderAtTail = Snapshot.withoutReadObservation { isAutoScrollPinnedToBottom },
             isGroupOpen = { groupId ->
-                groupId in chatState.expandedEvidenceGroupIds || groupId in chatState.expandedStepPlanGroupIds
+                groupId in chatState.expandedEvidenceGroupIds
             },
         )
     }
@@ -4253,9 +4252,8 @@ fun CascadeChatScreen(
                     if (!isHeaderRunning) return@run false
                     val group = lastHeader.group
                     val hasFocus = !group.latestFocus.isNullOrBlank()
-                    val hasActivePlanTitle = group.stepPlan?.steps
-                        ?.any { it.status == StepPlanStatus.IN_PROGRESS && it.title.isNotBlank() } == true
-                    group.currentStep != null || hasFocus || hasActivePlanTitle || group.hasActiveWork
+                    val hasPlan = group.stepPlan?.steps?.isNotEmpty() == true
+                    group.currentStep != null || hasFocus || hasPlan || group.hasActiveWork
                 }
                 val trailingLiveStatus = CascadeDisplayItem.resolveTrailingLiveStatus(
                     items = displayItems,
@@ -5095,6 +5093,7 @@ fun CascadeChatScreen(
                             latestHiddenPrefixCount == 0 &&
                             latestHasUnloadedServerPrefix &&
                             hasSettledInitialScroll &&
+                            isTimelineContentScrollable &&
                             !isAutoScrollPinnedToBottom &&
                             !isPullRefreshing &&
                             programmaticScrollDepth == 0 &&
@@ -5124,7 +5123,10 @@ fun CascadeChatScreen(
                     isPullRefreshing,
                     isSilentIdlePreloadingEarlierHistory,
                 ) {
+                    // A list that fits on the screen is always at its top: without this it would fetch page after page.
+                    // "Load earlier messages" is shown there instead.
                     if (coordinator.isVerificationMode ||
+                        !isTimelineContentScrollable ||
                         !hasSettledInitialScroll ||
                         !isAtTopBoundaryNow ||
                         hiddenPrefixCount > 0 ||
@@ -5465,8 +5467,7 @@ fun CascadeChatScreen(
                         top = 6.dp,
                         bottom = 20.dp,
                     ),
-                    // A short conversation sits above the input box, so the answer stays where it is when the work folds.
-                    verticalArrangement = Arrangement.Bottom,
+                    verticalArrangement = if (renderedRows.isEmpty()) Arrangement.Bottom else ChatShortListArrangement,
                 ) {
                     // Stable-key, constant-height top status slot (Item 10):
                     // Present whenever renderedRows is non-empty so transitioning between
@@ -5551,17 +5552,29 @@ fun CascadeChatScreen(
                                 }
                                 val isGroupStreaming = isCascadeStreamingForDisplay ||
                                     (coordinator.isVerificationMode && group.isRunningWork)
+                                val isOpen = group.id in chatState.expandedEvidenceGroupIds
+                                // A plan and no step yet: the turn's focus came with an earlier group.
+                                val needsTurnFocus = row.isTrailingItem && isGroupStreaming &&
+                                    group.currentStep == null && group.latestFocus == null
+                                val shownGroup = remember(group, needsTurnFocus, displayItems) {
+                                    val turnFocus = if (needsTurnFocus) {
+                                        CascadeDisplayItem.activeTurnLatestFocus(displayItems)
+                                    } else {
+                                        null
+                                    }
+                                    if (turnFocus == null) group else group.copy(latestFocus = turnFocus)
+                                }
                                 EvidenceGroupHeaderRow(
-                                    item = group,
+                                    item = shownGroup,
                                     expanded = row.isExpanded,
-                                    planExpanded = group.id in chatState.expandedStepPlanGroupIds,
+                                    isOpen = isOpen || row.isExpanded,
                                     isTrailingItem = row.isTrailingItem,
                                     isSessionStreaming = isGroupStreaming,
                                     isVerificationMode = coordinator.isVerificationMode,
                                     resolvedOutcome = resolvedOutcome,
                                     workspacePath = activeSummary?.workspaceUri,
                                     onToggle = {
-                                        if (!row.isExpanded) {
+                                        if (!row.isExpanded && !isOpen) {
                                             // Unpin bottom-follow when manually expanding so streaming ticks
                                             // do not yank the viewport away if expanded rows overflow below.
                                             isAutoScrollPinnedToBottom = false
@@ -5570,7 +5583,6 @@ fun CascadeChatScreen(
                                             group.id,
                                         )
                                     },
-                                    onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
                                     onOpenPlanReview = onOpenPlanReview,
                                     turnStartedAtEpochMs = if (row.isTrailingItem) activeTurnStartedAtEpochMs else null,
                                 )

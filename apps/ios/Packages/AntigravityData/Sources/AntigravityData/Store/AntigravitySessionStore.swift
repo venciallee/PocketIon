@@ -510,7 +510,6 @@ public final class AntigravitySessionStore {
     public var expandedEvidenceGroupIds: Set<String> = []
     public var collapsedLiveEvidenceGroupIds: Set<String> = []
     public var additionalEvidenceStepsByGroup: [String: Int] = [:]
-    public var expandedStepPlanGroupIds: Set<String> = []
     public var expandedTerminalStepIds: Set<String> = []
     public var collapsedFailedTerminalStepIds: Set<String> = []
     /// Monotonic counter bumped whenever any timeline expand/collapse or step feedback state mutates,
@@ -1318,6 +1317,7 @@ public final class AntigravitySessionStore {
     /// Bounded auto-backfill task chasing past a process-only initial tail until a readable message lands.
     @ObservationIgnored internal var processOnlyInitialBackfillTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var processOnlyInitialBackfillAttemptedKeys: Set<String> = []
+    @ObservationIgnored internal var processOnlyInitialBackfillRestartedKeys: Set<String> = []
     /// Dedicated task handle for speculative earlier-history prefetches (`POST_ENTRY_IDLE` / `SCROLL_PROGRESS`).
     @ObservationIgnored public var speculativeHistoryPrefetchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var speculativeHistoryPrefetchCascadeId: String? = nil

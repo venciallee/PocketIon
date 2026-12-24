@@ -129,7 +129,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -2546,7 +2545,8 @@ internal fun CommandOutputFullScreenDialog(
 internal fun EvidenceGroupHeaderRow(
     item: CascadeDisplayItem.EvidenceGroup,
     expanded: Boolean,
-    planExpanded: Boolean = false,
+    // The reader opened this turn's work. A plan without steps opens too, and there are no rows under it then.
+    isOpen: Boolean = expanded,
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
     isVerificationMode: Boolean = false,
@@ -2557,7 +2557,6 @@ internal fun EvidenceGroupHeaderRow(
     offlineReconnectingLabel: String? = null,
     offlineStatusSubtitle: String? = null,
     onToggle: () -> Unit,
-    onTogglePlan: () -> Unit = {},
     onOpenPlanReview: (() -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
@@ -2566,7 +2565,8 @@ internal fun EvidenceGroupHeaderRow(
     val isRunning = isTrailingItem && isSessionStreaming
     val canExpandActions = item.hasExpandableRows
     val plan = item.stepPlan?.takeIf { it.steps.isNotEmpty() }
-    val canExpandRow = canExpandActions || plan != null
+    // The to-do list always opens with the work, whether the turn is running or over.
+    val canOpen = canExpandActions || plan != null
     val currentStep = item.currentStep
     val earlierStepCount = if (currentStep != null) (item.steps.size - 1).coerceAtLeast(0) else 0
     val trimmedFocus = item.latestFocus?.trim()?.takeIf { it.isNotEmpty() }
@@ -2598,112 +2598,96 @@ internal fun EvidenceGroupHeaderRow(
     ) {
         item.resolveWorkedDurationSeconds()
     }
-    val isSummaryExpanded = if (canExpandActions) expanded else planExpanded
     val hasLiveContent = currentStep != null ||
         trimmedFocus != null ||
-        activePlanTitle != null ||
+        plan != null ||
         !offlineReconnectingLabel.isNullOrBlank() ||
         item.hasActiveWork
 
     // Before any step, focus, plan, or active work arrives: nothing empty in the stream.
-    if (isRunning && !hasLiveContent && plan == null) {
+    if (isRunning && !hasLiveContent) {
         return
     }
 
     // The lines below bring their own space, so all of it is their touch target.
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (isRunning && plan != null) {
-            StepPlanCard(
-                plan = plan,
-                isAnimated = !isVerificationMode,
-                groupId = item.id,
-                onOpenPlanReview = onOpenPlanReview,
-                modifier = Modifier.padding(top = StepsRailProcessTopSpacing),
-            )
-        }
-
-        val showPrimaryRow = !isRunning || hasLiveContent
-        if (showPrimaryRow) {
-            Crossfade(
-                targetState = isRunning,
-                animationSpec = tween(durationMillis = if (style.reducedMotion || isVerificationMode) 0 else 200),
-                label = "evidence-turn-row-${item.id}",
-            ) { running ->
-                if (running) {
-                    val rowTag = if (earlierStepCount == 0) {
-                        "row-worked-for-${item.id}"
-                    } else {
-                        "row-running-step-${item.id}"
-                    }
-                    val liveChevron = if (canExpandActions) {
-                        if (expanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT
-                    } else {
-                        null
-                    }
-                    val offlineLabel = offlineReconnectingLabel?.trim()?.takeIf { it.isNotEmpty() }
-                    if (offlineLabel != null) {
-                        LiveTurnRunningLine(
-                            title = offlineLabel,
-                            showClock = false,
-                            animated = !isVerificationMode,
-                            offlineStatusSubtitle = offlineStatusSubtitle,
-                            onClick = if (canExpandActions) onToggle else null,
-                            chevron = liveChevron,
-                            modifier = Modifier.testTag(rowTag),
-                        )
-                    } else {
-                        val liveDisplay = runningStepTitle(
-                            step = currentStep,
-                            focus = trimmedFocus ?: activePlanTitle,
-                            workspacePath = workspacePath,
-                            isChinese = isChinese,
-                        )
-                        LiveTurnRunningLine(
-                            title = if (expanded && trimmedFocus == null && activePlanTitle == null) {
-                                tr("Working…", "执行中…")
-                            } else liveDisplay.title,
-                            turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
-                            staticElapsedFallback = staticElapsedFallback,
-                            showClock = true,
-                            animated = !isVerificationMode,
-                            titleIsPath = liveDisplay.titleIsPath,
-                            onClick = if (canExpandActions) onToggle else null,
-                            chevron = liveChevron,
-                            modifier = Modifier.testTag(rowTag),
-                        )
-                    }
+        Crossfade(
+            targetState = isRunning,
+            animationSpec = tween(durationMillis = if (style.reducedMotion || isVerificationMode) 0 else 200),
+            label = "evidence-turn-row-${item.id}",
+        ) { running ->
+            if (running) {
+                val rowTag = if (earlierStepCount == 0) {
+                    "row-worked-for-${item.id}"
                 } else {
-                    val summaryTitle = remember(item, resolvedOutcome, baseDurationSeconds, isChinese) {
-                        item.formatFoldTitle(
-                            resolvedOutcome = resolvedOutcome,
-                            overrideSeconds = baseDurationSeconds,
-                            isChinese = isChinese,
-                        )
-                    }
-                    WorkLine(
-                        title = summaryTitle,
-                        isFailed = resolvedOutcome == CascadeDisplayItem.EvidenceGroupOutcome.FAILED,
-                        isOpen = isSummaryExpanded,
-                        onClick = when {
-                            canExpandActions -> onToggle
-                            canExpandRow -> onTogglePlan
-                            else -> null
-                        },
-                        modifier = Modifier.testTag("row-worked-for-${item.id}"),
+                    "row-running-step-${item.id}"
+                }
+                val liveChevron = if (canOpen) {
+                    if (isOpen) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT
+                } else {
+                    null
+                }
+                val offlineLabel = offlineReconnectingLabel?.trim()?.takeIf { it.isNotEmpty() }
+                if (offlineLabel != null) {
+                    LiveTurnRunningLine(
+                        title = offlineLabel,
+                        showClock = false,
+                        animated = !isVerificationMode,
+                        offlineStatusSubtitle = offlineStatusSubtitle,
+                        onClick = if (canOpen) onToggle else null,
+                        chevron = liveChevron,
+                        modifier = Modifier.testTag(rowTag),
+                    )
+                } else {
+                    val liveDisplay = runningStepTitle(
+                        step = currentStep,
+                        focus = trimmedFocus ?: activePlanTitle,
+                        workspacePath = workspacePath,
+                        isChinese = isChinese,
+                    )
+                    LiveTurnRunningLine(
+                        title = if (isOpen && trimmedFocus == null) {
+                            tr("Working…", "执行中…")
+                        } else liveDisplay.title,
+                        turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
+                        staticElapsedFallback = staticElapsedFallback,
+                        showClock = true,
+                        animated = !isVerificationMode,
+                        titleIsPath = liveDisplay.titleIsPath,
+                        onClick = if (canOpen) onToggle else null,
+                        chevron = liveChevron,
+                        modifier = Modifier.testTag(rowTag),
                     )
                 }
+            } else {
+                val summaryTitle = remember(item, resolvedOutcome, baseDurationSeconds, isChinese) {
+                    item.formatFoldTitle(
+                        resolvedOutcome = resolvedOutcome,
+                        overrideSeconds = baseDurationSeconds,
+                        isChinese = isChinese,
+                    )
+                }
+                WorkLine(
+                    title = summaryTitle,
+                    isFailed = resolvedOutcome == CascadeDisplayItem.EvidenceGroupOutcome.FAILED,
+                    isOpen = isOpen,
+                    onClick = if (canOpen) onToggle else null,
+                    modifier = Modifier.testTag("row-worked-for-${item.id}"),
+                )
             }
         }
 
-        if (!isRunning && plan != null) {
+        if (plan != null) {
             AnimatedVisibility(
-                visible = isSummaryExpanded || planExpanded,
+                visible = isOpen,
                 enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
                 exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
             ) {
-                FinishedStepPlan(
+                StepPlanList(
                     plan = plan,
                     groupId = item.id,
+                    isRunning = isRunning,
+                    isAnimated = !isVerificationMode,
                     onOpenPlanReview = onOpenPlanReview,
                     // The rail goes on 6 below; without one the next message is 16 away.
                     modifier = Modifier.padding(bottom = if (canExpandActions) 6.dp else ChatRowSpacingPolicy.MESSAGE_DP.dp),
@@ -3137,61 +3121,16 @@ internal fun EvidenceStepVirtualizedRow(
     }
 }
 
+/**
+ * The to-do list (`update_steps`) of a turn, as it opens with its work: no box, a mark and a line of text for each item.
+ * In a turn that is over, an item that was in progress is one that isn't done.
+ */
 @Composable
-private fun StepPlanStatusIcon(
-    status: StepPlanStatus,
-    isLive: Boolean,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    when (status) {
-        StepPlanStatus.DONE -> {
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .border(width = 1.4.dp, color = colors.inkMuted, shape = CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = tr("Done", "已完成"),
-                    tint = colors.inkMuted,
-                    modifier = Modifier.size(10.dp),
-                )
-            }
-        }
-        StepPlanStatus.IN_PROGRESS -> {
-            PocketIonBrandRingSpinner(
-                size = 16.dp,
-                strokeWidth = 1.8.dp,
-                tint = colors.inkReading,
-                trackColor = colors.inkMuted.copy(alpha = 0.28f),
-                animated = isLive,
-            )
-        }
-        StepPlanStatus.FAILED -> {
-            Icon(
-                imageVector = Icons.Rounded.ErrorOutline,
-                contentDescription = tr("Failed", "失败"),
-                tint = colors.statusError,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> {
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .border(width = 1.4.dp, color = colors.inkMuted, shape = CircleShape),
-            )
-        }
-    }
-}
-
-/** The plan of a finished turn, as it opens with the work line: no box, a mark and a line of text for each step. */
-@Composable
-private fun FinishedStepPlan(
+private fun StepPlanList(
     plan: StepPlanPayload,
     groupId: String,
+    isRunning: Boolean,
+    isAnimated: Boolean,
     onOpenPlanReview: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -3218,7 +3157,18 @@ private fun FinishedStepPlan(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FinishedStepPlanMark(status = stepItem.status)
+                val isCurrent = isRunning && stepItem.status == StepPlanStatus.IN_PROGRESS
+                if (isCurrent) {
+                    PocketIonBrandRingSpinner(
+                        size = StepPlanMarkSize,
+                        strokeWidth = 1.8.dp,
+                        tint = colors.inkReading,
+                        trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                        animated = isAnimated,
+                    )
+                } else {
+                    StepPlanMark(status = stepItem.status)
+                }
                 Text(
                     text = stepItem.title,
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -3234,6 +3184,7 @@ private fun FinishedStepPlan(
                     color = when {
                         stepItem.status == StepPlanStatus.FAILED -> colors.slotCoralText
                         isOver -> colors.inkMuted
+                        isCurrent -> colors.inkReading
                         else -> colors.inkBody
                     },
                     maxLines = 2,
@@ -3246,7 +3197,7 @@ private fun FinishedStepPlan(
 }
 
 @Composable
-private fun FinishedStepPlanMark(status: StepPlanStatus) {
+private fun StepPlanMark(status: StepPlanStatus) {
     val colors = LocalPocketIonStyle.current.colors
     when (status) {
         StepPlanStatus.DONE -> Box(
@@ -3268,7 +3219,6 @@ private fun FinishedStepPlanMark(status: StepPlanStatus) {
             tint = colors.slotCoralText,
             modifier = Modifier.size(StepPlanMarkSize),
         )
-        // The turn is over: a step that was in progress is one that isn't done.
         StepPlanStatus.IN_PROGRESS, StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> {
             val label = if (status == StepPlanStatus.SKIPPED) tr("Skipped", "已跳过") else tr("Not done", "未完成")
             Box(
@@ -3282,73 +3232,6 @@ private fun FinishedStepPlanMark(status: StepPlanStatus) {
 }
 
 private val StepPlanMarkSize = 15.dp
-
-/** The plan of the turn that is running, in its hairline box right above the live line. */
-@Composable
-private fun StepPlanCard(
-    plan: StepPlanPayload,
-    isAnimated: Boolean,
-    groupId: String,
-    onOpenPlanReview: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalPocketIonStyle.current.colors
-    val shape = RoundedCornerShape(14.dp)
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .then(
-                if (onOpenPlanReview != null) {
-                    Modifier.clickable(role = Role.Button, onClick = onOpenPlanReview)
-                } else {
-                    Modifier
-                },
-            )
-            .testTag("card-step-plan-$groupId"),
-        shape = shape,
-        color = Color.Transparent,
-        border = BorderStroke(Dp.Hairline, colors.cardBorder),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            plan.steps.forEach { stepItem ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    StepPlanStatusIcon(status = stepItem.status, isLive = isAnimated)
-                    Text(
-                        text = stepItem.title,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                            textDecoration = if (stepItem.status == StepPlanStatus.SKIPPED) {
-                                TextDecoration.LineThrough
-                            } else {
-                                TextDecoration.None
-                            },
-                        ),
-                        color = when (stepItem.status) {
-                            StepPlanStatus.IN_PROGRESS -> colors.inkReading
-                            StepPlanStatus.FAILED -> colors.statusError
-                            StepPlanStatus.DONE, StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> colors.inkMuted
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // PocketIon UE v3 Simple — Unified Approval Panel & Command Code Well
