@@ -5,6 +5,7 @@ import SwiftUI
 private enum HeaderGlyph {
     static let close: CGFloat = 17
     static let back: CGFloat = 20
+    static let action: CGFloat = PocketIonSpec.Icon.row
     static let weight: Font.Weight = .semibold
 }
 
@@ -33,17 +34,7 @@ struct PocketIonSheetTitleHeader: View {
             titles
 
             if let action {
-                PocketIonSheetNestedPillButton(
-                    action.title,
-                    foregroundColor: action.isEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted,
-                    textStyle: .calloutSemibold,
-                    maxPointSize: headerButtonMaxPointSize,
-                    height: PocketIonPopupSpec.headerHeight,
-                    accessibilityIdentifier: identifiers.action,
-                    action: action.run
-                )
-                .disabled(!action.isEnabled)
-                .accessibilityShowsLargeContentViewer()
+                PocketIonSheetActionButton(action: action, identifier: identifiers.action)
             }
         }
         .frame(minHeight: PocketIonPopupSpec.headerHeight)
@@ -73,6 +64,46 @@ struct PocketIonSheetTitleHeader: View {
                     .lineLimit(1)
             }
         }
+    }
+}
+
+/// Words in a capsule, or a glyph in a circle.
+struct PocketIonSheetActionButton: View {
+    let action: PocketIonSheetAction
+    let identifier: String
+
+    private var ink: Color {
+        action.isEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted
+    }
+
+    var body: some View {
+        Group {
+            if let systemImage = action.systemImage {
+                PocketIonSheetNestedIconButton(
+                    systemImage: systemImage,
+                    diameter: PocketIonPopupSpec.headerHeight,
+                    iconSize: HeaderGlyph.action,
+                    iconWeight: HeaderGlyph.weight,
+                    iconTint: ink,
+                    isLoading: action.isLoading,
+                    accessibilityLabel: action.title,
+                    accessibilityIdentifier: identifier,
+                    action: action.run
+                )
+            } else {
+                PocketIonSheetNestedPillButton(
+                    action.title,
+                    foregroundColor: ink,
+                    textStyle: .calloutSemibold,
+                    maxPointSize: headerButtonMaxPointSize,
+                    height: PocketIonPopupSpec.headerHeight,
+                    accessibilityIdentifier: identifier,
+                    action: action.run
+                )
+            }
+        }
+        .disabled(!action.isEnabled || action.isLoading)
+        .accessibilityShowsLargeContentViewer()
     }
 }
 
@@ -232,7 +263,7 @@ struct PocketIonSheetSearchHeader: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle())
-        .accessibilityLabel(lang.t("Clear search", "清除搜索"))
+        .accessibilityLabel(PocketIonWords.clearSearch(lang))
         .accessibilityIdentifier(identifiers.searchClear)
     }
 }

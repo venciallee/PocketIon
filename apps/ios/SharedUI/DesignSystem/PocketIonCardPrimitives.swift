@@ -149,17 +149,23 @@ public struct PocketIonListRow<Trailing: View>: View {
 
     public var leading: PocketIonRowLeading?
     public var title: String
+    /// The title as it is drawn, in more than one colour or weight. `title` stays what is read aloud.
+    public var titleParts: AttributedString?
     public var titleColor: Color
     public var titleLines: Int
     /// Regular in a list to pick from: there only the picked one is semibold.
     public var titleWeight: Font.Weight
     public var subtitle: String?
+    /// The same for the second line.
+    public var subtitleParts: AttributedString?
     public var subtitleColor: Color
     public var subtitleIsMonospaced: Bool
     public var subtitleLineLimit: Int
     /// The dot of the state the second line starts with ("Needs review" is amber).
     public var subtitleDot: PocketIonAccentSlot?
     public var trailingValue: String?
+    /// How the value is read aloud: "5 hours ago" for "5h".
+    public var trailingValueSpoken: String?
     public var trailingValueStyle: PocketIonTypography.Style
     public var showsChevron: Bool
     /// The one that is picked: semibold, with a check at the right.
@@ -173,15 +179,18 @@ public struct PocketIonListRow<Trailing: View>: View {
     public init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleParts: AttributedString? = nil,
         titleColor: Color = AntigravityTheme.inkReading,
         titleLines: Int = 1,
         titleWeight: Font.Weight = .semibold,
         subtitle: String? = nil,
+        subtitleParts: AttributedString? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
         trailingValue: String? = nil,
+        trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
         isSelected: Bool = false,
@@ -192,15 +201,18 @@ public struct PocketIonListRow<Trailing: View>: View {
     ) {
         self.leading = leading
         self.title = title
+        self.titleParts = titleParts
         self.titleColor = titleColor
         self.titleLines = titleLines
         self.titleWeight = titleWeight
         self.subtitle = subtitle
+        self.subtitleParts = subtitleParts
         self.subtitleColor = subtitleColor
         self.subtitleIsMonospaced = subtitleIsMonospaced
         self.subtitleLineLimit = subtitleLineLimit
         self.subtitleDot = subtitleDot
         self.trailingValue = trailingValue
+        self.trailingValueSpoken = trailingValueSpoken
         self.trailingValueStyle = trailingValueStyle
         self.showsChevron = showsChevron
         self.isSelected = isSelected
@@ -225,6 +237,11 @@ public struct PocketIonListRow<Trailing: View>: View {
     /// In a sheet nothing is cut off at large text sizes: the lines wrap, and what stood at the right goes below.
     private var isStacked: Bool {
         isSheetRow && dynamicTypeSize.isAccessibilitySize
+    }
+
+    /// A title that would be cut beside the value gets the whole width, and the value goes below.
+    private var valueMayGoBelow: Bool {
+        isSheetRow && titleLines > 1 && trailingValue.map { !$0.isEmpty } == true
     }
 
     private var resolvedMinHeight: CGFloat {
@@ -259,9 +276,18 @@ public struct PocketIonListRow<Trailing: View>: View {
                 HStack(spacing: PocketIonSpacing.s6) { accessories }
                     .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
             } else {
-                texts
+                if valueMayGoBelow {
+                    PocketIonRowValueLayout {
+                        texts
+                        trailingValueText
+                        // Only measured: whether the whole title fits beside the value.
+                        texts(titleLimit: nil).hidden()
+                    }
+                } else {
+                    texts
+                }
                 HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
-                    trailingValueText
+                    if !valueMayGoBelow { trailingValueText }
                     accessories
                 }
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
@@ -277,14 +303,18 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var texts: some View {
+        texts(titleLimit: isStacked ? nil : titleLines)
+    }
+
+    private func texts(titleLimit: Int?) -> some View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-            Text(title)
+            text(title, drawn: isDisabled ? titleParts?.withoutColors : titleParts)
                 .pocketIonFont(
                     isSelected || titleWeight != .regular ? .calloutSemibold : .callout,
                     maxPointSize: isSheetRow ? nil : 20
                 )
                 .foregroundStyle(isDisabled ? AntigravityTheme.inkMuted : titleColor)
-                .lineLimit(isStacked ? nil : titleLines)
+                .lineLimit(titleLimit)
                 .multilineTextAlignment(.leading)
                 .truncationMode(.tail)
 
@@ -294,7 +324,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                         PocketIonStatusDot(slot: subtitleDot, diameter: PocketIonRowDot.diameter)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + PocketIonRowDot.aboveBaseline }
                     }
-                    Text(subtitle)
+                    text(subtitle, drawn: subtitleParts)
                         .pocketIonFont(
                             subtitleIsMonospaced ? .monoSmall : .footnote,
                             maxPointSize: isSheetRow ? nil : 16
@@ -311,6 +341,15 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     @ViewBuilder
+    private func text(_ text: String, drawn parts: AttributedString?) -> some View {
+        if let parts {
+            Text(parts).accessibilityLabel(text)
+        } else {
+            Text(text)
+        }
+    }
+
+    @ViewBuilder
     private var trailingValueText: some View {
         if let trailingValue, !trailingValue.isEmpty {
             Text(trailingValue)
@@ -318,8 +357,10 @@ public struct PocketIonListRow<Trailing: View>: View {
                     isSheetRow && trailingValueStyle == .subhead ? .footnote : trailingValueStyle,
                     maxPointSize: isSheetRow ? nil : 18
                 )
+                .monospacedDigit()
                 .foregroundStyle(isDisabled ? AntigravityTheme.inkMuted : AntigravityTheme.inkSecondary)
                 .lineLimit(1)
+                .accessibilityLabel(trailingValueSpoken ?? trailingValue)
         }
     }
 
@@ -400,15 +441,18 @@ public extension PocketIonListRow where Trailing == EmptyView {
     init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleParts: AttributedString? = nil,
         titleColor: Color = AntigravityTheme.inkReading,
         titleLines: Int = 1,
         titleWeight: Font.Weight = .semibold,
         subtitle: String? = nil,
+        subtitleParts: AttributedString? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
         trailingValue: String? = nil,
+        trailingValueSpoken: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
         isSelected: Bool = false,
@@ -419,15 +463,18 @@ public extension PocketIonListRow where Trailing == EmptyView {
         self.init(
             leading: leading,
             title: title,
+            titleParts: titleParts,
             titleColor: titleColor,
             titleLines: titleLines,
             titleWeight: titleWeight,
             subtitle: subtitle,
+            subtitleParts: subtitleParts,
             subtitleColor: subtitleColor,
             subtitleIsMonospaced: subtitleIsMonospaced,
             subtitleLineLimit: subtitleLineLimit,
             subtitleDot: subtitleDot,
             trailingValue: trailingValue,
+            trailingValueSpoken: trailingValueSpoken,
             trailingValueStyle: trailingValueStyle,
             showsChevron: showsChevron,
             isSelected: isSelected,

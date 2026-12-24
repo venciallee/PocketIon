@@ -63,15 +63,27 @@ public struct PocketIonSheetHeader {
     }
 }
 
-/// The one thing at the right of the header.
+/// The one thing at the right of the header, or the one button under an empty list.
 public struct PocketIonSheetAction {
     let title: String
+    /// A round glyph in place of the words, which are then only read aloud.
+    let systemImage: String?
     let isEnabled: Bool
+    /// The ring in place of the glyph.
+    let isLoading: Bool
     let run: () -> Void
 
-    public init(_ title: String, isEnabled: Bool = true, run: @escaping () -> Void) {
+    public init(
+        _ title: String,
+        systemImage: String? = nil,
+        isEnabled: Bool = true,
+        isLoading: Bool = false,
+        run: @escaping () -> Void
+    ) {
         self.title = title
+        self.systemImage = systemImage
         self.isEnabled = isEnabled
+        self.isLoading = isLoading
         self.run = run
     }
 }
@@ -81,15 +93,16 @@ public enum PocketIonSheetState {
     /// Only for the network, and only when nothing is stored.
     case loading
     case content
-    /// What will be here, in one line.
-    case empty(title: String, message: String)
+    /// What will be here, in one line. A search that found nothing offers to clear it.
+    case empty(title: String, message: String, action: PocketIonSheetAction? = nil)
     /// What failed, why, and one button.
     case failed(title: String, message: String, retry: () -> Void)
 
     struct Message {
         let title: String
         let text: String
-        let retry: (() -> Void)?
+        var retry: (() -> Void)?
+        var action: PocketIonSheetAction?
     }
 
     var isLoading: Bool {
@@ -100,7 +113,7 @@ public enum PocketIonSheetState {
     var message: Message? {
         switch self {
         case .loading, .content: nil
-        case .empty(let title, let message): Message(title: title, text: message, retry: nil)
+        case .empty(let title, let message, let action): Message(title: title, text: message, action: action)
         case .failed(let title, let message, let retry): Message(title: title, text: message, retry: retry)
         }
     }
@@ -126,6 +139,7 @@ public struct PocketIonSheetIdentifiers: Sendable {
     public var list: String
     public var skeleton: String
     public var empty: String
+    public var emptyAction: String
     public var failed: String
     public var retry: String
     public var lastRow: String
@@ -143,6 +157,7 @@ public struct PocketIonSheetIdentifiers: Sendable {
         list: String = "sheet-list",
         skeleton: String = "sheet-skeleton",
         empty: String = "sheet-empty",
+        emptyAction: String = "btn-sheet-empty-action",
         failed: String = "sheet-failed",
         retry: String = "btn-sheet-retry",
         lastRow: String = "sheet-last-row",
@@ -159,6 +174,7 @@ public struct PocketIonSheetIdentifiers: Sendable {
         self.list = list
         self.skeleton = skeleton
         self.empty = empty
+        self.emptyAction = emptyAction
         self.failed = failed
         self.retry = retry
         self.lastRow = lastRow

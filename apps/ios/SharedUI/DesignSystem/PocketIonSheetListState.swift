@@ -3,16 +3,17 @@ import AntigravityData
 // From what the shared rule decided (`SheetListState`) to the places of a sheet.
 
 public extension PocketIonSheetState {
-    /// `empty`: what will be in this list, for when there is nothing.
+    /// `empty`: what will be in this list, for when there is nothing. `emptyAction`: what to do about it.
     init(
         _ body: SheetListState.Body,
         empty: (title: String, message: String),
+        emptyAction: PocketIonSheetAction? = nil,
         retry: @escaping () -> Void
     ) {
         self = switch body {
         case .loading: .loading
         case .content: .content
-        case .empty: .empty(title: empty.title, message: empty.message)
+        case .empty: .empty(title: empty.title, message: empty.message, action: emptyAction)
         case .failed(let title, let message): .failed(title: title, message: message, retry: retry)
         }
     }

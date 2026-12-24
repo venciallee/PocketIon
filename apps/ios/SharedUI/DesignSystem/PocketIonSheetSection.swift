@@ -66,6 +66,12 @@ public extension View {
             .pocketIonSheetRowLine(hasIcon: hasIcon, isHidden: !hasLine)
     }
 
+    /// For the rows of a list that a search narrows: they fade, and the ones that stay jump to their place. Rows that
+    /// travel under the fingers of someone who types are hard to follow, so this doesn't wait for Reduce Motion.
+    func pocketIonSheetRowFades() -> some View {
+        transition(.opacity.animation(.easeOut(duration: PocketIonPopupSpec.contentFade)))
+    }
+
     /// The line sits on top of the row above. The one of the first row is outside the box, which cuts it off, so there is
     /// no first or last row to know about, and a long list can stay lazy.
     internal func pocketIonSheetRowLine(hasIcon: Bool, isHidden: Bool = false) -> some View {
@@ -98,18 +104,22 @@ public struct PocketIonSheetSkeleton: View {
     /// What is loading, for VoiceOver: "artifacts" · "产物".
     private let what: String
     private let tabs: Bool
+    private let titleText: String?
     private let sectionTitle: Bool
     private let showsIcon: Bool
     private let showsSecondLine: Bool
 
+    /// - Parameter titleText: a title that is known before the rows are. `sectionTitle` draws a bar for one that isn't.
     public init(
         _ what: String = "",
+        titleText: String? = nil,
         tabs: Bool = false,
         sectionTitle: Bool = false,
         showsIcon: Bool = true,
         showsSecondLine: Bool = true
     ) {
         self.what = what
+        self.titleText = titleText
         self.tabs = tabs
         self.sectionTitle = sectionTitle
         self.showsIcon = showsIcon
@@ -133,7 +143,10 @@ public struct PocketIonSheetSkeleton: View {
             }
 
             VStack(alignment: .leading, spacing: PocketIonPopupSpec.underTitle) {
-                if sectionTitle {
+                if let titleText {
+                    PocketIonSectionEyebrow(titleText)
+                        .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
+                } else if sectionTitle {
                     PocketIonSkeletonBar(width: Bar.titleWidth, height: Bar.titleHeight, cornerRadius: Bar.titleCorner)
                         .frame(minHeight: PocketIonTypography.Style.eyebrow.lineHeight)
                 }
@@ -162,7 +175,7 @@ public struct PocketIonSheetSkeleton: View {
 
 // MARK: - Empty and failed
 
-/// In the middle of the free space: what is or isn't here, and Retry if something failed.
+/// In the middle of the free space: what is or isn't here, and one button: Retry if something failed.
 struct PocketIonSheetMessage: View {
     @Environment(\.appLanguage) private var lang
 
@@ -179,9 +192,9 @@ struct PocketIonSheetMessage: View {
                 style: .plain,
                 title: message.title,
                 message: message.text,
-                actionTitle: message.retry == nil ? nil : PocketIonWords.retry(lang),
-                actionIdentifier: identifiers.retry,
-                onAction: message.retry.map { action in { retry(action) } }
+                actionTitle: message.retry == nil ? message.action?.title : PocketIonWords.retry(lang),
+                actionIdentifier: message.retry == nil ? identifiers.emptyAction : identifiers.retry,
+                onAction: message.retry.map { action in { retry(action) } } ?? message.action?.run
             )
             .padding(.horizontal, PocketIonPopupSpec.edge)
             .padding(.bottom, Self.underText)
@@ -265,17 +278,30 @@ struct PocketIonSheetPinned<Content: View>: View {
 /// The one button at the bottom of a sheet. For a switch, pin a `PocketIonSheetSection` with one row instead.
 public struct PocketIonSheetPinnedButton: View {
     private let title: String
+    private let systemImage: String?
     private let accessibilityIdentifier: String?
     private let action: () -> Void
 
-    public init(_ title: String, accessibilityIdentifier: String? = nil, action: @escaping () -> Void) {
+    public init(
+        _ title: String,
+        systemImage: String? = nil,
+        accessibilityIdentifier: String? = nil,
+        action: @escaping () -> Void
+    ) {
         self.title = title
+        self.systemImage = systemImage
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        PocketIonSheetInkButton(title: title, size: .full, identifier: accessibilityIdentifier, action: action)
+        PocketIonSheetInkButton(
+            title: title,
+            systemImage: systemImage,
+            size: .full,
+            identifier: accessibilityIdentifier,
+            action: action
+        )
     }
 }
 
@@ -316,6 +342,7 @@ struct PocketIonSheetInkButton: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let title: String
+    var systemImage: String?
     let size: Size
     var identifier: String?
     let action: () -> Void
@@ -325,16 +352,23 @@ struct PocketIonSheetInkButton: View {
             AntigravityHaptics.selection()
             action()
         } label: {
-            Text(title)
-                .pocketIonFont(size.style)
-                .fontWeight(size == .row ? .medium : nil)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, size.sides)
-                .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
-                .background(AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-                .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                .contentShape(Rectangle())
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: PocketIonSpec.Icon.bar, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .pocketIonFont(size.style)
+                    .fontWeight(size == .row ? .medium : nil)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .padding(.horizontal, size.sides)
+            .frame(maxWidth: size == .full ? .infinity : nil, minHeight: size.height)
+            .background(AntigravityTheme.inkReading.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
+            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+            .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle())
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: identifier))
