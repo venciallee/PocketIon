@@ -123,7 +123,7 @@ fun HomeBranchPickerSheet(
         cacheKey in workspaceState.loadingRepoBranchKeys
     val isRefreshingInBackground = !isCloudProject &&
         cacheKey in workspaceState.refreshingRepoBranchKeys
-    val branchLoadError = if (isCloudProject) null else workspaceState.repoBranchErrorByKey[cacheKey]
+    val branchLoadError = if (isCloudProject) null else workspaceState.repoBranchFailureByKey[cacheKey]
 
     var searchQuery by rememberSaveable(project.id) { mutableStateOf("") }
     var createNewWorktree by rememberSaveable(project.id) { mutableStateOf(initialCreateNewWorktree) }

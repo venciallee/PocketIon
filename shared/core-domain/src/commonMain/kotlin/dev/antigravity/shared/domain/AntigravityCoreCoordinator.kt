@@ -12566,7 +12566,7 @@ public class AntigravityCoreCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                // Errors are captured in workspaceStore.state.repoBranchErrorByKey.
+                // Errors are captured in workspaceStore.state.repoBranchFailureByKey.
             }
             while (isActive) {
                 delay(intervalMs)
