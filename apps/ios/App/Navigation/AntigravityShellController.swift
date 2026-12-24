@@ -1583,6 +1583,8 @@ public struct AntigravityRootContainerView: View {
             AntigravityWelcomeView(store: store, initialShowConnectSheet: true)
         case .globalSearch:
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)
+        case .sidebarPinned, .sidebarOffline:
+            AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
         case .conversationOverview:
             ConversationOverviewSheetView(store: store)
         case .modelUsage:

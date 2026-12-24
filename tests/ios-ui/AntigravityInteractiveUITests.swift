@@ -273,6 +273,23 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
+    /// Read and done, the newest first: "Pinned Task 1".
+    func seedPinnedSessions(count: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        for idx in 1...max(1, count) {
+            let modified = String(format: "2026-11-10T08:%02d:00.000000000Z", max(1, 45 - idx))
+            summariesMap["cid-pinned-\(idx)"] = [
+                "summary": "Pinned Task \(idx)",
+                "stepCount": 2,
+                "status": "CASCADE_RUN_STATUS_DONE",
+                "lastModifiedTime": modified,
+                "annotations": ["pinned": true, "lastUserViewTime": "2026-11-11T08:00:00.000000Z"],
+                "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+            ]
+        }
+    }
+
     private var streamedTailByCascadeId: [String: Int] = [:]
     /// One turn that has run for 900 steps, with a to-do list. The live stream carries only the steps that were
     /// asked for, else its end, as a real Desktop does; the message that started it is far above.
@@ -2021,6 +2038,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let reviewRow = app.buttons["drawer-conv-cid-sample-review"]
         XCTAssertTrue(reviewRow.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["sidebar-section-pinned"].exists, "Nothing pinned: no title for it")
 
         performSwipeCloseDrawer(in: app)
         XCTAssertTrue(
@@ -2307,9 +2325,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(pinnedHeader.waitForExistence(timeout: 8), "Pinned section header must exist in sidebar drawer")
         XCTAssertTrue(pinnedToggle.waitForExistence(timeout: 4), "Pinned section must expose collapse/expand chevron toggle")
         XCTAssertTrue(pinnedConvRow.waitForExistence(timeout: 4), "Pinned section must default to expanded")
-        XCTAssertFalse(pinnedCollapsedBadge.exists, "Collapsed count badge must be hidden while Pinned is expanded")
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "The title keeps its number while Pinned is expanded")
 
-        // Tap chevron toggle -> collapses Pinned section and shows count badge
+        // Tap chevron toggle -> collapses Pinned section, the number stays
         pinnedToggle.tap()
         XCTAssertTrue(
             waitForNonExistence(pinnedConvRow, timeout: 4),
@@ -2317,7 +2335,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must display entry count badge"
+            "Collapsed Pinned header must keep its number"
         )
 
         // Tap chevron toggle again -> expands Pinned section back
@@ -2326,10 +2344,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             pinnedConvRow.waitForExistence(timeout: 4),
             "Tapping Pinned collapse toggle a second time must expand pinned conversation rows back"
         )
-        XCTAssertTrue(
-            waitForNonExistence(pinnedCollapsedBadge, timeout: 4),
-            "Expanding Pinned section must hide the collapsed count badge"
-        )
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "Expanding Pinned must keep the number of the title")
 
         // Tap Pinned section header directly -> also collapses and expands cleanly
         pinnedHeader.tap()
@@ -2339,7 +2354,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must show count badge after tapping header"
+            "Collapsed Pinned header must keep its number after tapping header"
         )
 
         pinnedHeader.tap()
