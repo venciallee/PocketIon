@@ -6590,9 +6590,7 @@ internal fun DrawerConversationTrailingIndicator(
             summary.status == CortexStepStatus.BLOCKED -> {
             PocketIonBrandMark(
                 size = style.iconSizes.badge + style.spacing.s2,
-                tint = colors.inkReading,
                 status = PocketIonBrandMarkStatus.NEEDS_YOU,
-                dotKnockoutColor = colors.surfaceSubtleBox,
             )
         }
 

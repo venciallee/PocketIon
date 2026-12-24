@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -32,13 +33,17 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
+import dev.antigravity.android.core.ui.components.brandMarkStatus
+import dev.antigravity.android.core.ui.components.dotColor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.pairing.WelcomeAndPairingScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EsddVerifySceneCase
+import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -83,23 +88,75 @@ class BrandMarkAndTileUiTest {
         assertTrue("$what: expected #%08X, was #%08X".format(wanted, actual), near)
     }
 
+    private fun assertRingAndPrompt(colors: AntigravityExtendedColors, picture: Bitmap) {
+        assertColor("bottom left", colors.brandRingStops.first().second, picture.at(6.2f, 17.8f))
+        assertColor("beside the gap", colors.brandRingStops.last().second, picture.at(19.43f, 8.53f), tolerance = 24)
+        assertColor("the prompt", colors.inkReading, picture.at(14f, 14.7f))
+    }
+
     @Test
     fun theRingIsBlueAndGoldAndThePromptIsInk() {
-        val colors = AntigravityDesignTokens.extendedColors(darkTheme = false)
-        show { PocketIonBrandMark(size = 240.dp, tint = colors.inkReading, ringStops = colors.brandRingStops) }
+        show { PocketIonBrandMark(size = 240.dp) }
         val picture = picture()
-        assertColor("bottom left", colors.brandRingStops.first().second, picture.at(6.2f, 17.8f))
+        assertRingAndPrompt(AntigravityDesignTokens.extendedColors(darkTheme = false), picture)
         // The middle of the gradient, halfway between the stops at 0.35 and 0.66.
         assertColor("top left", Color(0xFF467BF2), picture.at(6.2f, 6.2f), tolerance = 12)
-        assertColor("beside the gap", colors.brandRingStops.last().second, picture.at(19.43f, 8.53f), tolerance = 24)
         assertColor("the gap", PAGE, picture.at(17.8f, 6.2f))
-        assertColor("the prompt", colors.inkReading, picture.at(14f, 14.7f))
+    }
+
+    @Test
+    fun inDarkTheMarkHasTheDarkColours() {
+        show(dark = true) { PocketIonBrandMark(size = 240.dp) }
+        assertRingAndPrompt(AntigravityDesignTokens.extendedColors(darkTheme = true), picture())
+    }
+
+    private fun assertDots(dark: Boolean) {
+        val colors = AntigravityDesignTokens.extendedColors(darkTheme = dark)
+        val dots = mapOf(
+            PocketIonBrandMarkStatus.NONE to PAGE,
+            PocketIonBrandMarkStatus.NEEDS_YOU to colors.slotAmber,
+            PocketIonBrandMarkStatus.FAILED to colors.slotCoral,
+            PocketIonBrandMarkStatus.UNREAD to colors.slotEmerald,
+        )
+        assertEquals(PocketIonBrandMarkStatus.entries.toSet(), dots.keys)
+        var status by mutableStateOf(PocketIonBrandMarkStatus.NONE)
+        show(dark = dark) { PocketIonBrandMark(size = 240.dp, status = status) }
+        for ((shown, dot) in dots) {
+            composeRule.runOnIdle { status = shown }
+            val picture = picture()
+            assertRingAndPrompt(colors, picture)
+            assertColor("the dot of $shown", dot, picture.at(UeSpec.Mark.DOT_X, UeSpec.Mark.DOT_Y))
+            // 0.4 past its edge on each side of the gap and on the outside: nothing is cut out round it.
+            for ((x, y) in listOf(19.35f to 5.54f, 17.05f to 3.24f, 15.43f to 7.16f)) {
+                assertColor("beside the dot of $shown, $x, $y", PAGE, picture.at(x, y))
+            }
+        }
+    }
+
+    @Test
+    fun onlyTheDotTellsTheState() = assertDots(dark = false)
+
+    @Test
+    fun onlyTheDotTellsTheStateInDark() = assertDots(dark = true)
+
+    @Test
+    fun aStateOfAConversationHasTheDotOfItsColour() {
+        val colors = AntigravityDesignTokens.extendedColors(darkTheme = true)
+        for (state in UeConversationState.entries) {
+            val expected = when (state.accent) {
+                UeConversationState.Accent.AMBER -> colors.slotAmber
+                UeConversationState.Accent.CORAL -> colors.slotCoral
+                UeConversationState.Accent.EMERALD -> colors.slotEmerald
+                null -> null
+            }
+            assertEquals("$state", expected, state.brandMarkStatus.dotColor(colors))
+        }
     }
 
     @Test
     fun withoutStopsTheMarkHasOneColour() {
         val tint = Color(0xFF55585F)
-        show { PocketIonBrandMark(size = 240.dp, tint = tint) }
+        show { PocketIonBrandMark(size = 240.dp, tint = tint, ringStops = null) }
         val picture = picture()
         for ((x, y) in listOf(6.2f to 17.8f, 6.2f to 6.2f, 19.43f to 8.53f, 14f to 14.7f)) {
             assertColor("$x, $y", tint, picture.at(x, y))
