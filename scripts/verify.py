@@ -61,6 +61,7 @@ ANDROID_GRADLE_TASKS = [
 PY_COMPILE_FILES = [
     "scripts/verify.py",
     "scripts/release_version.py",
+    "scripts/macos_queue.py",
     "scripts/sync-antigravity-docs.py",
     "scripts/sync-upstream-rpc-catalog.py",
     "scripts/run-doc-sync-agent.py",
@@ -469,6 +470,19 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 command="python3 scripts/xcode_cloud.py --self-test",
                 summary="xcode_cloud.py --self-test failed",
                 tail_log=filter_noise_lines(xc_out)[-args.tail_lines :],
+            )
+
+    macos_queue_path = SCRIPTS_DIR / "macos_queue.py"
+    if macos_queue_path.exists():
+        mq_rc, mq_out = run_subprocess([sys.executable, str(macos_queue_path), "--self-test"])
+        if mq_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 scripts/macos_queue.py --self-test",
+                summary="macos_queue.py --self-test failed",
+                tail_log=filter_noise_lines(mq_out)[-args.tail_lines :],
             )
 
     ai_doc_review_path = SCRIPTS_DIR / "ai_doc_review.py"
