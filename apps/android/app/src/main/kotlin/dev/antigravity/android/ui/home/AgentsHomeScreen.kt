@@ -230,6 +230,8 @@ import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.domain.defaultProject
+import dev.antigravity.shared.domain.isListMissing
+import dev.antigravity.shared.domain.isReloadingLists
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
@@ -511,7 +513,7 @@ fun AgentsHomeScreen(
             try {
                 if (isHostOnline) {
                     coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
                 } else {
                     coordinator.reconnectNow()
                 }
@@ -524,6 +526,9 @@ fun AgentsHomeScreen(
             }
         }
     }
+
+    val isConversationListMissing = !coordinator.isVerificationMode &&
+        syncState.isListMissing(scope = hostScope, scopeState = activeTargetSyncState, connection = connectionState)
 
     fun appendSyncSuffix(base: String): String {
         if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
@@ -2044,7 +2049,10 @@ fun AgentsHomeScreen(
                                                         onClick = {
                                                             scope.launch {
                                                                 try {
-                                                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                                                                    coordinator.refreshWorkspacesAndSummaries(
+                                                                        skipRelayListRefresh = true,
+                                                                        userInitiated = true,
+                                                                    )
                                                                 } catch (e: CancellationException) {
                                                                     throw e
                                                                 } catch (_: Throwable) {
@@ -2063,6 +2071,12 @@ fun AgentsHomeScreen(
                                                     }
                                                 }
                                             }
+                                        } else if (isConversationListMissing) {
+                                            MissingConversationListNotice(
+                                                isReloading = syncState.isReloadingLists(hostScope),
+                                                onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                            )
                                         }
 
                                     }
@@ -2246,6 +2260,7 @@ fun AgentsHomeScreen(
                                                         coordinator.refreshWorkspacesAndSummaries(
                                                             hostScope = hostScope,
                                                             skipRelayListRefresh = false,
+                                                            userInitiated = true,
                                                         )
                                                     } catch (e: CancellationException) {
                                                         throw e
@@ -4430,7 +4445,7 @@ fun AgentsSidebarDrawerContent(
             isPullRefreshing = true
             try {
                 if (connectionState.isConnected || connectionState.isCloudOnline) {
-                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = false)
+                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = false, userInitiated = true)
                 } else {
                     coordinator.reconnectNow()
                 }
@@ -5111,6 +5126,21 @@ fun AgentsSidebarDrawerContent(
             } else {
                 unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
             }
+
+        // Outside the list, whose item indexes drive the sticky headers.
+        if (!coordinator.isVerificationMode &&
+            syncState.isListMissing(
+                scope = hostScope,
+                scopeState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode),
+                connection = connectionState,
+            )
+        ) {
+            MissingConversationListNotice(
+                isReloading = syncState.isReloadingLists(hostScope),
+                onRetry = { scope.launch { coordinator.reloadMissingConversationList(hostScope) } },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
 
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,

@@ -143,9 +143,12 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         do {
             let kmpScope = KmpModelConverters.toKmpHostScope(hostScope)
             if let stage = DrawerRefreshContext.stage {
-                let result = try await coordinator.traceScopedRefresh(hostScope: kmpScope, skipRelayListRefresh: skipRelayListRefresh, onStage: { event in
-                    stage(event)
-                })
+                let result = try await coordinator.traceScopedRefresh(
+                    hostScope: kmpScope,
+                    skipRelayListRefresh: skipRelayListRefresh,
+                    userInitiated: DrawerRefreshContext.isUserInitiated,
+                    onStage: { event in stage(event) }
+                )
                 return KmpModelConverters.toSwiftFederatedSync(result)
             }
             let result = try await coordinator.refreshWorkspacesAndSummaries(
@@ -154,7 +157,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 forceInvalidateTargetCache: false,
                 awaitLocalProjectIndex: false,
                 includeJetboxSnapshot: nil,
-                persistShardsAsync: false
+                persistShardsAsync: false,
+                userInitiated: DrawerRefreshContext.isUserInitiated
             )
             return KmpModelConverters.toSwiftFederatedSync(result)
         } catch {
@@ -911,6 +915,28 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             continuation.onTermination = { _ in
                 task.cancel()
             }
+        }
+    }
+
+    public var failedConversationListHostKeys: Set<String> {
+        Set(coordinator.syncState.value.failedListStartedAtByHostKey.keys)
+    }
+
+    public func failedConversationListUpdatesStream() -> AsyncStream<Set<String>> {
+        AsyncStream { continuation in
+            let task = Task.detached(priority: .userInitiated) { [self] in
+                var lastYielded: Set<String>?
+                for await syncState in self.coordinator.syncState {
+                    if Task.isCancelled { break }
+                    let hostKeys = Set(syncState.failedListStartedAtByHostKey.keys)
+                    if hostKeys != lastYielded {
+                        lastYielded = hostKeys
+                        continuation.yield(hostKeys)
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 

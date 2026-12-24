@@ -7,7 +7,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -160,6 +163,13 @@ public data class HeartbeatLearningBucketState(
     public val consecutiveValidIdleFailures: Int = 0,
     public val totalLearningSuccesses: Int = 0,
     public val totalLearningFailures: Int = 0,
+)
+
+public data class HostSignsOfLife(
+    /** When the host last answered anything itself, or 0. */
+    public val lastAnswerAtMs: Long,
+    /** Changes when the network path does, which makes earlier silence say nothing any more. */
+    public val connectionGeneration: Long,
 )
 
 public data class HostArbitrationSnapshot(
@@ -481,7 +491,8 @@ public class SmartHeartbeatCoordinator(
      * Evidence Class 2: Valid Relay `ListInstances` control-plane result.
      * Updates Relay topology freshness and registry status ONLY — never updates target Desktop
      * E2E proof (`lastRealTargetSuccessMs`), never clears per-host `Retry-After`, and never clears
-     * a `NOT_RESPONDING` host without real target E2E proof.
+     * a `NOT_RESPONDING` host without real target E2E proof. A host seen leaving and returning may
+     * be tried once before its pause is over.
      */
     public fun recordRelayListEvidence(
         generation: Long = currentGeneration,
@@ -499,9 +510,16 @@ public class SmartHeartbeatCoordinator(
             for (rawId in reachableHostIds) {
                 val id = normalizeHostId(rawId) ?: continue
                 val existing = updatedHosts[id] ?: newHostEntry(id)
+                // A host that was gone and has connected again earns one early attempt. This is no
+                // proof that it answers, so only a real answer closes the circuit.
+                val mayTryEarly = existing.lastRelayListReportedReachable == false &&
+                    existing.circuitState == HostCircuitState.CIRCUIT_OPEN
                 updatedHosts[id] = existing.copy(
                     lastRelayListReportedReachable = true,
                     lastRelayListObservedAtMs = nowMs,
+                    circuitState = if (mayTryEarly) HostCircuitState.HALF_OPEN else existing.circuitState,
+                    circuitOpenUntilMs = if (mayTryEarly) nowMs else existing.circuitOpenUntilMs,
+                    halfOpenProbeInFlight = existing.halfOpenProbeInFlight && !mayTryEarly,
                 )
             }
             for (rawId in unreachableHostIds) {
@@ -1068,6 +1086,17 @@ public class SmartHeartbeatCoordinator(
             if (lastSuccessMs > failureStartedAtMs) return false
         }
         return true
+    }
+
+    /** Emits whenever [hostId] really answers, and whenever the phone starts over on a fresh connection. */
+    public fun signsOfLife(hostId: String): Flow<HostSignsOfLife> {
+        val cleanId = normalizeHostId(hostId)
+        return state.map { snapshot ->
+            HostSignsOfLife(
+                lastAnswerAtMs = cleanId?.let { snapshot.hostsById[it]?.lastRealTargetSuccessMs } ?: 0L,
+                connectionGeneration = snapshot.generation,
+            )
+        }.distinctUntilChanged()
     }
 
     public fun currentEvidenceSeq(hostId: String): Long {

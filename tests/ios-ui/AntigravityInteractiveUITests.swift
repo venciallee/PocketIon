@@ -12,6 +12,7 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var handshakePaused = false
     private var isStopped = false
     private var simulatedOffline = false
+    private var isConversationListFailing = false
     private var trajectoriesByCascadeId: [String: [[String: Any]]] = [:]
     private var summariesMap: [String: [String: Any]] = [:]
     private var createdCounter = 0
@@ -174,6 +175,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return recordedFeedbackEvents
+    }
+
+    /// The computer still answers everything else, as one does whose long list never gets through.
+    func setConversationListFailing(_ isFailing: Bool) {
+        lock.lock()
+        isConversationListFailing = isFailing
+        lock.unlock()
     }
 
     func setSimulatedOffline(_ offline: Bool) {
@@ -783,9 +791,13 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
         lock.lock()
         let isOffline = simulatedOffline
+        let isListFailing = isConversationListFailing
         lock.unlock()
         if isOffline {
             return (503, "application/json", Data("{\"error\":\"Antigravity Desktop is offline\"}".utf8))
+        }
+        if isListFailing, path.hasSuffix("/GetAllCascadeTrajectories") || path.hasSuffix("/JetboxSubscribeToSummaries") {
+            return (500, "application/json", Data("{\"error\":\"The conversation list is not available\"}".utf8))
         }
         if path.hasPrefix("/$rpc/") {
             return routeRelayRequest(path: path, bodyData: bodyData)
@@ -4679,6 +4691,56 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 server.trajectoriesRefreshRequestCount() > countBeforePull
             },
             "Pull-to-refresh on Home must trigger a live GetAllCascadeTrajectories sync"
+        )
+    }
+
+    /// A computer that is online but whose conversation list does not load: the sidebar and Home say so and
+    /// offer Retry, and both notices leave once the list arrives, without another tap.
+    func testMissingConversationListIsShownUntilItArrives() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 20) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            "The computer must be online before its list starts to fail"
+        )
+        let notices = app.descendants(matching: .any).matching(identifier: "missing-conversation-list-notice")
+        let retryButtons = app.buttons.matching(identifier: "btn-missing-conversation-list-retry")
+        XCTAssertFalse(notices.firstMatch.exists, "A list that has arrived must not be reported as missing")
+
+        // Opening the sidebar refreshes the list, which now fails.
+        server.setConversationListFailing(true)
+        app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch.tap()
+        XCTAssertTrue(app.buttons["drawer-conv-cid-sample-review"].waitForExistence(timeout: 12))
+        // Home keeps its own notice behind the sidebar, so look for the button that can be tapped.
+        func visibleRetryButton() -> XCUIElement? {
+            retryButtons.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+        }
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 20) { visibleRetryButton() != nil },
+            "The sidebar must say that the conversations could not be loaded (\(server.requestLogSnapshot(last: 12)))"
+        )
+        attachScreenshot(named: "Missing_Conversation_List_Sidebar")
+
+        // Retry asks again. The list still fails, so the notice stays.
+        let requestsBeforeRetry = server.trajectoriesRefreshRequestCount()
+        visibleRetryButton()?.tap()
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 10) { server.trajectoriesRefreshRequestCount() > requestsBeforeRetry },
+            "Retry must ask for the conversation list again"
+        )
+        XCTAssertTrue(notices.firstMatch.exists, "The notice must stay while the list is still missing")
+        XCTAssertTrue(
+            app.buttons["drawer-conv-cid-sample-review"].exists,
+            "Conversations loaded earlier must stay readable"
+        )
+
+        server.setConversationListFailing(false)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 45) { !notices.firstMatch.exists },
+            "The app must pull the list again by itself and remove the notice (\(server.requestLogSnapshot(last: 12)))"
         )
     }
 

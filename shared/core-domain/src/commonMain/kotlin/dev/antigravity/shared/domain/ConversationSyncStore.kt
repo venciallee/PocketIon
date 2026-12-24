@@ -74,7 +74,13 @@ public data class ConversationSyncState(
     public val hasIncompleteSummarySync: Boolean = false,
     public val refreshingScopeKeys: Set<String> = emptySet(),
     public val hydratingMetadataHostKeys: Set<String> = emptySet(),
+    /** When a host's conversation list last arrived. Its project list alone does not count. */
     public val confirmedSyncedAtByHostKey: Map<String, Long> = emptyMap(),
+    /**
+     * Local hosts whose last refresh did not bring their conversation list, with the time it started.
+     * What is shown for them is old or missing, and the UI has to say so.
+     */
+    public val failedListStartedAtByHostKey: Map<String, Long> = emptyMap(),
     public val summaryRevisionByHostKey: Map<String, Long> = emptyMap(),
     public val workspaceRevisionByHostKey: Map<String, Long> = emptyMap(),
 )
@@ -517,6 +523,41 @@ public class ConversationSyncStore(
         }
     }
 
+    private fun directHostKey(host: RemoteHostInstance): String = HostProjectionKey.compute(
+        isCloud = false,
+        instanceId = host.instanceId,
+        hostname = host.hostname,
+        fallbackHostId = host.instanceId,
+        fallbackHostName = host.hostname,
+    )
+
+    /** The host, by key, whose list a refresh of [scope] was mainly after. */
+    private fun expectedListHostKey(host: RemoteHostInstance, scope: AgentsHostFilterScope): String? {
+        if (host.instanceId == "unpaired") return null
+        if (host.channel != RemoteConnectionChannel.CLOUD_RELAY) return directHostKey(host)
+        return when (scope) {
+            is AgentsHostFilterScope.LocalHost -> scope.id
+            AgentsHostFilterScope.AllHosts -> host.instanceId
+            AgentsHostFilterScope.AntigravityCloud -> ""
+        }.takeIf { it.isNotBlank() }?.let { "host:$it" }
+    }
+
+    /** The hosts, by key, whose conversation list this refresh really brought up to date. */
+    private fun syncedListHostKeys(
+        result: FederatedWorkspaceSyncResult,
+        host: RemoteHostInstance,
+        refreshedSummaryKeys: Set<String>,
+        isSatisfied: (String) -> Boolean,
+    ): Set<String> {
+        val delivered = result.effectiveDeliveredSummaryInstanceUuids().toSet()
+        if (host.channel != RemoteConnectionChannel.CLOUD_RELAY) {
+            return if (delivered.isEmpty()) refreshedSummaryKeys else refreshedSummaryKeys + directHostKey(host)
+        }
+        return refreshedSummaryKeys + result.succeededInstanceUuids
+            .filter { it in delivered || isSatisfied(it) }
+            .map { "host:$it" }
+    }
+
     @Throws(Throwable::class)
     public suspend fun refreshWorkspacesAndSummaries(
         client: AntigravityKmpRpcClient,
@@ -533,6 +574,7 @@ public class ConversationSyncStore(
         }
         val myGeneration = started.latestGeneration
         val capturedClearEpoch = clearEpoch.value
+        val refreshStartedAtMs = currentTimeMillis()
         _state.update {
             it.copy(
                 isRefreshing = true,
@@ -570,13 +612,7 @@ public class ConversationSyncStore(
                     refreshedWorkspaceKeys.add("cloud")
                 }
             } else {
-                val directKey = HostProjectionKey.compute(
-                    isCloud = false,
-                    instanceId = host.instanceId,
-                    hostname = host.hostname,
-                    fallbackHostId = host.instanceId,
-                    fallbackHostName = host.hostname,
-                )
+                val directKey = directHostKey(host)
                 if (authoritativeUuids.isNotEmpty()) {
                     refreshedSummaryKeys.add(directKey)
                 }
@@ -615,6 +651,19 @@ public class ConversationSyncStore(
                     (!includeJetboxSnapshot &&
                         uuid in result.succeededInstanceUuids &&
                         hasHealthySummaryStreamForTarget(uuid))
+            val syncedLists = syncedListHostKeys(
+                result = result,
+                host = host,
+                refreshedSummaryKeys = refreshedSummaryKeys,
+                isSatisfied = ::isSummarySyncSatisfiedForHost,
+            )
+            val expectedLists = when {
+                !isRelay || !includeLocal -> emptyList()
+                targetUuid != null -> listOf(targetUuid)
+                else -> result.succeededInstanceUuids +
+                    result.availableRelayInstances.filter { it.status.isReachable }.map { it.uuid }
+            }
+            val missingLists = expectedLists.map { "host:$it" }.toSet()
             val missingTargetedSummaryHost = isRelay && includeLocal && when {
                 targetUuid != null -> {
                     val targetReachable = result.availableRelayInstances.any { it.uuid == targetUuid && it.status.isReachable } ||
@@ -653,11 +702,6 @@ public class ConversationSyncStore(
             val isLatest = finished.latestGeneration == myGeneration
             val syncedNow = currentTimeMillis()
             _state.update { cur ->
-                val nextConfirmedByKey = if (refreshedSummaryKeys.isNotEmpty() || refreshedWorkspaceKeys.isNotEmpty()) {
-                    cur.confirmedSyncedAtByHostKey + (refreshedSummaryKeys + refreshedWorkspaceKeys).associateWith { syncedNow }
-                } else {
-                    cur.confirmedSyncedAtByHostKey
-                }
                 val nextSummaryRevs = if (refreshedSummaryKeys.isNotEmpty()) {
                     cur.summaryRevisionByHostKey + refreshedSummaryKeys.associateWith { (cur.summaryRevisionByHostKey[it] ?: 0L) + 1L }
                 } else {
@@ -674,9 +718,13 @@ public class ConversationSyncStore(
                     errorText = if (isLatest) cloudSyncError else cur.errorText,
                     lastSyncedAtEpochMs = if (!incompleteSync) syncedNow else cur.lastSyncedAtEpochMs,
                     hasIncompleteSummarySync = if (isLatest) incompleteSync else cur.hasIncompleteSummarySync,
-                    confirmedSyncedAtByHostKey = nextConfirmedByKey,
                     summaryRevisionByHostKey = nextSummaryRevs,
                     workspaceRevisionByHostKey = nextWorkspaceRevs,
+                ).withListOutcome(
+                    arrived = syncedLists,
+                    missing = missingLists,
+                    startedAtMs = refreshStartedAtMs,
+                    nowMs = syncedNow,
                 )
             }
             result
@@ -696,11 +744,19 @@ public class ConversationSyncStore(
                 cur.copy(activeCount = (cur.activeCount - 1).coerceAtLeast(0))
             }
             val isLatest = failed.latestGeneration == myGeneration
+            // An expired sign-in has its own notice, and asking again would not help.
+            val missingList = expectedListHostKey(host, hostScope)
+                ?.takeIf { e !is AntigravityRpcError.Unauthorized && clearEpoch.value == capturedClearEpoch }
             _state.update { cur ->
                 cur.copy(
                     isRefreshing = failed.activeCount > 0,
                     refreshingScopeKeys = cur.refreshingScopeKeys - scopeKey,
                     errorText = if (isLatest) (e.message ?: "Sync failed") else cur.errorText,
+                ).withListOutcome(
+                    arrived = emptySet(),
+                    missing = setOfNotNull(missingList),
+                    startedAtMs = refreshStartedAtMs,
+                    nowMs = refreshStartedAtMs,
                 )
             }
             throw e
@@ -4174,6 +4230,7 @@ public class ConversationSyncStore(
                 refreshingScopeKeys = prev.refreshingScopeKeys - hostKeysToRemove,
                 hydratingMetadataHostKeys = prev.hydratingMetadataHostKeys - hostKeysToRemove,
                 confirmedSyncedAtByHostKey = prev.confirmedSyncedAtByHostKey - hostKeysToRemove,
+                failedListStartedAtByHostKey = prev.failedListStartedAtByHostKey - hostKeysToRemove,
                 summaryRevisionByHostKey = prev.summaryRevisionByHostKey - hostKeysToRemove,
                 workspaceRevisionByHostKey = prev.workspaceRevisionByHostKey - hostKeysToRemove,
             )

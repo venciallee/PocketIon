@@ -821,7 +821,7 @@ fun SettingsAndCustomizationsScreen(
                             try {
                                 if (!coordinator.isVerificationMode) {
                                     coordinator.refreshAvailableRelayHosts(verifyEndToEnd = true)
-                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                                    coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true, userInitiated = true)
                                 }
                             } catch (e: CancellationException) {
                                 throw e
@@ -1457,7 +1457,7 @@ fun SettingsAndCustomizationsScreen(
                 lang = lang,
                 onRetryCheck = {
                     scope.launch {
-                        runCatching { coordinator.refreshWorkspacesAndSummaries() }
+                        runCatching { coordinator.refreshWorkspacesAndSummaries(userInitiated = true) }
                     }
                 },
                 onDismiss = { showVersionsGuideSheet = false },
