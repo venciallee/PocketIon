@@ -206,6 +206,13 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| Table | iPhone | Android | Name |
+|---|---|---|---|
+| Above and below a cell | 10 | 12 | `Table.row` |
+| Between columns | 16 | 16 | `Table.column` |
+| Above a name that stands for several rows | 14 | 14 | `Table.nameAbove` |
+| From that name to its first row | 2 | 2 | `Table.nameBelow` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).

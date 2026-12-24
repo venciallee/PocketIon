@@ -3,7 +3,7 @@ import UIKit
 import AntigravityData
 
 private let tableColumnGap = CGFloat(MarkdownTableLayoutPolicy.columnGap)
-private let tableCellAir = CGFloat(MarkdownTableLayoutPolicy.swipeCellAir)
+private let tableRowAir = PocketIonSpec.Table.row
 
 // MARK: - A table's cells and what they measure
 
@@ -24,7 +24,7 @@ internal struct MarkdownTableData: Equatable {
         column < headers.count ? headers[column] : []
     }
 
-    /// Tabs between the cells: what a sheet, a note or a message takes as a table.
+    /// The table as it was written, tabs between the cells: what a sheet, a note or a message takes as a table.
     var plainText: String {
         func line(_ cells: [[MarkdownInline]]) -> String {
             cells
@@ -35,8 +35,61 @@ internal struct MarkdownTableData: Equatable {
     }
 }
 
+/// A table as it is shown. If its first column has one name for several rows, that column is taken out: `name` gives the
+/// name above a row, and the columns count from the next one.
+internal struct MarkdownTableShown {
+    let table: MarkdownTableData
+    let texts: [[String]]
+    private let nameHead: String
+    private let names: [Int: [MarkdownInline]]?
+
+    init(_ written: MarkdownTableData) {
+        let texts = MarkdownTableMeasure.texts(of: written)
+        guard let starts = MarkdownTableLayoutPolicy.groupStarts(rows: texts, columns: written.columnCount) else {
+            self.table = written
+            self.texts = texts
+            self.nameHead = ""
+            self.names = nil
+            return
+        }
+        self.table = MarkdownTableData(
+            headers: Array(written.headers.dropFirst()),
+            alignments: Array(written.alignments.dropFirst()),
+            rows: written.rows.map { Array($0.dropFirst()) }
+        )
+        self.texts = texts.map { Array($0.dropFirst()) }
+        self.nameHead = written.header(0).map(\.plainText).joined()
+        self.names = Dictionary(uniqueKeysWithValues: starts.map { ($0, written.cell(row: $0, column: 0)) })
+    }
+
+    var isGrouped: Bool { names != nil }
+
+    /// The name above this row, for it and the rows under it.
+    func name(_ row: Int) -> [MarkdownInline]? { names?[row] }
+
+    /// "Area: Build": out of its column, a name is read with the head it had there.
+    func nameLabel(_ row: Int, chinese: Bool) -> String {
+        MarkdownTableLayoutPolicy.groupLabel(
+            head: nameHead,
+            name: (name(row) ?? []).map(\.plainText).joined(),
+            chinese: chinese
+        )
+    }
+
+    /// Some tables give a name a row of its own. Without the name nothing is left of it.
+    func hasCells(_ row: Int) -> Bool {
+        name(row) == nil || texts[row].contains { !$0.allSatisfy(\.isWhitespace) }
+    }
+
+    /// Lines are between rows, and with names only between the rows of one name.
+    func hasLineBelow(_ row: Int) -> Bool {
+        row < table.rows.count - 1 && name(row + 1) == nil
+    }
+}
+
 /// Everything about a table that needs its text read or measured. Worked out once per table, width and text size.
 internal struct MarkdownTableLayout {
+    let shown: MarkdownTableShown
     let shape: MarkdownTableLayoutPolicy.Shape
     let alignments: [TextAlignment]
     let isNumeric: [Bool]
@@ -45,11 +98,7 @@ internal struct MarkdownTableLayout {
     let records: MarkdownTableLayoutPolicy.Records
     let naturalWidths: [CGFloat]
     let swipe: MarkdownTableLayoutPolicy.Swipe
-    let stillWidth: CGFloat
-    let movingWidths: [CGFloat]
     let leadingAir: [Double]
-    /// SWIPE: cells that may take more than one line, by row. The still column is as tall as they are.
-    let tallCells: [Int: [Int]]
 }
 
 @MainActor
@@ -97,57 +146,43 @@ internal enum MarkdownTableLayoutCache {
     }
 
     private static func make(
-        _ table: MarkdownTableData,
+        _ written: MarkdownTableData,
         width: CGFloat,
         textSize: DynamicTypeSize
     ) -> MarkdownTableLayout {
+        let shown = MarkdownTableShown(written)
+        let table = shown.table
         let count = table.columnCount
-        let cell = MarkdownTextStyle.cell.metrics(at: textSize)
-        let head = MarkdownTextStyle.footnote.metrics(at: textSize)
-        let texts = MarkdownTableMeasure.texts(of: table)
-        let numeric = MarkdownTableLayoutPolicy.numericColumns(rows: texts, count: count)
-        let longest: CGFloat = width * CGFloat(MarkdownTableLayoutPolicy.longestCellShare)
+        let numeric = MarkdownTableLayoutPolicy.numericColumns(rows: shown.texts, count: count)
         let measured: [CGFloat] = MarkdownTableMeasure.naturalWidths(
             of: table,
-            texts: texts,
+            texts: shown.texts,
             count: count,
-            cell: cell,
-            head: head
+            cell: MarkdownTextStyle.tableCell.metrics(at: textSize),
+            head: MarkdownTextStyle.footnote.metrics(at: textSize)
         )
+        let longest: CGFloat = width * CGFloat(MarkdownTableLayoutPolicy.longestCellShare)
         let natural: [CGFloat] = measured.map { min($0, longest) }
         let available = Double(width)
         let shape = MarkdownTableLayoutPolicy.shape(naturalWidths: measured.map { Double($0) }, available: available)
         let swipe = shape == .swipe
             ? MarkdownTableLayoutPolicy.swipe(naturalWidths: natural.map { Double($0) }, viewport: available)
-            : MarkdownTableLayoutPolicy.Swipe(first: 0, widths: [])
-        let movingWidths: [CGFloat] = swipe.widths.map { CGFloat($0) }
+            : MarkdownTableLayoutPolicy.Swipe(widths: [])
         let alignments = (0..<count).map { column in
             MarkdownTableMeasure.alignment(of: table, column: column, isNumeric: numeric[column])
         }
-
-        var tallCells: [Int: [Int]] = [:]
-        for (index, columnWidth) in movingWidths.enumerated() where measured[index + 1] > natural[index + 1] {
-            let column = index + 1
-            let room: CGFloat = (columnWidth - tableCellAir) * 0.8
-            for (row, cells) in texts.enumerated() where column < cells.count {
-                let rough = MarkdownTableMeasure.roughWidth(cells[column], pointSize: cell.pointSize)
-                if rough > room || cells[column].contains("\n") {
-                    tallCells[row, default: []].append(column)
-                }
-            }
-        }
-
-        var leadingAir: [Double] = []
-        for (index, columnWidth) in movingWidths.enumerated() {
-            let free = Double(columnWidth - natural[index + 1])
-            switch alignments[index + 1] {
-            case .leading: leadingAir.append(MarkdownTableLayoutPolicy.swipeCellAir)
-            case .center: leadingAir.append(max(MarkdownTableLayoutPolicy.swipeCellAir, free / 2))
-            case .trailing: leadingAir.append(free)
+        let leadingAir: [Double] = swipe.widths.enumerated().map { column, columnWidth in
+            let gap = column == 0 ? 0 : MarkdownTableLayoutPolicy.columnGap
+            let free = columnWidth - Double(natural[column])
+            switch alignments[column] {
+            case .leading: return gap
+            case .center: return max(gap, free / 2)
+            case .trailing: return free
             }
         }
 
         return MarkdownTableLayout(
+            shown: shown,
             shape: shape,
             alignments: alignments,
             isNumeric: numeric,
@@ -157,23 +192,16 @@ internal enum MarkdownTableLayoutCache {
                 : MarkdownTableLayoutPolicy.Records(side: nil, rest: []),
             naturalWidths: natural,
             swipe: swipe,
-            stillWidth: CGFloat(swipe.first),
-            movingWidths: movingWidths,
-            leadingAir: leadingAir,
-            tallCells: tallCells
+            leadingAir: leadingAir
         )
     }
 
-    /// What is left over goes to the columns by their size, as on the web.
+    /// On whole points; the last column takes what that leaves.
     private static func gridWidths(natural: [CGFloat], available: CGFloat) -> [CGFloat] {
-        guard !natural.isEmpty else { return [] }
-        let gaps: CGFloat = tableColumnGap * CGFloat(natural.count - 1)
-        let text: CGFloat = natural.reduce(0, +)
-        guard text > 0, natural.count > 1 else { return [available] }
-        let extra: CGFloat = max(0, available - text - gaps)
-        var widths: [CGFloat] = natural.map { floor($0 + extra * $0 / text) + tableColumnGap }
-        widths[widths.count - 1] = max(1, available - widths.dropLast().reduce(0, +))
-        return widths
+        let exact = MarkdownTableLayoutPolicy.gridWidths(naturalWidths: natural.map { Double($0) }, available: Double(available))
+        guard exact.count > 1 else { return exact.map { CGFloat($0) } }
+        let before: [CGFloat] = exact.dropLast().map { floor(CGFloat($0)) + tableColumnGap }
+        return before + [max(1, available - before.reduce(0, +))]
     }
 }
 
@@ -193,7 +221,7 @@ internal enum MarkdownTableMeasure {
         head: MarkdownTextMetrics
     ) -> [CGFloat] {
         (0..<count).map { column in
-            var widest = MarkdownInlineMeasure.width(table.header(column), metrics: head)
+            var widest = MarkdownInlineMeasure.width(table.header(column), metrics: head, weight: MarkdownTableHead.weight)
             var candidates: [(rough: CGFloat, row: Int)] = []
             for (row, cells) in texts.enumerated() where column < cells.count {
                 let rough = roughWidth(cells[column], pointSize: cell.pointSize)
@@ -239,8 +267,8 @@ internal enum MarkdownTableMeasure {
 
 // MARK: - Table in a reply
 
-/// No frame, no fill. Fits: a grid. Up to three columns that don't fit: a list of records. More: the first column holds
-/// still and the rest swipes.
+/// No frame, no fill. Fits: a grid. Up to three columns that don't fit: a list of records. More: the whole table swipes as
+/// one. One name for several rows goes above them.
 internal struct MarkdownTableCardView: View {
     let table: MarkdownTableData
     let title: String?
@@ -267,11 +295,11 @@ internal struct MarkdownTableCardView: View {
             Group {
                 switch layout.shape {
                 case .grid:
-                    MarkdownTableGridView(table: table, layout: layout)
+                    MarkdownTableGridView(layout: layout)
                 case .records:
-                    MarkdownTableRecordsView(table: table, layout: layout)
+                    MarkdownTableRecordsView(layout: layout)
                 case .swipe:
-                    MarkdownTableSwipeView(table: table, layout: layout, viewport: width > 1 ? width : 360) {
+                    MarkdownTableSwipeView(layout: layout, viewport: width > 1 ? width : 360) {
                         showsWholeTable = true
                     }
                 }
@@ -294,8 +322,8 @@ internal struct MarkdownTableCardView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("markdown-table-card")
-            .fullScreenCover(isPresented: $showsWholeTable) {
-                MarkdownTableFullScreenView(table: table, title: title ?? lang.t("Table", "表格"))
+            .markdownFullScreenCover(isPresented: $showsWholeTable) {
+                MarkdownTableFullScreenView(written: table, shown: layout.shown, title: title ?? lang.t("Table", "表格"))
             }
         }
     }
@@ -312,14 +340,15 @@ private struct MarkdownTableRule: View {
     }
 }
 
-/// One cell: Subhead for the body, Footnote for the head.
+/// One cell. Its text wraps, it is never cut.
 private struct MarkdownTableCell: View {
     let inlines: [MarkdownInline]
     let style: MarkdownTextStyle
+    var weight: Font.Weight = .regular
     let color: Color
+    var strongColor: Color = AntigravityTheme.inkReading
     var alignment: TextAlignment = .leading
     var isNumeric = false
-    var lineLimit: Int?
 
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -327,14 +356,79 @@ private struct MarkdownTableCell: View {
         RichMarkdownInlineBlockView(
             inlines: inlines,
             style: style,
+            weight: weight,
             color: color,
+            strongColor: strongColor,
             textAlignment: alignment,
-            lineLimit: lineLimit,
             tabularDigits: isNumeric
         )
         .equatable()
         // An empty cell is one line tall too.
         .frame(minHeight: style.metrics(at: textSize).lineHeight, alignment: .top)
+    }
+}
+
+/// Head of a column.
+private struct MarkdownTableHead: View {
+    static let weight = Font.Weight.semibold
+
+    let inlines: [MarkdownInline]
+    var style: MarkdownTextStyle = .footnote
+    var alignment: TextAlignment = .leading
+
+    var body: some View {
+        MarkdownTableCell(
+            inlines: inlines,
+            style: style,
+            weight: Self.weight,
+            color: AntigravityTheme.inkSecondary,
+            strongColor: AntigravityTheme.inkSecondary,
+            alignment: alignment
+        )
+    }
+}
+
+/// The name above a row, if one starts there: a heading, read with the head its column had.
+private struct MarkdownTableName: View {
+    let shown: MarkdownTableShown
+    let row: Int
+    var style: MarkdownTextStyle = .tableCell
+    var identifier = "markdown-table-name"
+
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        if let name = shown.name(row) {
+            MarkdownTableCell(inlines: name, style: style, weight: .semibold, color: AntigravityTheme.inkReading)
+                .padding(.top, PocketIonSpec.Table.nameAbove)
+                .padding(.bottom, PocketIonSpec.Table.nameBelow)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(shown.nameLabel(row, chinese: lang == .zhHans))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("\(identifier)-\(row)")
+        }
+    }
+}
+
+/// Every row under the name it has, with the lines between them.
+private struct MarkdownTableRows<Name: View, Cells: View>: View {
+    let shown: MarkdownTableShown
+    /// Under the last row.
+    var lastAir: CGFloat = 0
+    @ViewBuilder let name: (Int) -> Name
+    @ViewBuilder let cells: (Int) -> Cells
+
+    var body: some View {
+        ForEach(shown.table.rows.indices, id: \.self) { row in
+            name(row)
+            if shown.hasCells(row) {
+                cells(row)
+                    .padding(.top, tableRowAir)
+                    .padding(.bottom, row == shown.table.rows.count - 1 ? lastAir : tableRowAir)
+                    .markdownTableRow("markdown-table-row-\(row)")
+                if shown.hasLineBelow(row) { MarkdownTableRule(isStrong: false) }
+            }
+        }
     }
 }
 
@@ -345,49 +439,48 @@ private extension View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(identifier)
     }
+
+    /// Moves against the scroll, so it holds still. Runs for the rows in view only, outside the body.
+    func holdsStillSideways(in space: String) -> some View {
+        visualEffect { content, proxy in
+            content.offset(x: max(0, -proxy.frame(in: .named(space)).minX))
+        }
+    }
 }
 
 // MARK: Grid
 
 private struct MarkdownTableGridView: View {
-    let table: MarkdownTableData
     let layout: MarkdownTableLayout
 
     var body: some View {
+        let table = layout.shown.table
         VStack(alignment: .leading, spacing: 0) {
             if !table.headers.isEmpty {
-                row { column in
-                    MarkdownTableCell(
-                        inlines: table.header(column),
-                        style: .footnote,
-                        color: AntigravityTheme.inkMuted,
-                        alignment: layout.alignments[column]
-                    )
+                line { column in
+                    MarkdownTableHead(inlines: table.header(column), alignment: layout.alignments[column])
                 }
                 .padding(.bottom, 8)
                 .markdownTableRow("markdown-table-header")
                 MarkdownTableRule(isStrong: true)
             }
-            ForEach(table.rows.indices, id: \.self) { index in
-                let isLast = index == table.rows.count - 1
-                row { column in
+            MarkdownTableRows(shown: layout.shown) { row in
+                MarkdownTableName(shown: layout.shown, row: row)
+            } cells: { row in
+                line { column in
                     MarkdownTableCell(
-                        inlines: table.cell(row: index, column: column),
-                        style: .cell,
+                        inlines: table.cell(row: row, column: column),
+                        style: .tableCell,
                         color: column == 0 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel,
                         alignment: layout.alignments[column],
                         isNumeric: layout.isNumeric[column]
                     )
                 }
-                .padding(.top, 10)
-                .padding(.bottom, isLast ? 0 : 10)
-                .markdownTableRow("markdown-table-row-\(index)")
-                if !isLast { MarkdownTableRule(isStrong: false) }
             }
         }
     }
 
-    private func row<Cell: View>(@ViewBuilder cell: @escaping (Int) -> Cell) -> some View {
+    private func line<Cell: View>(@ViewBuilder cell: @escaping (Int) -> Cell) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(layout.gridWidths.indices, id: \.self) { column in
                 cell(column)
@@ -401,35 +494,28 @@ private struct MarkdownTableGridView: View {
 // MARK: Records
 
 private struct MarkdownTableRecordsView: View {
-    let table: MarkdownTableData
     let layout: MarkdownTableLayout
+
+    private var table: MarkdownTableData { layout.shown.table }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !table.headers.isEmpty {
                 HStack(alignment: .top, spacing: tableColumnGap) {
-                    MarkdownTableCell(inlines: table.header(0), style: .footnote, color: AntigravityTheme.inkMuted)
+                    MarkdownTableHead(inlines: table.header(0))
                     if let side = layout.records.side {
-                        MarkdownTableCell(
-                            inlines: table.header(side),
-                            style: .footnote,
-                            color: AntigravityTheme.inkMuted,
-                            alignment: .trailing
-                        )
-                        .frame(width: layout.naturalWidths[side])
+                        MarkdownTableHead(inlines: table.header(side), alignment: .trailing)
+                            .frame(width: layout.naturalWidths[side])
                     }
                 }
                 .padding(.bottom, 8)
                 .markdownTableRow("markdown-table-header")
                 MarkdownTableRule(isStrong: true)
             }
-            ForEach(table.rows.indices, id: \.self) { index in
-                let isLast = index == table.rows.count - 1
-                record(index)
-                    .padding(.top, 10)
-                    .padding(.bottom, isLast ? 0 : 10)
-                    .markdownTableRow("markdown-table-row-\(index)")
-                if !isLast { MarkdownTableRule(isStrong: false) }
+            MarkdownTableRows(shown: layout.shown) { row in
+                MarkdownTableName(shown: layout.shown, row: row)
+            } cells: { row in
+                record(row)
             }
         }
     }
@@ -439,13 +525,13 @@ private struct MarkdownTableRecordsView: View {
             HStack(alignment: .top, spacing: tableColumnGap) {
                 MarkdownTableCell(
                     inlines: table.cell(row: index, column: 0),
-                    style: .cell,
+                    style: .tableCell,
                     color: AntigravityTheme.inkReading
                 )
                 if let side = layout.records.side {
                     MarkdownTableCell(
                         inlines: table.cell(row: index, column: side),
-                        style: .cell,
+                        style: .tableCell,
                         color: AntigravityTheme.inkLabel,
                         alignment: .trailing,
                         isNumeric: layout.isNumeric[side]
@@ -456,7 +542,7 @@ private struct MarkdownTableRecordsView: View {
             ForEach(layout.records.rest, id: \.self) { column in
                 let cell = table.cell(row: index, column: column)
                 if !cell.isEmpty {
-                    MarkdownTableCell(inlines: cell, style: .cell, color: AntigravityTheme.inkSecondary)
+                    MarkdownTableCell(inlines: cell, style: .tableCell, color: AntigravityTheme.inkSecondary)
                 }
             }
         }
@@ -471,43 +557,37 @@ private struct MarkdownTableWindow: Equatable {
     var isAtEnd: Bool
 }
 
+/// Where a name is in its table, from the top.
+private struct MarkdownTableBand: Equatable {
+    let top: CGFloat
+    let height: CGFloat
+}
+
 private struct MarkdownTableSwipeView: View {
-    let table: MarkdownTableData
     let layout: MarkdownTableLayout
     let viewport: CGFloat
     let onExpand: () -> Void
 
     @Environment(\.appLanguage) private var lang
     @State private var window: MarkdownTableWindow?
-
-    private var movingColumns: Range<Int> { 0..<layout.movingWidths.count }
+    @State private var nameBands: [Int: MarkdownTableBand] = [:]
 
     var body: some View {
-        let shown = window ?? Self.window(offset: 0, layout: layout, viewport: viewport)
+        let window = window ?? Self.window(offset: 0, layout: layout, viewport: viewport)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                stillColumn
-                    .frame(width: layout.stillWidth)
-                    .overlay(alignment: .trailing) {
-                        Rectangle()
-                            .fill(AntigravityTheme.hairlineStrong)
-                            .frame(width: 1)
-                            .opacity(shown.isScrolled ? 1 : 0)
-                    }
-                ScrollView(.horizontal) {
-                    movingPart
-                }
-                .scrollIndicators(.visible)
-                .scrollIndicatorsFlash(onAppear: true)
-                .onScrollGeometryChange(for: MarkdownTableWindow.self) { [layout, viewport] geometry in
-                    Self.window(offset: geometry.contentOffset.x, layout: layout, viewport: viewport)
-                } action: { _, new in
-                    window = new
-                }
-                .mask { edges(shown) }
+            ScrollView(.horizontal) {
+                content
             }
+            .scrollIndicators(.visible)
+            .scrollIndicatorsFlash(onAppear: true)
+            .onScrollGeometryChange(for: MarkdownTableWindow.self) { [layout, viewport] geometry in
+                Self.window(offset: geometry.contentOffset.x, layout: layout, viewport: viewport)
+            } action: { _, new in
+                self.window = new
+            }
+            .mask(alignment: .topLeading) { edges(window) }
             MarkdownFootLine(
-                text: MarkdownTableLayoutPolicy.caption(shown.columns, count: layout.alignments.count, chinese: lang == .zhHans),
+                text: MarkdownTableLayoutPolicy.caption(window.columns, count: layout.alignments.count, chinese: lang == .zhHans),
                 accessibilityLabel: lang.t("Expand table", "展开表格"),
                 accessibilityIdentifier: "markdown-table-expand",
                 onExpand: onExpand
@@ -522,126 +602,108 @@ private struct MarkdownTableSwipeView: View {
     ) -> MarkdownTableWindow {
         let position = Double(offset)
         let width = Double(viewport)
-        let farthest = layout.swipe.contentWidth - (width - layout.swipe.first)
         return MarkdownTableWindow(
             columns: MarkdownTableLayoutPolicy.visibleRange(
                 offset: position,
-                first: layout.swipe.first,
                 widths: layout.swipe.widths,
                 viewport: width,
                 leadingAir: layout.leadingAir
             ),
             isScrolled: position > 0.5,
-            isAtEnd: position >= farthest - 0.5
+            isAtEnd: position >= layout.swipe.contentWidth - width - 0.5
         )
     }
 
-    /// Still gradients: only their end colours change, when the scroll starts and when it reaches the end.
+    /// Still gradients: only their end colours change, when the scroll starts and when it reaches the end. The names don't
+    /// move, so nothing of them fades.
     private func edges(_ window: MarkdownTableWindow) -> some View {
-        HStack(spacing: 0) {
-            LinearGradient(
-                colors: [.black.opacity(window.isScrolled ? 0 : 1), .black],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: 14)
-            Color.black
-            LinearGradient(
-                colors: [.black, .black.opacity(window.isAtEnd ? 1 : 0)],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: 34)
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.black.opacity(window.isScrolled ? 0 : 1), .black],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 14)
+                Color.black
+                LinearGradient(
+                    colors: [.black, .black.opacity(window.isAtEnd ? 1 : 0)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 34)
+            }
+            ForEach(nameBands.keys.sorted(), id: \.self) { row in
+                if let band = nameBands[row] {
+                    Color.black
+                        .frame(height: band.height)
+                        .offset(y: band.top)
+                }
+            }
         }
     }
 
-    private var stillColumn: some View {
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
+            let table = layout.shown.table
             if !table.headers.isEmpty {
-                MarkdownTableCell(
-                    inlines: table.header(0),
-                    style: .footnote,
-                    color: AntigravityTheme.inkMuted,
-                    lineLimit: 1
-                )
+                line { column in
+                    MarkdownTableHead(inlines: table.header(column), alignment: layout.alignments[column])
+                }
                 .padding(.bottom, 8)
                 .markdownTableRow("markdown-table-header")
                 MarkdownTableRule(isStrong: true)
             }
-            ForEach(table.rows.indices, id: \.self) { row in
-                ZStack(alignment: .topLeading) {
+            MarkdownTableRows(shown: layout.shown, lastAir: tableRowAir) { row in
+                if layout.shown.name(row) != nil { stillName(row) }
+            } cells: { row in
+                line { column in
                     MarkdownTableCell(
-                        inlines: table.cell(row: row, column: 0),
-                        style: .cell,
-                        color: AntigravityTheme.inkReading,
-                        lineLimit: 1
+                        inlines: table.cell(row: row, column: column),
+                        style: .tableCell,
+                        color: column == 0 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel,
+                        alignment: layout.alignments[column],
+                        isNumeric: layout.isNumeric[column]
                     )
-                    // The row's long cells again, unseen and no wider than nothing: this side gets as tall as the other.
-                    ForEach(layout.tallCells[row] ?? [], id: \.self) { column in
-                        movingCell(row: row, column: column)
-                            .hidden()
-                            .accessibilityHidden(true)
-                            .frame(width: 0, alignment: .leading)
-                    }
                 }
-                .padding(.vertical, 10)
-                .markdownTableRow("markdown-table-row-\(row)")
-                if row < table.rows.count - 1 { MarkdownTableRule(isStrong: false) }
+            }
+        }
+        .frame(width: CGFloat(layout.swipe.contentWidth), alignment: .leading)
+    }
+
+    private func line<Cell: View>(@ViewBuilder cell: @escaping (Int) -> Cell) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(layout.swipe.widths.indices, id: \.self) { column in
+                cell(column)
+                    .padding(.leading, column == 0 ? 0 : tableColumnGap)
+                    .frame(width: CGFloat(layout.swipe.widths[column]))
             }
         }
     }
 
-    private var movingPart: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !table.headers.isEmpty {
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(movingColumns, id: \.self) { index in
-                        MarkdownTableCell(
-                            inlines: table.header(index + 1),
-                            style: .footnote,
-                            color: AntigravityTheme.inkMuted,
-                            alignment: layout.alignments[index + 1],
-                            lineLimit: 1
-                        )
-                        .padding(.leading, tableCellAir)
-                        .frame(width: layout.movingWidths[index])
-                    }
-                }
-                .padding(.bottom, 8)
-                MarkdownTableRule(isStrong: true)
+    /// While its table moves sideways, a name holds still at the left edge of what is in view.
+    private func stillName(_ row: Int) -> some View {
+        MarkdownTableName(shown: layout.shown, row: row)
+            .frame(width: viewport, alignment: .leading)
+            .onGeometryChange(for: MarkdownTableBand.self) { proxy in
+                MarkdownTableBand(top: proxy.frame(in: .scrollView(axis: .horizontal)).minY, height: proxy.size.height)
+            } action: { band in
+                nameBands[row] = band
             }
-            ForEach(table.rows.indices, id: \.self) { row in
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(movingColumns, id: \.self) { index in
-                        movingCell(row: row, column: index + 1)
-                    }
-                }
-                .padding(.vertical, 10)
-                if row < table.rows.count - 1 { MarkdownTableRule(isStrong: false) }
+            .onDisappear { nameBands[row] = nil }
+            .visualEffect { content, proxy in
+                content.offset(x: max(0, -proxy.frame(in: .scrollView(axis: .horizontal)).minX))
             }
-        }
-        .frame(width: layout.movingWidths.reduce(0, +), alignment: .leading)
-    }
-
-    private func movingCell(row: Int, column: Int) -> some View {
-        MarkdownTableCell(
-            inlines: table.cell(row: row, column: column),
-            style: .cell,
-            color: AntigravityTheme.inkLabel,
-            alignment: layout.alignments[column],
-            isNumeric: layout.isNumeric[column]
-        )
-        .padding(.leading, tableCellAir)
-        .frame(width: layout.movingWidths[column - 1])
     }
 }
 
 // MARK: - Table on its own screen
 
-/// Every column as wide as its longest cell, small text, and both ways to scroll. The head and the first column hold
-/// still. Only the rows in view exist.
+/// Every column as wide as its longest cell, small text, and both ways to scroll. The head, the first column and the names
+/// above their rows hold still. Only the rows in view exist.
 internal struct MarkdownTableFullScreenView: View {
-    let table: MarkdownTableData
+    let written: MarkdownTableData
+    let shown: MarkdownTableShown
     let title: String
 
     @Environment(\.appLanguage) private var lang
@@ -666,6 +728,7 @@ internal struct MarkdownTableFullScreenView: View {
     }
 
     private static let sideMargin: CGFloat = 16
+    private static let fade: CGFloat = 34
     nonisolated private static let space = "markdown-table-screen"
 
     /// Turned to landscape, or an iPad: room for the size of the reply.
@@ -673,16 +736,17 @@ internal struct MarkdownTableFullScreenView: View {
 
     @State private var plan: Plan?
 
+    private var table: MarkdownTableData { shown.table }
+
     private func makePlan() -> Plan {
-        let style: MarkdownTextStyle = isWide ? .cell : .wideCell
+        let style: MarkdownTextStyle = isWide ? .tableCell : .wideCell
         let gap: CGFloat = isWide ? 16 : 13
         let metrics = style.metrics(at: textSize)
         let count = table.columnCount
-        let texts = MarkdownTableMeasure.texts(of: table)
-        let numeric = MarkdownTableLayoutPolicy.numericColumns(rows: texts, count: count)
+        let numeric = MarkdownTableLayoutPolicy.numericColumns(rows: shown.texts, count: count)
         let natural = MarkdownTableMeasure.naturalWidths(
             of: table,
-            texts: texts,
+            texts: shown.texts,
             count: count,
             cell: metrics,
             head: metrics
@@ -719,7 +783,7 @@ internal struct MarkdownTableFullScreenView: View {
             ),
             closeIdentifier: "markdown-table-close",
             shareIdentifier: "markdown-table-share",
-            onShare: { sharedText = table.plainText },
+            onShare: { sharedText = written.plainText },
             extra: {},
             content: {
                 ZStack {
@@ -753,29 +817,22 @@ internal struct MarkdownTableFullScreenView: View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 Section {
                     ForEach(table.rows.indices, id: \.self) { row in
-                        VStack(spacing: 0) {
-                            line(plan) { column in
-                                MarkdownTableCell(
-                                    inlines: table.cell(row: row, column: column),
-                                    style: plan.style,
-                                    color: column == 0 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel,
-                                    alignment: plan.alignments[column],
-                                    isNumeric: plan.isNumeric[column]
-                                )
-                                .padding(.vertical, 11)
+                        VStack(alignment: .leading, spacing: 0) {
+                            if shown.name(row) != nil {
+                                MarkdownTableName(shown: shown, row: row, style: plan.style, identifier: "markdown-table-full-name")
+                                    .frame(width: max(0, width - Self.sideMargin - Self.fade), alignment: .leading)
+                                    .padding(.leading, Self.sideMargin)
+                                    .holdsStillSideways(in: Self.space)
                             }
-                            MarkdownTableRule(isStrong: false)
-                                .padding(.horizontal, Self.sideMargin)
+                            if shown.hasCells(row) { cells(plan, row: row) }
                         }
-                        .markdownTableRow("markdown-table-full-row-\(row)")
                     }
                 } header: {
                     VStack(spacing: 0) {
                         line(plan) { column in
-                            MarkdownTableCell(
+                            MarkdownTableHead(
                                 inlines: table.header(column),
                                 style: plan.style,
-                                color: AntigravityTheme.inkMuted,
                                 alignment: plan.alignments[column]
                             )
                             .padding(.bottom, 10)
@@ -801,11 +858,31 @@ internal struct MarkdownTableFullScreenView: View {
                 startPoint: .leading,
                 endPoint: .trailing
             )
-            .frame(width: 34)
+            .frame(width: Self.fade)
             .opacity(hasMoreAtRight ? 1 : 0)
             .allowsHitTesting(false)
         }
         .clipped()
+    }
+
+    private func cells(_ plan: Plan, row: Int) -> some View {
+        VStack(spacing: 0) {
+            line(plan) { column in
+                MarkdownTableCell(
+                    inlines: table.cell(row: row, column: column),
+                    style: plan.style,
+                    color: column == 0 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel,
+                    alignment: plan.alignments[column],
+                    isNumeric: plan.isNumeric[column]
+                )
+                .padding(.vertical, 11)
+            }
+            if !shown.isGrouped || shown.hasLineBelow(row) {
+                MarkdownTableRule(isStrong: false)
+                    .padding(.horizontal, Self.sideMargin)
+            }
+        }
+        .markdownTableRow("markdown-table-full-row-\(row)")
     }
 
     private func line<Cell: View>(_ plan: Plan, @ViewBuilder cell: @escaping (Int) -> Cell) -> some View {
@@ -818,10 +895,7 @@ internal struct MarkdownTableFullScreenView: View {
                         // As tall as the row, or a long cell would show under it.
                         .frame(maxHeight: .infinity, alignment: .top)
                         .background(AntigravityTheme.canvasObsidian)
-                        // Moves against the scroll, so it holds still. Runs for the rows in view only, outside the body.
-                        .visualEffect { content, proxy in
-                            content.offset(x: max(0, -proxy.frame(in: .named(Self.space)).minX))
-                        }
+                        .holdsStillSideways(in: Self.space)
                         .zIndex(1)
                 } else {
                     cell(column)

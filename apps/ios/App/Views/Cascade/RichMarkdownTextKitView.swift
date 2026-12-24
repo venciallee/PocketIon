@@ -95,7 +95,11 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
             if MarkdownInline.requiresPillLayoutManager(nodes) {
                 text(nodes, pointSize: metrics.pointSize)
                     .textRenderer(
-                        InlinePillTextRenderer(colorScheme: colorScheme, startsOnMargin: textAlignment == .leading)
+                        InlinePillTextRenderer(
+                            colorScheme: colorScheme,
+                            startsOnMargin: textAlignment == .leading,
+                            lineHeight: style.hasTightLines ? metrics.lineHeight : nil
+                        )
                     )
             } else {
                 text(nodes, pointSize: metrics.pointSize)
@@ -487,10 +491,13 @@ internal struct InlinePillTextRenderer: TextRenderer {
     private let fills: Fills
     /// Left-aligned text: a chip at the start of a line begins on the margin, and its line moves over by its padding.
     private let startsOnMargin: Bool
+    /// Chips on two lines this far apart stay a point from each other.
+    private let lineHeight: CGFloat?
 
-    init(colorScheme: ColorScheme, startsOnMargin: Bool) {
+    init(colorScheme: ColorScheme, startsOnMargin: Bool, lineHeight: CGFloat? = nil) {
         self.fills = colorScheme == .dark ? .dark : .light
         self.startsOnMargin = startsOnMargin
+        self.lineHeight = lineHeight
     }
 
     /// No room at the sides: SwiftUI adds it to the width that lines wrap at, so full lines ran past the margin.
@@ -546,11 +553,12 @@ internal struct InlinePillTextRenderer: TextRenderer {
                 // The last character carries the padding and the air in its advance; a part that ends at a line break doesn't.
                 let right = trailingKern > 0 ? covered.maxX - (trailingKern - padding) : covered.maxX + padding
                 let left = covered.minX - padding
+                let above = lineHeight.map { min(Self.verticalPadding, max(0, ($0 - covered.height - 1) / 2)) } ?? Self.verticalPadding
                 let chip = CGRect(
                     x: left,
-                    y: covered.minY - Self.verticalPadding,
+                    y: covered.minY - above,
                     width: max(1, right - left),
-                    height: covered.height + Self.verticalPadding * 2
+                    height: covered.height + above * 2
                 )
                 ctx.fill(
                     Path(roundedRect: chip, cornerRadius: PocketIonRadii.inlineChip, style: .continuous),

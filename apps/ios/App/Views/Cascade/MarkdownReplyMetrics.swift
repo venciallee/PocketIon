@@ -4,8 +4,8 @@ import AntigravityData
 
 // MARK: - Text sizes of a reply
 
-/// Every text size a reply uses: Body 17/26 for words, Subhead 15/22 for table cells and small rows, Footnote 13/18
-/// for heads, captions and footnotes, 13/20 mono for code. All of them follow the reader's text size.
+/// Every text size a reply uses: Body 17/26 for words, Subhead 15/22 for small rows and 15/20 for table cells, Footnote
+/// 13/18 for heads, captions and footnotes, 13/20 mono for code. All of them follow the reader's text size.
 internal enum MarkdownTextStyle: Int, Hashable, Sendable, CaseIterable {
     case body
     case bubble
@@ -20,6 +20,7 @@ internal enum MarkdownTextStyle: Int, Hashable, Sendable, CaseIterable {
     case footnote
     case code
     case formula
+    case tableCell
     /// A table on its own screen: small, so twice as many columns show.
     case wideCell
 
@@ -28,7 +29,7 @@ internal enum MarkdownTextStyle: Int, Hashable, Sendable, CaseIterable {
         case .body, .bubble, .headline, .fold, .rowTitle: return 17
         case .title2: return 22
         case .title3, .formula: return 20
-        case .cell, .label: return 15
+        case .cell, .label, .tableCell: return 15
         case .footnote, .code, .wideCell: return 13
         }
     }
@@ -42,11 +43,14 @@ internal enum MarkdownTextStyle: Int, Hashable, Sendable, CaseIterable {
         case .title3: return 25
         case .cell, .label, .rowTitle: return 22
         case .footnote: return 18
-        case .code: return 20
+        case .code, .tableCell: return 20
         case .formula: return 32
         case .wideCell: return 17.4
         }
     }
+
+    /// The lines of a cell are so near each other that the chips behind code would touch.
+    var hasTightLines: Bool { self == .tableCell || self == .wideCell }
 
     var weight: Font.Weight {
         switch self {
@@ -71,7 +75,7 @@ internal enum MarkdownTextStyle: Int, Hashable, Sendable, CaseIterable {
         case .title2: return .title2
         case .title3, .formula: return .title3
         case .headline: return .headline
-        case .cell, .label: return .subheadline
+        case .cell, .label, .tableCell: return .subheadline
         case .footnote, .code, .wideCell: return .footnote
         }
     }

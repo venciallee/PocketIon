@@ -77,6 +77,17 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Table {
+        /// Above and below a cell
+        public static let row: CGFloat = 10
+        /// Between columns
+        public static let column: CGFloat = 16
+        /// Above a name that stands for several rows
+        public static let nameAbove: CGFloat = 14
+        /// From that name to its first row
+        public static let nameBelow: CGFloat = 2
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 

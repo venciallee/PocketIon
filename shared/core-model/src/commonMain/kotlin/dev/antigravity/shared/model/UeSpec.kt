@@ -76,6 +76,17 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Table {
+        /** Above and below a cell */
+        public const val ROW: Int = 12
+        /** Between columns */
+        public const val COLUMN: Int = 16
+        /** Above a name that stands for several rows */
+        public const val NAME_ABOVE: Int = 14
+        /** From that name to its first row */
+        public const val NAME_BELOW: Int = 2
+    }
+
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 

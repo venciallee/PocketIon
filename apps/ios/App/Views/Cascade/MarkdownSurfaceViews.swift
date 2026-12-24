@@ -307,6 +307,59 @@ internal enum MarkdownHostNotice {
 
 // MARK: - Full screen
 
+internal extension View {
+    /// `fullScreenCover` that fades under Reduce Motion instead of sliding up.
+    func markdownFullScreenCover<Page: View>(
+        isPresented: Binding<Bool>,
+        @ViewBuilder page: @escaping () -> Page
+    ) -> some View {
+        modifier(MarkdownFullScreenCover(isPresented: isPresented, page: page))
+    }
+}
+
+private struct MarkdownFullScreenCover<Page: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    @ViewBuilder let page: () -> Page
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content.fullScreenCover(isPresented: $isPresented) {
+                if reduceMotion {
+                    page().navigationTransition(.crossFade)
+                } else {
+                    page()
+                }
+            }
+        } else {
+            content
+                .fullScreenCover(isPresented: $isPresented) {
+                    if reduceMotion { MarkdownPageFadingIn(page: page) } else { page() }
+                }
+                .transaction(value: isPresented) { transaction in
+                    if reduceMotion { transaction.disablesAnimations = true }
+                }
+        }
+    }
+}
+
+/// Before iOS 27 a cover only slides. It comes without that, and what is on it fades in over the reply.
+private struct MarkdownPageFadingIn<Page: View>: View {
+    @ViewBuilder let page: () -> Page
+
+    @State private var isShown = false
+
+    var body: some View {
+        page()
+            .opacity(isShown ? 1 : 0)
+            .presentationBackground(.clear)
+            .onAppear {
+                withAnimation(.easeOut(duration: PocketIonMotionSpec.pageReduceMotionFadeDuration)) { isShown = true }
+            }
+    }
+}
+
 /// Close at the left, what it is in the middle, share at the right: a table, a page or a diagram on its own screen.
 internal struct MarkdownFullScreenFrame<Extra: View, Content: View>: View {
     let title: String

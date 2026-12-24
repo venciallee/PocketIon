@@ -3,19 +3,23 @@ import Foundation
 /// How a Markdown table is laid out in a reply. Pure numbers in, pure numbers out, so both platforms agree
 /// (Kotlin twin: `shared/core-markdown MarkdownTableLayoutPolicy.kt`, same numbers, same test cases).
 ///
-/// - It fits: a plain grid.
+/// - It fits, or only its first column has to wrap: a plain grid.
 /// - Up to three columns, too wide: a list of records (title, a short column at the right, the rest under it).
-/// - Four columns or more, too wide: the first column holds still and the others swipe; the last column in view is
-///   always cut through its text, which is how you can tell there is more.
+/// - Four columns or more, too wide: the whole table swipes as one; the last column in view is always cut through its
+///   text, which is how you can tell there is more.
+/// - One name for several rows: the name goes above them, and the rest is laid out without that column.
 public enum MarkdownTableLayoutPolicy {
 
     // MARK: - Numbers
 
-    public static let columnGap: Double = 16
-    public static let swipeCellAir: Double = 12
-    /// The still column never takes more than this share of the viewport.
-    public static let stillColumnShare: Double = 0.4
-    /// So many moving columns are in view at once: two whole ones and most of a third.
+    public static let columnGap = Double(PocketIonSpec.Table.column)
+    /// In a table that swipes, the first column wraps in at most this share of the viewport.
+    public static let firstColumnShare: Double = 0.5
+    /// In a grid, a first column that has to wrap keeps at least this share of the width.
+    public static let wrappedFirstShare: Double = 0.4
+    /// Short names get this much of a table that moves: then the columns beside them are narrow enough for four at its end.
+    public static let shortFirstShare: Double = 0.25
+    /// So many columns are in view beside the first one: two whole ones and most of a third.
     public static let columnsInView: Double = 2.72
     /// A column edge closer than this to the viewport edge would look like the end of the table.
     public static let edgeTolerance: Double = 14
@@ -34,9 +38,59 @@ public enum MarkdownTableLayoutPolicy {
     public static func shape(naturalWidths: [Double], available: Double, gap: Double = columnGap) -> Shape {
         let count = naturalWidths.count
         guard count > 1 else { return .grid }
-        let needed = naturalWidths.reduce(0, +) + gap * Double(count - 1)
-        if needed <= available { return .grid }
+        let rest = naturalWidths.dropFirst().reduce(0, +) + gap * Double(count - 1)
+        if naturalWidths[0] + rest <= available { return .grid }
+        // Only the first column is too wide: it wraps in what is left.
+        if rest <= available * (1 - wrappedFirstShare) { return .grid }
         return count <= 3 ? .records : .swipe
+    }
+
+    // MARK: - Grid
+
+    /// Widths of the columns of a grid, without the gaps between them. With those they are as wide as `available`: what is
+    /// left over goes to the columns by their size, as on the web, and a first column that is too wide gets what is left.
+    public static func gridWidths(naturalWidths: [Double], available: Double, gap: Double = columnGap) -> [Double] {
+        let count = naturalWidths.count
+        guard count > 1 else { return naturalWidths.map { _ in available } }
+        let gaps = gap * Double(count - 1)
+        let others = naturalWidths.dropFirst()
+        let fitting = [min(naturalWidths[0], max(0, available - others.reduce(0, +) - gaps))] + others
+        let text = fitting.reduce(0, +)
+        guard text > 0 else { return naturalWidths.map { _ in max(0, available - gaps) / Double(count) } }
+        let free = max(0, available - gaps - text)
+        return fitting.map { $0 + free * $0 / text }
+    }
+
+    // MARK: - One name for several rows
+
+    /// The rows where a new name starts, or nil. Once there it stays while rows are added, so a table that is being
+    /// written changes its shape once at most.
+    public static func groupStarts(firstColumn: [String], columns: Int) -> [Int]? {
+        guard columns >= 3, let first = firstColumn.first, !isBlank(first) else { return nil }
+        var names = 0
+        var empty = 0
+        let isGrouped = firstColumn.contains { cell in
+            if isBlank(cell) { empty += 1 } else { names += 1 }
+            return empty >= names
+        }
+        return isGrouped ? firstColumn.indices.filter { !isBlank(firstColumn[$0]) } : nil
+    }
+
+    /// `groupStarts` for whole rows. A last row without a word in it is still being written, and says nothing yet.
+    public static func groupStarts(rows: [[String]], columns: Int) -> [Int]? {
+        let isWriting = rows.last?.allSatisfy(isBlank) == true
+        let written = isWriting ? rows.dropLast() : rows[...]
+        return groupStarts(firstColumn: written.map { $0.first ?? "" }, columns: columns)
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.allSatisfy(\.isWhitespace)
+    }
+
+    /// What VoiceOver and TalkBack say for a name above its rows, with the head its column had: "Area: Build".
+    public static func groupLabel(head: String, name: String, chinese: Bool) -> String {
+        if isBlank(head) { return name }
+        return chinese ? "\(head)：\(name)" : "\(head): \(name)"
     }
 
     // MARK: - Records
@@ -67,13 +121,10 @@ public enum MarkdownTableLayoutPolicy {
     // MARK: - Swipe
 
     public struct Swipe: Sendable, Equatable {
-        /// Width of the still first column.
-        public let first: Double
-        /// Widths of the moving columns (table columns 1, 2, 3 ...).
+        /// Widths of all columns. The text of every column but the first starts `columnGap` into it.
         public let widths: [Double]
 
-        public init(first: Double, widths: [Double]) {
-            self.first = first
+        public init(widths: [Double]) {
             self.widths = widths
         }
 
@@ -81,56 +132,54 @@ public enum MarkdownTableLayoutPolicy {
     }
 
     public static func swipe(naturalWidths: [Double], viewport: Double) -> Swipe {
-        guard let title = naturalWidths.first, viewport > 0 else { return Swipe(first: 0, widths: []) }
-        let first = min(title, viewport * stillColumnShare)
-        let track = viewport - first
-        let moving = naturalWidths.dropFirst()
+        guard let title = naturalWidths.first, viewport > 0 else { return Swipe(widths: []) }
+        let first = min(max(title, viewport * shortFirstShare), viewport * firstColumnShare)
+        let room = viewport - first
+        let others = naturalWidths.dropFirst()
 
         func widths(base: Double) -> [Double] {
-            moving.map { max(base, $0 + swipeCellAir) }
+            others.map { max(base, $0 + columnGap) }
         }
 
-        let base = track / columnsInView
+        let base = room / columnsInView
         let plain = widths(base: base)
-        if !hasEdge(near: track, widths: plain) { return Swipe(first: first, widths: plain) }
+        if !hasEdge(near: room, widths: plain) { return Swipe(widths: [first] + plain) }
         // Widen point by point until the column at the edge is cut. Forty points move every edge out of the way unless a
         // single long column causes it, and that one can't be moved: then the plain widths stand.
         for extra in 1...40 {
             let wider = widths(base: base + Double(extra))
-            if !hasEdge(near: track, widths: wider) { return Swipe(first: first, widths: wider) }
+            if !hasEdge(near: room, widths: wider) { return Swipe(widths: [first] + wider) }
         }
-        return Swipe(first: first, widths: plain)
+        return Swipe(widths: [first] + plain)
     }
 
-    private static func hasEdge(near track: Double, widths: [Double]) -> Bool {
+    private static func hasEdge(near room: Double, widths: [Double]) -> Bool {
         var edge = 0.0
         for width in widths {
             edge += width
-            if abs(edge - track) < edgeTolerance { return true }
-            if edge > track + edgeTolerance { return false }
+            if abs(edge - room) < edgeTolerance { return true }
+            if edge > room + edgeTolerance { return false }
         }
         return false
     }
 
     // MARK: - What is in view
 
-    /// 1-based range of the columns whose text is fully in view. The still first column counts only at the start, so an
-    /// eight-column table reads "1–3 of 8" there and "6–8 of 8" at the end.
+    /// 1-based range of the columns whose text is fully in view, the first one counted like the others: an eight-column
+    /// table reads "1–3 of 8" at the start and "5–8 of 8" at the end.
     ///
-    /// - Parameter leadingAir: blank points at the left of each moving column's cells. Numbers sit at the right of their
-    ///   column, so a column slightly under the still one is still readable. Missing values count as 0.
+    /// - Parameter leadingAir: blank points at the left of each column's cells. Numbers sit at the right of their column,
+    ///   so a column that is slightly out of view is still readable. Missing values count as 0.
     public static func visibleRange(
         offset: Double,
-        first: Double,
         widths: [Double],
         viewport: Double,
         leadingAir: [Double] = []
     ) -> ClosedRange<Int> {
         guard !widths.isEmpty else { return 1...1 }
-        let track = viewport - first
-        let farthest = max(0, widths.reduce(0, +) - track)
+        let farthest = max(0, widths.reduce(0, +) - viewport)
         let start = min(max(0, offset), farthest)
-        let end = start + track
+        let end = start + viewport
 
         var lowest: Int?
         var highest: Int?
@@ -152,9 +201,8 @@ public enum MarkdownTableLayoutPolicy {
             left = right
         }
 
-        if start <= 0.5 { return 1...((highest ?? -1) + 2) }
-        // Moving column 0 is table column 2.
-        return ((lowest ?? nearest) + 2)...((highest ?? nearest) + 2)
+        // No column fits in the view: the one that fills most of it.
+        return ((lowest ?? nearest) + 1)...((highest ?? nearest) + 1)
     }
 
     /// "1–3 of 8 columns".

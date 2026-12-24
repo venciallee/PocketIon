@@ -1,5 +1,6 @@
 package dev.antigravity.shared.markdown
 
+import dev.antigravity.shared.model.UeSpec
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -8,20 +9,26 @@ import kotlin.math.min
  * How a Markdown table is laid out in a reply. Pure numbers in, pure numbers out, so both platforms agree
  * (Swift twin: `AntigravityData/Models/MarkdownTableLayoutPolicy.swift`, same numbers, same test cases).
  *
- * - It fits: a plain grid.
+ * - It fits, or only its first column has to wrap: a plain grid.
  * - Up to three columns, too wide: a list of records (title, a short column at the right, the rest under it).
- * - Four columns or more, too wide: the first column holds still and the others swipe; the last column in view is
- *   always cut through its text, which is how you can tell there is more.
+ * - Four columns or more, too wide: the whole table swipes as one; the last column in view is always cut through its
+ *   text, which is how you can tell there is more.
+ * - One name for several rows: the name goes above them, and the rest is laid out without that column.
  */
 public object MarkdownTableLayoutPolicy {
 
-    public const val COLUMN_GAP: Double = 16.0
-    public const val SWIPE_CELL_AIR: Double = 12.0
+    public const val COLUMN_GAP: Double = UeSpec.Table.COLUMN.toDouble()
 
-    /** The still column never takes more than this share of the viewport. */
-    public const val STILL_COLUMN_SHARE: Double = 0.4
+    /** In a table that swipes, the first column wraps in at most this share of the viewport. */
+    public const val FIRST_COLUMN_SHARE: Double = 0.5
 
-    /** So many moving columns are in view at once: two whole ones and most of a third. */
+    /** In a grid, a first column that has to wrap keeps at least this share of the width. */
+    public const val WRAPPED_FIRST_SHARE: Double = 0.4
+
+    /** Short names get this much of a table that moves: then the columns beside them are narrow enough for four at its end. */
+    public const val SHORT_FIRST_SHARE: Double = 0.25
+
+    /** So many columns are in view beside the first one: two whole ones and most of a third. */
     public const val COLUMNS_IN_VIEW: Double = 2.72
 
     /** A column edge closer than this to the viewport edge would look like the end of the table. */
@@ -38,12 +45,63 @@ public object MarkdownTableLayoutPolicy {
     public fun shape(naturalWidths: List<Double>, available: Double, gap: Double = COLUMN_GAP): Shape {
         val count = naturalWidths.size
         if (count <= 1) return Shape.GRID
-        val needed = naturalWidths.sum() + gap * (count - 1)
+        val rest = naturalWidths.drop(1).sum() + gap * (count - 1)
         return when {
-            needed <= available -> Shape.GRID
+            naturalWidths[0] + rest <= available -> Shape.GRID
+            // Only the first column is too wide: it wraps in what is left.
+            rest <= available * (1 - WRAPPED_FIRST_SHARE) -> Shape.GRID
             count <= 3 -> Shape.RECORDS
             else -> Shape.SWIPE
         }
+    }
+
+    // MARK: - Grid
+
+    /**
+     * Widths of the columns of a grid, without the gaps between them. With those they are as wide as [available]: what is
+     * left over goes to the columns by their size, as on the web, and a first column that is too wide gets what is left.
+     */
+    public fun gridWidths(naturalWidths: List<Double>, available: Double, gap: Double = COLUMN_GAP): List<Double> {
+        val count = naturalWidths.size
+        if (count <= 1) return List(count) { available }
+        val gaps = gap * (count - 1)
+        val others = naturalWidths.drop(1)
+        val fitting = listOf(min(naturalWidths[0], max(0.0, available - others.sum() - gaps))) + others
+        val text = fitting.sum()
+        if (text <= 0) return List(count) { max(0.0, available - gaps) / count }
+        val free = max(0.0, available - gaps - text)
+        return fitting.map { it + free * it / text }
+    }
+
+    // MARK: - One name for several rows
+
+    /**
+     * The rows where a new name starts, or null. Once true it stays true while rows are added, so a table that is being
+     * written changes its shape once at most.
+     */
+    public fun groupStarts(firstColumn: List<String>, columns: Int): List<Int>? {
+        if (columns < 3 || firstColumn.firstOrNull().isNullOrBlank()) return null
+        var names = 0
+        var empty = 0
+        val isGrouped = firstColumn.any {
+            if (it.isBlank()) empty++ else names++
+            empty >= names
+        }
+        return if (isGrouped) firstColumn.indices.filter { firstColumn[it].isNotBlank() } else null
+    }
+
+    /** [groupStarts] for whole rows. A last row without a word in it is still being written, and says nothing yet. */
+    public fun groupStartsInRows(rows: List<List<String>>, columns: Int): List<Int>? {
+        val isWriting = rows.lastOrNull()?.all { it.isBlank() } == true
+        val written = if (isWriting) rows.dropLast(1) else rows
+        return groupStarts(written.map { it.firstOrNull().orEmpty() }, columns)
+    }
+
+    /** What VoiceOver and TalkBack say for a name above its rows, with the head its column had: "Area: Build". */
+    public fun groupLabel(head: String, name: String, chinese: Boolean): String = when {
+        head.isBlank() -> name
+        chinese -> "$head：$name"
+        else -> "$head: $name"
     }
 
     // MARK: - Records
@@ -66,40 +124,37 @@ public object MarkdownTableLayoutPolicy {
 
     // MARK: - Swipe
 
-    /**
-     * @property first width of the still first column.
-     * @property widths widths of the moving columns (table columns 1, 2, 3 ...).
-     */
-    public data class Swipe(public val first: Double, public val widths: List<Double>) {
+    /** @property widths of all columns. The text of every column but the first starts [COLUMN_GAP] into it. */
+    public data class Swipe(public val widths: List<Double>) {
         public val contentWidth: Double get() = widths.sum()
     }
 
     public fun swipe(naturalWidths: List<Double>, viewport: Double): Swipe {
         val title = naturalWidths.firstOrNull()
-        if (title == null || viewport <= 0) return Swipe(first = 0.0, widths = emptyList())
-        val first = min(title, viewport * STILL_COLUMN_SHARE)
-        val track = viewport - first
-        val moving = naturalWidths.drop(1)
-        fun widths(base: Double): List<Double> = moving.map { max(base, it + SWIPE_CELL_AIR) }
+        if (title == null || viewport <= 0) return Swipe(emptyList())
+        val first = title.coerceIn(viewport * SHORT_FIRST_SHARE, viewport * FIRST_COLUMN_SHARE)
+        val room = viewport - first
+        val others = naturalWidths.drop(1)
+        fun widths(base: Double): List<Double> = others.map { max(base, it + COLUMN_GAP) }
 
-        val base = track / COLUMNS_IN_VIEW
+        val base = room / COLUMNS_IN_VIEW
         val plain = widths(base)
-        if (!hasEdgeNear(track, plain)) return Swipe(first, plain)
+        if (!hasEdgeNear(room, plain)) return Swipe(listOf(first) + plain)
         // Widen point by point until the column at the edge is cut. Forty points move every edge out of the way unless a
         // single long column causes it, and that one can't be moved: then the plain widths stand.
         for (extra in 1..40) {
             val wider = widths(base + extra)
-            if (!hasEdgeNear(track, wider)) return Swipe(first, wider)
+            if (!hasEdgeNear(room, wider)) return Swipe(listOf(first) + wider)
         }
-        return Swipe(first, plain)
+        return Swipe(listOf(first) + plain)
     }
 
-    private fun hasEdgeNear(track: Double, widths: List<Double>): Boolean {
+    private fun hasEdgeNear(room: Double, widths: List<Double>): Boolean {
         var edge = 0.0
         for (width in widths) {
             edge += width
-            if (abs(edge - track) < EDGE_TOLERANCE) return true
-            if (edge > track + EDGE_TOLERANCE) return false
+            if (abs(edge - room) < EDGE_TOLERANCE) return true
+            if (edge > room + EDGE_TOLERANCE) return false
         }
         return false
     }
@@ -107,24 +162,22 @@ public object MarkdownTableLayoutPolicy {
     // MARK: - What is in view
 
     /**
-     * 1-based range of the columns whose text is fully in view. The still first column counts only at the start, so an
-     * eight-column table reads "1–3 of 8" there and "6–8 of 8" at the end.
+     * 1-based range of the columns whose text is fully in view, the first one counted like the others: an eight-column
+     * table reads "1–3 of 8" at the start and "5–8 of 8" at the end.
      *
-     * @param leadingAir blank points at the left of each moving column's cells. Numbers sit at the right of their
-     *   column, so a column slightly under the still one is still readable. Missing values count as 0.
+     * @param leadingAir blank points at the left of each column's cells. Numbers sit at the right of their column, so a
+     *   column that is slightly out of view is still readable. Missing values count as 0.
      */
     public fun visibleRange(
         offset: Double,
-        first: Double,
         widths: List<Double>,
         viewport: Double,
         leadingAir: List<Double> = emptyList(),
     ): IntRange {
         if (widths.isEmpty()) return 1..1
-        val track = viewport - first
-        val farthest = max(0.0, widths.sum() - track)
+        val farthest = max(0.0, widths.sum() - viewport)
         val start = min(max(0.0, offset), farthest)
-        val end = start + track
+        val end = start + viewport
 
         var lowest = -1
         var highest = -1
@@ -147,11 +200,8 @@ public object MarkdownTableLayoutPolicy {
             left = right
         }
 
-        if (start <= 0.5) return 1..(highest + 2)
-        // Moving column 0 is table column 2.
-        val from = if (lowest >= 0) lowest else nearest
-        val to = if (highest >= 0) highest else nearest
-        return (from + 2)..(to + 2)
+        // No column fits in the view: the one that fills most of it.
+        return if (lowest < 0) (nearest + 1)..(nearest + 1) else (lowest + 1)..(highest + 1)
     }
 
     /** "1–3 of 8 columns". */

@@ -350,7 +350,7 @@
   "apps/ios/App/Views/Cascade/MarkdownEmbedAndMermaidViews.swift": 10,
   "apps/ios/App/Views/Cascade/MarkdownEmbedCardViews.swift": 6,
   "apps/ios/App/Views/Cascade/MarkdownSurfaceViews.swift": 21,
-  "apps/ios/App/Views/Cascade/MarkdownTableViews.swift": 12,
+  "apps/ios/App/Views/Cascade/MarkdownTableViews.swift": 7,
   "apps/ios/App/Views/Cascade/MermaidDiagramViews.swift": 3,
   "apps/ios/App/Views/Cascade/StepCellViews.swift": 51,
   "apps/ios/App/Views/Cascade/V233StepCards.swift": 17,

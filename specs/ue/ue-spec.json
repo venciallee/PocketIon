@@ -57,6 +57,12 @@
       "corner": ["Its corner, with one line and with more", 25, 28],
       "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
       "inset": ["From that button to the sides and the bottom", 7, 4]
+    },
+    "table": {
+      "row": ["Above and below a cell", 10, 12],
+      "column": ["Between columns", 16, 16],
+      "nameAbove": ["Above a name that stands for several rows", 14, 14],
+      "nameBelow": ["From that name to its first row", 2, 2]
     }
   },
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
