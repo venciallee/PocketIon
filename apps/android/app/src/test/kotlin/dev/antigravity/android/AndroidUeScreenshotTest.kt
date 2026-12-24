@@ -110,23 +110,23 @@ class AndroidUeScreenshotTest {
     }
 
     @Test
-    fun capture_UE01D_SIDEBAR_PINNED() = captureSidebarPinned("UE01D_SIDEBAR_PINNED", darkTheme = true)
+    fun capture_UE01E_SIDEBAR_PINNED() = captureSidebarPinned("UE01E_SIDEBAR_PINNED", darkTheme = true)
 
     @Test
-    fun capture_UE01D_SIDEBAR_PINNED_LIGHT() = captureSidebarPinned("UE01D_SIDEBAR_PINNED_LIGHT", darkTheme = false)
+    fun capture_UE01E_SIDEBAR_PINNED_LIGHT() = captureSidebarPinned("UE01E_SIDEBAR_PINNED_LIGHT", darkTheme = false)
 
     @Test
-    fun capture_UE01D_SIDEBAR_PINNED_ZH() =
-        captureSidebarPinned("UE01D_SIDEBAR_PINNED_ZH", darkTheme = false) { it.settingsStore.setAppLanguage(AppLanguage.ZH_HANS) }
+    fun capture_UE01E_SIDEBAR_PINNED_ZH() =
+        captureSidebarPinned("UE01E_SIDEBAR_PINNED_ZH", darkTheme = false) { it.settingsStore.setAppLanguage(AppLanguage.ZH_HANS) }
 
     @Test
-    fun capture_UE01D_SIDEBAR_PINNED_FOLDED() =
-        captureSidebarPinned("UE01D_SIDEBAR_PINNED_FOLDED", darkTheme = true) { it.workspaceStore.togglePinnedSectionCollapsed(persist = false) }
+    fun capture_UE01E_SIDEBAR_PINNED_FOLDED() =
+        captureSidebarPinned("UE01E_SIDEBAR_PINNED_FOLDED", darkTheme = true) { it.workspaceStore.togglePinnedSectionCollapsed(persist = false) }
 
     @Test
-    fun capture_UE01D_SIDEBAR_PINNED_TEXT_200() {
+    fun capture_UE01E_SIDEBAR_PINNED_TEXT_200() {
         RuntimeEnvironment.setFontScale(2f)
-        captureSidebarPinned("UE01D_SIDEBAR_PINNED_TEXT_200", darkTheme = false)
+        captureSidebarPinned("UE01E_SIDEBAR_PINNED_TEXT_200", darkTheme = false)
     }
 
     private fun captureSidebarPinned(

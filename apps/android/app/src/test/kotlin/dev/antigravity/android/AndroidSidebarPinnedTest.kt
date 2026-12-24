@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
@@ -27,7 +28,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -268,6 +271,10 @@ class AndroidSidebarPinnedTest {
         val label = composeRule.onNodeWithText("9 more", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("signals stay inside the row", signal.top >= more.top && signal.bottom <= more.bottom && signal.right < more.right)
         assertTrue("signals stay on the right", label.right <= signal.left)
+
+        val settings = mutableListOf<TextLayoutResult>()
+        text("Settings").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(settings) }
+        assertFalse("Settings in the footer isn't cut", settings.single().multiParagraph.didExceedMaxLines)
     }
 
     @Test
