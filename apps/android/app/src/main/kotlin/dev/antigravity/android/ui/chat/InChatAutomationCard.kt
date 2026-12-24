@@ -16,14 +16,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
@@ -138,7 +138,7 @@ fun InChatAutomationCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Schedule,
+                        imageVector = SolidGlyphs.Clock,
                         contentDescription = null,
                         tint = AutoViolet,
                         modifier = Modifier.size(18.dp),
@@ -254,13 +254,13 @@ fun InChatAutomationCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 14.dp),
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(16.dp))
+                                Icon(LineGlyphs.Play, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(tr("Run now", "立即运行"), color = colors.inkReading, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         Spacer(modifier = Modifier.weight(1f))
-                        Switch(
+                        PocketIonSwitch(
                             checked = item.isEnabled,
                             onCheckedChange = { enabled -> if (enabled) onTurnOn() else onPause() },
                         )

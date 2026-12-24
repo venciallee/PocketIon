@@ -301,11 +301,9 @@ SHEET_BG = '#1B1C1E'
 
 
 def and_chat(text_html=None, bottom=150):
-    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #222326; padding: 12px 16px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
+    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
              f'<p style="margin: 0; font-size: 16px; line-height: 1.45; color: {AT["body"]}">Done. Each tenant gets 3 retries per minute; the tests cover the budget running out.</p>']
-    hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">'
-           f'{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 22px">Add rate limiter</span>'
-           f'<span style="font-size: 14px; color: {AT["sec"]}">ledger-svc · main</span></div>{A.icon_btn(ic("more_v", 22), "More options")}</div>')
+    hdr = A.chat_bar()
     return hdr + (f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: {bottom}px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
                   + A.input_bar_idle(text=text_html))
 
@@ -316,7 +314,7 @@ def and_slash():
            f'<span style="font-size: 13px; color: {AT["sec"]}">Report a bug or idea on GitHub</span></span></div>')
     head = (f'<div style="display: flex; justify-content: space-between; padding: 4px 16px 6px; font-size: 12.5px; font-weight: 600; color: {AT["sec"]}">'
             f'<span>PocketIon</span><span style="font-weight: 400">Not sent to the agent</span></div>')
-    pop = (f'<div role="listbox" aria-label="Slash commands" style="position: absolute; left: 12px; right: 12px; bottom: 140px; border-radius: 16px; padding: 8px 0; background: #2A2B2E; '
+    pop = (f'<div role="listbox" aria-label="Slash commands" style="position: absolute; left: 16px; right: 16px; bottom: 140px; border-radius: 16px; padding: 8px 0; background: #2A2B2E; '
            f'box-shadow: 0 6px 24px rgba(0,0,0,0.5); z-index: 4">{head}{row}</div>')
     return and_chat(cmd('dark', '/fe') + caret('dark'), bottom=250) + pop
 
@@ -380,7 +378,7 @@ def and_done():
     return and_chat() + and_sheet_wrap(inner, 'Issue posted')
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 for th in ('dark', 'light'):
     sx = '' if th == 'dark' else '-light'
     page(f'v2-ios-feedback-sheet{sx}', 'PocketIon v2 · /feedback · Report on GitHub', ios_sheet(th), W, H, th)
@@ -423,7 +421,7 @@ row2 = (mini('2', 'Not connected yet', 'Same sheet; the button says Continue wit
         + GAP + mini('2', 'Posting', 'Fields dim, one spinner on the button, no second tap.', ios_sheet('dark', 'posting'))
         + GAP + mini('✕', 'Couldn’t post', 'Says nothing was posted, keeps the report. Try again · Open in browser instead.', ios_sheet('dark', 'failed'))
         + GAP + mini('2', 'Light', '', ios_sheet('light'), 'light')
-        + GAP + mini('A', 'Android', 'M3 bottom sheet: outlined fields, segmented button, switches.', and_sheet(), S=0.53, w0=AW, h0=AH, fam='Inter, Roboto, system-ui, sans-serif', fs=16))
+        + GAP + mini('A', 'Android', 'M3 bottom sheet: outlined fields, segmented button, switches.', and_sheet(), S=0.53, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16))
 
 th_ = lambda s, w='': f'<th style="text-align: left; padding: 8px 12px; font-size: 12px; font-weight: 600; color: {D["sec"]}; border-bottom: 1px solid {D["hair2"]}; {w}">{s}</th>'
 td_ = lambda s, b=False, m=False: (f'<td style="padding: 8px 12px; font-size: 13px; line-height: 1.4; vertical-align: top; border-bottom: 1px solid {D["hair"]}; '

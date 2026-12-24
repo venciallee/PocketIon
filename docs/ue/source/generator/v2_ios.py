@@ -84,19 +84,11 @@ def home(th):
   </div>
 
   <div style="position: absolute; left: 16px; right: 16px; bottom: 156px; display: flex; flex-direction: column; gap: 8px">
-    {eyebrow(th, 'Needs you')}
+    {list_head(th, 'Needs you · 1', list_action(th, 'approve', 1, 1))}
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       <a href="v2-ios-chat.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
         {badge(th, 'amber', 'terminal')}
         <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Add rate limiter to /transfers</span><span style="font-size: 12.5px; color: {tone(th,'amber',True)}">Run a command · 3m</span></span>
-        {ic('chev_r', 16, t['muted'], 2.2)}
-      </a>
-    </div>
-    {eyebrow(th, 'Running · 1')}
-    <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
-      <a href="v2-ios-typing.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
-        <span style="width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none">{arc(th, 16)}</span>
-        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Dark mode for settings page</span><span style="font-size: 12.5px; color: {t['sec']}">Updating the settings screens…</span></span>
         {ic('chev_r', 16, t['muted'], 2.2)}
       </a>
     </div>
@@ -111,7 +103,7 @@ def home(th):
     <span style="flex: 1; min-width: 0; font-size: 15.5px; color: {t['muted']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Ask anything, @ files, / actions</span>
     <button aria-label="Dictate" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('mic', 21)}</button>
   </div>'''
-    page('v2-ios-home' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Home', body, W, H, th)
+    page('v2-ios-home' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Home', margins(body), W, H, th)
 
 
 # ------------------------------------------------------------------ Chat: approval docked in the control layer
@@ -169,6 +161,11 @@ def drawer(th='dark'):
         bg = f'background: {t["bubble"]};' if active else ''
         return f'<a href="{href}" style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px 0 46px; border-radius: 14px; text-decoration: none; {bg}"><span style="flex: 1; min-width: 0; font-size: 15px; {"font-weight: 600;" if active else f"color: {t[chr(98)+chr(111)+chr(100)+chr(121)]};"} white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{trail}</a>'
 
+    # A project folds with a tap on its row; the plus starts a conversation in it. A cloud project has the blue cloud.
+    def proj(g, c, name, mt=0):
+        return (f'<div style="display: flex; align-items: center; margin-top: {mt}px; padding-right: 4px"><a href="#" style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; text-decoration: none; font-size: 15px; font-weight: 600">{ic(g, 20, c, 2)}{name}</a>'
+                f'<button aria-label="New conversation in {name}" style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("plus", 18)}</button></div>')
+
     body = f'''
   <div aria-hidden="true" style="position: absolute; left: 300px; top: 0; bottom: 0; width: 390px; background: {t['canvas']}; opacity: 0.5"></div>
   <div aria-hidden="true" style="position: absolute; inset: 0; background: {t['scrim']}"></div>
@@ -178,7 +175,7 @@ def drawer(th='dark'):
       {gbtn(th, ic('search', 18), 'Search', size=40)}
     </div>
     <a href="v2-ios-home.dc.html" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; margin-top: 6px; border-radius: 16px; text-decoration: none"><span aria-hidden="true" style="width: 34px; height: 28px; border-radius: 14px; background: {t['well']}; border: 1px solid {t['hair']}; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: {t['ink']}; flex: none">{ic('plus', 16, sw=2.4)}</span><span style="flex: 1; font-size: 16px; font-weight: 600">New Conversation</span></a>
-    {nav_row('violet', 'clock', 'Automations', '3', '#')}
+    {nav_row('violet', 'clock', 'Automations', '4', '#')}
     {nav_row('cyan', 'puzzle', 'Plugins', '2', '#')}
     <div style="padding: 14px 12px 4px; font-size: 13px; font-weight: 600; color: {t['sec']}">Pinned</div>
     {conv('Release checklist v2.3', f'<span style="font-size: 12.5px; color: {t["sec"]}">1h</span>').replace('padding: 0 12px 0 46px', 'padding: 0 12px')}
@@ -186,11 +183,11 @@ def drawer(th='dark'):
       <button aria-label="Display options" style="width: 36px; height: 32px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('list', 17)}</button>
       <button aria-label="New project" style="width: 36px; height: 32px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('plus', 18)}</button>
     </div>
-    <a href="#" style="display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; text-decoration: none; font-size: 15px; font-weight: 600">{ic('folder', 20, t['sec'])}ledger-svc</a>
+    {proj('folder', t['sec'], 'ledger-svc')}
     {conv('Add rate limiter to /transfers', dot(tone(th,'amber'), 8, 'Needs approval'), active=True)}
     {conv('Fix flaky TestSettlementBatch', dot(tone(th,'blue'), 8, 'Unread'))}
     {conv('Upgrade to Go 1.25', f'<span style="font-size: 12.5px; color: {t["sec"]}">4h</span>')}
-    <a href="#" style="display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; margin-top: 4px; text-decoration: none; font-size: 15px; font-weight: 600">{ic('folder', 20, t['sec'])}web-console</a>
+    {proj('cloud', tone(th, 'blue'), 'acme/web-console', 4)}
     {conv('Dark mode for settings page', arc(th, 14), href='v2-ios-typing.dc.html')}
     <div style="margin-top: auto; display: flex; flex-direction: column; gap: 2px; border-top: 1px solid {t['hair']}; padding-top: 8px">
       <a href="#" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; border-radius: 16px; text-decoration: none">{badge(th, 'neutral', 'gear')}<span style="flex: 1; font-size: 16px; font-weight: 500">Settings</span><span style="display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: {t['sec']}">{dot(tone(th,'emerald'), 7)}MacBook Pro</span></a>

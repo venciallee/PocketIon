@@ -3074,6 +3074,30 @@ public sealed interface CascadeDisplayItem {
             step.plannerResponse?.response.isNullOrBlank()
     }
 
+    /** Index of the first step this item stands for, a folded note included; `null` for a plan without steps. */
+    public val firstStepIndex: Int?
+        get() = when (this) {
+            is Single -> step.stepIndex
+            is EvidenceGroup -> (segments.firstOrNull()?.firstStep ?: steps.firstOrNull())?.stepIndex
+        }
+
+    /** Index of the last step this item stands for; see [firstStepIndex]. */
+    public val lastStepIndex: Int?
+        get() = when (this) {
+            is Single -> step.stepIndex
+            is EvidenceGroup -> (segments.lastOrNull()?.lastStep ?: steps.lastOrNull())?.stepIndex
+        }
+
+    /**
+     * Returns `true` when this item shows the step at [stepIndex]: itself, as a work step, or as a note that
+     * [TurnFoldPolicy.fold] moved into the turn's line.
+     */
+    public fun containsStepIndex(stepIndex: Int): Boolean = when (this) {
+        is Single -> step.stepIndex == stepIndex
+        is EvidenceGroup -> steps.any { it.stepIndex == stepIndex } ||
+            segments.any { it is EvidenceSegment.Note && it.step.stepIndex == stepIndex }
+    }
+
     public data class Single(public val step: CascadeStep) : CascadeDisplayItem {
         override val id: String get() = "${step.displayId}-${step.type.rawValue}"
     }
@@ -3120,7 +3144,13 @@ public sealed interface CascadeDisplayItem {
         public val searchesCount: Int = countSearches(steps),
         public val subagentsCount: Int = countSubagents(steps),
         public val failedStepsCount: Int = countFailedSteps(steps),
+        /** The turn in order (notes and the work between them). Empty unless [TurnFoldPolicy.fold] merged the group. */
+        public val segments: List<EvidenceSegment> = emptyList(),
     ) : CascadeDisplayItem {
+        /** `true` when a tap on the line opens rows under it. */
+        public val hasExpandableRows: Boolean
+            get() = steps.isNotEmpty() || segments.isNotEmpty()
+
         public val isRunningWork: Boolean
             get() = hasActiveWork || steps.any {
                 it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
@@ -3164,6 +3194,10 @@ public sealed interface CascadeDisplayItem {
                 isChinese = isChinese,
             )
 
+        /**
+         * The work line: `"Worked for 6m 40s · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
+         * failed count: a step that failed and was retried is counted inside the line ([CascadeTimelineRow.EvidenceWorkRow]).
+         */
         public fun formatFoldTitle(
             resolvedOutcome: EvidenceGroupOutcome = outcome,
             overrideSeconds: Int? = null,
@@ -3177,16 +3211,15 @@ public sealed interface CascadeDisplayItem {
                 EvidenceGroupOutcome.STOPPED ->
                     if (isChinese) "已停止 · 用时 $dur" else "Stopped after $dur"
                 EvidenceGroupOutcome.FAILED ->
-                    if (isChinese) "执行失败 · 用时 $dur" else "Failed after $dur"
+                    if (isChinese) "运行失败 · 用时 $dur" else "Failed after $dur"
             }
             val counts = formatFoldCountsSummary(isChinese = isChinese)
             return if (counts != null) "$base · $counts" else base
         }
 
-        public fun formatFoldFailedSuffix(isChinese: Boolean = false): String? {
-            if (failedStepsCount <= 0) return null
-            return if (isChinese) " · $failedStepsCount 项失败" else " · $failedStepsCount failed"
-        }
+        /** Only for a turn that failed itself ([EvidenceGroupOutcome.FAILED]); a finished turn's line never shows it. */
+        public fun formatFoldFailedSuffix(isChinese: Boolean = false): String? =
+            formatFailedCountSuffix(failedStepsCount, isChinese)
 
         public companion object {
             public fun countCommands(steps: List<CascadeStep>): Int =
@@ -3208,6 +3241,13 @@ public sealed interface CascadeDisplayItem {
 
             public fun countFailedSteps(steps: List<CascadeStep>): Int =
                 steps.count { it.isRailFailed }
+
+            /** `" · 1 failed"` / `" · 1 项失败"`, or `null` when nothing failed. */
+            public fun formatFailedCountSuffix(failed: Int, isChinese: Boolean = false): String? = when {
+                failed <= 0 -> null
+                isChinese -> " · $failed 项失败"
+                else -> " · $failed failed"
+            }
 
             public fun formatFoldCountsSummary(
                 edits: Int,
@@ -3580,6 +3620,10 @@ public sealed interface CascadeDisplayItem {
         public fun activeTurnStartedAtEpochMs(items: List<CascadeDisplayItem>): Long? {
             val trailingGroup = activeTurnTrailingEvidenceGroup(items)
             if (trailingGroup != null) {
+                // A folded line covers the whole turn; the clock keeps counting from its last stretch of work.
+                val lastWork = trailingGroup.segments.lastOrNull { it is EvidenceSegment.Work } as? EvidenceSegment.Work
+                lastWork?.steps?.firstOrNull { it.createdAtEpochMs > 1_000_000_000_000L }
+                    ?.let { return it.createdAtEpochMs }
                 if (trailingGroup.startedAtEpochMs > 1_000_000_000_000L) {
                     return trailingGroup.startedAtEpochMs
                 }
@@ -3915,6 +3959,72 @@ public sealed interface CascadeTimelineRow {
     }
 
     /**
+     * A note the agent wrote between two stretches of work, inside an open folded turn: body text on the rail,
+     * without a mark ([TurnFoldPolicy]).
+     */
+    public data class EvidenceNoteRow(
+        public val groupId: String,
+        public val step: CascadeStep,
+        public val position: EvidenceRowPosition = EvidenceRowPosition.MIDDLE,
+    ) : CascadeTimelineRow {
+        override val id: String get() = "$groupId-note-${step.id}"
+    }
+
+    /**
+     * One stretch of work (two steps or more) between two notes of an open folded turn: `"Edited 1 file, ran 2 commands"`.
+     * [key] toggles it through `expandedEvidenceGroupIds`; when open, its steps follow as [EvidenceStepRow]s and
+     * [EvidenceShowMoreRow] (`groupId = key`) pages the earlier ones.
+     */
+    public data class EvidenceWorkRow(
+        public val groupId: String,
+        public val key: String,
+        public val edits: Int,
+        public val commands: Int,
+        public val reads: Int,
+        public val searches: Int,
+        public val subagents: Int,
+        /** Steps that failed (and were retried): the suffix and the mark are coral when this is above 0. */
+        public val failed: Int,
+        public val expanded: Boolean,
+        public val position: EvidenceRowPosition = EvidenceRowPosition.MIDDLE,
+        /** Steps of no counted kind; named only when nothing else can be. */
+        public val otherTools: Int = 0,
+    ) : CascadeTimelineRow {
+        override val id: String get() = key
+
+        /** The two biggest kinds, edits and commands before the rest. */
+        public fun formatTitle(isChinese: Boolean = false): String {
+            if (isChinese) {
+                return CascadeDisplayItem.EvidenceGroup.formatFoldCountsSummary(
+                    edits = edits,
+                    commands = commands,
+                    subagents = subagents,
+                    reads = reads,
+                    searches = searches,
+                    isChinese = true,
+                ) ?: "使用 $otherTools 个工具"
+            }
+            fun count(n: Int, one: String, many: String): String = if (n == 1) "1 $one" else "$n $many"
+            val parts = ArrayList<String>(4)
+            if (edits > 0) parts.add("edited ${count(edits, "file", "files")}")
+            if (commands > 0) parts.add("ran ${count(commands, "command", "commands")}")
+            if (parts.size < 2) {
+                listOf(
+                    subagents to "ran ${count(subagents, "subagent", "subagents")}",
+                    reads to "read ${count(reads, "file", "files")}",
+                    searches to "searched ${count(searches, "time", "times")}",
+                ).filter { it.first > 0 }.sortedByDescending { it.first }.mapTo(parts) { it.second }
+            }
+            if (parts.isEmpty()) parts.add("used ${count(otherTools, "tool", "tools")}")
+            return parts.take(2).joinToString(", ").replaceFirstChar { it.uppercaseChar() }
+        }
+
+        /** `" · 1 failed"` / `" · 1 项失败"`, or `null`. */
+        public fun formatFailedSuffix(isChinese: Boolean = false): String? =
+            CascadeDisplayItem.EvidenceGroup.formatFailedCountSuffix(failed, isChinese)
+    }
+
+    /**
      * Synthetic live spinner tail on the rail while a turn is actively streaming between tool steps
      * (when all steps in the trailing group are already DONE and no waiting gate is pending).
      */
@@ -3947,7 +4057,96 @@ public sealed interface CascadeTimelineRow {
             is EvidenceStepRow -> row.copy(position = pos)
             is EvidenceLiveStatusRow -> row.copy(position = pos)
             is EvidenceWaitingRow -> row.copy(position = pos)
-            else -> row
+            is EvidenceNoteRow -> row.copy(position = pos)
+            is EvidenceWorkRow -> row.copy(position = pos)
+            is SingleStep, is EvidenceGroupHeader -> row
+        }
+
+        /** Key of the row that stands for one stretch of work inside a folded turn. */
+        internal fun workRowKey(segment: EvidenceSegment.Work): String = "work-" + segment.steps.first().id
+
+        /** Rows under the line of a folded turn: its notes, and one row for each stretch of work between them. */
+        private fun appendSegmentRows(
+            out: MutableList<CascadeTimelineRow>,
+            group: CascadeDisplayItem.EvidenceGroup,
+            expandedEvidenceGroupIds: Set<String>,
+            additionalEvidenceStepsByGroup: Map<String, Int>,
+            initialExpandedStepLimit: Int?,
+        ) {
+            for (segment in group.segments) {
+                when (segment) {
+                    is EvidenceSegment.Note -> out.add(EvidenceNoteRow(groupId = group.id, step = segment.step))
+                    is EvidenceSegment.Work -> {
+                        val steps = segment.steps
+                        if (steps.size < 2) {
+                            steps.mapTo(out) { EvidenceStepRow(group.id, it, EvidenceRowPosition.MIDDLE) }
+                            continue
+                        }
+                        val key = workRowKey(segment)
+                        val open = key in expandedEvidenceGroupIds
+                        out.add(evidenceWorkRow(groupId = group.id, key = key, steps = steps, expanded = open))
+                        if (!open) continue
+                        val limit = initialExpandedStepLimit?.takeIf { it > 0 } ?: steps.size
+                        val start = (steps.size - limit - (additionalEvidenceStepsByGroup[key] ?: 0)).coerceAtLeast(0)
+                        if (start > 0) out.add(EvidenceShowMoreRow(key, start, EvidenceRowPosition.MIDDLE))
+                        for (i in start until steps.size) {
+                            out.add(EvidenceStepRow(group.id, steps[i], EvidenceRowPosition.MIDDLE))
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun evidenceWorkRow(
+            groupId: String,
+            key: String,
+            steps: List<CascadeStep>,
+            expanded: Boolean,
+        ): EvidenceWorkRow {
+            val edits = CascadeDisplayItem.EvidenceGroup.countDistinctChangedFiles(steps)
+            val commands = CascadeDisplayItem.EvidenceGroup.countCommands(steps)
+            val reads = CascadeDisplayItem.EvidenceGroup.countFilesRead(steps)
+            val searches = CascadeDisplayItem.EvidenceGroup.countSearches(steps)
+            val subagents = CascadeDisplayItem.EvidenceGroup.countSubagents(steps)
+            return EvidenceWorkRow(
+                groupId = groupId,
+                key = key,
+                edits = edits,
+                commands = commands,
+                reads = reads,
+                searches = searches,
+                subagents = subagents,
+                failed = CascadeDisplayItem.EvidenceGroup.countFailedSteps(steps),
+                expanded = expanded,
+                otherTools = if (edits + commands + reads + searches + subagents == 0) steps.size else 0,
+            )
+        }
+
+        /**
+         * Id of the row [flatten] draws for the step at [stepIndex], or `null` when no item holds it (search, jump to a
+         * step). Inside a folded turn it is the turn's line while that is closed; once open, the note's row, the step's
+         * row, or the row of a closed stretch of work.
+         */
+        public fun rowIdForStepIndex(
+            items: List<CascadeDisplayItem>,
+            stepIndex: Int,
+            expandedEvidenceGroupIds: Set<String> = emptySet(),
+        ): String? {
+            val item = items.firstOrNull { it.containsStepIndex(stepIndex) } ?: return null
+            if (item !is CascadeDisplayItem.EvidenceGroup || item.id !in expandedEvidenceGroupIds) return item.id
+            for (segment in item.segments) {
+                when (segment) {
+                    is EvidenceSegment.Note -> if (segment.step.stepIndex == stepIndex) {
+                        return EvidenceNoteRow(item.id, segment.step).id
+                    }
+                    is EvidenceSegment.Work -> if (segment.steps.size > 1 && segment.steps.any { it.stepIndex == stepIndex }) {
+                        val key = workRowKey(segment)
+                        if (key !in expandedEvidenceGroupIds) return key
+                    }
+                }
+            }
+            val step = item.steps.firstOrNull { it.stepIndex == stepIndex } ?: return item.id
+            return EvidenceStepRow(item.id, step, EvidenceRowPosition.MIDDLE).id
         }
 
         public fun flatten(
@@ -3974,7 +4173,7 @@ public sealed interface CascadeTimelineRow {
                             autoExpandTrailingRunning &&
                             item.id !in collapsedLiveEvidenceGroupIds
                         val isExpanded = (isAutoRail || item.id in expandedEvidenceGroupIds) &&
-                            (item.steps.isNotEmpty() || (isTrailing && trailingWaitingStep != null))
+                            (item.hasExpandableRows || (isTrailing && trailingWaitingStep != null))
                         out.add(
                             EvidenceGroupHeader(
                                 group = item,
@@ -3984,7 +4183,17 @@ public sealed interface CascadeTimelineRow {
                         )
                         if (isExpanded) {
                             val railStartIdx = out.size
-                            val total = item.steps.size
+                            if (item.segments.isNotEmpty()) {
+                                appendSegmentRows(
+                                    out = out,
+                                    group = item,
+                                    expandedEvidenceGroupIds = expandedEvidenceGroupIds,
+                                    additionalEvidenceStepsByGroup = additionalEvidenceStepsByGroup,
+                                    initialExpandedStepLimit = initialExpandedStepLimit,
+                                )
+                            }
+                            // A folded turn is drawn from its segments above; a plain group from its steps.
+                            val total = if (item.segments.isEmpty()) item.steps.size else 0
                             val limit = initialExpandedStepLimit?.takeIf { it > 0 } ?: total
                             val start = (total - limit - (additionalEvidenceStepsByGroup[item.id] ?: 0)).coerceAtLeast(0)
                             if (start > 0) out.add(EvidenceShowMoreRow(item.id, start))

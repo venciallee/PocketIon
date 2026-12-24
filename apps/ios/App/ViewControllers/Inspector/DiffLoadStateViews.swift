@@ -162,7 +162,7 @@ struct DiffSyncStrip: View {
                     respectsShowDelay: false
                 )
                 Text(lang.t("Syncing latest changes from host…", "正在从主机同步最新变更…"))
-                    .pocketIonFont(.subhead, maxPointSize: 16)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -195,7 +195,7 @@ struct DiffLoadFailureView: View {
                     )
 
                     Text(title ?? Self.defaultTitle(for: failure, lang: lang))
-                        .pocketIonFont(.subheadSemibold, maxPointSize: 19)
+                        .pocketIonFont(.calloutSemibold, maxPointSize: 20)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .multilineTextAlignment(.center)
 
@@ -294,7 +294,7 @@ struct DiffRefreshFailedBanner: View {
                             .accessibilityHidden(true)
 
                         Text(text)
-                            .pocketIonFont(.subhead, maxPointSize: 16)
+                            .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.inkLabel)
                             .lineLimit(3)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -311,7 +311,7 @@ struct DiffRefreshFailedBanner: View {
                             .accessibilityHidden(true)
 
                         Text(text)
-                            .pocketIonFont(.subhead, maxPointSize: 16)
+                            .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                             .lineLimit(3)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -383,9 +383,9 @@ struct DiffHunkGapRow: View {
             if showsRawHunkHeader, !header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Spacer()
-                        .frame(width: 50)
+                        .frame(width: 60)
                     Text(header)
-                        .font(.system(size: 11.5, design: .monospaced).italic())
+                        .font(.system(size: 12, design: .monospaced).italic())
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -443,7 +443,7 @@ struct DiffHunkGapRow: View {
 // MARK: - 7. Unified Diff Code Line Row (Board 107 & Board 108)
 
 /// Pixel-exact unified diff row (`minHeight: 24pt`, `2pt` leading emerald/coral bar,
-/// `36pt` right-aligned line number, `14pt` `+`/`−` sign, `12.5pt` monospaced code).
+/// `36pt` right-aligned line number, `14pt` `+`/`−` sign, `13pt` monospaced code).
 struct DiffUnifiedCodeLineRow: View {
     enum LineTone {
         case context
@@ -499,17 +499,17 @@ struct DiffUnifiedCodeLineRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(lineNumberLabel)
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(AntigravityTheme.inkMuted)
+                .foregroundStyle(AntigravityTheme.inkMuted.opacity(0.7))
                 .frame(width: 36, alignment: .trailing)
                 .padding(.trailing, PocketIonSpacing.s10)
 
             Text(signSymbol)
-                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(signColor)
                 .frame(width: 14, alignment: .leading)
 
             Text(code)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(AntigravityTheme.inkLabel)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

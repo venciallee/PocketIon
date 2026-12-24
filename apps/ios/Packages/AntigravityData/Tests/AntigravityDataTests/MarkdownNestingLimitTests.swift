@@ -116,6 +116,25 @@ final class MarkdownNestingLimitTests: XCTestCase {
         )
     }
 
+    /// What follows a wrapper, a paragraph or a comment on its line goes the same way.
+    func testBelowItTheRestOfALineIsReadToo() {
+        let fold = "<details><summary>S</summary>a</details>"
+        for opening in ["<div>", "<p></p>", "<!-- c -->", "<hr>"] {
+            let rule = opening == "<hr>" ? "other; " : ""
+            XCTAssertEqual(
+                outline(times(8, "<blockquote>\n") + opening + fold),
+                [nested("quote", rule + "p S; p a")],
+                opening
+            )
+        }
+        XCTAssertEqual(outline(times(8, "<blockquote>\n") + "<p>a</p><p><b>b</b></p>"), [nested("quote", "p a; p b(b)")])
+    }
+
+    /// Tags that are never closed are no levels: nine of them don't take a link's address away.
+    func testATagWithoutItsCloseIsNoLevel() {
+        XCTAssertEqual(outline(times(9, "<b>") + "x [y](u)"), ["p x a(y)"])
+    }
+
     // MARK: - Thousands
 
     func testThousandsOfNestedQuotesKeepTheirText() {
@@ -136,12 +155,32 @@ final class MarkdownNestingLimitTests: XCTestCase {
         XCTAssertEqual(folds, [nested("fold Details ", "p deep")])
     }
 
+    func testThousandsOfNestedParagraphsAndPicturesKeepTheirText() {
+        for tag in ["p", "div", "figure"] {
+            let text = outline(times(3_000, "<\(tag)>") + "deep" + times(3_000, "</\(tag)>"))
+            XCTAssertEqual(text, ["p deep"], tag)
+        }
+        for tag in ["blockquote", "details", "figure"] {
+            XCTAssertEqual(outline(times(3_000, "<ul><li><\(tag)>") + "deep").last?.hasSuffix("deep"), true, tag)
+        }
+    }
+
+    func testThousandsOfNestedFiguresKeepTheirPictures() {
+        let figure = "<figure><img src=\"a.png\">"
+        let expected = Array(repeating: "other", count: 3_000) + ["p deep"]
+        XCTAssertEqual(outline(times(3_000, figure) + "deep"), expected)
+        XCTAssertEqual(outline(times(3_000, figure) + "deep" + times(3_000, "</figure>")), expected)
+        XCTAssertEqual(outline(times(3_000, "<figure><figcaption>") + "deep"), ["p deep"])
+    }
+
     func testThousandsOfNestedInlineMarksKeepTheirText() {
         let count = 3_000
+        XCTAssertEqual(outline(times(count, "<sup>") + "deep" + times(count, "</sup>")), ["p deep"])
+        XCTAssertEqual(outline(times(count, "<b>[") + "deep" + times(count, "](u)</b>")), ["p " + times(4, "b(a(") + "deep" + times(4, "))")])
         XCTAssertEqual(outline(times(count, "<b>") + "deep" + times(count, "</b>")), ["p " + nested("b", "deep")])
         XCTAssertEqual(outline(times(count, "<span>") + "deep" + times(count, "</span>")), ["p deep"])
         XCTAssertEqual(outline(times(count, "[") + "deep" + times(count, "](u)")), ["p " + nested("a", "deep")])
-        XCTAssertEqual(outline(times(count, "<ul><li>") + "deep" + times(count, "</li></ul>")), ["0 - deep"])
+        XCTAssertEqual(outline(times(count, "<ul><li>") + "deep" + times(count, "</li></ul>")), ["4 - deep"])
         XCTAssertEqual(
             outline(times(count, ">") + times(count, "<b>") + "deep" + times(count, "</b>")),
             [nested("quote", "p " + nested("b", "deep"))]

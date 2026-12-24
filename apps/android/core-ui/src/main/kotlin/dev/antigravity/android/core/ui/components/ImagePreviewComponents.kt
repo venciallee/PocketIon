@@ -8,11 +8,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
+import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -22,18 +23,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,9 +77,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,14 +96,14 @@ import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.EmbedResourceSource
+import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.InlineMediaBudget
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.StepMediaAttachment
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -109,6 +111,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Provides optional host-artifact / embed resolution (`file://`, `data:`, `https://`)
@@ -124,9 +129,6 @@ val LocalEmbedResourceMoreLoader = compositionLocalOf<(suspend (ResolvedEmbedRes
  * routes directly to the native Swarm sheet instead of showing the Desktop-only fallback alert.
  */
 val LocalOpenSwarmBoardHandler = compositionLocalOf<(() -> Unit)?> { null }
-
-/** Active conversation's workspace URI, so embed headers can show workspace-relative paths. */
-val LocalEmbedWorkspaceUri = compositionLocalOf<String?> { null }
 
 data class ImagePreviewItem(
     val id: String,
@@ -893,12 +895,17 @@ fun StepMediaThumbnailTile(
     }
 }
 
+private val PICTURE_SHAPE = RoundedCornerShape(12.dp)
+private val PICTURE_MAX_HEIGHT = 360.dp
+
+/** Longest side a picture in a reply is decoded to. */
+private const val PICTURE_MAX_PX = 960
+
 /**
- * PocketIon v2 inline Markdown image card (Board 085):
- * - `#1B1C1E` (`surfaceElevated`) `r16` card with `8dp` inset, inner `r12` image, and
- *   `"<filename> · tap to zoom"` footer caption.
- * - Loading state renders a `70dp` `surfaceWell` `r12` tile with centered `PocketIonBrandRingSpinner`
- *   and `"Loading <filename>…"`.
+ * The picture itself with round corners, and its name under it. Tap to zoom, hold to copy or share.
+ *
+ * @param stripHeight set for one of several pictures: it fills this height and has no name of its own.
+ * @param data the picture itself where it is already here, so it isn't asked for again.
  */
 @Composable
 internal fun MarkdownInlineImageCard(
@@ -907,37 +914,58 @@ internal fun MarkdownInlineImageCard(
     caption: String,
     onFallbackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    stripHeight: Dp? = null,
+    data: ByteArray? = null,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val radii = style.radii
+    val lower = remember(src) { src.trim().take(16).lowercase() }
+    val isOnWeb = lower.startsWith("https://") || lower.startsWith("http://")
+    if (!isOnWeb && !lower.startsWith("data:") && ResolvedEmbedResource.fileCategory(src) == EmbedFileCategory.SVG) {
+        MarkdownAgentEmbedCard(
+            src = src,
+            explicitTitle = caption,
+            kind = MarkdownEmbedKind.SVG,
+            isStreamingIncomplete = false,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val resolveEmbed = LocalEmbedResourceResolver.current
-    val previewItem = remember(id, src, caption) {
+    val density = LocalDensity.current
+    val screenPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
+    val targetWidth = screenPx.coerceIn(1, PICTURE_MAX_PX)
+    val targetHeight = targetWidth * 2 / 3
+    val name = remember(src, caption) { pictureFileName(src, caption) }
+    val previewItem = remember(id, src, caption, data) {
         ImagePreviewItem(
             id = id,
             title = caption,
             mimeType = ResolvedEmbedResource.inferredMimeType(src),
             uri = src,
+            binaryData = data,
         )
     }
-    var loadedBitmap by remember(src) {
-        val initial = AntigravityAndroidImageCache.peekCachedUri(
-            rawUri = src,
-            isThumbnail = true,
-        )
-        mutableStateOf(initial)
+    // Looked up at the size it is stored under, so a picture that comes back into view is there in its first frame.
+    var picture by remember(src, targetWidth) {
+        mutableStateOf(AntigravityAndroidImageCache.peekFillCachedUri(src, targetWidth, targetHeight))
     }
-    var isLoading by remember(src) { mutableStateOf(loadedBitmap == null && src.isNotBlank()) }
+    var isLoading by remember(src, targetWidth) { mutableStateOf(picture == null && src.isNotBlank()) }
+    var attempt by remember(src) { mutableIntStateOf(0) }
+    var refusal by remember(src) { mutableStateOf<EmbedSignInException?>(null) }
     var showFullScreen by remember(id) { mutableStateOf(false) }
 
-    LaunchedEffect(src, resolveEmbed) {
-        if (loadedBitmap == null && src.isNotBlank()) {
+    LaunchedEffect(previewItem, targetWidth, resolveEmbed, attempt) {
+        if (picture == null && src.isNotBlank()) {
             isLoading = true
-            loadedBitmap = AntigravityAndroidImageCache.loadImageBitmap(
+            refusal = null
+            picture = AntigravityAndroidImageCache.loadImageBitmap(
                 item = previewItem,
                 isThumbnail = true,
-                resolveEmbedResource = resolveEmbed,
+                resolveEmbedResource = resolveEmbed?.telling { refusal = it },
+                targetWidthPx = targetWidth,
+                targetHeightPx = targetHeight,
             )
             isLoading = false
         }
@@ -951,126 +979,132 @@ internal fun MarkdownInlineImageCard(
         )
     }
 
-    val bmp = loadedBitmap
+    val heightKey = remember(src) { "picture|${src.length}|${src.hashCode()}" }
+    val bitmap = picture
     when {
-        bmp != null -> {
+        bitmap != null -> {
             val interactionSource = remember { MutableInteractionSource() }
-            Surface(
-                onClick = { showFullScreen = true },
-                interactionSource = interactionSource,
-                modifier = modifier
-                    .fillMaxWidth()
-                    .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.98f)
-                    .testTag("markdown-image-thumb-$id"),
-                shape = RoundedCornerShape(radii.lg16),
-                color = colors.surfaceElevated,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(spacing.s8),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                ) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = tr("Preview image $caption", "预览图片 $caption"),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 260.dp)
-                            .clip(RoundedCornerShape(radii.md12))
-                            .background(colors.surfaceWell),
-                    )
-                    val footerLabel = if (caption.isNotBlank()) {
-                        tr("$caption · tap to zoom", "$caption · 点击缩放")
+            val description = tr("Preview image $caption", "预览图片 $caption")
+            var showsMenu by remember { mutableStateOf(false) }
+            val copyFailed = tr("Couldn't copy this picture", "无法复制这张图片")
+            val holdActions = listOf(
+                ReplyHoldAction(tr("Copy picture", "复制图片")) {
+                    scope.launch { copyPicture(context, previewItem, bitmap, name, copyFailed, resolveEmbed) }
+                },
+                ReplyHoldAction(tr("Share", "分享")) {
+                    scope.launch {
+                        val full = AntigravityAndroidImageCache.loadFullImageBitmap(previewItem, resolveEmbed) ?: bitmap
+                        shareImagePreview(context, full, rawBytes = null, fileName = name, mimeType = "image/png")
+                    }
+                },
+            )
+            Column(modifier = modifier.fillMaxWidth()) {
+                Box {
+                    val size = if (stripHeight != null) {
+                        Modifier.fillMaxWidth().height(stripHeight)
                     } else {
-                        tr("Tap to zoom", "点击缩放")
-                    }
-                    Text(
-                        text = footerLabel,
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = spacing.s4),
-                    )
-                }
-            }
-        }
-        isLoading -> {
-            Surface(
-                modifier = modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(radii.lg16),
-                color = colors.surfaceElevated,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(spacing.s8),
-                ) {
-                    Row(
-                        modifier = Modifier
+                        // Whole, at most as wide as it really is and never taller than most of a phone.
+                        val ratio = bitmap.width.toFloat() / bitmap.height
+                        Modifier
+                            .widthIn(max = minOf(bitmap.width.dp, PICTURE_MAX_HEIGHT * ratio))
                             .fillMaxWidth()
-                            .height(70.dp)
-                            .clip(RoundedCornerShape(radii.md12))
-                            .background(colors.surfaceWell)
-                            .padding(horizontal = spacing.s14),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
-                    ) {
-                        PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
-                        Text(
-                            text = if (caption.isNotBlank()) {
-                                tr("Loading $caption…", "正在加载 $caption…")
-                            } else {
-                                tr("Loading image…", "正在加载图片…")
-                            },
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            .aspectRatio(ratio)
+                            .onSizeChanged { AndroidInlineEmbedHeightCache.setHeight(heightKey, (it.height / density.density).toInt()) }
                     }
-                }
-            }
-        }
-        else -> {
-            AntigravitySurfaceCard(
-                modifier = modifier.fillMaxWidth(),
-                containerColor = colors.surfaceElevated,
-                borderColor = Color.Transparent,
-                cornerRadius = radii.lg16,
-                contentPadding = PaddingValues(spacing.s12),
-                onClick = onFallbackClick,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                ) {
-                    PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Image,
-                        slot = PocketIonAccentSlot.ION_BLUE,
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = description,
+                        contentScale = if (stripHeight != null) ContentScale.Crop else ContentScale.Fit,
+                        modifier = size
+                            .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.98f)
+                            .clip(PICTURE_SHAPE)
+                            .combinedClickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.Button,
+                                onLongClickLabel = tr("Copy or share", "复制或分享"),
+                                onLongClick = { showsMenu = true },
+                                onClick = { showFullScreen = true },
+                            )
+                            .testTag("markdown-image-thumb-$id"),
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = caption.ifBlank { tr("Image", "图片") },
-                            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.inkReading,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = src,
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    if (showsMenu) ReplyActionMenu(actions = holdActions, onDismiss = { showsMenu = false })
                 }
+                if (stripHeight == null && caption.isNotBlank()) ReplyCaption(caption)
             }
         }
+
+        isLoading -> ReplyLoading(
+            name = name,
+            height = stripHeight
+                ?: AndroidInlineEmbedHeightCache.height(heightKey)?.dp
+                ?: ReplyContentMetrics.LoadingHeight,
+            modifier = modifier,
+        )
+
+        isOnWeb || lower.startsWith("data:") -> ReplyFailedRow(
+            name = name,
+            reason = tr("Couldn't load this picture", "无法加载这张图片"),
+            actionLabel = if (isOnWeb) tr("Open", "打开") else null,
+            onAction = onFallbackClick,
+            modifier = modifier,
+        )
+
+        else -> ReplyFailedRow(
+            name = name,
+            reason = embedHostReason(refusal),
+            actionLabel = if (resolveEmbed != null) tr("Retry", "重试") else null,
+            onAction = { attempt += 1 },
+            modifier = modifier,
+        )
+    }
+}
+
+/** The loaders of a picture only say that there is none. This passes on that the sign-in was the reason. */
+private fun (suspend (String) -> ResolvedEmbedResource?).telling(
+    onRefused: (EmbedSignInException) -> Unit,
+): suspend (String) -> ResolvedEmbedResource? = { uri ->
+    try {
+        this(uri)
+    } catch (refusal: EmbedSignInException) {
+        onRefused(refusal)
+        throw refusal
+    }
+}
+
+/** `load-test-p99.png`, or what the picture is called when its address has no name. */
+private fun pictureFileName(src: String, caption: String): String {
+    if (src.trimStart().startsWith("data:", ignoreCase = true)) return caption.ifBlank { "picture" }
+    return src.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').ifBlank { caption }.ifBlank { "picture" }
+}
+
+/** The picture goes to the clipboard as a file other apps can read; the system lets them while it is there. */
+private suspend fun copyPicture(
+    context: Context,
+    item: ImagePreviewItem,
+    shown: ImageBitmap,
+    name: String,
+    failed: String,
+    resolveEmbedResource: (suspend (String) -> ResolvedEmbedResource?)?,
+) {
+    try {
+        val bitmap = AntigravityAndroidImageCache.loadFullImageBitmap(item, resolveEmbedResource) ?: shown
+        val uri = withContext(Dispatchers.IO) {
+            val out = ByteArrayOutputStream()
+            bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
+            val file = ArtifactPreviewFileProvider.writeShareableFile(
+                context,
+                name.substringBeforeLast('.') + ".png",
+                out.toByteArray(),
+            )
+            FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
+        }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newUri(context.contentResolver, name, uri))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        Toast.makeText(context, failed, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -1234,7 +1268,7 @@ fun FullScreenImagePreviewDialog(
                         DropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
-                            containerColor = colors.surfacePopover,
+                            containerColor = colors.surfaceMenu,
                             shape = RoundedCornerShape(style.radii.lg16),
                             border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                         ) {
@@ -1468,6 +1502,7 @@ private fun ZoomableImagePreviewPage(
     var reloadNonce by remember(item.id, item.uri, item.inlineBase64Data, item.binaryData) {
         mutableIntStateOf(0)
     }
+    var refusal by remember(item.id, item.uri) { mutableStateOf<EmbedSignInException?>(null) }
 
     LaunchedEffect(externalReloadNonce) {
         if (externalReloadNonce > 0 && hasFetchableSource) {
@@ -1514,9 +1549,10 @@ private fun ZoomableImagePreviewPage(
         }
 
         loadPhase = ImagePreviewLoadPhase.LOADING
+        refusal = null
         val fetched = AntigravityAndroidImageCache.loadFullImageBitmap(
             item = item,
-            resolveEmbedResource = resolveEmbed,
+            resolveEmbedResource = resolveEmbed?.telling { refusal = it },
         )
         if (fetched != null) {
             fullBitmap = fetched
@@ -1718,7 +1754,11 @@ private fun ZoomableImagePreviewPage(
                                 modifier = Modifier.size(style.iconSizes.badge),
                             )
                             Text(
-                                text = tr("Full image unavailable", "原图加载失败"),
+                                text = if (refusal != null) {
+                                    embedHostReason(refusal)
+                                } else {
+                                    tr("Full image unavailable", "原图加载失败")
+                                },
                                 style = style.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.9f),
                             )
@@ -1809,10 +1849,10 @@ private fun ZoomableImagePreviewPage(
                         )
                     }
                     Text(
-                        text = if (hasFetchableSource) {
-                            tr("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
-                        } else {
-                            tr("Image data is unavailable.", "图片数据不可用。")
+                        text = when {
+                            refusal != null -> embedHostReason(refusal)
+                            hasFetchableSource -> tr("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
+                            else -> tr("Image data is unavailable.", "图片数据不可用。")
                         },
                         style = style.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.58f),

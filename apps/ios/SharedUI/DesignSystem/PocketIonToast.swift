@@ -50,8 +50,10 @@ public struct PocketIonToast: View {
             Text(feedback.localizedText(isChinese: isChinese))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
+                .lineLimit(2)
                 .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 6)
 
             if let action = feedback.action {
                 Rectangle()

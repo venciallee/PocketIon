@@ -293,36 +293,37 @@ private final class InlinePromptCapsuleImageCache: @unchecked Sendable {
 /// exceed iOS CoreAnimation's `8192px` `CGDrawingLayer` backing-store height limit.
 internal struct UserPromptInlineTextView: View {
     let parsed: ParsedUserPrompt
-    var fontSize: CGFloat = 15.0
-    var lineSpacing: CGFloat = 5.5
     var allowsTextSelection: Bool = true
     var foregroundOpacity: Double = 1.0
 
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
 
     var body: some View {
+        let metrics = MarkdownRenderVariant.userBubble.textStyle.metrics(at: textSize)
         let chunks = SafeTextChunker.splitPromptSegments(parsed.segments)
         Group {
             if chunks.count <= 1 {
-                renderChunk(chunks.first ?? parsed.segments)
+                renderChunk(chunks.first ?? parsed.segments, metrics: metrics)
             } else {
-                VStack(alignment: .leading, spacing: lineSpacing) {
+                VStack(alignment: .leading, spacing: metrics.lineSpacing) {
                     ForEach(chunks.indices, id: \.self) { idx in
-                        renderChunk(chunks[idx])
+                        renderChunk(chunks[idx], metrics: metrics)
                     }
                 }
             }
         }
+        .padding(.vertical, metrics.halfLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(parsed.accessibilityText)
     }
 
     @ViewBuilder
-    private func renderChunk(_ segments: [UserPromptInlineSegment]) -> some View {
-        let base = composedText(for: segments)
-            .lineSpacing(lineSpacing)
+    private func renderChunk(_ segments: [UserPromptInlineSegment], metrics: MarkdownTextMetrics) -> some View {
+        let base = composedText(for: segments, fontSize: metrics.pointSize)
+            .lineSpacing(metrics.lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .opacity(foregroundOpacity < 0.999 ? foregroundOpacity : 1.0)
         if allowsTextSelection && inlineTextSelectionEnabled {
@@ -332,7 +333,7 @@ internal struct UserPromptInlineTextView: View {
         }
     }
 
-    private func composedText(for segments: [UserPromptInlineSegment]) -> Text {
+    private func composedText(for segments: [UserPromptInlineSegment], fontSize: CGFloat) -> Text {
         let isDark = colorScheme == .dark
         var fragments: [Text] = []
         fragments.reserveCapacity(segments.count)
@@ -387,6 +388,23 @@ internal struct UserPromptInlineTextView: View {
             level = next
         }
         return level[0]
+    }
+}
+
+/// Your message is at most 300 pt wide; bigger text gets a wider bubble, up to the screen's margins.
+private struct UserBubbleWidthModifier: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    func body(content: Content) -> some View {
+        let scale = MarkdownRenderVariant.userBubble.textStyle.metrics(at: textSize).scale
+        content.frame(maxWidth: 300 * max(1, scale), alignment: .trailing)
+    }
+}
+
+internal extension View {
+    /// Goes outside the fill, so a short message keeps a short bubble.
+    func userBubbleWidth() -> some View {
+        modifier(UserBubbleWidthModifier())
     }
 }
 
@@ -578,7 +596,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                         bubbleMenuActions
                     } preview: {
                         bubbleCard(text: bubbleDisplayText, opacity: 1.0, showEditingOutline: false)
-                            .frame(maxWidth: 300, alignment: .trailing)
+                            .userBubbleWidth()
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(
@@ -605,6 +623,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                             ? "queued-inline-bubble-editing-\(item.id)"
                             : "queued-inline-bubble-\(item.id)"
                     )
+                    .userBubbleWidth()
                 }
             }
         }
@@ -661,17 +680,14 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                 if parsedPrompt.hasInlineCapsules {
                     UserPromptInlineTextView(
                         parsed: parsedPrompt,
-                        fontSize: 15.0,
-                        lineSpacing: 3.5,
                         allowsTextSelection: false,
                         foregroundOpacity: opacity
                     )
                 } else {
                     SafeChunkedPlainTextView(
                         text: trimmedText,
-                        font: .system(size: 15.0, weight: .regular),
+                        style: MarkdownRenderVariant.userBubble.textStyle,
                         color: AntigravityTheme.inkReading.opacity(opacity),
-                        lineSpacing: 3.5,
                         textAlignment: .leading,
                         allowsTextSelection: false
                     )
@@ -950,7 +966,7 @@ public struct QueuedInlineBubblesView: View, Equatable {
 
     public var body: some View {
         if !slots.isEmpty {
-            VStack(alignment: .trailing, spacing: PocketIonSpacing.s12) {
+            VStack(alignment: .trailing, spacing: ChatRowSpacingPolicy.message) {
                 ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
                     switch slot {
                     case .queued(let item):

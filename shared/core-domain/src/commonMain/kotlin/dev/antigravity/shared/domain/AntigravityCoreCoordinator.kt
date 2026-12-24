@@ -53,6 +53,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchInfo
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.EmbedResourceSource
+import dev.antigravity.shared.model.EmbedSignInException
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
@@ -3830,7 +3831,7 @@ public class AntigravityCoreCoordinator(
 
     /**
      * Permanently deletes an offline host from Google Cloud Relay (`ApiService/DeleteInstance`)
-     * and prunes it from persisted local caches.
+     * and prunes it from persisted local caches. A failure is shown to the user before it is rethrown.
      */
     @Throws(Throwable::class)
     public suspend fun deleteOfflineHost(instanceUuid: String): Boolean = withContext(workDispatcher) {
@@ -3841,10 +3842,17 @@ public class AntigravityCoreCoordinator(
             ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
         preDeleteConn.availableRelayInstances.firstOrNull { it.uuid == cleanId }?.name?.trim()
             ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
-        val deleted = connectionStore.deleteOfflineHost(
-            instanceUuid = cleanId,
-            isVerificationMode = isVerificationMode,
-        )
+        val deleted = try {
+            connectionStore.deleteOfflineHost(
+                instanceUuid = cleanId,
+                isVerificationMode = isVerificationMode,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            reportHostRemovalFailure(cleanId, hostName = targetHostnames.firstOrNull().orEmpty(), error = e)
+            throw e
+        }
         if (deleted && cleanId.isNotEmpty()) {
             purgeDeletedHostStateAndCaches(
                 instanceUuids = setOf(cleanId),
@@ -3852,6 +3860,28 @@ public class AntigravityCoreCoordinator(
             )
         }
         deleted
+    }
+
+    /** Posted as action feedback: `errorText` describes the connection and the next good sync clears it. */
+    private fun reportHostRemovalFailure(instanceUuid: String, hostName: String, error: Throwable) {
+        postActionFeedback(
+            ActionFeedback.failedHostRemoval(
+                id = nextActionFeedbackId("remove-host-fail"),
+                hostName = hostName,
+                failure = hostRemovalFailure(error),
+            ),
+            onAction = {
+                scope.launch {
+                    try {
+                        deleteOfflineHost(instanceUuid)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Already reported by the call above.
+                    }
+                }
+            },
+        )
     }
 
     /**
@@ -3945,8 +3975,9 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun pruneOrphanedCloudRelayHostsIfAuthoritative(
-        authoritativeInstances: List<RelayInstanceInfo>,
+        listedInstances: List<RelayInstanceInfo>,
     ) {
+        val authoritativeInstances = connectionStore.withoutRemovedHosts(listedInstances)
         if (authoritativeInstances.isEmpty()) return
         val conn = connectionStore.state.value
         if (conn.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY) return
@@ -6354,6 +6385,7 @@ public class AntigravityCoreCoordinator(
                             forceRefresh = false,
                             bypassIdleCache = true,
                             preferTailOnly = true,
+                            selectAsActive = false,
                         )
                         consecutiveFallbackPollFailures = 0
                         if (synced.isNotEmpty()) {
@@ -6501,6 +6533,7 @@ public class AntigravityCoreCoordinator(
             forceRefresh = !preserveTail,
             bypassIdleCache = true,
             preferTailOnly = preserveTail,
+            selectAsActive = false,
         )
     }
 
@@ -6699,6 +6732,10 @@ public class AntigravityCoreCoordinator(
         return true
     }
 
+    /**
+     * [selectAsActive] marks [cascadeId] as the chat on screen. Reads the app asked for do that; reads
+     * that KMP starts by itself must not, because the user may have opened another chat meanwhile.
+     */
     private suspend fun syncStepsInternal(
         cascadeId: String,
         knownStepCount: Int,
@@ -6759,7 +6796,7 @@ public class AntigravityCoreCoordinator(
                         }
                     }
                     chatStore.clearLoadingState(cascadeId)
-                    chatStore.setStepLoadError(offlineMsg)
+                    chatStore.setStepLoadErrorFor(cascadeId, offlineMsg)
                     throw AntigravityRpcError.HttpError(503, offlineMsg)
                 }
             }
@@ -6780,7 +6817,7 @@ public class AntigravityCoreCoordinator(
                         persist = false,
                     )
                     chatStore.clearLoadingState(cascadeId)
-                    chatStore.clearStepLoadError()
+                    chatStore.setStepLoadErrorFor(cascadeId, null)
                     return cached
                 }
                 // Before short-circuiting a locally cached "offline" peer Mac on Cloud Relay,
@@ -6809,7 +6846,7 @@ public class AntigravityCoreCoordinator(
                             persist = false,
                         )
                         chatStore.clearLoadingState(cascadeId)
-                        chatStore.clearStepLoadError()
+                        chatStore.setStepLoadErrorFor(cascadeId, null)
                         return cached
                     }
                     val isBrandNewEmpty = cascadeId !in workerRoutes.value && (cascadeId.startsWith("cascade-new-") ||
@@ -6824,7 +6861,7 @@ public class AntigravityCoreCoordinator(
                             "$hostLabel is currently offline and this conversation has not been cached on this device yet."
                         }
                         chatStore.clearLoadingState(cascadeId)
-                        chatStore.setStepLoadError(offlineMsg)
+                        chatStore.setStepLoadErrorFor(cascadeId, offlineMsg)
                         throw AntigravityRpcError.HttpError(503, offlineMsg)
                     }
                     chatStore.clearLoadingState(cascadeId)
@@ -15312,6 +15349,7 @@ public class AntigravityCoreCoordinator(
                     bypassIdleCache = true,
                     preferTailOnly = true,
                     showLatestSyncIndicator = false,
+                    selectAsActive = false,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -15818,11 +15856,13 @@ public class AntigravityCoreCoordinator(
                             if (stalledCid.isNotBlank() && !fresh) {
                                 scope.launch {
                                     try {
-                                        syncSteps(
+                                        syncStepsInternal(
                                             cascadeId = stalledCid,
                                             knownStepCount = stalledSummary?.stepCount ?: 0,
                                             isCloud = stalledSummary?.isCloud == true,
                                             instanceUuidOverride = stalledSummary?.originInstanceUuid,
+                                            forceRefresh = false,
+                                            selectAsActive = false,
                                         )
                                     } catch (e: CancellationException) {
                                         throw e
@@ -16441,6 +16481,8 @@ public class AntigravityCoreCoordinator(
      * Resolves an inline `data:` URI, `http(s)://` URL, or host-local `file://` image/artifact URI
      * with a bounded in-memory cache and live backend RPC fallback (`ReadFile` / `ReadArtifactFile` /
      * `GetArtifactSnapshots` / `GetRevisionArtifact`).
+     *
+     * @throws EmbedSignInException if it can't be had because the sign-in was refused.
      */
     @Throws(Throwable::class)
     public suspend fun resolveEmbedResource(
@@ -16576,6 +16618,8 @@ public class AntigravityCoreCoordinator(
             )
         } catch (e: CancellationException) {
             throw e
+        } catch (_: AntigravityRpcError.Unauthorized) {
+            throw EmbedSignInException(isHostRefusal = client.channel != RemoteConnectionChannel.CLOUD_RELAY)
         } catch (_: Throwable) {
             null
         } ?: return null

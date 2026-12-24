@@ -236,11 +236,9 @@ def state_cache(th):
 # ---------------------------------------------------------------- Android (dark): A banner, B dialog, D dialog
 def and_base(extra=''):
     t = T['dark']
-    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #222326; padding: 12px 16px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
+    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px">Add a retry budget per tenant to the limiter.</div>',
              f'<p style="margin: 0; font-size: 16px; line-height: 1.45; color: {t["body"]}">Done. Each tenant gets 3 retries per minute; the tests cover the budget running out.</p>']
-    hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">'
-           f'{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 22px">Add rate limiter</span>'
-           f'<span style="font-size: 14px; color: {t["sec"]}">ledger-svc · main</span></div>{A.icon_btn(ic("more_v", 22), "More options")}</div>')
+    hdr = A.chat_bar()
     return hdr + extra + (f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 100px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px">{"".join(items)}</div>'
                           + A.input_bar('Reply…', running=False))
 
@@ -288,7 +286,7 @@ def and_d():
                                    'PocketIon reached MacBook Pro but couldn’t read which Antigravity it runs. Check that both are up to date, then retry.', inner, acts)
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 for th in ('dark', 'light'):
     sx = '' if th == 'dark' else '-light'
     page(f'v2-ios-compat-banner{sx}', 'PocketIon v2 · PC behind · banner', state_a(th), W, H, th)

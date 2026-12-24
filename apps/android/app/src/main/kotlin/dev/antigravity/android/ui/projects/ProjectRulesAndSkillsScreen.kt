@@ -1,9 +1,6 @@
 package dev.antigravity.android.ui.projects
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,25 +13,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,9 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,17 +50,21 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusPill
+import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.CustomizationsLoadPhase
 import dev.antigravity.shared.model.PluginCatalogItem
@@ -259,12 +250,13 @@ fun ProjectRulesAndSkillsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.s16),
-                verticalArrangement = Arrangement.spacedBy(spacing.s4),
+                    .padding(horizontal = spacing.s16)
+                    .padding(top = spacing.s4, bottom = spacing.s2),
+                verticalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
                 Text(
                     text = if (isGlobalCustomizations) tr("Plugins", "插件") else tr("Rules & skills", "规则与技能"),
-                    style = style.typography.headlineMedium,
+                    style = style.typography.headlineLarge.wholeLines(),
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -278,7 +270,7 @@ fun ProjectRulesAndSkillsScreen(
                     }
                     Text(
                         text = if (projectName.isNotBlank()) "$projectName · $subtitleSuffix" else subtitleSuffix,
-                        style = style.typography.bodyMedium,
+                        style = style.typography.bodyMedium.wholeLines(),
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -348,7 +340,7 @@ fun ProjectRulesAndSkillsScreen(
                                 "No installed plugins match \"$searchQuery\".",
                                 "没有已安装插件匹配“$searchQuery”。",
                             ),
-                            icon = Icons.Rounded.Search,
+                            icon = LineGlyphs.Search,
                             iconSlot = PocketIonAccentSlot.NEUTRAL,
                             modifier = Modifier.testTag("customizations-empty-card"),
                         )
@@ -436,12 +428,12 @@ fun ProjectRulesAndSkillsScreen(
                             ) {
                                 Text(
                                     text = tr("Loaded every turn", "每轮自动加载"),
-                                    style = style.typography.bodyMedium,
+                                    style = style.typography.bodyMedium.wholeLines(),
                                     color = colors.inkReading,
                                 )
                                 Text(
                                     text = catalog.loadedTokensLabel,
-                                    style = style.typography.bodyMedium,
+                                    style = style.typography.bodyMedium.wholeLines(),
                                     color = colors.inkSecondary,
                                 )
                             }
@@ -502,10 +494,12 @@ fun ProjectRulesAndSkillsScreen(
                     )
                 } else {
                     // 4-Way M3 Connected Segmented Control (Board 139)
-                    RulesSegmentedTabs(
-                        labels = tabs,
-                        selectedIndex = selectedTabIndex,
+                    PocketIonSegmentedControl(
+                        options = tabs.indices.toList(),
+                        selectedOption = selectedTabIndex,
+                        labelFor = { tabs[it] },
                         onSelect = { selectedTabIndex = it },
+                        optionTestTag = { "customizations-tab-$it" },
                     )
 
                     when (selectedTabIndex) {
@@ -524,7 +518,7 @@ fun ProjectRulesAndSkillsScreen(
                                             segmentPosition = PocketIonSegmentedPosition.forIndex(idx, visibleSkills.size),
                                             leadingContent = {
                                                 PocketIonLeadingIconBox(
-                                                    icon = if (isPluginSkill) Icons.Rounded.Extension else Icons.Rounded.AutoAwesome,
+                                                    icon = if (isPluginSkill) SolidGlyphs.Puzzle else SolidGlyphs.Sparkle,
                                                     slot = PocketIonAccentSlot.CYAN,
                                                 )
                                             },
@@ -630,9 +624,9 @@ fun ProjectRulesAndSkillsScreen(
                         "当前为只读视图，展示 Antigravity 桌面端已安装的插件。启停插件、插件市场安装、编辑规则 / SKILL.md 与 API 密钥请在 Antigravity 桌面端 → 插件中操作。",
                     )
                 },
-                style = style.typography.secondary,
+                style = style.typography.bodyMedium.wholeLines(),
                 color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = spacing.s4, vertical = spacing.s4),
+                modifier = Modifier.padding(horizontal = spacing.s4),
             )
         }
     }
@@ -647,89 +641,6 @@ private fun RulesSectionHeader(label: String) {
         color = style.colors.inkSecondary,
         modifier = Modifier.padding(horizontal = style.spacing.s16),
     )
-}
-
-@Composable
-private fun RulesSegmentedTabs(
-    labels: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val metrics = style.metrics
-    val shape = RoundedCornerShape(style.radii.buttonSmall)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(metrics.buttonSmallHeight)
-            .clip(shape)
-            .border(metrics.dividerThickness, colors.cardBorder, shape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        labels.forEachIndexed { idx, label ->
-            val isSelected = idx == selectedIndex
-            val segBg by animateColorAsState(
-                targetValue = if (isSelected) {
-                    colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
-                label = "rulesTabBg",
-            )
-            val segFg = if (isSelected) {
-                if (colors.isDark) colors.inkReading else colors.slotIonBlueText
-            } else {
-                colors.inkBody
-            }
-
-            if (idx > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(metrics.dividerThickness)
-                        .height(metrics.buttonSmallHeight)
-                        .background(colors.cardBorder),
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(metrics.buttonSmallHeight)
-                    .background(segBg)
-                    .clickable(
-                        role = Role.Tab,
-                        onClick = { onSelect(idx) },
-                    )
-                    .semantics { selected = isSelected }
-                    .padding(horizontal = style.spacing.s4)
-                    .testTag("customizations-tab-$idx"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(style.spacing.s4, Alignment.CenterHorizontally),
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = segFg,
-                        modifier = Modifier.size(style.iconSizes.badge),
-                    )
-                }
-                Text(
-                    text = label,
-                    style = style.typography.labelLarge.copy(
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                    color = segFg,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -800,7 +711,7 @@ private fun LiveCustomizationsStateCard(
                     "This Antigravity Desktop host does not expose remote plugin inventory.",
                     "当前连接的 Antigravity 桌面端主机暂不支持远程查询插件列表。",
                 ),
-                icon = Icons.Rounded.Extension,
+                icon = SolidGlyphs.Puzzle,
                 iconSlot = PocketIonAccentSlot.NEUTRAL,
                 onRetry = onRetry,
             )
@@ -837,7 +748,7 @@ private fun LiveCustomizationsStateCard(
                         "请在 Antigravity 桌面端 → 插件中安装。",
                     )
                 },
-                icon = Icons.Rounded.Extension,
+                icon = SolidGlyphs.Puzzle,
                 iconSlot = PocketIonAccentSlot.NEUTRAL,
                 modifier = Modifier.testTag("customizations-empty-card"),
             )
@@ -942,33 +853,16 @@ private fun PluginCatalogRow(
         segmentPosition = segmentPosition,
         leadingContent = {
             PocketIonLeadingIconBox(
-                icon = Icons.Rounded.Extension,
+                icon = SolidGlyphs.Puzzle,
                 slot = if (hasError) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.CYAN,
             )
         },
         trailingContent = {
             if (supportsToggle) {
-                Switch(
+                PocketIonSwitch(
                     checked = plugin.isEnabled,
                     onCheckedChange = onToggle,
                     modifier = Modifier.testTag("switch-plugin-${plugin.id}"),
-                    thumbContent = if (plugin.isEnabled) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                            )
-                        }
-                    } else null,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.canvasObsidian,
-                        checkedIconColor = colors.slotEmerald,
-                        checkedTrackColor = colors.slotEmerald,
-                        uncheckedThumbColor = colors.inkMuted,
-                        uncheckedTrackColor = colors.surfaceWell,
-                        uncheckedBorderColor = colors.inkMuted,
-                    ),
                 )
             } else {
                 PocketIonStatusPill(
@@ -1018,12 +912,12 @@ private fun TokenLegendItem(color: Color, label: String) {
     val style = LocalPocketIonStyle.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
     ) {
-        StatusDot(color = color, size = style.spacing.s8, glow = false)
+        StatusDot(color = color, size = style.spacing.s6, glow = false)
         Text(
             text = label,
-            style = style.typography.labelMedium,
+            style = style.typography.bodySmall.wholeLines(),
             color = style.colors.inkSecondary,
         )
     }

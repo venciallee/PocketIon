@@ -92,12 +92,10 @@ def ios_before(th):
 # ---------------------------------------------------------------- Android: M3 snackbar
 def and_chat():
     t = T['dark']
-    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #222326; padding: 12px 16px; font-size: 16px">Add a token-bucket limiter to POST /transfers.</div>',
+    items = [f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: #18191B; padding: 10px 14px; font-size: 16px">Add a token-bucket limiter to POST /transfers.</div>',
              SR.fold_line('dark', 'Worked for 1h 30m · 6 edits, 12 commands', plat='and'),
              f'<p style="margin: 0; font-size: 16px; line-height: 1.45; color: {t["ink"]}">All checks on PR #42 passed. Merged it into main and synced the local branch.</p>']
-    hdr = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">'
-           f'{A.icon_btn(ic("arrow_back", 24, sw=2), "Back")}<div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 22px">Add rate limiter</span>'
-           f'<span style="font-size: 14px; color: {t["sec"]}">ledger-svc · main</span></div>{A.icon_btn(ic("more_v", 22), "More options")}</div>')
+    hdr = A.chat_bar()
     return hdr + (f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 200px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
                   + A.input_bar_idle(placeholder='Reply…'))
 
@@ -105,12 +103,12 @@ def and_chat():
 def snackbar(text, action=None):
     """M3 Snackbar: inverse surface, one line, 48dp, above the input bar; action in the inverse primary."""
     act = f'<button style="height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500; color: #255CE6">{action}</button>' if action else ''
-    return (f'<div role="status" aria-live="polite" style="position: absolute; left: 12px; right: 12px; bottom: 140px; z-index: 6; min-height: 48px; border-radius: 8px; background: #E6E7EA; '
+    return (f'<div role="status" aria-live="polite" style="position: absolute; left: 16px; right: 16px; bottom: 140px; z-index: 6; min-height: 48px; border-radius: 8px; background: #E6E7EA; '
             f'color: #1A1B1E; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 16px; box-sizing: border-box; box-shadow: 0 4px 12px rgba(0,0,0,0.35)">'
             f'<span style="font-size: 14px">{text}</span>{act}</div>')
 
 
-AND = dict(family="Inter, Roboto, system-ui, sans-serif", font_size=16)
+AND = dict(family="Roboto, Inter, system-ui, sans-serif", font_size=16)
 page('v2-ios-menu-pinned-light', 'PocketIon v4 · ••• Pin → “Pinned to the top” (light)', ios_pinned('light'), W, H, 'light')
 page('v2-ios-menu-pinned', 'PocketIon v4 · ••• Pin → “Pinned to the top”', ios_pinned('dark'), W, H, 'dark')
 page('v2-ios-menu-archived-light', 'PocketIon v4 · ••• Archive → “Archived · Undo” (light)', ios_archived('light'), W, H, 'light')

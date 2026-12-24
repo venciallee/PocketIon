@@ -258,18 +258,18 @@ public struct CreateProjectSheetView: View {
     }
 
     private var formContent: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             runsOnSection
 
             if let activeTarget = effectiveRunsOn {
                 if activeTarget == .cloud {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                         cloudSourceSection
                         projectNameStackedCard
                     }
                     .transition(.opacity)
                 } else {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                         desktopSourceSection
                         projectNameStackedCard
                     }
@@ -304,7 +304,7 @@ public struct CreateProjectSheetView: View {
             leading: {
                 PocketIonSheetNestedPillButton(
                     lang.t("Cancel", "取消"),
-                    foregroundColor: AntigravityTheme.inkSecondary,
+                    foregroundColor: AntigravityTheme.inkReading,
                     height: 40,
                     accessibilityIdentifier: "btn-cancel-project"
                 ) {
@@ -323,7 +323,7 @@ public struct CreateProjectSheetView: View {
         let resolution = targetResolution
         let activeTarget = effectiveRunsOn
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(lang.t("Runs on", "运行环境"))
 
             if !resolution.hasAnyAvailableTarget {
@@ -345,7 +345,7 @@ public struct CreateProjectSheetView: View {
                 .accessibilityIdentifier("seg-runs-on-cloud")
             } else {
                 let desktopLabel = selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备")
-                HStack(spacing: PocketIonSpacing.s4) {
+                HStack(spacing: PocketIonSpacing.s2) {
                     runtimeSegmentButton(
                         title: desktopLabel,
                         isSelected: activeTarget == .macBookPro,
@@ -371,8 +371,8 @@ public struct CreateProjectSheetView: View {
                         }
                     }
                 }
-                .padding(PocketIonSpacing.s4)
-                .pocketIonGlassNestedSurface(.sheetNestedGroup, in: Capsule())
+                .padding(3)
+                .background(AntigravityTheme.surfaceEffortTrack, in: Capsule())
             }
         }
     }
@@ -389,17 +389,18 @@ public struct CreateProjectSheetView: View {
             action()
         } label: {
             Text(title)
-                .pocketIonFont(.chrome, maxPointSize: 16)
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .fontWeight(isSelected ? .semibold : .medium)
                 .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.horizontal, PocketIonSpacing.s10)
                 .frame(maxWidth: .infinity)
-                .frame(height: 36)
+                .frame(height: 32)
                 .background {
                     if isSelected {
                         Capsule()
-                            .fill(AntigravityTheme.surfaceBubble)
+                            .fill(AntigravityTheme.surfaceActiveTabSlot)
                             .overlay(
                                 Capsule()
                                     .strokeBorder(AntigravityTheme.glassControlBorder, lineWidth: 1)
@@ -433,7 +434,7 @@ public struct CreateProjectSheetView: View {
         let hostName = selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备")
         let trimmedFolder = localFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(lang.t("Source", "来源"))
 
             PocketIonSheetNestedCard {
@@ -496,7 +497,8 @@ public struct CreateProjectSheetView: View {
                         lang.t("/path/to/folder on \(hostName)", "\(hostName) 上的目录绝对路径"),
                         text: $localFolderPath
                     )
-                    .pocketIonFont(.monoRegular, maxPointSize: 16)
+                    .pocketIonFont(.subhead, maxPointSize: 18)
+                    .monospaced()
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .tint(AntigravityTheme.inkReading)
                     .textInputAutocapitalization(.never)
@@ -508,9 +510,11 @@ public struct CreateProjectSheetView: View {
                             AntigravityHaptics.selection()
                             localFolderPath = ""
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
+                            Image(systemName: "xmark")
+                                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .medium))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
+                                .frame(width: 28, height: PocketIonMetrics.minTouchTargetPt, alignment: .trailing)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(lang.t("Clear folder path", "清除目录路径"))
@@ -518,7 +522,7 @@ public struct CreateProjectSheetView: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
-                .frame(minHeight: 46)
+                .frame(minHeight: 52)
             }
         }
     }
@@ -526,7 +530,7 @@ public struct CreateProjectSheetView: View {
     // MARK: - 3B. Cloud Source (Board 024 nested card: GitHub / Google Drive optional)
 
     private var cloudSourceSection: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             PocketIonSectionEyebrow(lang.t("Source · optional", "来源 · 可选")) {
                 if sourceKind != .noResource {
                     Button {
@@ -707,13 +711,13 @@ public struct CreateProjectSheetView: View {
         }
     }
 
-    // MARK: - 4. Stacked Name Solid Card (Board 024: r=18, 12.5pt label + 16pt field)
+    // MARK: - 4. Stacked Name Solid Card (Board 024: r=18, 13pt label + 16pt field)
 
     private var projectNameStackedCard: some View {
-        PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.card) {
+        PocketIonGroupedCard {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                 Text(lang.t("Name", "名称"))
-                    .pocketIonFont(.caption1, maxPointSize: 15)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 TextField(
@@ -730,32 +734,31 @@ public struct CreateProjectSheetView: View {
                 .accessibilityIdentifier("input-project-name")
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s12)
+            .padding(.vertical, PocketIonSpacing.s10)
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(AntigravityTheme.hairlineStrong, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
     }
 
     // MARK: - 5. Pinned Bottom Monochrome CTA (Board 024: 50pt inverted monochrome capsule)
 
     private var pinnedSubmitBar: some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(AntigravityTheme.subtleDivider)
-                .frame(height: 1)
-
-            PocketIonCapsuleButton(
-                lang.t("Create project", "创建项目"),
-                role: .prominent,
-                size: .large,
-                isFullWidth: true,
-                accessibilityIdentifier: "btn-submit-create-project"
-            ) {
-                submitProject()
-            }
-            .disabled(!canSubmit)
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s12)
-            .padding(.bottom, PocketIonSpacing.s16)
+        PocketIonCapsuleButton(
+            lang.t("Create Project", "创建项目"),
+            role: .prominent,
+            size: .large,
+            isFullWidth: true,
+            accessibilityIdentifier: "btn-submit-create-project"
+        ) {
+            submitProject()
         }
+        .disabled(!canSubmit)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s16)
     }
 
     private func submitProject() {

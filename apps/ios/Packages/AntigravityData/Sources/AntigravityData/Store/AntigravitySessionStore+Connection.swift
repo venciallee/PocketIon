@@ -696,7 +696,7 @@ extension AntigravitySessionStore {
         shouldClearCookiesOnNextCloudReauth = false
         connectionErrorText = nil
         if !allInstances.isEmpty {
-            availableRelayInstances = allInstances
+            availableRelayInstances = withoutRemovedHosts(allInstances)
         }
         let trimmedAuth = matchedAuthUser.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedAuth.isEmpty {
@@ -1386,6 +1386,10 @@ extension AntigravitySessionStore {
             endpointURL: url,
             isOnline: true
         )
+        if !isRestoringSavedSession {
+            // The user chose this computer again.
+            removedRelayHosts[hostInstance.instanceId] = nil
+        }
         let liveSetter = liveCookieSetter
         let liveRenewer = liveSessionRenewer
         let candidateClient = AntigravityRPCClient(
@@ -1532,7 +1536,7 @@ extension AntigravitySessionStore {
                 latencyMs: handshake.latencyMs
             )
 
-            availableRelayInstances = handshake.availableRelayInstances
+            availableRelayInstances = withoutRemovedHosts(handshake.availableRelayInstances)
             activeAuthUser = finalAuthUser
             applyVerifiedLiveConnection(
                 host: verifiedHost,
@@ -1627,6 +1631,11 @@ extension AntigravitySessionStore {
             ).sanitizedForCloudRelayStorage(stripSessionCookie: true)
             persistPairedHostLaunchHint(from: savedCredentials)
             await secretStore.saveCredentials(savedCredentials)
+
+            if removedRelayHosts[finalUuid] != nil {
+                // Removed while this connection was being made.
+                await forgetHost(finalUuid, hostnames: [finalHostName], isRelayHost: true)
+            }
 
             if let deepLinkConv, !deepLinkConv.isEmpty {
                 selectCascade(deepLinkConv)
@@ -1891,6 +1900,7 @@ extension AntigravitySessionStore {
         inFlightSendCountByChainKey.removeAll()
         syncObservedInFlightSendCascadeIds()
         displayItemsCacheByCascadeId.removeAll()
+        foldedTimelineByCascadeId.removeAll()
         stepsStreamingDigestCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()
         migratedSourceCascadeIdByNewId.removeAll()
@@ -2781,12 +2791,14 @@ extension AntigravitySessionStore {
             startKmpConnectionStateSubscriptionIfNeeded()
             return
         }
-        var offlineHost = host
+        let wasRemoved = removedRelayHosts[host.instanceId] != nil
+        // Removed while this connection was being made: keep the computer that took its place.
+        var offlineHost = wasRemoved ? activeHost : host
         offlineHost.isOnline = false
         activeHost = offlineHost
         if let existingIdx = hosts.firstIndex(where: { $0.instanceId == offlineHost.instanceId }) {
             hosts[existingIdx] = offlineHost
-        } else {
+        } else if !wasRemoved {
             hosts.insert(offlineHost, at: 0)
         }
 

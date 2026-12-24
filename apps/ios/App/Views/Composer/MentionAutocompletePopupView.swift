@@ -99,7 +99,7 @@ public struct MentionAutocompletePopupView: View {
     }
 
     private var estimatedChromeHeight: CGFloat {
-        var total: CGFloat = 34 // single muted hint line
+        var total: CGFloat = 44 // single muted hint line
         if resolvedHostNotice != nil {
             total += 44 // quiet one-line host notice + retry
         }
@@ -147,7 +147,7 @@ public struct MentionAutocompletePopupView: View {
                             ? language.t("Search conversations and rules", "搜索对话和规则")
                             : language.t("Search files, conversations, rules, plugins", "搜索文件、对话、规则、插件")
                     )
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -158,9 +158,9 @@ public struct MentionAutocompletePopupView: View {
                         PocketIonRingSpinner(size: 13)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
+                .padding(.horizontal, PocketIonSpacing.s20)
+                .padding(.top, PocketIonSpacing.s16)
+                .padding(.bottom, PocketIonSpacing.s10)
                 .contentShape(Rectangle())
                 .gesture(swipeDownDismissGesture)
                 .accessibilityIdentifier("composer-mention-hint")
@@ -225,9 +225,8 @@ public struct MentionAutocompletePopupView: View {
                 )
                 .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(AntigravityTheme.inkMuted)
-                .padding(.horizontal, 14)
-                .padding(.top, 6)
-                .padding(.bottom, 12)
+                .padding(.horizontal, PocketIonSpacing.s20)
+                .padding(.bottom, PocketIonSpacing.s16)
                 .contentShape(Rectangle())
                 .gesture(swipeDownDismissGesture)
             } else {
@@ -244,7 +243,7 @@ public struct MentionAutocompletePopupView: View {
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s6)
-                    .padding(.bottom, PocketIonSpacing.s6)
+                    .padding(.bottom, PocketIonSpacing.s8)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                         if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
                             measuredContentHeight = newHeight
@@ -333,7 +332,7 @@ public struct MentionAutocompletePopupView: View {
                 )
             } else {
                 Image(systemName: nonFileSymbol(for: item))
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(nonFileGlyphColor(for: item))
             }
         }
@@ -413,7 +412,7 @@ public struct MentionAutocompletePopupView: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(AntigravityTheme.surfaceWell)
                     Image(systemName: "externaldrive.fill")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(isGoogleDriveEnabled ? PocketIonAccentSlot.ionBlue.glyphColor : AntigravityTheme.inkSecondary)
                 }
                 .frame(width: 30, height: 30)

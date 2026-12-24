@@ -61,12 +61,10 @@ public struct PocketIonInsetDivider: View {
 }
 
 public extension View {
-    /// Applies a concentric inset rounded selection highlight inside grouped cards (`r=18`) and
-    /// nested sheet groups (`r=22`) so selected rows never collide with outer card borders or inset dividers.
+    /// Tints the whole selected row of a grouped card; the card's own shape rounds the ends (`v2-ios-sheet-permissions`).
     func pocketIonSelectableRowBackground(
         isSelected: Bool,
-        tintSlot: PocketIonAccentSlot? = nil,
-        cornerRadius: CGFloat = 15
+        tintSlot: PocketIonAccentSlot? = nil
     ) -> some View {
         let fill: Color = {
             guard isSelected else { return .clear }
@@ -75,12 +73,7 @@ public extension View {
             }
             return AntigravityTheme.surfaceRowSelection
         }()
-        return background {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(fill)
-                .padding(.horizontal, PocketIonSpacing.s6)
-                .padding(.vertical, 3)
-        }
+        return background(fill)
     }
 }
 
@@ -225,7 +218,7 @@ public struct PocketIonListRow<Trailing: View>: View {
             HStack(spacing: PocketIonSpacing.s6) {
                 if let trailingValue, !trailingValue.isEmpty {
                     Text(trailingValue)
-                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .pocketIonFont(showsChevron ? .subhead : .footnote, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                 }
@@ -234,7 +227,7 @@ public struct PocketIonListRow<Trailing: View>: View {
 
                 if showsChevron {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                        .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .flipsForRightToLeftLayoutDirection(true)
                         .accessibilityHidden(true)
@@ -317,7 +310,7 @@ public enum PocketIonButtonRole: Sendable, Equatable {
     case secondary
     /// Floating Liquid Glass pill (`AntigravityTheme.glassButtonFill` + specular rim).
     case glass
-    /// Destructive coral 12% translucent wash + contrast-fixed coral ink (`Delete`, `Revert file`).
+    /// The same glass pill with contrast-fixed coral ink (`Delete`, `Revert file`).
     case destructive
     /// Ion Blue / Cobalt accent CTA (reserved strictly for brand/flow CTAs, never blue-flooded).
     case accent
@@ -352,7 +345,7 @@ public enum PocketIonButtonSize: Sendable, Equatable {
         switch self {
         case .large: return PocketIonMetrics.Button.pillHorizontalPadding
         case .regular: return PocketIonMetrics.Button.pillHorizontalPadding
-        case .compact: return PocketIonSpacing.s14
+        case .compact: return PocketIonSpacing.s16
         }
     }
 }
@@ -360,7 +353,6 @@ public enum PocketIonButtonSize: Sendable, Equatable {
 /// Centralized PocketIon v2 Capsule CTA Button (`50 large · 44 regular · 36 compact`).
 /// Automatically applies Stage 1 tokens, tactile press spring, accessible touch target, and optional loading ring.
 public struct PocketIonCapsuleButton: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.isEnabled) private var isEnabled
 
@@ -418,7 +410,7 @@ public struct PocketIonCapsuleButton: View {
                     )
                 } else if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: size == .compact ? PocketIonMetrics.IconSize.inline : PocketIonMetrics.IconSize.row, weight: .semibold))
+                        .font(.system(size: size == .compact ? PocketIonMetrics.IconSize.inline : PocketIonMetrics.IconSize.badge, weight: .semibold))
                         .foregroundStyle(leadingSlotColor ?? foregroundColor)
                 }
 
@@ -481,7 +473,7 @@ public struct PocketIonCapsuleButton: View {
                         .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
                 )
 
-        case .glass:
+        case .glass, .destructive:
             if reduceTransparency {
                 Capsule()
                     .fill(AntigravityTheme.surfaceWell)
@@ -506,17 +498,6 @@ public struct PocketIonCapsuleButton: View {
                             )
                     )
             }
-
-        case .destructive:
-            Capsule()
-                .fill(PocketIonAccentSlot.coral.softCarrierFill)
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            PocketIonAccentSlot.coral.swatchColor.opacity(colorScheme == .dark ? 0.24 : 0.20),
-                            lineWidth: 1
-                        )
-                )
 
         case .accent:
             Capsule()
@@ -583,12 +564,12 @@ public struct PocketIonStatusChip: View {
             }
 
             Text(title)
-                .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                .pocketIonFont(.caption1Bold, maxPointSize: 15)
                 .foregroundStyle(isOutlinedNeutral ? AntigravityTheme.inkSecondary : slot.textColor)
                 .lineLimit(1)
         }
-        .padding(.horizontal, PocketIonSpacing.s10)
-        .frame(height: 26)
+        .padding(.horizontal, 9)
+        .frame(height: 24)
         .background {
             if isOutlinedNeutral {
                 Capsule()
@@ -596,10 +577,6 @@ public struct PocketIonStatusChip: View {
             } else {
                 Capsule()
                     .fill(slot.softCarrierFill)
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(slot.swatchColor.opacity(0.24), lineWidth: 1)
-                    )
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -664,12 +641,6 @@ public struct PocketIonFilterPill: View {
                             : AntigravityTheme.surfaceWell
                     )
             )
-            .overlay {
-                if !isSelected {
-                    Capsule()
-                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                }
-            }
             .contentShape(Capsule())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.85))

@@ -2,7 +2,7 @@ import SwiftUI
 import AntigravityData
 
 /// Floating `/` Slash Command & Skill autocomplete card aligned with PocketIon UE v4
-/// (`v2-ds-composer-budget`, `v2-ios-composer-slash`).
+/// (`v2-ios-slash`, `v2-ds-composer-budget`).
 ///
 /// Key layout invariants:
 /// - Anchored 8 pt above the docked composer, growing upward to fit its rows up to 8 pt under the top bar.
@@ -64,10 +64,10 @@ public struct SlashCommandAutocompletePopupView: View {
         return actionCommands + skillCommands + pocketIonCommands
     }
 
-    private var estimatedChromeHeight: CGFloat { 34 }
+    private var estimatedChromeHeight: CGFloat { 36 }
 
     private func estimatedContentHeight(rowCount: Int) -> CGFloat {
-        max(56, 12 + CGFloat(rowCount) * 52)
+        max(56, PocketIonSpacing.s6 + CGFloat(rowCount) * 48)
     }
 
     private func resolvedScrollHeight(rowCount: Int) -> CGFloat {
@@ -79,7 +79,7 @@ public struct SlashCommandAutocompletePopupView: View {
 
     private var highlightedRowFill: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.07)
+            ? Color.white.opacity(0.08)
             : Color.black.opacity(0.07)
     }
 
@@ -99,8 +99,8 @@ public struct SlashCommandAutocompletePopupView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: PocketIonSpacing.s8) {
                 Text(language.t("Commands and skills", "命令与技能"))
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: PocketIonSpacing.s4)
@@ -117,9 +117,9 @@ public struct SlashCommandAutocompletePopupView: View {
                     .accessibilityIdentifier("composer-slash-retry")
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s14)
+            .padding(.bottom, PocketIonSpacing.s6)
             .contentShape(Rectangle())
             .gesture(swipeDownDismissGesture)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
@@ -134,9 +134,9 @@ public struct SlashCommandAutocompletePopupView: View {
                     .font(.system(size: 14, weight: .regular))
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 6)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s6)
+                    .padding(.bottom, PocketIonSpacing.s12)
                     .contentShape(Rectangle())
                     .gesture(swipeDownDismissGesture)
                     .accessibilityIdentifier("composer-slash-awaiting")
@@ -154,7 +154,7 @@ public struct SlashCommandAutocompletePopupView: View {
 
     private func commandList(_ items: [SlashCommandItem], firstCommand: SlashCommandItem?) -> some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(items) { cmd in
                     commandRow(cmd, isHighlighted: cmd.id == firstCommand?.id)
                 }
@@ -195,7 +195,7 @@ public struct SlashCommandAutocompletePopupView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: PocketIonSpacing.s6) {
                         Text(cmd.command)
-                            .font(.system(size: 15, weight: .medium, design: .monospaced))
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
 
@@ -209,7 +209,7 @@ public struct SlashCommandAutocompletePopupView: View {
                     }
 
                     Text(localizedSummary(for: cmd))
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -222,9 +222,9 @@ public struct SlashCommandAutocompletePopupView: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s10)
             .padding(.vertical, 5)
-            .frame(minHeight: 50, alignment: .leading)
+            .frame(minHeight: 48, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(isHighlighted ? highlightedRowFill : Color.clear)

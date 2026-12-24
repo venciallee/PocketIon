@@ -155,7 +155,7 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
                         )
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, PocketIonSpacing.s10)
             .padding(.bottom, PocketIonSpacing.s4)
         }
