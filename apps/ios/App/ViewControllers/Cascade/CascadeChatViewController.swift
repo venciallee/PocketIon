@@ -158,7 +158,6 @@ public struct CascadeChatViewController: View {
     @State private var isDeleteAlertPresented: Bool = false
     @State private var renameDraftTitle: String = ""
     @State private var isHostInfoPopoverPresented: Bool = false
-    @State private var didCopyHostPathInPopover: Bool = false
     @State private var topFloatingChromeHeight: CGFloat = 56
     @State private var draftState: ChatDraftUIState
 
@@ -2781,7 +2780,7 @@ public struct CascadeChatViewController: View {
                 .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.horizontal, PocketIonSpacing.pageMargin)
         .padding(.top, 4)
     }
 
@@ -2923,7 +2922,7 @@ public struct CascadeChatViewController: View {
                                 emptyOrLoadingSessionCard(isFloatingPillActive: activeFloatingPillModel != nil)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, PocketIonSpacing.s16)
+                            .padding(.horizontal, PocketIonSpacing.pageMargin)
                             .padding(.top, effectiveTopInset + 4)
                             .padding(.bottom, 8)
                             .antigravityReadableContentWidth()
@@ -2998,7 +2997,7 @@ public struct CascadeChatViewController: View {
                                             .frame(height: 64)
                                             .id("chat-bottom-anchor")
                                     }
-                                    .padding(.horizontal, PocketIonSpacing.s16)
+                                    .padding(.horizontal, PocketIonSpacing.pageMargin)
                                     .padding(.top, effectiveTopInset + 4)
                                     .antigravityReadableContentWidth()
                                 }
@@ -3033,7 +3032,7 @@ public struct CascadeChatViewController: View {
                                         .frame(height: 1)
                                         .id("chat-bottom-anchor")
                                 }
-                                .padding(.horizontal, PocketIonSpacing.s16)
+                                .padding(.horizontal, PocketIonSpacing.pageMargin)
                                 .padding(.vertical, 8)
                                 .antigravityReadableContentWidth()
                             }
@@ -3291,7 +3290,7 @@ public struct CascadeChatViewController: View {
                             .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.horizontal, PocketIonSpacing.pageMargin)
                     .padding(.bottom, 6)
                     .accessibilityIdentifier("chat-fork-progress-banner")
                 }
@@ -3330,7 +3329,7 @@ public struct CascadeChatViewController: View {
                             .stroke(AntigravityTheme.statusWaiting.opacity(0.4), lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.horizontal, PocketIonSpacing.pageMargin)
                     .padding(.bottom, 6)
                     .accessibilityIdentifier("chat-fork-warning-banner")
                 }
@@ -3391,7 +3390,7 @@ public struct CascadeChatViewController: View {
                             .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.horizontal, PocketIonSpacing.pageMargin)
                     .padding(.top, 4)
                 }
             }
@@ -3420,7 +3419,7 @@ public struct CascadeChatViewController: View {
                                     pendingAskIndex: 1,
                                     pendingAskTotal: pendingAskTotal
                                 )
-                                .padding(.horizontal, PocketIonSpacing.s16)
+                                .padding(.horizontal, PocketIonSpacing.pageMargin)
                                 .padding(.top, 4)
                                 .antigravityReadableContentWidth()
                                 .layoutPriority(1)
@@ -3431,7 +3430,7 @@ public struct CascadeChatViewController: View {
                                     stepIndex: questionStep.stepIndex,
                                     queueCountLabel: pendingAskQueueCountLabel
                                 )
-                                .padding(.horizontal, PocketIonSpacing.s16)
+                                .padding(.horizontal, PocketIonSpacing.pageMargin)
                                 .padding(.top, 4)
                                 .antigravityReadableContentWidth()
                                 .layoutPriority(1)
@@ -3457,7 +3456,7 @@ public struct CascadeChatViewController: View {
                                         activeHostDisplayName: activeHostDisplayName,
                                         isPendingDraftSendBlocked: isPendingDraftSendBlocked
                                     )
-                                    .padding(.horizontal, PocketIonSpacing.s16)
+                                    .padding(.horizontal, PocketIonSpacing.pageMargin)
                                     .padding(.top, PocketIonSpacing.s10)
                                     .padding(.bottom, PocketIonSpacing.s8)
                                 }
@@ -3609,7 +3608,6 @@ public struct CascadeChatViewController: View {
             }
             .onChange(of: store.activeCascadeId) { _, newCid in
                 isHostInfoPopoverPresented = false
-                didCopyHostPathInPopover = false
                 if (store.hasPairedBackend || store.isLiveBackendConnected)
                     && !newCid.isEmpty
                     && (store.stepsByCascadeId[newCid] ?? []).isEmpty
@@ -3647,7 +3645,6 @@ public struct CascadeChatViewController: View {
         } else {
             isTurnStopped = false
             isHostInfoPopoverPresented = false
-            didCopyHostPathInPopover = false
             draftState.isMentionPopupDismissed = false
             pendingRevertStep = nil
             scrollBookkeeping.cancelAllTasks()
@@ -4463,18 +4460,6 @@ public struct CascadeChatViewController: View {
         return nil
     }
 
-    private func tildeCollapsedPath(_ rawPath: String) -> String {
-        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        // Collapse /Users/<name>/... or /home/<name>/... into ~/... per Board 037
-        let components = trimmed.split(separator: "/", omittingEmptySubsequences: true)
-        if components.count >= 2 && (components[0] == "Users" || components[0] == "home") {
-            let tail = components.dropFirst(2).joined(separator: "/")
-            return tail.isEmpty ? "~" : "~/\(tail)"
-        }
-        return trimmed
-    }
-
     private func chatHostInfoPopoverContent(
         projectLabel: String,
         branchLabel: String,
@@ -4536,157 +4521,26 @@ public struct CascadeChatViewController: View {
             }
             return ""
         }()
-        let displayWorkspacePath = tildeCollapsedPath(rawWorkspacePath)
 
-        // Board 037: 292pt compact icon-led running location popover
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                // Row 1: Host + Online status
-                HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
-                    Image(systemName: isActiveSessionCloud ? "cloud.fill" : "laptopcomputer")
-                        .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: 20, height: 20)
-                        .padding(.top, 1)
-
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                        Text(fullHostName)
-                            .pocketIonFont(.chrome, maxPointSize: 17)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("chat-host-popover-hostname")
-
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            PocketIonStatusDot(slot: statusSlot, diameter: 7)
-                            Text(statusSubtitle)
-                                .pocketIonFont(.caption1, maxPointSize: 14)
-                                .foregroundStyle(statusSlot.textColor)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
-
-                // Row 2: Project + tilde mono path
-                HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
-                    Image(systemName: "folder")
-                        .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: 20, height: 20)
-                        .padding(.top, 1)
-
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                        Text(projectLabel)
-                            .pocketIonFont(.chrome, maxPointSize: 17)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-
-                        if !displayWorkspacePath.isEmpty {
-                            Text(displayWorkspacePath)
-                                .pocketIonFont(.monoSmall, maxPointSize: 14)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                                .accessibilityIdentifier("chat-host-popover-path")
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
-
-                // Row 3: Branch
-                if !branchLabel.isEmpty {
-                    HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .frame(width: 20, height: 20)
-
-                        Text(branchLabel)
-                            .pocketIonFont(.mono, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.vertical, PocketIonSpacing.s10)
-                }
-            }
-            .padding(.vertical, PocketIonSpacing.s4)
-
-            if !rawWorkspacePath.isEmpty {
-                PocketIonInsetDivider(leadingInset: 0)
-
-                Button {
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = rawWorkspacePath
-                    #endif
-                    AntigravityHaptics.selection()
-                    didCopyHostPathInPopover = true
-                    store.postActionFeedback(
-                        ActionFeedback(
-                            kind: .general,
-                            textEn: "Path copied",
-                            textZh: "已复制路径",
-                            tone: .success
-                        )
-                    )
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s12) {
-                        Image(systemName: didCopyHostPathInPopover ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                            .foregroundStyle(didCopyHostPathInPopover ? PocketIonAccentSlot.emerald.glyphColor : AntigravityTheme.inkReading)
-                            .frame(width: 20, height: 20)
-
-                        Text(didCopyHostPathInPopover ? lang.t("Copied", "已复制") : lang.t("Copy path", "复制路径"))
-                            .pocketIonFont(.subhead, maxPointSize: 17)
-                            .foregroundStyle(didCopyHostPathInPopover ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkReading)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.minTouchTargetPt)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-host-popover-copy-path")
-            }
-
-            if isHeaderOffline {
-                PocketIonInsetDivider(leadingInset: 0)
-
-                Button {
+        return ChatLocationPopover(
+            lang: lang,
+            host: ChatLocationPopover.Host(
+                name: fullHostName,
+                status: statusSubtitle,
+                slot: statusSlot,
+                isCloud: isActiveSessionCloud
+            ),
+            projectLabel: projectLabel,
+            workspacePath: rawWorkspacePath,
+            branchLabel: branchLabel,
+            onReconnect: isHeaderOffline
+                ? {
                     isHostInfoPopoverPresented = false
                     triggerRetryOrReconnect()
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s12) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
-                            .foregroundStyle(PocketIonAccentSlot.coral.glyphColor)
-                            .frame(width: 20, height: 20)
-
-                        Text(lang.t("Reconnect", "重新连接"))
-                            .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.minTouchTargetPt)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-host-popover-reconnect")
-            }
-        }
-        .frame(minWidth: 272, idealWidth: 292, maxWidth: 312, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("chat-host-info-popover")
+                : nil,
+            onCopied: { store.postActionFeedback($0) }
+        )
     }
 
     private var conversationTitle: String {
@@ -4776,7 +4630,6 @@ public struct CascadeChatViewController: View {
                 // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
                 Button {
                     AntigravityHaptics.selection()
-                    didCopyHostPathInPopover = false
                     isHostInfoPopoverPresented.toggle()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s4) {
@@ -4860,8 +4713,8 @@ public struct CascadeChatViewController: View {
                 }
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, PocketIonSpacing.s4)
+        .padding(.horizontal, PocketIonSpacing.pageMargin)
+        .padding(.top, PocketIonSpacing.s6)
         .padding(.bottom, PocketIonSpacing.s4)
     }
 
@@ -5755,9 +5608,8 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     draftState.selectHighlightedAutocomplete?() ?? false
                 }
             )
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, 0)
-            .padding(.bottom, 8)
+            .padding(.horizontal, PocketIonSpacing.pageMargin)
+            .padding(.bottom, PocketIonSpacing.s8)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
             guard newHeight > 1 else { return }
@@ -5967,7 +5819,7 @@ private struct CascadeAutocompleteOverlay: View {
                         draftState.isSlashPopupForced = false
                     }
                 )
-                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let mentionContext = chatMentionContext {
@@ -6009,7 +5861,7 @@ private struct CascadeAutocompleteOverlay: View {
                         draftState.isMentionPopupDismissed = true
                     }
                 )
-                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -6670,9 +6522,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             let section = NSCollectionLayoutSection(group: group)
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: 8,
-                leading: PocketIonSpacing.s16,
+                leading: PocketIonSpacing.pageMargin,
                 bottom: 64,
-                trailing: PocketIonSpacing.s16
+                trailing: PocketIonSpacing.pageMargin
             )
             return section
         }

@@ -60,7 +60,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -72,20 +71,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -148,10 +143,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
@@ -178,8 +173,6 @@ import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
-import dev.antigravity.android.core.ui.components.PocketIonFloatingMenu
-import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
@@ -840,7 +833,6 @@ fun CascadeChatScreen(
     var isHeaderMoreMenuExpanded by remember(activeCascadeId) { mutableStateOf(false) }
     var isHeaderForkSubmenuExpanded by remember(activeCascadeId, isHeaderMoreMenuExpanded) { mutableStateOf(false) }
     var isHostInfoPopoverVisible by remember(activeCascadeId) { mutableStateOf(false) }
-    var didCopyHostPathInPopover by remember(activeCascadeId) { mutableStateOf(false) }
     var isRenameDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var isDeleteDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var renameDraftTitle by remember(activeCascadeId) { mutableStateOf("") }
@@ -1681,7 +1673,6 @@ fun CascadeChatScreen(
                                     .background(if (isHostInfoPopoverVisible) subtitleActiveHighlight else Color.Transparent)
                                     .clickable {
                                         headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        didCopyHostPathInPopover = false
                                         isHostInfoPopoverVisible = !isHostInfoPopoverVisible
                                     }
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1760,7 +1751,7 @@ fun CascadeChatScreen(
                                 )
                             }
 
-                            // Board 053: Where-This-Runs Popover (296dp r16 surfacePopover)
+                            // Where this conversation runs
                             if (isHostInfoPopoverVisible) {
                                 Popup(
                                     alignment = Alignment.TopStart,
@@ -1772,10 +1763,10 @@ fun CascadeChatScreen(
                                         dismissOnClickOutside = true,
                                     ),
                                 ) {
-                                    val statusDotColor = when {
-                                        isHeaderOfflineTappable -> colors.slotCoral
-                                        resolvedIsCloud -> colors.slotIonBlue
-                                        else -> colors.slotEmerald
+                                    val hostSlot = when {
+                                        isHeaderOfflineTappable -> PocketIonAccentSlot.CORAL
+                                        resolvedIsCloud -> PocketIonAccentSlot.ION_BLUE
+                                        else -> PocketIonAccentSlot.EMERALD
                                     }
                                     val statusSubtitle = when {
                                         isHeaderOfflineTappable -> if (connectionState.isConnecting) {
@@ -1787,182 +1778,25 @@ fun CascadeChatScreen(
                                         else -> tr("Online · This computer", "在线 · 此电脑")
                                     }
 
-                                    PocketIonFloatingMenu(
-                                        cornerRadius = style.radii.lg16,
-                                        modifier = Modifier
-                                            .width(296.dp)
-                                            .testTag("chat-host-info-popover"),
-                                    ) {
-                                        // Row 1: Host + Online status dot
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .defaultMinSize(minHeight = 56.dp)
-                                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = if (resolvedIsCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                            ) {
-                                                Text(
-                                                    text = fullHostNameForPopover,
-                                                    style = style.typography.rowTitle.copy(
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                    ),
-                                                    color = colors.inkReading,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.testTag("chat-host-popover-hostname"),
-                                                )
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(7.dp)
-                                                            .clip(CircleShape)
-                                                            .background(statusDotColor),
-                                                    )
-                                                    Text(
-                                                        text = statusSubtitle,
-                                                        style = style.typography.secondary,
-                                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
+                                    ChatLocationPopover(
+                                        location = ChatLocation(
+                                            hostName = fullHostNameForPopover,
+                                            hostStatus = statusSubtitle,
+                                            hostSlot = hostSlot,
+                                            isCloud = resolvedIsCloud,
+                                            projectLabel = displayHeaderProject,
+                                            workspacePath = workspacePathForPopover,
+                                            branchLabel = branchForPopover,
+                                        ),
+                                        onReconnect = if (isHeaderOfflineTappable) {
+                                            {
+                                                isHostInfoPopoverVisible = false
+                                                onRetryLoadSteps()
                                             }
-                                        }
-
-                                        // Row 2: Project + Mono path
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .defaultMinSize(minHeight = 56.dp)
-                                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = SolidGlyphs.Folder,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                            ) {
-                                                Text(
-                                                    text = displayHeaderProject,
-                                                    style = style.typography.rowTitle.copy(
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                    ),
-                                                    color = colors.inkReading,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (workspacePathForPopover.isNotBlank()) {
-                                                    Text(
-                                                        text = workspacePathForPopover,
-                                                        style = style.typography.mono12.copy(fontSize = 12.5.sp),
-                                                        color = colors.inkSecondary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.testTag("chat-host-popover-path"),
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // Row 3: Branch (if present)
-                                        if (branchForPopover.isNotBlank()) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .defaultMinSize(minHeight = 56.dp)
-                                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = ChatGlyphs.Branch,
-                                                    contentDescription = null,
-                                                    tint = colors.inkSecondary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                ) {
-                                                    Text(
-                                                        text = branchForPopover,
-                                                        style = style.typography.rowTitle.copy(
-                                                            fontSize = 15.sp,
-                                                            fontFamily = FontFamily.Monospace,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.inkReading,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    Text(
-                                                        text = tr("Branch", "分支"),
-                                                        style = style.typography.secondary,
-                                                        color = colors.inkSecondary,
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        if (workspacePathForPopover.isNotBlank() || isHeaderOfflineTappable) {
-                                            HorizontalDivider(
-                                                color = colors.subtleDivider,
-                                                modifier = Modifier.padding(vertical = 4.dp),
-                                            )
-                                            if (workspacePathForPopover.isNotBlank()) {
-                                                PocketIonFloatingMenuRow(
-                                                    title = if (didCopyHostPathInPopover) {
-                                                        tr("Copied", "已复制")
-                                                    } else {
-                                                        tr("Copy path", "复制路径")
-                                                    },
-                                                    leadingIcon = if (didCopyHostPathInPopover) {
-                                                        Icons.Rounded.Check
-                                                    } else {
-                                                        Icons.Rounded.ContentCopy
-                                                    },
-                                                    onClick = {
-                                                        clipboardManager.setText(AnnotatedString(workspacePathForPopover))
-                                                        didCopyHostPathInPopover = true
-                                                    },
-                                                    modifier = Modifier.testTag("btn-host-popover-copy-path"),
-                                                )
-                                            }
-                                            if (isHeaderOfflineTappable) {
-                                                PocketIonFloatingMenuRow(
-                                                    title = tr("Reconnect", "重新连接"),
-                                                    leadingIcon = Icons.Rounded.Refresh,
-                                                    onClick = {
-                                                        isHostInfoPopoverVisible = false
-                                                        onRetryLoadSteps()
-                                                    },
-                                                    modifier = Modifier.testTag("btn-host-popover-reconnect"),
-                                                )
-                                            }
-                                        }
-                                    }
+                                        } else {
+                                            null
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -2056,6 +1890,7 @@ fun CascadeChatScreen(
                                     isHeaderForkSubmenuExpanded = false
                                 },
                                 menuTestTag = "chat-more-menu",
+                                offset = DpOffset(x = (-8).dp, y = 0.dp),
                                 onOverview = {
                                     headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onOpenOverview()

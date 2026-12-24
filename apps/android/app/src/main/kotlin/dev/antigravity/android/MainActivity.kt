@@ -498,6 +498,7 @@ class MainActivity : FragmentActivity() {
                 "ue00", "welcome" -> AndroidShowcaseScene.WELCOME
                 "ue00b", "connect-host", "connect" -> AndroidShowcaseScene.CONNECT_HOST
                 "ue01c", "global-search", "search" -> AndroidShowcaseScene.GLOBAL_SEARCH
+                "ue06d", "automation-new", "new-automation" -> AndroidShowcaseScene.AUTOMATION_NEW
                 "ue07c", "conversation-overview", "overview" -> AndroidShowcaseScene.CONVERSATION_OVERVIEW
                 "ue09b", "model-usage", "usage" -> AndroidShowcaseScene.MODEL_USAGE
                 "ue13b", "live-update-notification", "live-notification" -> AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION

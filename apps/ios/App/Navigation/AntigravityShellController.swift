@@ -694,6 +694,7 @@ public struct AntigravityRootContainerView: View {
                             automationId: automationId,
                             onDismiss: { store.presentedSheet = nil }
                         )
+                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .permissionsPreset:
                         PermissionsSheetView(
                             store: store,
@@ -732,7 +733,6 @@ public struct AntigravityRootContainerView: View {
                             instanceUuidOverride: store.activeSummary?.originInstanceUuid,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
                     case .displayOptions:
                         DisplayOptionsSheetView(
                             store: store,

@@ -165,6 +165,8 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
     public var recentRuns: [AutomationRunRecord]
     public var optionId: String?
     public var credentialExpirationTimeEpochMs: Int64?
+    /// The model as the host stores it (`--model=…`), `nil` for the host's default. `modelLabel` is only its short name.
+    public var modelArg: String?
 
     public init(
         id: String,
@@ -192,7 +194,8 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         timezoneLabel: String = "America/Los_Angeles (PDT)",
         recentRuns: [AutomationRunRecord] = [],
         optionId: String? = nil,
-        credentialExpirationTimeEpochMs: Int64? = nil
+        credentialExpirationTimeEpochMs: Int64? = nil,
+        modelArg: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -220,12 +223,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.recentRuns = recentRuns
         self.optionId = optionId
         self.credentialExpirationTimeEpochMs = credentialExpirationTimeEpochMs
-    }
-
-    /// The line of the lists: when it runs, then where. `scheduleSummary` holds "project · schedule · model".
-    public var listSummary: String {
-        let parts = scheduleSummary.components(separatedBy: " · ")
-        return parts.count == 3 ? "\(parts[1]) · \(parts[0])" : scheduleSummary
+        self.modelArg = modelArg
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -234,7 +232,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         case descriptionText, prompt, cronExpression, projectId, allProjects
         case modelLabel, lastRunCascadeId, lastError, isEnabled, isScheduleBuiltin
         case originInstanceUuid, repeatsLabel, timeLabel, timezoneLabel, recentRuns
-        case optionId, credentialExpirationTimeEpochMs
+        case optionId, credentialExpirationTimeEpochMs, modelArg
     }
 
     public init(from decoder: Decoder) throws {
@@ -267,6 +265,7 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.recentRuns = try c.decodeIfPresent([AutomationRunRecord].self, forKey: .recentRuns) ?? []
         self.optionId = try c.decodeIfPresent(String.self, forKey: .optionId)
         self.credentialExpirationTimeEpochMs = try c.decodeIfPresent(Int64.self, forKey: .credentialExpirationTimeEpochMs)
+        self.modelArg = try c.decodeIfPresent(String.self, forKey: .modelArg)
     }
 
     public var category: AutomationSectionKind {
@@ -618,6 +617,17 @@ public enum AutomationScheduleCodec: Sendable {
         }
 
         return (cron, prompt, modelLabel)
+    }
+
+    /// The model a schedule was saved with, exactly as the host wrote it: `--model=X` or `--model X`.
+    public static func modelArgument(in args: [String]) -> String? {
+        let flags = args.prefix { $0 != "--" }
+        guard let index = flags.firstIndex(where: { $0 == "--model" || $0.hasPrefix("--model=") }) else { return nil }
+        let value = flags[index] == "--model"
+            ? (index + 1 < flags.endIndex ? flags[index + 1] : "")
+            : String(flags[index].dropFirst("--model=".count))
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func extractModelLabel(fromArg arg: String, nextArg: String?) -> String? {

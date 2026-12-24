@@ -483,8 +483,15 @@ public enum PocketIonSpacing {
     public static let rowLeadToTextGap: CGFloat = s12
     /// Gap between text column and trailing accessory (`12pt`).
     public static let rowTextToTrailingGap: CGFloat = s12
-    /// Trailing inset for standard list rows (`14pt`).
+    /// From the edge of the screen to everything that starts a page: bars, titles, cards, messages, the composer.
+    public static let pageMargin: CGFloat = s16
+    /// From the top of a full-height sheet to its `44` header row, clear of the grabber. The `40` capsules in it
+    /// start `2` lower (UE `v2-ios-automation-new`).
+    public static let pageSheetHeaderTop: CGFloat = 24
+    /// Trailing inset for Home and stream card rows (`14pt`).
     public static let rowTrailingInset: CGFloat = s14
+    /// Trailing inset for the rows of a page or a sheet (`16pt`, UE `v2-ds-pages`): both sides of a card match.
+    public static let pageRowTrailingInset: CGFloat = s16
     /// Trailing inset when a card ends in full-width buttons (`16pt`).
     public static let rowTrailingInsetFullButton: CGFloat = s16
     /// Hairline divider leading inset (`62pt = 16 + 34 + 12`), aligned flush with row text leading edge.
@@ -501,7 +508,7 @@ public enum PocketIonSpacing {
     public static let screenHorizontalPadding: CGFloat = s16
     public static let sectionGap: CGFloat = s20
     public static let floatingSheetOuterInset: CGFloat = s8
-    public static let drawerWidthPt: CGFloat = 324
+    public static let drawerWidthPt: CGFloat = 320
 }
 
 // MARK: - 5. Corner Radii SSOT (`v2-ds-standard` + Boards 001, 002, 153, 158)

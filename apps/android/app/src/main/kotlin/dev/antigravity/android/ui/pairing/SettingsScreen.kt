@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,10 +38,12 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.components.PocketIonChoiceMenuItem
+import dev.antigravity.android.core.ui.components.PocketIonDropdownMenu
+import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
 import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -50,8 +51,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -109,7 +108,6 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.StatusDot
-import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -166,7 +164,7 @@ private const val ANTIGRAVITY_CLOUD_HOST_ID = "antigravity-cloud"
  * - Android 16 Material 3 Expressive segmented cards (`2dp` gaps, `20/4dp` corners, zero dividers)
  * - `40×40dp r12` 7-slot tinted icon boxes (Violet Appearance, Cyan Language/Feedback, Ion Blue Permissions/Mid-turn,
  *   Coral Notifications, Amber Rate, Emerald Hosts, Neutral About)
- * - Neutral `Scan QR` top-bar tonal pill, centered independence disclaimer footer, and shared-axis X subpage transitions.
+ * - Centered independence disclaimer footer, and shared-axis X subpage transitions.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -454,15 +452,6 @@ fun SettingsAndCustomizationsScreen(
                                     modifier = Modifier.testTag("btn-settings-back"),
                                 )
                             },
-                            actions = {
-                                PocketIonSecondaryButton(
-                                    text = tr("Scan QR", "扫码配对"),
-                                    leadingIcon = LineGlyphs.QrCode,
-                                    size = PocketIonButtonSize.SMALL_40,
-                                    onClick = onScanNewQr,
-                                    modifier = Modifier.testTag("btn-scan-new-qr"),
-                                )
-                            },
                             modifier = Modifier.statusBarsPadding(),
                         )
                     },
@@ -473,9 +462,9 @@ fun SettingsAndCustomizationsScreen(
                             .padding(innerPadding)
                             .navigationBarsPadding()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = spacing.s12)
+                            .padding(horizontal = spacing.s16)
                             .padding(top = spacing.s8, bottom = spacing.s24),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s20),
                     ) {
                         if (showRecoveryBanner) {
                             val bannerTone = when {
@@ -518,11 +507,11 @@ fun SettingsAndCustomizationsScreen(
                             )
                         }
 
-                        // 1. Preferences (Appearance, Language, Notifications — UE v2-ds-settings-3)
-                        SettingsSectionHeader(tr("Preferences", "偏好设置"))
-                        PocketIonSegmentedGroup {
+                        // 1. Preferences (Appearance, Language, Notifications)
+                        PocketIonPageSection(title = tr("Preferences", "偏好设置")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Appearance", "外观"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = appearance.appearanceMode.localizedTitle(lang),
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 showChevron = true,
@@ -538,6 +527,7 @@ fun SettingsAndCustomizationsScreen(
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 PocketIonListRow(
                                     title = tr("Language", "语言"),
+                                    titleWeight = FontWeight.Normal,
                                     trailingValue = appearance.language.displayTitle,
                                     segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     showChevron = true,
@@ -550,30 +540,14 @@ fun SettingsAndCustomizationsScreen(
                                     onClick = { languageMenuExpanded = true },
                                     modifier = Modifier.testTag("row-settings-language"),
                                 )
-                                DropdownMenu(
+                                PocketIonDropdownMenu(
                                     expanded = languageMenuExpanded,
                                     onDismissRequest = { languageMenuExpanded = false },
-                                    containerColor = colors.surfaceMenu,
                                 ) {
                                     AppLanguage.entries.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = option.displayTitle,
-                                                    style = style.typography.bodyMedium.copy(
-                                                        fontWeight = if (appearance.language == option) {
-                                                            FontWeight.SemiBold
-                                                        } else {
-                                                            FontWeight.Normal
-                                                        },
-                                                    ),
-                                                    color = if (appearance.language == option) {
-                                                        colors.slotIonBlueText
-                                                    } else {
-                                                        colors.inkReading
-                                                    },
-                                                )
-                                            },
+                                        PocketIonChoiceMenuItem(
+                                            label = option.displayTitle,
+                                            selected = appearance.language == option,
                                             onClick = {
                                                 coordinator.settingsStore.setAppLanguage(option)
                                                 languageMenuExpanded = false
@@ -583,9 +557,10 @@ fun SettingsAndCustomizationsScreen(
                                     }
                                 }
                             }
-                        
+
                             PocketIonListRow(
                                 title = tr("Notifications & live progress", "通知与实时进度"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = notificationsSummary,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
@@ -598,13 +573,13 @@ fun SettingsAndCustomizationsScreen(
                                 onClick = { activeSubpage = AndroidSettingsSubpage.NOTIFICATIONS },
                                 modifier = Modifier.testTag("row-settings-notifications"),
                             )
-                        }
+                        } }
 
-                        // 2. Agent (Permissions, Mid-turn messages — UE v2-ds-settings-3)
-                        SettingsSectionHeader(tr("Agent", "代理"))
-                        PocketIonSegmentedGroup {
+                        // 2. Agent (Permissions, Mid-turn messages)
+                        PocketIonPageSection(title = tr("Agent", "代理")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Permissions", "权限策略"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = activePermissionSummary,
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 showChevron = true,
@@ -619,6 +594,7 @@ fun SettingsAndCustomizationsScreen(
                             )
                             PocketIonListRow(
                                 title = tr("Mid-turn messages", "运行中消息"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = midTurnSummary,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
@@ -631,9 +607,9 @@ fun SettingsAndCustomizationsScreen(
                                 onClick = { activeSubpage = AndroidSettingsSubpage.MID_TURN },
                                 modifier = Modifier.testTag("row-settings-midturn"),
                             )
-                        }
+                        } }
 
-                        // 3. System (Hosts & Connection, Versions, Help & about — UE v2-ds-settings-3)
+                        // 3. System (Hosts & Connection, Versions, Help & about)
                         val versionAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                             serverVersion = activeHost?.version,
                             isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
@@ -644,11 +620,12 @@ fun SettingsAndCustomizationsScreen(
                             DesktopVersionSettingsStatus.UPDATE_APP -> tr("Update app", "更新手机端")
                             DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr("Check versions", "检查版本")
                         }
+                        // Colour only when there is something to do; a match is a plain fact.
+                        val versionNeedsAction = versionAssessment.settingsStatus == DesktopVersionSettingsStatus.UPDATE_PC ||
+                            versionAssessment.settingsStatus == DesktopVersionSettingsStatus.UPDATE_APP
                         val versionSubtitle = when (versionAssessment.settingsStatus) {
-                            DesktopVersionSettingsStatus.COMPATIBLE -> tr(
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · app ${BuildConfig.VERSION_NAME}",
-                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 手机端 ${BuildConfig.VERSION_NAME}",
-                            )
+                            // The app's own version is in About.
+                            DesktopVersionSettingsStatus.COMPATIBLE -> "Antigravity ${versionAssessment.serverVersion ?: "–"}"
                             DesktopVersionSettingsStatus.UPDATE_PC -> tr(
                                 "Antigravity ${versionAssessment.serverVersion ?: "–"} · recommended ${versionAssessment.range.maxVerifiedDesktopVersion}",
                                 "Antigravity ${versionAssessment.serverVersion ?: "–"} · 建议 ${versionAssessment.range.maxVerifiedDesktopVersion}",
@@ -662,8 +639,7 @@ fun SettingsAndCustomizationsScreen(
                                 "桌面端版本未知",
                             )
                         }
-                        SettingsSectionHeader(tr("System", "系统"))
-                        PocketIonSegmentedGroup {
+                        PocketIonPageSection(title = tr("System", "系统")) { PocketIonSegmentedGroup {
                             SettingsHostsSummaryRow(
                                 title = tr("Hosts & Connection", "主机与连接"),
                                 subtitle = hostSubtitleText,
@@ -675,12 +651,11 @@ fun SettingsAndCustomizationsScreen(
                             )
                             PocketIonListRow(
                                 title = tr("Versions", "版本兼容"),
+                                titleWeight = FontWeight.Normal,
                                 subtitle = versionSubtitle,
                                 subtitleMaxLines = 1,
                                 trailingValue = versionStatusText,
-                                trailingValueColor = colors.slotAmberText.takeIf {
-                                    versionAssessment.settingsStatus != DesktopVersionSettingsStatus.COMPATIBLE
-                                },
+                                trailingValueColor = if (versionNeedsAction) colors.slotAmberText else null,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
                                 leadingContent = {
@@ -692,14 +667,13 @@ fun SettingsAndCustomizationsScreen(
                                 onClick = { showVersionsGuideSheet = true },
                                 modifier = Modifier.testTag("row-settings-versions"),
                             )
-                        }
+                        } }
 
                         // 4. Help & about (Cyan Feedback, Amber Rate PocketIon, Neutral About)
-                        SettingsSectionHeader(tr("Help & about", "帮助与关于"))
-                        PocketIonSegmentedGroup {
+                        PocketIonPageSection(title = tr("Help & about", "帮助与关于")) { PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Feedback", "问题反馈"),
-                                trailingValue = "/feedback",
+                                titleWeight = FontWeight.Normal,
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 showChevron = true,
                                 leadingContent = {
@@ -716,6 +690,7 @@ fun SettingsAndCustomizationsScreen(
                             if (!githubHandle.isNullOrBlank()) {
                                 PocketIonListRow(
                                     title = tr("GitHub account", "已连接 GitHub"),
+                                    titleWeight = FontWeight.Normal,
                                     subtitle = "@$githubHandle",
                                     segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     leadingContent = {
@@ -741,6 +716,7 @@ fun SettingsAndCustomizationsScreen(
                             }
                             PocketIonListRow(
                                 title = tr("Rate PocketIon", "去评分"),
+                                titleWeight = FontWeight.Normal,
                                 segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                 showChevron = true,
                                 leadingContent = {
@@ -762,6 +738,7 @@ fun SettingsAndCustomizationsScreen(
                             )
                             PocketIonListRow(
                                 title = tr("About PocketIon", "关于 PocketIon"),
+                                titleWeight = FontWeight.Normal,
                                 trailingValue = "v${BuildConfig.VERSION_NAME}",
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                 showChevron = true,
@@ -788,7 +765,7 @@ fun SettingsAndCustomizationsScreen(
                                 },
                                 modifier = Modifier.testTag("row-settings-about"),
                             )
-                        }
+                        } }
 
                         // 5. Centered Independence Disclaimer (Boards 133/134)
                         Text(
@@ -797,11 +774,9 @@ fun SettingsAndCustomizationsScreen(
                                 "Antigravity 的独立第三方客户端 · 与 Google 无关联",
                             ),
                             style = style.typography.bodySmall,
-                            color = colors.inkMuted,
+                            color = colors.inkSecondary,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = spacing.s4),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -875,7 +850,7 @@ fun SettingsAndCustomizationsScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = spacing.s12)
+                                .padding(horizontal = spacing.s16)
                                 .padding(top = spacing.s8, bottom = spacing.s28),
                             verticalArrangement = Arrangement.spacedBy(spacing.s12),
                         ) {
@@ -1575,13 +1550,13 @@ private fun SettingsSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = style.spacing.s16, vertical = style.spacing.s2),
+            .padding(vertical = style.spacing.s2),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = label,
-            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            style = style.typography.titleSmall,
             color = style.colors.inkSecondary,
         )
         if (!trailingText.isNullOrBlank()) {
@@ -1606,6 +1581,8 @@ private fun SettingsSectionHeader(
     }
 }
 
+private val HostSummaryDotSize = 7.dp
+
 @Composable
 private fun SettingsHostsSummaryRow(
     title: String,
@@ -1617,63 +1594,32 @@ private fun SettingsHostsSummaryRow(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val spacing = style.spacing
-    val interactionSource = remember { MutableInteractionSource() }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-            .clip(pocketIonSegmentedShape(PocketIonSegmentedPosition.SINGLE))
-            .background(colors.surfaceElevated)
-            .antigravityTactilePress(interactionSource = interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = spacing.androidRowLeadingInset, vertical = spacing.s10),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
-    ) {
-        PocketIonLeadingIconBox(
-            icon = icon,
-            slot = iconSlot,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(spacing.s2),
-        ) {
-            Text(
-                text = title,
-                style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkReading,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    PocketIonListRow(
+        title = title,
+        titleWeight = FontWeight.Normal,
+        segmentPosition = PocketIonSegmentedPosition.TOP,
+        showChevron = true,
+        leadingContent = { PocketIonLeadingIconBox(icon = icon, slot = iconSlot) },
+        subtitleContent = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
-                StatusDot(color = statusDotColor, size = spacing.s6, glow = false)
+                StatusDot(color = statusDotColor, size = HostSummaryDotSize, glow = false)
                 Text(
                     text = subtitle,
                     style = style.typography.rowSubtitle,
-                    color = colors.inkSecondary,
+                    color = style.colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        Icon(
-            imageVector = LineGlyphs.ChevronRight,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(style.iconSizes.toolbar),
-        )
-    }
+        },
+        onClick = onClick,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -1729,7 +1675,7 @@ private fun SettingsSubpageScaffold(
                 .padding(innerPadding)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s12)
+                .padding(horizontal = spacing.s16)
                 .padding(top = spacing.s8, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.s14),
             content = content,

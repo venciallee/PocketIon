@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -266,6 +267,7 @@ fun PocketIonListRow(
     subtitle: String? = null,
     subtitleMaxLines: Int = 2,
     trailingValue: String? = null,
+    /** Only for a value that asks for something; a plain fact stays grey. */
     trailingValueColor: Color? = null,
     rhythm: PocketIonRowRhythm = PocketIonRowRhythm.ANDROID_M3,
     segmentPosition: PocketIonSegmentedPosition? = null,
@@ -278,6 +280,10 @@ fun PocketIonListRow(
     onClick: (() -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
+    titleWeight: FontWeight? = null,
+    subtitleContent: (@Composable () -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -286,7 +292,10 @@ fun PocketIonListRow(
     val interactionSource = remember { MutableInteractionSource() }
     val isOnSheet = LocalIsOnSheet.current
 
-    val hasSubtitle = !subtitle.isNullOrBlank()
+    val hasSubtitle = subtitleContent != null || !subtitle.isNullOrBlank()
+    // M3 list item: two and three line rows breathe 12dp above and below, with no gap between the lines.
+    val isRoomy = hasSubtitle && rhythm == PocketIonRowRhythm.ANDROID_M3
+    val verticalPadding = if (isRoomy) spacing.s12 else spacing.s8
     val leadingInset = when (rhythm) {
         PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowLeadingInset
         PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowLeadingInset
@@ -340,11 +349,13 @@ fun PocketIonListRow(
                         interactionSource = interactionSource,
                         pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
                     )
-                    .clickable(
+                    .combinedClickable(
                         enabled = enabled,
                         interactionSource = interactionSource,
                         indication = null,
                         role = Role.Button,
+                        onLongClickLabel = onLongClickLabel,
+                        onLongClick = onLongClick,
                         onClick = onClick,
                     )
             } else {
@@ -354,8 +365,8 @@ fun PocketIonListRow(
         .padding(
             start = leadingInset,
             end = trailingInset,
-            top = spacing.s8,
-            bottom = spacing.s8,
+            top = verticalPadding,
+            bottom = verticalPadding,
         )
 
     Row(
@@ -374,12 +385,12 @@ fun PocketIonListRow(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(spacing.s2),
+            verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
         ) {
             Text(
                 text = title,
                 style = style.typography.rowTitle.copy(
-                    fontWeight = if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
+                    fontWeight = titleWeight ?: if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
                         FontWeight.SemiBold
                     } else {
                         FontWeight.Medium
@@ -389,7 +400,9 @@ fun PocketIonListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (hasSubtitle) {
+            if (subtitleContent != null) {
+                subtitleContent()
+            } else if (hasSubtitle) {
                 Text(
                     text = subtitle.orEmpty(),
                     style = style.typography.rowSubtitle,
@@ -403,7 +416,9 @@ fun PocketIonListRow(
         if (trailingContent != null || !trailingValue.isNullOrBlank() || showCheckmark || showChevron) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+                horizontalArrangement = Arrangement.spacedBy(
+                    if (rhythm == PocketIonRowRhythm.ANDROID_M3) spacing.s16 else spacing.s4,
+                ),
             ) {
                 if (!trailingValue.isNullOrBlank()) {
                     Text(
@@ -430,12 +445,7 @@ fun PocketIonListRow(
                     )
                 }
                 if (showChevron) {
-                    Icon(
-                        imageVector = LineGlyphs.ChevronRight,
-                        contentDescription = null,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.toolbar),
-                    )
+                    PocketIonRowChevron()
                 }
             }
         }

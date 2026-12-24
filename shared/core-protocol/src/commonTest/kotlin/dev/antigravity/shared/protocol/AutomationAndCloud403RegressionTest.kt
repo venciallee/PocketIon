@@ -1,6 +1,7 @@
 package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AutomationProjectChange
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import io.ktor.client.HttpClient
@@ -307,7 +308,7 @@ class AutomationAndCloud403RegressionTest {
                                 } else {
                                     val sidecarsJson = """{"sidecars":[
                                         {"sidecarId":"morning-brief-01","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Morning Brief","args":["0 9 * * *","agentapi","new-conversation","--","Summarize commits"]},"userConfig":{"enabled":true,"projectId":"proj-beta-1"}},
-                                        {"sidecarId":"evening-review-02","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Evening Review","args":["0 21 * * *","agentapi","new-conversation","--","Review open bugs"]},"userConfig":{"enabled":true}},
+                                        {"sidecarId":"evening-review-02","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Evening Review","args":["0 21 * * *","agentapi","new-conversation","--model=house-model-7","--","Review open bugs"]},"userConfig":{"enabled":true}},
                                         {"sidecarId":"paused-check-03","status":"SIDECAR_STATUS_STOPPED","config":{"builtin":"schedule","displayName":"Paused Check","args":["0 21 * * *","agentapi","new-conversation","--","Hydration check"]},"userConfig":{"enabled":false}},
                                         {"sidecarId":"plugin-daemon-99","status":"SIDECAR_STATUS_RUNNING","pluginPath":"/plugins/demo","config":{"command":"node","displayName":"Plugin Helper"}}
                                     ]}"""
@@ -390,6 +391,12 @@ class AutomationAndCloud403RegressionTest {
             assertNotNull(briefItem)
             assertEquals("sample-svc", briefItem.projectSlug, "Targeted ReadProject must resolve referenced project name")
 
+            assertEquals(null, briefItem.modelArg)
+            assertEquals("Flash", briefItem.modelLabel)
+            val reviewItem = allItems.first { it.id == "evening-review-02" }
+            assertEquals("house-model-7", reviewItem.modelArg, "Edit must be able to save the model back")
+            assertTrue(reviewItem.scheduleSummary.endsWith("house-model-7"))
+
             val cloudItem = allItems.firstOrNull { it.id == "trig-cloud-01" }
             assertNotNull(cloudItem)
             assertEquals(DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID, cloudItem.originInstanceUuid)
@@ -425,6 +432,7 @@ class AutomationAndCloud403RegressionTest {
             var createCalls = 0
             var enableCalls = 0
             var runNowCalls = 0
+            val savedBodies = mutableListOf<String>()
             var getSidecarEventsCalls = 0
 
             fun encodeBase64Std(input: ByteArray): String {
@@ -509,6 +517,10 @@ class AutomationAndCloud403RegressionTest {
                                         enableCalls += 1
                                         respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
                                     }
+                                    innerJson.contains("SIDECAR_ACTION_UPDATE") || innerJson.contains("SIDECAR_ACTION_SET_") -> {
+                                        savedBodies += innerJson
+                                        respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                                    }
                                     innerJson.contains("SIDECAR_ACTION_RUN_NOW") -> {
                                         runNowCalls += 1
                                         respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
@@ -564,6 +576,30 @@ class AutomationAndCloud403RegressionTest {
             assertEquals(1, getSidecarEventsCalls)
             assertEquals(1, runs.size)
             assertEquals("cas-drink-1", runs.first().cascadeId)
+
+            suspend fun save(projectSlug: String, newProject: AutomationProjectChange?) {
+                savedBodies.clear()
+                client.updateAutomation(
+                    automationId = created.id,
+                    displayName = "Drink Water",
+                    prompt = "Drink water",
+                    cronExpression = "0 9 * * *",
+                    projectSlug = projectSlug,
+                    instanceUuidOverride = hostId,
+                    newProject = newProject,
+                )
+            }
+            // `UPDATE` has no project in it: a new one goes out right after it, and only when it did change.
+            save("ledger-svc", newProject = null)
+            assertEquals(1, savedBodies.size)
+            save("ledger-svc", AutomationProjectChange(projectId = "p1"))
+            assertEquals(2, savedBodies.size)
+            assertTrue("SIDECAR_ACTION_UPDATE" in savedBodies.first())
+            assertTrue("SIDECAR_ACTION_SET_PROJECT" in savedBodies.last() && "\"p1\"" in savedBodies.last())
+            save("All projects", AutomationProjectChange(allProjects = true))
+            assertTrue("SIDECAR_ACTION_SET_ALL_PROJECTS" in savedBodies.last())
+            assertFailsWith<IllegalArgumentException> { save("gone", AutomationProjectChange()) }
+            assertTrue(savedBodies.isEmpty(), "nothing is saved when the project is not on the computer")
         }
     }
 }

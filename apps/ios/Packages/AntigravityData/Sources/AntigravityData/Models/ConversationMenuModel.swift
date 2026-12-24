@@ -7,11 +7,9 @@ public enum ConversationMenuSurface: String, Sendable, Equatable, Hashable {
 
 public enum ConversationMenuGroupID: String, Sendable, Equatable, Hashable, CaseIterable {
     case now
-    case go
-    case keep
-    case edit
-    case tools
-    case leave
+    case look
+    case change
+    case putAway
 }
 
 public enum ConversationMenuItemID: String, Sendable, Equatable, Hashable {
@@ -46,11 +44,11 @@ public enum ConversationMenuIconKey: String, Sendable, Equatable, Hashable {
 
     public var sfSymbolName: String {
         switch self {
-        case .stop: return "stop.circle"
+        case .stop: return "stop"
         case .overview: return "plus.forwardslash.minus"
         case .pin: return "pin"
         case .unpin: return "pin.slash"
-        case .unread: return "circle.inset.filled"
+        case .unread: return "smallcircle.filled.circle"
         case .read: return "circle"
         case .rename: return "pencil"
         case .fork: return "arrow.triangle.branch"
@@ -216,6 +214,9 @@ public struct ConversationMenuConversationState: Sendable, Equatable, Hashable {
 
 /// Single cross-platform source of truth for conversation menus (Chat header overflow and Home list long-press).
 /// Parity-aligned with `shared/core-model/.../ConversationMenuModel.kt`.
+///
+/// Fixed group order (empty groups are pruned): Now (Stop, Home rows only) · Look at (Artifacts, Background tasks) ·
+/// Change (Pin, Mark as unread, Rename, Fork, Copy ID) · Put away (Archive, Delete).
 public enum ConversationMenuModel {
 
     public static func formatDiffSubtitle(additions: Int, deletions: Int) -> String? {
@@ -289,10 +290,10 @@ public enum ConversationMenuModel {
             groups.append(ConversationMenuGroup(id: .now, items: nowItems))
         }
 
-        // 2. Go
-        var goItems: [ConversationMenuItem] = []
+        // 2. Look at
+        var lookItems: [ConversationMenuItem] = []
         if isChat && conversation.showOverview {
-            goItems.append(
+            lookItems.append(
                 ConversationMenuItem(
                     id: .overview,
                     labelEn: "Artifacts",
@@ -305,70 +306,8 @@ public enum ConversationMenuModel {
                 )
             )
         }
-        if !goItems.isEmpty {
-            groups.append(ConversationMenuGroup(id: .go, items: goItems))
-        }
-
-        // 3. Keep
-        var keepItems: [ConversationMenuItem] = []
-        if isPersisted {
-            keepItems.append(
-                ConversationMenuItem(
-                    id: .pinToggle,
-                    labelEn: conversation.isPinned ? "Unpin" : "Pin",
-                    labelZh: conversation.isPinned ? "取消置顶" : "置顶",
-                    iconKey: conversation.isPinned ? .unpin : .pin
-                )
-            )
-        }
-        if isList && isPersisted {
-            keepItems.append(
-                ConversationMenuItem(
-                    id: .unreadToggle,
-                    labelEn: conversation.isUnread ? "Mark as read" : "Mark as unread",
-                    labelZh: conversation.isUnread ? "标为已读" : "标为未读",
-                    iconKey: conversation.isUnread ? .read : .unread
-                )
-            )
-        }
-        if !keepItems.isEmpty {
-            groups.append(ConversationMenuGroup(id: .keep, items: keepItems))
-        }
-
-        // 4. Edit
-        var editItems: [ConversationMenuItem] = []
-        if isPersisted {
-            editItems.append(
-                ConversationMenuItem(
-                    id: .rename,
-                    labelEn: "Rename",
-                    labelZh: "重命名",
-                    iconKey: .rename
-                )
-            )
-            if isChat && conversation.hasForkableStep {
-                let submenu = buildForkSubmenu(targets: conversation.forkTargets)
-                if !submenu.isEmpty {
-                    editItems.append(
-                        ConversationMenuItem(
-                            id: .fork,
-                            labelEn: "Fork",
-                            labelZh: "分叉对话",
-                            iconKey: .fork,
-                            submenu: submenu
-                        )
-                    )
-                }
-            }
-        }
-        if !editItems.isEmpty {
-            groups.append(ConversationMenuGroup(id: .edit, items: editItems))
-        }
-
-        // 5. Tools
-        var toolsItems: [ConversationMenuItem] = []
         if isChat {
-            toolsItems.append(
+            lookItems.append(
                 ConversationMenuItem(
                     id: .backgroundTasks,
                     labelEn: "Background tasks",
@@ -377,24 +316,21 @@ public enum ConversationMenuModel {
                 )
             )
         }
-        if isPersisted {
-            toolsItems.append(
-                ConversationMenuItem(
-                    id: .copyID,
-                    labelEn: "Copy ID",
-                    labelZh: "复制 ID",
-                    iconKey: .copyID
-                )
-            )
-        }
-        if !toolsItems.isEmpty {
-            groups.append(ConversationMenuGroup(id: .tools, items: toolsItems))
+        if !lookItems.isEmpty {
+            groups.append(ConversationMenuGroup(id: .look, items: lookItems))
         }
 
-        // 6. Leave
-        var leaveItems: [ConversationMenuItem] = []
+        // 3. Change
         if isPersisted {
-            leaveItems.append(
+            groups.append(
+                ConversationMenuGroup(id: .change, items: buildChangeItems(conversation, isChat: isChat))
+            )
+        }
+
+        // 4. Put away
+        var putAwayItems: [ConversationMenuItem] = []
+        if isPersisted {
+            putAwayItems.append(
                 ConversationMenuItem(
                     id: .archiveToggle,
                     labelEn: conversation.isArchived ? "Unarchive" : "Archive",
@@ -402,7 +338,7 @@ public enum ConversationMenuModel {
                     iconKey: conversation.isArchived ? .unarchive : .archive
                 )
             )
-            leaveItems.append(
+            putAwayItems.append(
                 ConversationMenuItem(
                     id: .delete,
                     labelEn: "Delete",
@@ -413,11 +349,53 @@ public enum ConversationMenuModel {
                 )
             )
         }
-        if !leaveItems.isEmpty {
-            groups.append(ConversationMenuGroup(id: .leave, items: leaveItems))
+        if !putAwayItems.isEmpty {
+            groups.append(ConversationMenuGroup(id: .putAway, items: putAwayItems))
         }
 
         return groups
+    }
+
+    private static func buildChangeItems(
+        _ conversation: ConversationMenuConversationState,
+        isChat: Bool
+    ) -> [ConversationMenuItem] {
+        var items: [ConversationMenuItem] = [
+            ConversationMenuItem(
+                id: .pinToggle,
+                labelEn: conversation.isPinned ? "Unpin" : "Pin",
+                labelZh: conversation.isPinned ? "取消置顶" : "置顶",
+                iconKey: conversation.isPinned ? .unpin : .pin
+            )
+        ]
+        if !isChat {
+            items.append(
+                ConversationMenuItem(
+                    id: .unreadToggle,
+                    labelEn: conversation.isUnread ? "Mark as read" : "Mark as unread",
+                    labelZh: conversation.isUnread ? "标为已读" : "标为未读",
+                    iconKey: conversation.isUnread ? .read : .unread
+                )
+            )
+        }
+        items.append(
+            ConversationMenuItem(id: .rename, labelEn: "Rename", labelZh: "重命名", iconKey: .rename)
+        )
+        if isChat && conversation.hasForkableStep {
+            items.append(
+                ConversationMenuItem(
+                    id: .fork,
+                    labelEn: "Fork",
+                    labelZh: "分叉对话",
+                    iconKey: .fork,
+                    submenu: buildForkSubmenu(targets: conversation.forkTargets)
+                )
+            )
+        }
+        items.append(
+            ConversationMenuItem(id: .copyID, labelEn: "Copy ID", labelZh: "复制 ID", iconKey: .copyID)
+        )
+        return items
     }
 
     private static func buildForkSubmenu(targets: [ForkConversationTarget]) -> [ConversationMenuSubmenuItem] {

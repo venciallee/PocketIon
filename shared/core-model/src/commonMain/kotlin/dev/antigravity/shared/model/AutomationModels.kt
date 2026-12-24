@@ -43,6 +43,12 @@ public object SidecarManageActionSerializer : ResilientEnumSerializer<SidecarMan
     },
 )
 
+/** Where a saved automation moves to: one project of its computer, or all of them. */
+public data class AutomationProjectChange(
+    public val projectId: String? = null,
+    public val allProjects: Boolean = false,
+)
+
 @Serializable
 public data class SidecarRunEvent(
     public val timestampMs: Long,
@@ -108,14 +114,9 @@ public data class AutomationItem(
     public val recentRuns: List<AutomationRunRecord> = emptyList(),
     public val optionId: String? = null,
     public val credentialExpirationTimeEpochMs: Long? = null,
+    /** The model as the host stores it (`--model=…`), `null` for the host's default. [modelLabel] is only its short name. */
+    public val modelArg: String? = null,
 ) {
-    /** The line of the lists: when it runs, then where. [scheduleSummary] holds "project · schedule · model". */
-    public val listSummary: String
-        get() {
-            val parts = scheduleSummary.split(" · ")
-            return if (parts.size == 3) "${parts[1]} · ${parts[0]}" else scheduleSummary.ifBlank { projectSlug }
-        }
-
     /** The host accepted "Run Now" but has not reported a run yet. */
     public val isAwaitingRunReport: Boolean
         get() = lastRunText == AWAITING_RUN_REPORT_TEXT

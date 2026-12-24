@@ -18,6 +18,9 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var createdCounter = 0
     private var recordedFeedbackEvents: [[String: String]] = []
     private var automationsRefreshCount = 0
+    /// Automations the app saved, in the shape `GetSidecars` lists them, and every `ManageSidecar` request.
+    private var savedSidecars: [[String: Any]] = []
+    private var manageSidecarRequests: [[String: Any]] = []
     private var searchWorkspaceFilesRequests: [[String: String]] = []
     private let cascadeIdRunToken = String(UUID().uuidString.prefix(8)).lowercased()
     /// Live mutations must move `lastModifiedTime` forward like a real Desktop. The fixed values
@@ -163,6 +166,35 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return automationsRefreshCount
+    }
+
+    /// The first argument (cron) and the last one (instructions) of each saved automation request.
+    func manageSidecarRequestsSnapshot() -> [(action: String, name: String, cron: String, prompt: String)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return manageSidecarRequests.map { request in
+            let config = request["config"] as? [String: Any] ?? [:]
+            let args = config["args"] as? [String] ?? []
+            return (
+                action: request["action"] as? String ?? "",
+                name: config["displayName"] as? String ?? "",
+                cron: args.first ?? "",
+                prompt: args.last ?? ""
+            )
+        }
+    }
+
+    /// Keeps what a real host keeps: `CREATE` adds, `UPDATE` replaces the config. Caller holds `lock`.
+    private func applyManageSidecar(_ request: [String: Any], sidecarId: String) {
+        manageSidecarRequests.append(request)
+        guard let config = request["config"] as? [String: Any] else { return }
+        let saved: [String: Any] = [
+            "sidecarId": sidecarId,
+            "status": "SIDECAR_STATUS_RUNNING",
+            "config": config,
+            "userConfig": ["enabled": true]
+        ]
+        savedSidecars = savedSidecars.filter { $0["sidecarId"] as? String != sidecarId } + [saved]
     }
 
     func trajectoriesRefreshRequestCount() -> Int {
@@ -818,6 +850,11 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             return routeRelayRequest(path: path, bodyData: bodyData)
         }
 
+        // A real host has no such method (`specs/upstream-rpc-catalog.json`): it takes `ManageSidecar`.
+        if path.hasSuffix("/CreateAutomation") {
+            return (404, "application/json", Data("{\"code\":\"unimplemented\",\"message\":\"unknown method CreateAutomation\"}".utf8))
+        }
+
         let jsonBody = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
 
         if let method = path.split(separator: "/").last.map(String.init), Self.fileReadMethods.contains(method) {
@@ -1009,11 +1046,12 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
             responseDict = ["automations": []]
         } else if path.hasSuffix("/GetSidecars") {
             automationsRefreshCount += 1
-            responseDict = ["sidecars": []]
+            responseDict = ["sidecars": savedSidecars]
         } else if path.hasSuffix("/GetSidecarEvents") {
             responseDict = ["events": []]
         } else if path.hasSuffix("/ManageSidecar") {
             let sid = (jsonBody["sidecarId"] as? String) ?? "auto-mock"
+            applyManageSidecar(jsonBody, sidecarId: sid)
             responseDict = ["sidecarId": sid, "ok": true]
         } else if path.hasSuffix("/StartCascade") {
             createdCounter += 1
@@ -2538,6 +2576,85 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             createWithPromptCard.waitForExistence(timeout: 5),
             "Navigating back from an unsent Create with Prompt draft must return cleanly to Automations"
+        )
+    }
+
+    /// Domain: New Automation and Edit Automation pages -> `ManageSidecar` CREATE and UPDATE round-trip.
+    func testAutomationNewAndEditPagesSaveToTheHost() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let app = launchLiveApp(serverPort: server.port)
+
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 12))
+        sidebarButton.tap()
+        let automationsNav = app.buttons["drawer-nav-automations"]
+        XCTAssertTrue(automationsNav.waitForExistence(timeout: 5))
+        automationsNav.tap()
+
+        // New Automation: nothing to create until there are instructions.
+        let newButton = app.buttons["btn-automations-new"]
+        XCTAssertTrue(newButton.waitForExistence(timeout: 6))
+        XCTAssertTrue(waitUntilCondition(timeout: 6) { newButton.isHittable })
+        newButton.tap()
+        let createButton = app.buttons["btn-automation-editor-submit"]
+        XCTAssertTrue(createButton.waitForExistence(timeout: 6), "The New Automation page must open")
+        XCTAssertFalse(createButton.isEnabled, "Create must stay off while the instructions are empty")
+        let instructions = app.descendants(matching: .any)["field-automation-editor-prompt"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 5))
+        instructions.tap()
+        instructions.typeText("Summarize open reviews")
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { createButton.isEnabled }, "Instructions alone must be enough to create")
+
+        // Once a week on Friday: the days appear only for a weekly run.
+        XCTAssertFalse(app.buttons["Fri"].exists)
+        app.buttons["picker-automation-editor-repeat"].tap()
+        let weekly = app.buttons["Every week"]
+        XCTAssertTrue(weekly.waitForExistence(timeout: 5))
+        weekly.tap()
+        let friday = app.buttons["Fri"]
+        XCTAssertTrue(friday.waitForExistence(timeout: 5), "A weekly run must offer the days of the week")
+        friday.tap()
+        XCTAssertTrue(waitUntilCondition(timeout: 5) { friday.isSelected })
+        attachScreenshot(named: "03e_New_Automation_Weekly")
+        createButton.tap()
+
+        XCTAssertTrue(waitForNonExistence(createButton, timeout: 10), "The page must close once the host has saved")
+        let created = server.manageSidecarRequestsSnapshot().first { $0.action == "SIDECAR_ACTION_CREATE" }
+        XCTAssertEqual(
+            created?.prompt, "Summarize open reviews", "requests: \(server.requestLogSnapshot(last: 25))"
+        )
+        XCTAssertEqual(created?.name, "Summarize open reviews", "Without a name, the instructions name the automation")
+        let createdCron = created?.cron ?? ""
+        XCTAssertTrue(createdCron.hasPrefix("CRON_TZ=") && createdCron.hasSuffix(" 0 9 * * 5"), createdCron)
+
+        // The new automation is in the list, and its Edit page changes the instructions only.
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'automation-card-'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), "The saved automation must be in the list")
+        card.tap()
+        let editButton = app.buttons["btn-edit-automation"]
+        XCTAssertTrue(editButton.waitForExistence(timeout: 6))
+        editButton.tap()
+        let saveButton = app.buttons["btn-save-automation-edit"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 6), "The Edit Automation page must open")
+        let editInstructions = app.descendants(matching: .any)["field-automation-prompt"].firstMatch
+        XCTAssertTrue(editInstructions.waitForExistence(timeout: 5))
+        XCTAssertEqual(editInstructions.value as? String, "Summarize open reviews")
+        XCTAssertTrue(app.buttons["Fri"].isSelected, "The saved day must be shown")
+        editInstructions.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
+        editInstructions.typeText(" today")
+        attachScreenshot(named: "03f_Edit_Automation")
+        saveButton.tap()
+
+        XCTAssertTrue(waitForNonExistence(saveButton, timeout: 10), "The page must close once the host has saved")
+        let requests = server.manageSidecarRequestsSnapshot()
+        let updated = requests.first { $0.action == "SIDECAR_ACTION_UPDATE" }
+        XCTAssertEqual(updated?.prompt, "Summarize open reviews today")
+        XCTAssertEqual(updated?.cron, createdCron, "The schedule was not touched")
+        XCTAssertFalse(
+            requests.contains { $0.action.hasPrefix("SIDECAR_ACTION_SET_") },
+            "No project was picked, so none may be moved: \(requests.map(\.action))"
         )
     }
 

@@ -984,7 +984,8 @@ public struct EmbeddedImplementationPlanCardView: View {
                     title: title,
                     subtitle: statusSubtitle,
                     showsChevron: true,
-                    minHeight: 56
+                    minHeight: 56,
+                    trailingInset: PocketIonSpacing.rowTrailingInset
                 )
             }
         }
@@ -3850,7 +3851,8 @@ public struct CascadeStepCellView: View {
                                 ),
                                 title: vf.fileName,
                                 showsChevron: step.type != .listDirectory,
-                                minHeight: PocketIonSpacing.streamCardMinHeight
+                                minHeight: PocketIonSpacing.streamCardMinHeight,
+                                trailingInset: PocketIonSpacing.rowTrailingInset
                             )
                         }
                     }
@@ -3863,7 +3865,8 @@ public struct CascadeStepCellView: View {
                         PocketIonListRow(
                             leading: .bareSymbol(systemName: "magnifyingglass", color: AntigravityTheme.inkSecondary, size: 15),
                             title: sc.query,
-                            minHeight: PocketIonSpacing.streamCardMinHeight
+                            minHeight: PocketIonSpacing.streamCardMinHeight,
+                            trailingInset: PocketIonSpacing.rowTrailingInset
                         )
                     }
                 }
@@ -3912,7 +3915,8 @@ public struct CascadeStepCellView: View {
                         subtitle: urlSubtitle?.isEmpty == false ? urlSubtitle : nil,
                         subtitleIsMonospaced: step.type == .readUrlContent,
                         showsChevron: false,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
+                        minHeight: PocketIonSpacing.streamCardMinHeight,
+                        trailingInset: PocketIonSpacing.rowTrailingInset
                     ) {
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 12, weight: .semibold))

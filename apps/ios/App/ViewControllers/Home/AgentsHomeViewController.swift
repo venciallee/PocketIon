@@ -73,6 +73,7 @@ public struct AgentsHomeViewController: View {
     @State private var homeListOrder: [String] = []
     @State private var listContentHeight: CGFloat = 0
     @State private var activeHomeSheet: HomeModalSheet?
+    @State private var conversationDialog: HomeConversationDialog?
     @State private var pendingOpenConversationId: String? = nil
     @State private var hasTriggeredInitialGlobalSearch: Bool = false
     /// Isolated per-keystroke Home draft & autocomplete state so typing/deleting in the composer
@@ -612,6 +613,7 @@ public struct AgentsHomeViewController: View {
             }
             syncHomePeriodicBranchRefresh()
         }
+        .modifier(HomeConversationDialogs(store: store, dialog: $conversationDialog, isFront: activeHomeSheet == nil))
         .sheet(item: $activeHomeSheet, onDismiss: {
             if let cid = pendingOpenConversationId {
                 pendingOpenConversationId = nil
@@ -634,7 +636,6 @@ public struct AgentsHomeViewController: View {
                         activeHomeSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .largeOnly)
 
             case .displayOptions:
                 DisplayOptionsSheetView(
@@ -1081,6 +1082,21 @@ public struct AgentsHomeViewController: View {
             onCheck: { Task { await store.requestApprovalCheck(cid) } },
             onRetry: { triggerRetrySingleApproval(summary) }
         )
+        .modifier(
+            HomeConversationRowMenu(
+                store: store,
+                summary: summary,
+                placeLabel: homePlaceLabel(for: summary),
+                dialog: $conversationDialog
+            )
+        )
+    }
+
+    /// The computer a conversation runs on, or the cloud.
+    private func homePlaceLabel(for summary: CascadeSummary) -> String {
+        if store.isSummaryCloudRuntime(summary) { return lang.t("Cloud", "云端") }
+        guard let host = summary.originHostName, !host.isEmpty else { return lang.t("Local", "本地") }
+        return host
     }
 
     private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
@@ -1248,10 +1264,7 @@ public struct AgentsHomeViewController: View {
         index: Int = 0
     ) -> some View {
         let isError = summary.status == .error
-        let isCloud = store.isSummaryCloudRuntime(summary)
-        let envLabel = isCloud
-            ? lang.t("Cloud", "云端")
-            : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
+        let envLabel = homePlaceLabel(for: summary)
         let previewText: String = {
             if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines),
                !preview.isEmpty {
@@ -1286,23 +1299,7 @@ public struct AgentsHomeViewController: View {
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-        .contextMenu {
-            Button {
-                AntigravityHaptics.selection()
-                store.toggleUnreadCascade(summary.cascadeId)
-            } label: {
-                Label(lang.t("Mark as read", "标为已读"), systemImage: "envelope.open")
-            }
-            Button {
-                AntigravityHaptics.selection()
-                store.togglePinCascade(summary.cascadeId)
-            } label: {
-                Label(
-                    summary.isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
-                    systemImage: summary.isPinned ? "pin.slash" : "pin"
-                )
-            }
-        }
+        .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
         .accessibilityIdentifier(inSheet ? "sheet-unread-\(summary.cascadeId)" : "home-unread-\(summary.cascadeId)")
     }
 
@@ -1349,10 +1346,7 @@ public struct AgentsHomeViewController: View {
     }
 
     private func homeRunningRow(_ summary: CascadeSummary, isAnimated: Bool) -> some View {
-        let isCloud = store.isSummaryCloudRuntime(summary)
-        let envLabel = isCloud
-            ? lang.t("Cloud", "云端")
-            : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
+        let envLabel = homePlaceLabel(for: summary)
         let subtitle: String = {
             if !store.isVerificationMode && store.isRunningConversationStale(summary) {
                 let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
@@ -1403,6 +1397,7 @@ public struct AgentsHomeViewController: View {
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .modifier(HomeConversationRowMenu(store: store, summary: summary, placeLabel: envLabel, dialog: $conversationDialog))
         .accessibilityIdentifier("home-running-\(summary.cascadeId)")
     }
 
@@ -1548,6 +1543,7 @@ public struct AgentsHomeViewController: View {
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(sheetId)
+        .modifier(HomeConversationDialogs(store: store, dialog: $conversationDialog))
         .onChange(of: ids, initial: true) { _, new in
             if new.isEmpty { activeHomeSheet = nil }
             else if new != homeListOrder { homeListOrder = new }
@@ -2450,6 +2446,9 @@ public struct AgentsSidebarDrawerView: View {
 /// Isolated left sidebar panel content without `presentationProgress` dependencies so GPU slide-in,
 /// slide-out, and 1:1 interactive swipe transforms never trigger list body re-evaluations.
 public struct AgentsSidebarDrawerPanelView: View {
+    /// Badges, icons and section titles start at `16`; every name starts here (`16 + 34 + 12`).
+    private static let drawerNameLeading: CGFloat = PocketIonSpacing.s16 + PocketIonMetrics.IconBadge.width + PocketIonSpacing.s12
+
     @Bindable public var store: AntigravitySessionStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
@@ -2516,8 +2515,6 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     private static let drawerContentCoordinateSpace = "drawer-scroll-content"
-    /// Badges, section labels, project icons and pinned titles share this left edge (`v2-ios-drawer`).
-    private static let drawerEdge: CGFloat = 22
 
     public init(
         store: AntigravitySessionStore,
@@ -2821,7 +2818,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             }
             // The gap before `Projects` belongs to `Pinned` so the next header pushes the sticky one out (Android parity).
-            entries.append(.sectionSpacer(id: "spacer-before-projects", height: PocketIonSpacing.s8))
+            entries.append(.sectionSpacer(id: "spacer-before-projects", height: 22))
             if !isPinnedCollapsed {
                 sectionRanges.append(
                     DrawerStickySectionRange(
@@ -2832,7 +2829,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 )
             }
         } else {
-            entries.append(.sectionSpacer(id: "spacer-before-projects", height: PocketIonSpacing.s4))
+            entries.append(.sectionSpacer(id: "spacer-before-projects", height: PocketIonSpacing.s8))
         }
 
         let projectsHeaderIndex = entries.count
@@ -2964,7 +2961,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
 
         if hasRecentsSection {
-            entries.append(.sectionSpacer(id: "spacer-before-recents", height: PocketIonSpacing.s8))
+            entries.append(.sectionSpacer(id: "spacer-before-recents", height: 22))
         }
         sectionRanges.append(
             DrawerStickySectionRange(
@@ -3589,7 +3586,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             : 0
 
         VStack(alignment: .leading, spacing: 0) {
-            // Drawer Top Bar (Board 020: 30×30 brand squircle + "PocketIon" + 40×40 circular glass Search)
+            // Head (UE v2-ios-drawer): 30 brand mark on the edge at 16, "PocketIon", 44 round Search ending at 304.
             HStack(spacing: PocketIonSpacing.s10) {
                 Button {
                     dismissDrawer()
@@ -3598,7 +3595,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         AntigravityBrandVectorBadge(size: 30, cornerRadius: 8)
 
                         Text("PocketIon")
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: 17, weight: .bold))
                             .tracking(-0.2)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
@@ -3612,12 +3609,10 @@ public struct AgentsSidebarDrawerPanelView: View {
 
                 Spacer()
 
-                PocketIonSheetNestedIconButton(
+                AntigravityGlassIconButton(
                     systemImage: "magnifyingglass",
-                    diameter: 40,
-                    iconSize: 14,
-                    iconWeight: .medium,
-                    iconTint: AntigravityTheme.inkReading,
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.IconSize.toolbar - 1,
                     accessibilityLabel: lang.t("Search sidebar", "搜索侧边栏"),
                     accessibilityIdentifier: "btn-drawer-search"
                 ) {
@@ -3627,10 +3622,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                     }
                 }
             }
-            .padding(.leading, PocketIonSpacing.s16)
-            .padding(.trailing, PocketIonSpacing.s14)
-            .padding(.top, PocketIonSpacing.s8)
-            .padding(.bottom, PocketIonSpacing.s4)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s6)
+            .padding(.bottom, PocketIonSpacing.s6)
 
             if isSearchExpanded {
                 HStack(spacing: PocketIonSpacing.s8) {
@@ -3655,7 +3649,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .padding(.horizontal, PocketIonSpacing.s14)
                 .frame(height: 38)
                 .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.bottom, PocketIonSpacing.s8)
             }
 
@@ -3746,13 +3740,12 @@ public struct AgentsSidebarDrawerPanelView: View {
                 recentsDisplayName: recentsDisplayName
             )
 
-            // Fixed Primary Action & Navigation Section (Board 020: uniform 50pt rows, 34×28 tinted capsule badges).
-            VStack(spacing: PocketIonSpacing.s6) {
+            // Fixed navigation: 52 high rows, badges on the 16 edge, names on the 62 line, counts ending at 304.
+            VStack(spacing: 0) {
                 drawerPrimaryNavRow(
                     icon: "plus",
                     slot: .neutral,
-                    title: lang.t("New Conversation", "新建对话"),
-                    isEmphasized: true,
+                    title: lang.t("New conversation", "新建对话"),
                     testId: "btn-new-conversation",
                     trailing: { EmptyView() }
                 ) {
@@ -3771,10 +3764,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                     icon: "clock.fill",
                     slot: .violet,
                     title: lang.t("Automations", "自动化"),
-                    isEmphasized: false,
                     testId: "drawer-nav-automations",
                     trailing: {
-                        DrawerNavCountBadgeView(store: store, kind: .automations)
+                        DrawerAutomationCountView(store: store)
                     }
                 ) {
                     if let onOpenAutomations {
@@ -3792,11 +3784,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     icon: "puzzlepiece.extension.fill",
                     slot: .cyan,
                     title: lang.t("Plugins", "插件"),
-                    isEmphasized: false,
                     testId: "drawer-nav-customizations",
-                    trailing: {
-                        DrawerNavCountBadgeView(store: store, kind: .plugins)
-                    }
+                    trailing: { EmptyView() }
                 ) {
                     if let onOpenCustomizations {
                         onOpenCustomizations()
@@ -3808,9 +3797,12 @@ public struct AgentsSidebarDrawerPanelView: View {
                     }
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s10)
-            .padding(.top, PocketIonSpacing.s8)
-            .padding(.bottom, PocketIonSpacing.s4)
+            .padding(.bottom, PocketIonSpacing.s6)
+
+            Rectangle()
+                .fill(AntigravityTheme.subtleDivider)
+                .frame(height: 1)
+                .padding(.horizontal, PocketIonSpacing.s16)
 
             // Reset scroll offset and sticky header state whenever filter/scope/grouping
             // changes so shrinking the list (e.g., enabling Archived Only while scrolled down)
@@ -4016,9 +4008,20 @@ public struct AgentsSidebarDrawerPanelView: View {
                     }
                 )
             }
+            // The list fades out above the footer instead of being cut by its line.
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [AntigravityTheme.surfaceSheet.opacity(0), AntigravityTheme.surfaceSheet],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: PocketIonSpacing.s28)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             }
 
-            // Bottom Pinned Settings Footer (Board 020: 50pt row, 34×28 Neutral gear badge + leaf-isolated active host status)
+            // Pinned footer: gear on the 16 edge, "Settings" on the 62 line, the computer ending at 304.
             Rectangle()
                 .fill(AntigravityTheme.subtleDivider)
                 .frame(height: 1)
@@ -4049,8 +4052,8 @@ public struct AgentsSidebarDrawerPanelView: View {
 
                     DrawerFooterHostStatusView(store: store)
                 }
-                .padding(.horizontal, Self.drawerEdge)
-                .frame(maxWidth: .infinity, minHeight: 50)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .frame(maxWidth: .infinity, minHeight: PocketIonSpacing.streamCardMinHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
@@ -4322,22 +4325,16 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
         return HStack(spacing: 2) {
             Button(action: toggleAction) {
-                HStack(spacing: 6) {
+                HStack(spacing: PocketIonSpacing.s4) {
                     Text(pinnedLabel)
                         .pocketIonFont(.eyebrow, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if isPinnedCollapsed {
-                        Text("\(pinnedEntryCount)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textMuted)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(AntigravityTheme.surfaceElevated)
-                            )
+                        Text("· \(pinnedEntryCount)")
+                            .pocketIonFont(.eyebrow, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize()
                             .accessibilityIdentifier(isSticky ? "sticky-sidebar-pinned-collapsed-count" : "sidebar-pinned-collapsed-count")
                     }
@@ -4349,7 +4346,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4357,23 +4354,26 @@ public struct AgentsSidebarDrawerPanelView: View {
             .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-pinned" : "sidebar-section-pinned")
 
             Button(action: toggleAction) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.textMuted)
-                    .rotationEffect(.degrees(isPinnedCollapsed ? 0 : 90))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isPinnedCollapsed)
-                    .frame(width: 34, height: 34)
+                drawerDisclosureChevron(isCollapsed: isPinnedCollapsed)
+                    .frame(width: 34, height: 36, alignment: .trailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isPinnedCollapsed ? lang.t("Expand \(pinnedLabel)", "展开 \(pinnedLabel)") : lang.t("Collapse \(pinnedLabel)", "收起 \(pinnedLabel)"))
             .accessibilityIdentifier(isSticky ? "sticky-btn-toggle-pinned" : "btn-toggle-pinned")
         }
-        .frame(height: 34)
-        .padding(.leading, Self.drawerEdge)
-        .padding(.trailing, PocketIonSpacing.s14)
+        .frame(height: 36)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.top, PocketIonSpacing.s8)
-        .padding(.bottom, PocketIonSpacing.s2)
+    }
+
+    /// Points right when closed and down when open, everywhere in the drawer.
+    private func drawerDisclosureChevron(isCollapsed: Bool) -> some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCollapsed)
     }
 
     private func drawerProjectsSectionHeader(
@@ -4395,10 +4395,10 @@ public struct AgentsSidebarDrawerPanelView: View {
                     store.presentedSheet = .displayOptions
                 }
             } label: {
-                Image(systemName: "list.bullet")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                    .frame(width: 36, height: 34)
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: 38, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4412,19 +4412,18 @@ public struct AgentsSidebarDrawerPanelView: View {
                     store.presentedSheet = .createProject
                 }
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                    .frame(width: 36, height: 34)
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: 36, height: 36, alignment: .trailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(lang.t("New project", "新建项目"))
             .accessibilityIdentifier(isSticky ? "sticky-btn-new-project" : "btn-new-project")
         }
-        .padding(.leading, Self.drawerEdge)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .padding(.vertical, 4)
+        .frame(height: 36)
+        .padding(.horizontal, PocketIonSpacing.s16)
     }
 
     private func drawerRecentsSectionHeader(
@@ -4438,24 +4437,18 @@ public struct AgentsSidebarDrawerPanelView: View {
         let toggleAction: () -> Void = {
             store.toggleProjectCollapsedPersisted(recentsGroupId)
         }
-        return HStack(spacing: 2) {
+        return HStack(spacing: 0) {
             Button(action: toggleAction) {
-                HStack(spacing: 6) {
+                HStack(spacing: PocketIonSpacing.s4) {
                     Text(recentsDisplayName)
                         .pocketIonFont(.eyebrow, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if isRecentsCollapsed {
-                        Text("\(recentsCount)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textMuted)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(AntigravityTheme.surfaceElevated)
-                            )
+                        Text("· \(recentsCount)")
+                            .pocketIonFont(.eyebrow, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
                             .fixedSize()
                             .accessibilityIdentifier(isSticky ? "sticky-project-collapsed-count-\(recentsGroupId)" : "project-collapsed-count-\(recentsGroupId)")
                     }
@@ -4468,7 +4461,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4498,12 +4491,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
 
             Button(action: toggleAction) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.textMuted)
-                    .rotationEffect(.degrees(isRecentsCollapsed ? 0 : 90))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isRecentsCollapsed)
-                    .frame(width: 32, height: 34)
+                drawerDisclosureChevron(isCollapsed: isRecentsCollapsed)
+                    .frame(width: 32, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4519,17 +4508,15 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                    .frame(width: 36, height: 34)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: 36, height: 36, alignment: .trailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(isSticky ? "sticky-btn-add-conv-\(recentsGroupId)" : "btn-add-conv-\(recentsGroupId)")
         }
-        .padding(.leading, Self.drawerEdge)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .padding(.vertical, 4)
+        .padding(.horizontal, PocketIonSpacing.s16)
     }
 
     private func drawerRuntimeSectionHeader(
@@ -4562,8 +4549,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(accessibilityId)
-        .padding(.leading, Self.drawerEdge)
-        .padding(.trailing, 14)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.top, topPadding)
         .padding(.bottom, 3)
     }
@@ -4604,8 +4590,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             )
 
         case .pinnedConversation(let row):
-            drawerConversationItem(row, indentLevel: 0)
-                .padding(.bottom, PocketIonSpacing.s6)
+            drawerConversationItem(row)
+                .padding(.top, 2)
                 .onAppear {
                     preloadCoalescer.handleVisible(id: row.id) { id in
                         store.requestPreloadForVisibleConversation(id)
@@ -4652,7 +4638,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isPinnedGroup: isPinnedGroup,
                 isSticky: false
             )
-            .padding(.bottom, PocketIonSpacing.s6)
             .overlay(alignment: .leading) {
                 if nestedUnderRuntime {
                     drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
@@ -4669,8 +4654,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             )
 
         case .projectConversation(let row, _, let nestedUnderRuntime, _, let isLastInRuntimeSection):
-            drawerConversationItem(row, indentLevel: nestedUnderRuntime ? 2 : 1)
-                .padding(.bottom, PocketIonSpacing.s6)
+            drawerConversationItem(row)
+                .padding(.top, 2)
                 .overlay(alignment: .leading) {
                     if nestedUnderRuntime {
                         drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
@@ -4683,8 +4668,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
 
         case .flatConversation(let row):
-            drawerConversationItem(row, indentLevel: 0)
-                .padding(.bottom, PocketIonSpacing.s6)
+            drawerConversationItem(row)
+                .padding(.top, 2)
                 .onAppear {
                     preloadCoalescer.handleVisible(id: row.id) { id in
                         store.requestPreloadForVisibleConversation(id)
@@ -4711,8 +4696,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             )
 
         case .recentsConversation(let row):
-            drawerConversationItem(row, indented: false)
-                .padding(.bottom, PocketIonSpacing.s6)
+            drawerConversationItem(row)
+                .padding(.top, 2)
                 .onAppear {
                     preloadCoalescer.handleVisible(id: row.id) { id in
                         store.requestPreloadForVisibleConversation(id)
@@ -4752,7 +4737,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         let cleanHostSubline = showSublineHost
             ? DeviceGroupingHelper.cleanDeviceLabel(group.hostName, fallback: "")
             : ""
-        return HStack(spacing: 2) {
+        return HStack(spacing: 0) {
             Button {
                 if !group.conversations.isEmpty {
                     store.toggleProjectCollapsedPersisted(group.id)
@@ -4763,11 +4748,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                     store.selectProject(group.id)
                 }
             } label: {
-                HStack(spacing: PocketIonSpacing.s10) {
+                HStack(spacing: nestedUnderRuntime ? PocketIonSpacing.s8 : PocketIonSpacing.s12) {
                     Image(systemName: leadingIconName)
                         .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                         .foregroundStyle(leadingIconTint)
-                        .frame(width: 22)
+                        .frame(width: nestedUnderRuntime ? 20 : PocketIonMetrics.IconBadge.width)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(group.displayName)
@@ -4783,14 +4768,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                             }
                             if isCollapsed && !group.conversations.isEmpty {
                                 Text("\(group.conversations.count)")
-                                    .pocketIonFont(.caption1, maxPointSize: 14)
-                                    .foregroundStyle(AntigravityTheme.inkMuted)
-                                    .padding(.horizontal, PocketIonSpacing.s6)
-                                    .padding(.vertical, PocketIonSpacing.s2)
-                                    .background(
-                                        Capsule()
-                                            .fill(AntigravityTheme.surfaceWell)
-                                    )
+                                    .pocketIonFont(.footnote, maxPointSize: 15)
+                                    .monospacedDigit()
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
                                     .fixedSize()
                                     .accessibilityIdentifier(isSticky ? "sticky-project-collapsed-count-\(group.id)" : "project-collapsed-count-\(group.id)")
                             }
@@ -4813,7 +4793,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4887,12 +4867,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 Button {
                     store.toggleProjectCollapsedPersisted(group.id)
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.textMuted)
-                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCollapsed)
-                        .frame(width: 32, height: 36)
+                    drawerDisclosureChevron(isCollapsed: isCollapsed)
+                        .frame(width: 32, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -4909,24 +4885,23 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                    .frame(width: 36, height: 36)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: 36, height: 44, alignment: .trailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(isSticky ? "sticky-btn-add-conv-\(group.id)" : "btn-add-conv-\(group.id)")
         }
-        .padding(.leading, nestedUnderRuntime ? 40 : Self.drawerEdge)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .padding(.top, PocketIonSpacing.s4)
+        // Both ways the project's name starts at `drawerNameLeading`.
+        .padding(.leading, nestedUnderRuntime ? 34 : PocketIonSpacing.s16)
+        .padding(.trailing, PocketIonSpacing.s16)
     }
 
     private func drawerPrimaryNavRow<Trailing: View>(
         icon: String,
         slot: PocketIonAccentSlot,
         title: String,
-        isEmphasized: Bool,
         testId: String,
         @ViewBuilder trailing: () -> Trailing,
         action: @escaping () -> Void
@@ -4936,20 +4911,11 @@ public struct AgentsSidebarDrawerPanelView: View {
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {
-                if isEmphasized {
-                    Image(systemName: icon)
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(width: PocketIonMetrics.IconBadge.width, height: PocketIonMetrics.IconBadge.height)
-                        .background(AntigravityTheme.surfaceWell, in: Capsule())
-                        .overlay(Capsule().strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
-                } else {
-                    AntigravityIconBadge(systemName: icon, slot: slot)
-                }
+                AntigravityIconBadge(systemName: icon, slot: slot)
 
                 Text(title)
                     .pocketIonFont(.callout, maxPointSize: 19)
-                    .fontWeight(isEmphasized ? .semibold : .medium)
+                    .fontWeight(.medium)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
 
@@ -4957,31 +4923,27 @@ public struct AgentsSidebarDrawerPanelView: View {
 
                 trailing()
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .frame(maxWidth: .infinity, minHeight: PocketIonSpacing.streamCardMinHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.80))
         .accessibilityIdentifier(testId)
     }
 
-    private func drawerConversationItem(_ row: DrawerConversationRow, indented: Bool) -> some View {
-        drawerConversationItem(row, indentLevel: indented ? 1 : 0)
-    }
-
     private func drawerConversationPreviewCard(for row: DrawerConversationRow) -> some View {
         let summary = store.summaries.first(where: { $0.cascadeId == row.id })
-        let dotColor: Color? = {
+        let marker: ConversationContextPreviewCardView.Marker? = {
             if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
-                return PocketIonAccentSlot.amber.swatchColor
+                return .dot(.amber)
             }
             if row.status == .inProgress || row.status == .pending || row.isBackgroundWorking || row.hasRunningSubagents {
-                return PocketIonAccentSlot.ionBlue.swatchColor
+                return .running(isAnimated: !store.isVerificationMode)
             }
             if row.hasFailedSend || row.status == .error {
-                return PocketIonAccentSlot.coral.swatchColor
+                return .dot(.coral)
             }
-            return row.isUnread ? PocketIonAccentSlot.emerald.swatchColor : nil
+            return row.isUnread ? .dot(.emerald) : nil
         }()
         var metaParts: [String] = []
         if let projectName = row.projectDisplayName, !projectName.isEmpty {
@@ -5018,21 +4980,14 @@ public struct AgentsSidebarDrawerPanelView: View {
             title: row.title,
             metadataLine: metaParts.joined(separator: " · "),
             excerpt: excerpt,
-            statusDotColor: dotColor
+            marker: marker
         )
         .frame(width: 312)
     }
 
-    private func drawerConversationItem(_ row: DrawerConversationRow, indentLevel: Int) -> some View {
-        let outerLeading: CGFloat = indentLevel >= 2 ? 32 : PocketIonSpacing.s10
-        let innerLeading: CGFloat = {
-            switch indentLevel {
-            case 2...: return 24
-            case 1: return 46
-            default: return PocketIonSpacing.s12
-            }
-        }()
-        return Button {
+    /// Every conversation starts on the same 62 line as the pages and projects above it and ends at 304.
+    private func drawerConversationItem(_ row: DrawerConversationRow) -> some View {
+        Button {
             AntigravityHaptics.selection()
             if let onOpenConversation {
                 onOpenConversation(row.id)
@@ -5043,7 +4998,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         } label: {
             HStack(spacing: PocketIonSpacing.s10) {
                 Text(row.title)
-                    .pocketIonFont((row.isSelected || row.isUnread) ? .subheadSemibold : .subhead, maxPointSize: 18)
+                    // Bold means a new reply; the open conversation has its background.
+                    .pocketIonFont(row.isUnread ? .subheadSemibold : .subhead, maxPointSize: 18)
                     .foregroundStyle((row.isSelected || row.isUnread) ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -5052,8 +5008,8 @@ public struct AgentsSidebarDrawerPanelView: View {
 
                 trailingIndicator(for: row)
             }
-            .padding(.leading, innerLeading)
-            .padding(.trailing, PocketIonSpacing.s14)
+            .padding(.leading, Self.drawerNameLeading - PocketIonSpacing.s10)
+            .padding(.trailing, PocketIonSpacing.s6)
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -5062,8 +5018,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.leading, outerLeading)
-        .padding(.trailing, PocketIonSpacing.s10)
+        .padding(.horizontal, PocketIonSpacing.s10)
         .contextMenu {
             let menuGroups = ConversationMenuModel.build(
                 surface: .list,
@@ -5141,7 +5096,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         } else if row.isBackgroundWorking {
             let bgCount = max(row.backgroundTaskCount, 1)
             Image(systemName: "terminal")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
@@ -5226,25 +5181,12 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 }
 
-/// Leaf badge isolating `store.automations` and `store.customizations.plugins` counts from
-/// `AgentsSidebarDrawerPanelView.body` so background catalog refreshes never rebuild the drawer list.
-private struct DrawerNavCountBadgeView: View {
-    enum Kind {
-        case automations
-        case plugins
-    }
-
+/// Leaf badge isolating the `store.automations` count from `AgentsSidebarDrawerPanelView.body` so background
+/// refreshes never rebuild the drawer list.
+private struct DrawerAutomationCountView: View {
     @Bindable var store: AntigravitySessionStore
-    let kind: Kind
 
-    private var count: Int {
-        switch kind {
-        case .automations:
-            return store.automations.count
-        case .plugins:
-            return store.customizations.plugins.filter(\.isInstalled).count
-        }
-    }
+    private var count: Int { store.automations.count }
 
     var body: some View {
         if count > 0 {
@@ -5270,14 +5212,7 @@ private struct DrawerFooterHostStatusView: View {
     private var statusSlot: PocketIonAccentSlot { store.selectedDeviceStatusSlot }
 
     var body: some View {
-        HStack(spacing: PocketIonSpacing.s6) {
-            PocketIonStatusDot(slot: statusSlot, diameter: 7)
-            Text(hostDisplayName)
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
+        PocketIonHostLabel(hostDisplayName, slot: statusSlot)
         .accessibilityElement(children: .combine)
         .accessibilityValue(store.displaySyncState(for: store.selectedHostScope).hostStatusText(lang))
         .accessibilityIdentifier("drawer-footer-host-status")
@@ -5300,6 +5235,20 @@ private struct GlobalConversationSearchSheet: View {
     @State private var hasComputedInitialMatches: Bool = false
     @State private var searchTask: Task<Void, Never>? = nil
     @State private var preloadCoalescer = DrawerScrollPreloadCoalescer()
+    @State private var isTyping: Bool = false
+    @State private var listHeight: CGFloat = 0
+
+    /// Field and its margins above the list: 16 + 44 + 12.
+    private static let headerHeight = PocketIonSpacing.s16 + PocketIonMetrics.GlassControl.iconButtonSize + PocketIonSpacing.s12
+    private static let emptyStateHeight: CGFloat = 220
+
+    /// A short list makes a short sheet. Typing takes the full height, so the field stays put while results change.
+    private var sheetPresentation: PocketIonFittedSheetPresentation {
+        PocketIonFittedSheetPresentation(
+            contentHeight: Self.headerHeight + (listHeight > 0 ? listHeight : Self.emptyStateHeight),
+            expandedDetents: isTyping || !trimmedQuery.isEmpty ? [.large] : nil
+        )
+    }
 
     private var lang: AppLanguage {
         store.appearancePreferences.language
@@ -5448,10 +5397,12 @@ private struct GlobalConversationSearchSheet: View {
             AntigravityLiquidGlassSearchField(
                 text: $query,
                 placeholder: lang.t("Search chats & projects", "搜索对话与项目"),
+                isOnPage: true,
                 inputAccessibilityIdentifier: "global-search-input",
                 clearAccessibilityLabel: lang.t("Clear search", "清除搜索内容"),
                 dismissAccessibilityLabel: lang.t("Close search", "关闭搜索"),
                 dismissAccessibilityIdentifier: "btn-close-global-search",
+                onFocusChange: { isTyping = $0 },
                 onDismiss: onDismiss
             )
             .padding(.horizontal, PocketIonSpacing.s16)
@@ -5489,6 +5440,7 @@ private struct GlobalConversationSearchSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, PocketIonSpacing.s28)
+                .onAppear { listHeight = 0 }
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
@@ -5496,7 +5448,7 @@ private struct GlobalConversationSearchSheet: View {
                             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                 PocketIonSectionEyebrow(lang.t("Projects", "项目"))
 
-                                PocketIonSheetNestedCard {
+                                PocketIonGroupedCard {
                                     LazyVStack(spacing: 0) {
                                         ForEach(Array(projectResults.enumerated()), id: \.element.id) { index, proj in
                                             Button {
@@ -5533,7 +5485,7 @@ private struct GlobalConversationSearchSheet: View {
                                         : lang.t("Chats (\(results.count))", "对话（\(results.count)）")
                                 )
 
-                                PocketIonSheetNestedCard {
+                                PocketIonGroupedCard {
                                     LazyVStack(spacing: 0) {
                                         ForEach(Array(results.enumerated()), id: \.element.id) { index, summary in
                                             searchResultRow(summary, showsDivider: index < results.count - 1)
@@ -5545,8 +5497,11 @@ private struct GlobalConversationSearchSheet: View {
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.top, PocketIonSpacing.s4)
-                    .padding(.bottom, PocketIonSpacing.s28)
+                    .padding(.bottom, PocketIonSpacing.s20)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .antigravitySoftVerticalScrollEdges()
                 .onScrollPhaseChange { _, newPhase in
                     preloadCoalescer.setScrolling(newPhase != .idle) { ids in
@@ -5558,54 +5513,68 @@ private struct GlobalConversationSearchSheet: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .modifier(PocketIonSheetSurface(isPage: true))
+        .modifier(sheetPresentation)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("global-search-sheet")
     }
 
+    /// Title and project start on one line; the time and, only when something is going on, its mark end the row.
     private func searchResultRow(_ summary: CascadeSummary, showsDivider: Bool) -> some View {
         let displayProject = resolvedProjectNamesById[summary.cascadeId]
             ?? AntigravityCloudDetector.displayProjectLabel(
                 summary.projectSlug,
                 fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
             )
-        let subtitle = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? displayProject
-            : "\(displayProject) · \(summary.statusSubtitle)"
+        let activity = ConversationRowActivity.of(
+            summary,
+            hasFailedSend: store.hasFailedSend(for: summary.cascadeId),
+            isRetryingSend: store.isRetryingSend(for: summary.cascadeId)
+        )
 
         return VStack(spacing: 0) {
             Button {
                 AntigravityHaptics.selection()
                 onSelectConversation(summary.cascadeId)
             } label: {
-                HStack(spacing: PocketIonSpacing.s12) {
-                    searchStatusIndicator(for: summary)
-                        .frame(width: 18, height: 18, alignment: .center)
-
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(store.displayTitle(for: summary))
                             .pocketIonFont(.calloutSemibold, maxPointSize: 20)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                            .frame(minHeight: 21)
 
-                        Text(subtitle)
+                        searchSubtitle(project: displayProject, activity: activity)
                             .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                            .frame(minHeight: 18)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Text(AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang))
-                        .pocketIonFont(.footnote, maxPointSize: 15)
-                        .monospacedDigit()
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .lineLimit(1)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang))
+                            .pocketIonFont(.footnote, maxPointSize: 16)
+                            .monospacedDigit()
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                            .frame(minHeight: 21)
+
+                        if let activity {
+                            searchActivityMark(activity)
+                                .frame(minHeight: 18)
+                                // The words beside the project already say it.
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.vertical, PocketIonSpacing.s10)
-                .frame(minHeight: 62)
+                .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
                 .contentShape(Rectangle())
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
@@ -5616,52 +5585,47 @@ private struct GlobalConversationSearchSheet: View {
             }
 
             if showsDivider {
-                PocketIonInsetDivider(leadingInset: 46)
+                PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
             }
         }
     }
 
+    /// `ledger-svc · New reply`. Only what waits for the person or went wrong is coloured.
+    private func searchSubtitle(project: String, activity: ConversationRowActivity?) -> Text {
+        guard let activity else { return Text(project) }
+        let words = Text(activity.localizedLabel(isChinese: lang == .zhHans))
+        switch activity {
+        case .needsApproval:
+            return Text("\(project) · \(words.foregroundStyle(PocketIonAccentSlot.amber.textColor))")
+        case .sendFailed, .failed:
+            return Text("\(project) · \(words.foregroundStyle(PocketIonAccentSlot.coral.textColor))")
+        case .retryingSend, .backgroundTask, .running, .newReply:
+            return Text("\(project) · \(words)")
+        }
+    }
+
     @ViewBuilder
-    private func searchStatusIndicator(for summary: CascadeSummary) -> some View {
-        if store.hasFailedSend(for: summary.cascadeId) {
-            ZStack {
-                Circle()
-                    .fill(PocketIonAccentSlot.coral.swatchColor.opacity(0.22))
-                    .frame(width: 16, height: 16)
-                Circle()
-                    .fill(PocketIonAccentSlot.coral.swatchColor)
-                    .frame(width: 8, height: 8)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(lang.t("Send failed", "发送失败"))
-            .accessibilityIdentifier("search-failed-dot-\(summary.cascadeId)")
-        } else if store.isRetryingSend(for: summary.cascadeId) {
+    private func searchActivityMark(_ activity: ConversationRowActivity) -> some View {
+        let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
+        switch activity {
+        case .sendFailed, .failed:
+            PocketIonStatusDot(slot: .coral, diameter: 9)
+        case .needsApproval:
+            PocketIonStatusDot(slot: .amber, diameter: 9)
+        case .newReply:
+            PocketIonStatusDot(slot: .emerald, diameter: 9)
+        case .retryingSend:
             AntigravityRunningArcIndicatorView(
-                isAnimated: !store.isVerificationMode || store.isLiveBackendConnected,
-                size: 15,
+                isAnimated: isAnimated,
+                size: 14,
                 tint: PocketIonAccentSlot.amber.swatchColor
             )
-        } else if summary.status == .waiting || summary.status == .blocked {
-            Circle()
-                .fill(PocketIonAccentSlot.amber.swatchColor)
-                .frame(width: 9, height: 9)
-        } else if summary.isBackgroundWorking {
+        case .running:
+            AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: 14)
+        case .backgroundTask:
             Image(systemName: "terminal")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-        } else if summary.status == .inProgress || summary.status == .pending || summary.hasRunningSubagents {
-            AntigravityRunningArcIndicatorView(
-                isAnimated: !store.isVerificationMode || store.isLiveBackendConnected,
-                size: 15
-            )
-        } else if summary.isUnread {
-            Circle()
-                .fill(PocketIonAccentSlot.emerald.swatchColor)
-                .frame(width: 9, height: 9)
-        } else {
-            Image(systemName: summary.isCloud ? "cloud" : "bubble.left")
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(AntigravityTheme.inkMuted)
         }
     }
 }

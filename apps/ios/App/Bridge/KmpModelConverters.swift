@@ -1128,7 +1128,8 @@ enum KmpModelConverters {
             timezoneLabel: kmp.timezoneLabel,
             recentRuns: runs,
             optionId: kmp.optionId,
-            credentialExpirationTimeEpochMs: kmp.credentialExpirationTimeEpochMs?.int64Value
+            credentialExpirationTimeEpochMs: kmp.credentialExpirationTimeEpochMs?.int64Value,
+            modelArg: kmp.modelArg
         )
     }
 

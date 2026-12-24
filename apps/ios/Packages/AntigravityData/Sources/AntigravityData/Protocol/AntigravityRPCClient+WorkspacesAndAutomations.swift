@@ -1176,7 +1176,8 @@ extension AntigravityRPCClient {
             repeatsLabel: isSchedule ? humanSchedule : "Always On",
             timeLabel: isSchedule ? AutomationScheduleCodec.extractTimeLabel(from: cronExpr) : "",
             timezoneLabel: isSchedule ? AutomationScheduleCodec.extractExplicitTimeZoneIdentifier(from: cronExpr) : "",
-            recentRuns: []
+            recentRuns: [],
+            modelArg: isSchedule ? AutomationScheduleCodec.modelArgument(in: args) : nil
         )
     }
 
@@ -1302,6 +1303,21 @@ extension AntigravityRPCClient {
             return Self.decodeSidecarEvent(obj)
         }
         .sorted { $0.timestampMs > $1.timestampMs }
+    }
+
+    /// Whether a new automation was asked for on a computer. A computer and the cloud can have projects of the same name,
+    /// so the picked computer or the ID of a project on one decides, and the name only when there is neither.
+    private func isAutomationForComputer(
+        projectSlug: String,
+        projectId: String?,
+        instanceUuidOverride: String?
+    ) -> Bool {
+        if instanceUuidOverride == DirectOnePlatformCodec.cloudTriggerOriginUuid { return false }
+        if projectSlug.lowercased().hasPrefix("cloud:") { return false }
+        if Self.nonEmptyString(instanceUuidOverride) != nil { return true }
+        guard let projectId = Self.nonEmptyString(projectId) else { return false }
+        return cachedLocalProjectNameById[projectId] != nil
+            || (cachedCloudProjectsById[projectId] == nil && !projectId.hasPrefix("projects/"))
     }
 
     internal func resolveCloudProjectIdForAutomation(
@@ -2098,7 +2114,14 @@ extension AntigravityRPCClient {
         enableImmediately: Bool = true,
         instanceUuidOverride: String? = nil
     ) async throws -> AutomationItem {
-        let matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug: projectSlug, explicitProjectId: projectId)
+        let isForComputer = isAutomationForComputer(
+            projectSlug: projectSlug,
+            projectId: projectId,
+            instanceUuidOverride: instanceUuidOverride
+        )
+        let matchedCloudProjId = isForComputer
+            ? nil
+            : resolveCloudProjectIdForAutomation(projectSlug: projectSlug, explicitProjectId: projectId)
         let hasReachableLocal = channel != .cloudRelay || selectReachableRelayUuid(
             preferred: instanceUuidOverride ?? resolvedInstanceUuid,
             allowCrossHostFailover: true
@@ -2107,7 +2130,7 @@ extension AntigravityRPCClient {
             || projectSlug.lowercased().hasPrefix("cloud:")
             || projectSlug.caseInsensitiveCompare("Antigravity Cloud") == .orderedSame
             || matchedCloudProjId != nil
-            || !hasReachableLocal
+            || (!hasReachableLocal && !isForComputer)
         if targetsCloud {
             if channel == .cloudRelay && !directOnePlatformCloudUnsupported && !unsupportedDirectOnePlatformMethods.contains("CreateTrigger") {
                 let startTs = Date()
@@ -2307,7 +2330,8 @@ extension AntigravityRPCClient {
                 modelLabel: modelBadge,
                 isEnabled: enableImmediately,
                 isScheduleBuiltin: true,
-                originInstanceUuid: relayUuid ?? resolvedInstanceUuid
+                originInstanceUuid: relayUuid ?? resolvedInstanceUuid,
+                modelArg: modelArg
             )
         } catch {
             if channel == .directHost && Self.isMethodUnimplementedError(error) {
@@ -2343,6 +2367,7 @@ extension AntigravityRPCClient {
         projectSlug: String,
         projectId: String? = nil,
         allProjects: Bool = false,
+        movesProject: Bool = false,
         modelArg: String? = nil,
         description: String = "",
         instanceUuidOverride: String? = nil
@@ -2424,6 +2449,12 @@ extension AntigravityRPCClient {
             allProjects: allProjects,
             instanceUuidOverride: relayUuid
         )
+        // Looked up first: when the project is gone, nothing is saved.
+        if movesProject, resolvedLocalProjectId == nil, !allProjects {
+            throw AntigravityRPCError.interactionRejectedDetail(
+                "Project \"\(projectSlug)\" was not found on this computer. Refresh and try again."
+            )
+        }
 
         let body = Self.buildManageSidecarConfigBody(
             sidecarId: automationId,
@@ -2442,29 +2473,22 @@ extension AntigravityRPCClient {
             instanceUuidOverride: relayUuid,
             timeoutInterval: 15.0
         )
-        if let pid = resolvedLocalProjectId, !pid.isEmpty {
-            _ = try? await callUnaryJSON(
-                method: "ManageSidecar",
-                body: [
-                    "sidecarId": .string(automationId),
-                    "action": .string(SidecarManageAction.setProject.rawValue),
-                    "projectId": .string(pid)
-                ],
-                instanceUuidOverride: relayUuid,
-                timeoutInterval: 10.0
-            )
-        } else if allProjects {
-            _ = try? await callUnaryJSON(
-                method: "ManageSidecar",
-                body: [
-                    "sidecarId": .string(automationId),
-                    "action": .string(SidecarManageAction.setAllProjects.rawValue),
-                    "allProjects": .bool(true)
-                ],
-                instanceUuidOverride: relayUuid,
-                timeoutInterval: 10.0
-            )
+        guard movesProject else { return }
+        // `UPDATE` leaves the project alone, so moving a local automation is a request of its own.
+        var moveBody: [String: JSONValue] = ["sidecarId": .string(automationId)]
+        if let resolvedLocalProjectId {
+            moveBody["action"] = .string(SidecarManageAction.setProject.rawValue)
+            moveBody["projectId"] = .string(resolvedLocalProjectId)
+        } else {
+            moveBody["action"] = .string(SidecarManageAction.setAllProjects.rawValue)
+            moveBody["allProjects"] = .bool(true)
         }
+        _ = try await callUnaryJSON(
+            method: "ManageSidecar",
+            body: moveBody,
+            instanceUuidOverride: relayUuid,
+            timeoutInterval: 10.0
+        )
     }
 
     public func triggerAutomationNow(

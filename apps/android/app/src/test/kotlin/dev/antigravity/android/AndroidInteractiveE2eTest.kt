@@ -134,7 +134,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("sidebar-drawer").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-new-conversation").assertIsDisplayed()
         composeRule.onNodeWithTag("drawer-automations").assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer-customizations").assertIsDisplayed().assertTextContains("Rules & skills")
+        composeRule.onNodeWithTag("drawer-customizations").assertIsDisplayed().assertTextContains("Plugins")
         composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").assertIsDisplayed()
         composeRule.onNodeWithTag("drawer-settings").assertIsDisplayed()
@@ -238,60 +238,59 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Trigger Run Now directly via the card's trailing ▷ button
-        composeRule.onNodeWithTag("btn-run-auto-nightly-audit").performClick()
-        assertTrue(coordinator.workspaceStore.state.value.automations.first { it.id == "auto-nightly-audit" }.isRunningNow)
+        fun automation(id: String) = coordinator.workspaceStore.state.value.automations.first { it.id == id }
 
-        // 2. Open vertical kebab (⋮) menu on Scheduled card: only Delete is present (zero duplicate items)
-        composeRule.onNodeWithTag("btn-overflow-auto-nightly-audit").performClick()
+        // 1. A row only opens the automation: what it can do is behind a long press
+        composeRule.onNodeWithTag("btn-run-auto-nightly-audit").assertDoesNotExist()
+        composeRule.onNodeWithTag("toggle-automation-auto-nightly-audit").assertDoesNotExist()
+        composeRule.onNodeWithTag("automation-card-auto-nightly-audit").performTouchInput { longClick() }
         composeRule.onNodeWithTag("automation-overflow-menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu-pause-automation").assertIsDisplayed()
         composeRule.onNodeWithTag("menu-delete-automation").assertIsDisplayed()
-        composeRule.onNodeWithTag("menu-run-now").assertDoesNotExist()
-        composeRule.onNodeWithTag("menu-edit-automation").assertDoesNotExist()
-        composeRule.onNodeWithTag("menu-pause-automation").assertDoesNotExist()
         composeRule.onNodeWithTag("menu-restart-automation").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu-resume-automation").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu-run-automation").performClick()
+        composeRule.onNodeWithTag("automation-overflow-menu").assertDoesNotExist()
+        assertTrue(automation("auto-nightly-audit").isRunningNow)
 
-        // 3. Delete requires confirmation dialog; cancelling keeps the automation intact
+        // 2. Delete requires confirmation dialog; cancelling keeps the automation intact
+        composeRule.onNodeWithTag("automation-card-auto-nightly-audit").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("menu-run-automation").assertIsNotEnabled()
         composeRule.onNodeWithTag("menu-delete-automation").performClick()
         composeRule.onNodeWithTag("dialog-delete-automation").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-cancel-delete-automation").performClick()
         assertTrue(coordinator.workspaceStore.state.value.automations.any { it.id == "auto-nightly-audit" })
 
-        // 4. Toggle switch pauses Scheduled item (and disables its Run Now button)
-        composeRule.onNodeWithTag("toggle-automation-auto-nightly-audit").performClick()
-        assertEquals(
-            AutomationSectionKind.PAUSED,
-            coordinator.workspaceStore.state.value.automations.first { it.id == "auto-nightly-audit" }.section,
-        )
-        composeRule.onNodeWithTag("btn-run-auto-nightly-audit").assertIsNotEnabled()
+        // 3. Pause moves it to Paused, where Resume is the one button on a row
+        composeRule.onNodeWithTag("automation-card-auto-nightly-audit").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("menu-pause-automation").performClick()
+        assertEquals(AutomationSectionKind.PAUSED, automation("auto-nightly-audit").section)
+        composeRule.onNodeWithTag("toggle-automation-auto-nightly-audit").performScrollTo().assertTextContains("Resume")
 
-        // 5. Create automation from natural-language prompt
-        composeRule.onNodeWithTag("input-automation-prompt").performTextInput("Daily lint check")
+        // 4. Create automation from natural-language prompt: the send button comes with the text
+        composeRule.onNodeWithTag("btn-create-automation").assertDoesNotExist()
+        composeRule.onNodeWithTag("input-automation-prompt").performScrollTo().performTextInput("Daily lint check")
         composeRule.onNodeWithTag("btn-create-automation").performClick()
         assertTrue(coordinator.workspaceStore.state.value.automations.any { it.title.contains("Daily lint check") })
 
-        // 6. Resume paused automation directly via its trailing Switch toggle
-        composeRule.onNodeWithTag("toggle-automation-auto-bundle-size").performClick()
-        assertEquals(
-            AutomationSectionKind.SCHEDULED,
-            coordinator.workspaceStore.state.value.automations.first { it.id == "auto-bundle-size" }.section,
-        )
+        // 5. Resume a paused automation on its row
+        composeRule.onNodeWithTag("toggle-automation-auto-bundle-size").performScrollTo().performClick()
+        assertEquals(AutomationSectionKind.SCHEDULED, automation("auto-bundle-size").section)
 
-        // 7. Confirming Delete inside the dialog removes the paused automation
-        composeRule.onNodeWithTag("btn-overflow-auto-nightly-audit").performClick()
+        // 6. Confirming Delete inside the dialog removes the paused automation
+        composeRule.onNodeWithTag("automation-card-auto-nightly-audit").performScrollTo().performTouchInput { longClick() }
+        composeRule.onNodeWithTag("menu-resume-automation").assertIsDisplayed()
         composeRule.onNodeWithTag("menu-delete-automation").performClick()
         composeRule.onNodeWithTag("btn-confirm-delete-automation").performClick()
         assertFalse(coordinator.workspaceStore.state.value.automations.any { it.id == "auto-nightly-audit" })
 
-        // 8. Always On card menu offers Restart + Delete (and toggle pauses it)
-        composeRule.onNodeWithTag("btn-overflow-auto-pr-triage").performScrollTo().performClick()
-        composeRule.onNodeWithTag("menu-restart-automation").assertIsDisplayed()
+        // 7. Always On offers Restart, Pause and Delete
+        composeRule.onNodeWithTag("automation-card-auto-pr-triage").performScrollTo().performTouchInput { longClick() }
+        composeRule.onNodeWithTag("menu-pause-automation").assertIsDisplayed()
         composeRule.onNodeWithTag("menu-delete-automation").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu-run-automation").assertDoesNotExist()
         composeRule.onNodeWithTag("menu-restart-automation").performClick()
-        assertEquals(
-            "Restarting...",
-            coordinator.workspaceStore.state.value.automations.first { it.id == "auto-pr-triage" }.lastRunText,
-        )
+        assertEquals("Restarting...", automation("auto-pr-triage").lastRunText)
     }
 
     @Test
@@ -375,7 +374,8 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("add-context-popover").assertIsDisplayed()
         composeRule.onNodeWithTag("ctx-menu-files").assertIsDisplayed()
-        composeRule.onNodeWithTag("ctx-menu-drive").assertIsDisplayed()
+        // Google Drive only shows while its plugin is on, here as on a real host
+        composeRule.onNodeWithTag("ctx-menu-drive").assertDoesNotExist()
 
         // Drill into Files picker and apply selected chips
         composeRule.onNodeWithTag("ctx-menu-files").performClick()
@@ -888,7 +888,7 @@ class AndroidInteractiveE2eTest {
             nightlyAfterRetry.recentRuns.first { it.id == "run-3" }.status,
         )
 
-        // Navigate to Edit screen (UE06C), verify Edit Automation title, read-only Trigger,
+        // Navigate to Edit screen (UE06C), verify Edit Automation title, the Schedule group,
         // and dynamic model menu (no hardcoded Flash Lite / Flash / Pro segments), then save
         composeRule.onNodeWithTag("btn-edit-automation").performClick()
         composeRule.onNodeWithText("Edit Automation").assertIsDisplayed()
@@ -1107,7 +1107,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("skill-row-go-testing").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("plugin-row-plugin-firebase").fetchSemanticsNodes().size)
 
-        // When real read-only GetAllPlugins data arrives, renders Installed & Built-in groups with read-only status pill
+        // When real read-only GetAllPlugins data arrives, renders Installed & Built-in groups and says only what is off
         liveCoordinator.settingsStore.seedVerificationCustomizations(
             catalog = dev.antigravity.shared.model.CustomizationsCatalog(
                 plugins = listOf(
@@ -1142,21 +1142,35 @@ class AndroidInteractiveE2eTest {
         )
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("customizations-title").assertIsDisplayed().assertTextContains("Plugins")
+        composeRule.onNodeWithText("Plugins").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Dev MacBook").fetchSemanticsNodes().size)
-        composeRule.onNodeWithText("Showing installed plugins on Dev MacBook", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("These come from Dev MacBook.", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("plugin-row-github-tools").assertIsDisplayed()
-        composeRule.onNodeWithTag("status-plugin-github-tools").assertIsDisplayed()
+        composeRule.onNodeWithTag("status-plugin-github-tools").assertDoesNotExist()
         composeRule.onNodeWithTag("plugin-row-antigravity-core").assertIsDisplayed()
-        composeRule.onNodeWithTag("status-plugin-antigravity-core").assertIsDisplayed()
+        composeRule.onNodeWithTag("status-plugin-antigravity-core", useUnmergedTree = true).assertIsDisplayed().assertTextEquals("Off")
         assertEquals(0, composeRule.onAllNodesWithTag("switch-plugin-github-tools").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("rules-token-budget-card").fetchSemanticsNodes().size)
+        // Two plugins need no search
+        composeRule.onNodeWithTag("customizations-search-field").assertDoesNotExist()
 
-        // Search filters installed plugins in real time
+        // From ten plugins on there is a search, and it filters installed plugins in real time
+        val current = liveCoordinator.settingsStore.state.value.customizations
+        val more = (1..8).map { number ->
+            current.plugins.first().copy(id = "extra-$number", name = "Extra $number", summary = "", directoryName = "extra-$number")
+        }
+        liveCoordinator.settingsStore.seedVerificationCustomizations(
+            catalog = current.copy(plugins = current.plugins + more),
+            hostName = "Dev MacBook",
+            scopeKey = "global",
+        )
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("customizations-search-field").performTextInput("github")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("plugin-row-github-tools").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("plugin-row-antigravity-core").fetchSemanticsNodes().size)
+        // One result left: the field stays, so the search can be changed
+        composeRule.onNodeWithTag("customizations-search-field").assertIsDisplayed()
     }
 
     @Test
@@ -1169,9 +1183,10 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-scan-new-qr").assertDoesNotExist()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings-host-version-macbook-pro-local").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Ver 2.33.1").assertIsDisplayed()
@@ -1925,7 +1940,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
 
-        // Tap chevron toggle -> collapses both pinned conversations and pinned projects, shows count badge ("2")
+        // Tap chevron toggle -> collapses both pinned conversations and pinned projects, the title says how many ("Pinned · 2")
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
         composeRule.waitForIdle()
         assertTrue(coordinator.workspaceStore.isPinnedSectionCollapsed())
@@ -1933,7 +1948,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(hasAnyChild(hasText("2")))
+            .assertTextEquals(" · 2")
 
         // Tap chevron toggle again -> restores both pinned conversation and pinned project
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
@@ -2080,7 +2095,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-count-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(hasAnyChild(hasText("5")))
+            .assertTextEquals(" · 5")
         composeRule.onNodeWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertContentDescriptionEquals("1 task needs confirmation")
@@ -2500,10 +2515,10 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Initial English baseline renders Settings, Language, and Scan QR pill
+        // 1. Initial English baseline renders Settings, Language, and Hosts & Connection
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Hosts & Connection").assertIsDisplayed()
 
         // 2. Switch to Simplified Chinese -> UI recomposes in real time without recreating Activity
         composeRule.onNodeWithTag("row-settings-language").performClick()
@@ -2511,7 +2526,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("语言").assertIsDisplayed()
-        composeRule.onNodeWithText("扫码配对").assertIsDisplayed()
+        composeRule.onNodeWithText("主机与连接").assertIsDisplayed()
 
         // 3. Navigate into Permissions subpage -> Chinese labels preserved
         composeRule.onNodeWithTag("row-settings-permissions").performClick()
@@ -2544,7 +2559,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ENGLISH, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Hosts & Connection").assertIsDisplayed()
 
         // 5. Cold-start persistence across live coordinator instances sharing preferences store
         val sharedPrefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
@@ -5586,7 +5601,8 @@ class AndroidInteractiveE2eTest {
                 initialVerifyScene = EsddVerifySceneCase.SETTINGS,
             )
         }
-        composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("dialog-remote-control-link").assertIsDisplayed()
         composeRule.onNodeWithTag("qr-camera-viewfinder").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-qr-pick-photo").assertIsDisplayed()
@@ -5997,7 +6013,6 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("settings-customizations-screen").assertIsDisplayed()
         composeRule.onNodeWithText("Not Connected").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Scan New QR").assertIsDisplayed()
@@ -6219,9 +6234,9 @@ class AndroidInteractiveE2eTest {
         assertTrue(sidebarLocalHeader.top < sidebarLocalDemo.top)
         assertTrue(sidebarLocalDemo.top < sidebarCloudHeader.top)
         assertTrue(sidebarCloudHeader.top < sidebarCloudDemo.top)
-        // Nested visual hierarchy: projects are indented inside Local / Cloud parent headers, and conversations indent further
-        assertTrue(sidebarLocalDemo.left > sidebarLocalHeader.left)
-        assertTrue(sidebarCloudDemo.left > sidebarCloudHeader.left)
+        // UE v5 has two lines only: icons and section titles on one, every name on the other. Nothing is indented further.
+        assertTrue(sidebarLocalDemo.left <= sidebarLocalHeader.left)
+        assertTrue(sidebarCloudDemo.left <= sidebarCloudHeader.left)
 
         // Verify bare-slug Cloud session lands under Cloud section, NOT swallowed by Local demo-service
         val localSessionBounds = composeRule.onNodeWithText("Local demo-service session", useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -6454,7 +6469,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-automations").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("automation-create-card").assertDoesNotExist()
+        composeRule.onNodeWithTag("input-automation-prompt").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-create-automation").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-empty-agent-automation").assertIsDisplayed().performClick()
         composeRule.waitForIdle()

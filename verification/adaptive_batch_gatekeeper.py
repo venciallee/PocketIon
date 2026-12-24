@@ -352,7 +352,10 @@ def run_self_tests() -> None:
     assert d3["shouldRun"] and d3["triggerTier"] == "batch" and not d3["fullRun"]
     assert d3["lanes"]["runIosE2e"] and not d3["lanes"]["runAndroidE2e"]
     assert not d3["lanes"]["runKmpIosTests"] and not d3["lanes"]["runWatchosSim"]
-    assert d3["e2ePlan"]["xcuitests"] == ["testAutomationsCreateWithPromptDraftFlow"]
+    assert d3["e2ePlan"]["xcuitests"] == [
+        "testAutomationsCreateWithPromptDraftFlow",
+        "testAutomationNewAndEditPagesSaveToTheHost",
+    ]
 
     # 4. Android only -> no macOS runner
     d4 = batch([android])
@@ -360,7 +363,10 @@ def run_self_tests() -> None:
 
     # 5. Merges that waited together: the union of what they need; shared/ runs inside the iPhone app
     d5 = batch([ios], [shared])
-    assert set(d5["e2ePlan"]["xcuitests"]) == core | {"testAutomationsCreateWithPromptDraftFlow"} < everything
+    assert set(d5["e2ePlan"]["xcuitests"]) == core | {
+        "testAutomationsCreateWithPromptDraftFlow",
+        "testAutomationNewAndEditPagesSaveToTheHost",
+    } < everything
     assert d5["lanes"]["runIosE2e"] and d5["lanes"]["runAndroidE2e"] and d5["lanes"]["runKmpIosTests"]
     assert batch(["apps/ios/Watch/Views/WatchSessionsListView.swift"])["lanes"]["runWatchosSim"]
 

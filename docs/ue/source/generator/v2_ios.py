@@ -150,50 +150,7 @@ def typing(th='dark'):
     page('v2-ios-typing', 'PocketIon v2 · Composer while running', body, W, H, th)
 
 
-# ------------------------------------------------------------------ Drawer
-def drawer(th='dark'):
-    t = T[th]
-
-    def nav_row(tn, g, label, count, href):
-        return f'<a href="{href}" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; border-radius: 16px; text-decoration: none">{badge(th, tn, g)}<span style="flex: 1; font-size: 16px; font-weight: 500">{label}</span><span style="font-size: 13px; color: {t["sec"]}">{count}</span></a>'
-
-    def conv(title, trail, active=False, href='v2-ios-chat.dc.html'):
-        bg = f'background: {t["bubble"]};' if active else ''
-        return f'<a href="{href}" style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px 0 46px; border-radius: 14px; text-decoration: none; {bg}"><span style="flex: 1; min-width: 0; font-size: 15px; {"font-weight: 600;" if active else f"color: {t[chr(98)+chr(111)+chr(100)+chr(121)]};"} white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>{trail}</a>'
-
-    # A project folds with a tap on its row; the plus starts a conversation in it. A cloud project has the blue cloud.
-    def proj(g, c, name, mt=0):
-        return (f'<div style="display: flex; align-items: center; margin-top: {mt}px; padding-right: 4px"><a href="#" style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; text-decoration: none; font-size: 15px; font-weight: 600">{ic(g, 20, c, 2)}{name}</a>'
-                f'<button aria-label="New conversation in {name}" style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("plus", 18)}</button></div>')
-
-    body = f'''
-  <div aria-hidden="true" style="position: absolute; left: 300px; top: 0; bottom: 0; width: 390px; background: {t['canvas']}; opacity: 0.5"></div>
-  <div aria-hidden="true" style="position: absolute; inset: 0; background: {t['scrim']}"></div>
-  <nav aria-label="Sidebar" style="position: absolute; left: 0; top: 0; bottom: 0; width: 324px; background: {t['drawer']}; border-right: 1px solid {t['hair']}; padding: 56px 10px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
-    <div style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 4px 0 6px">
-      {app_icon(th, 30, 8)}<span style="flex: 1; font-size: 18px; font-weight: 700; letter-spacing: -0.01em">PocketIon</span>
-      {gbtn(th, ic('search', 18), 'Search', size=40)}
-    </div>
-    <a href="v2-ios-home.dc.html" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; margin-top: 6px; border-radius: 16px; text-decoration: none"><span aria-hidden="true" style="width: 34px; height: 28px; border-radius: 14px; background: {t['well']}; border: 1px solid {t['hair']}; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: {t['ink']}; flex: none">{ic('plus', 16, sw=2.4)}</span><span style="flex: 1; font-size: 16px; font-weight: 600">New Conversation</span></a>
-    {nav_row('violet', 'clock', 'Automations', '4', '#')}
-    {nav_row('cyan', 'puzzle', 'Plugins', '2', '#')}
-    <div style="padding: 14px 12px 4px; font-size: 13px; font-weight: 600; color: {t['sec']}">Pinned</div>
-    {conv('Release checklist v2.3', f'<span style="font-size: 12.5px; color: {t["sec"]}">1h</span>').replace('padding: 0 12px 0 46px', 'padding: 0 12px')}
-    <div style="display: flex; align-items: center; padding: 14px 4px 4px 12px; font-size: 13px; font-weight: 600; color: {t['sec']}"><span style="flex: 1">Projects</span>
-      <button aria-label="Display options" style="width: 36px; height: 32px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('list', 17)}</button>
-      <button aria-label="New project" style="width: 36px; height: 32px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('plus', 18)}</button>
-    </div>
-    {proj('folder', t['sec'], 'ledger-svc')}
-    {conv('Add rate limiter to /transfers', dot(tone(th,'amber'), 8, 'Needs approval'), active=True)}
-    {conv('Fix flaky TestSettlementBatch', dot(tone(th,'blue'), 8, 'Unread'))}
-    {conv('Upgrade to Go 1.25', f'<span style="font-size: 12.5px; color: {t["sec"]}">4h</span>')}
-    {proj('cloud', tone(th, 'blue'), 'acme/web-console', 4)}
-    {conv('Dark mode for settings page', arc(th, 14), href='v2-ios-typing.dc.html')}
-    <div style="margin-top: auto; display: flex; flex-direction: column; gap: 2px; border-top: 1px solid {t['hair']}; padding-top: 8px">
-      <a href="#" style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 12px; border-radius: 16px; text-decoration: none">{badge(th, 'neutral', 'gear')}<span style="flex: 1; font-size: 16px; font-weight: 500">Settings</span><span style="display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: {t['sec']}">{dot(tone(th,'emerald'), 7)}MacBook Pro</span></a>
-    </div>
-  </nav>'''
-    page('v2-ios-drawer', 'PocketIon v2 · Sidebar', body, W, H, th)
+# The sidebar is drawn in v2_pages.py.
 
 
 # ------------------------------------------------------------------ Artifacts sheet (renamed from Conversation Overview)
@@ -311,5 +268,4 @@ for th in ('dark', 'light'):
     chat(th)
     artifacts(th)
 typing()
-drawer()
 print('ios v2 ok')

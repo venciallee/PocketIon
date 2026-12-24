@@ -19,11 +19,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,20 +40,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonPageNote
+import dev.antigravity.android.core.ui.components.PocketIonPageSection
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
-import dev.antigravity.android.core.ui.components.PocketIonStatusPill
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
@@ -72,13 +72,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
+/** Search shows up once the list outgrows one screen. */
+private const val PLUGIN_SEARCH_THRESHOLD = 10
+
 /**
- * PocketIon v2 Android `Rules & skills` (Board `139_Android_Rules_amp_skills.html`) & Global `Plugins` viewer:
- * - Minimal 64dp TopAppBar + large M3 display title (`Rules & skills`) & scope subtitle
- * - Token budget card (Violet Rules · Cyan Skills · Ion Blue Plugins), shown strictly when `loadedTokensLabel.isNotBlank()`
- * - 4-way M3 Connected Segmented Control (`Skills` | `Rules` | `Plugins` | `Agents`)
- * - Android 16 M3 Expressive segmented cards (`2dp` gap, `20/4dp` corners, `40×40dp r12` 7-slot icon boxes)
- * - Capability-gated Emerald M3 Expressive plugin switches (or read-only `On`/`Off` status pills).
+ * Plugins (UE `v2-and-plugins`) and a project's Rules & skills:
+ * - Plugins: Installed, Built-in and Custom agents, each row its name and what it does. On is the normal state and gets
+ *   no word; `Off` is said in grey. Where the host allows it, the rows carry a real switch instead. One note at the end
+ *   says which computer they come from.
+ * - Rules & skills: the token budget (only when the host reports it), then Skills, Rules, Plugins and Agents.
  */
 @Composable
 fun ProjectRulesAndSkillsScreen(
@@ -103,6 +105,7 @@ fun ProjectRulesAndSkillsScreen(
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var pendingEnablePlugin by remember { mutableStateOf<PluginCatalogItem?>(null) }
 
     val effectiveWorkspaceUri = if (isGlobalCustomizations) null else workspaceUri
     val effectiveInstanceUuid = if (isGlobalCustomizations) null else originInstanceUuid
@@ -187,6 +190,27 @@ fun ProjectRulesAndSkillsScreen(
         }
     }
 
+    fun setPluginEnabled(plugin: PluginCatalogItem, isEnabled: Boolean) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                coordinator.togglePlugin(pluginId = plugin.id, isEnabled = isEnabled)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                // Rollback and the error message are surfaced by the coordinator.
+            }
+        }
+    }
+
+    /** Turning a plugin on gives the agent new tools on that computer, so it asks first. */
+    val onTogglePlugin: (PluginCatalogItem, Boolean) -> Unit = { plugin, isEnabled ->
+        if (isEnabled && !coordinator.isVerificationMode) {
+            pendingEnablePlugin = plugin
+        } else {
+            setPluginEnabled(plugin, isEnabled)
+        }
+    }
+
     val tabs = listOf(
         tr("Skills ${catalog.skills.size}", "技能 ${catalog.skills.size}"),
         tr("Rules ${catalog.rules.size}", "规则 ${catalog.rules.size}"),
@@ -200,13 +224,10 @@ fun ProjectRulesAndSkillsScreen(
             .background(colors.canvasObsidian)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = spacing.s24)
             .testTag("rules-skills-screen"),
     ) {
-        // Minimal Top App Bar (Board 139: back arrow + optional live refresh action)
         PocketIonTopAppBar(
-            title = "",
+            title = if (isGlobalCustomizations) tr("Plugins", "插件") else tr("Rules & skills", "规则与技能"),
             navigationIcon = {
                 AntigravityBackButton(
                     onClick = onBack,
@@ -242,82 +263,29 @@ fun ProjectRulesAndSkillsScreen(
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s12),
-            verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8, bottom = spacing.s24),
+            verticalArrangement = Arrangement.spacedBy(if (isGlobalCustomizations) spacing.s20 else spacing.s16),
         ) {
-            // Large Display Header (Board 139)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.s16)
-                    .padding(top = spacing.s4, bottom = spacing.s2),
-                verticalArrangement = Arrangement.spacedBy(spacing.s6),
-            ) {
-                Text(
-                    text = if (isGlobalCustomizations) tr("Plugins", "插件") else tr("Rules & skills", "规则与技能"),
-                    style = style.typography.headlineLarge.wholeLines(),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("customizations-title"),
-                )
-                if (!isGlobalCustomizations) {
-                    val subtitleSuffix = if (catalog.supportsPluginToggle) {
-                        tr("view and switch only", "仅支持查看与开关")
-                    } else {
-                        tr("view only", "仅支持查看")
-                    }
-                    Text(
-                        text = if (projectName.isNotBlank()) "$projectName · $subtitleSuffix" else subtitleSuffix,
-                        style = style.typography.bodyMedium.wholeLines(),
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            if (!isGlobalCustomizations) {
+                val access = if (catalog.supportsPluginToggle) {
+                    tr("view and switch only", "仅支持查看与开关")
+                } else {
+                    tr("view only", "仅支持查看")
                 }
+                PocketIonPageNote(if (projectName.isNotBlank()) "$projectName · $access" else access)
             }
 
             if (isGlobalCustomizations) {
-                // Global Plugins Search Bar
-                AntigravityMaterialSearchBarPill(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    placeholder = tr("Search plugins…", "搜索已安装插件…"),
-                    inputTestTag = "customizations-search-field",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                // Compact info note
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.s4),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = null,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier
-                            .padding(top = spacing.s2)
-                            .size(style.iconSizes.badge),
-                    )
-                    Text(
-                        text = if (activeHostLabel != null) {
-                            tr(
-                                "Showing installed plugins on $activeHostLabel. Installing from Marketplace stays in Antigravity Desktop.",
-                                "展示 $activeHostLabel 已安装的插件；从市场安装或编辑请在 Antigravity 桌面端操作。",
-                            )
-                        } else {
-                            tr(
-                                "Showing remote installed plugins. Installing from Marketplace stays in Antigravity Desktop.",
-                                "展示远程桌面已安装的插件；从市场安装或编辑请在 Antigravity 桌面端操作。",
-                            )
-                        },
-                        style = style.typography.secondary,
-                        color = colors.inkSecondary,
+                // An active query keeps its field even when it leaves only a few results.
+                if (catalog.plugins.size >= PLUGIN_SEARCH_THRESHOLD || searchQuery.isNotEmpty()) {
+                    AntigravityMaterialSearchBarPill(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = tr("Search plugins…", "搜索已安装插件…"),
+                        inputTestTag = "customizations-search-field",
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
@@ -346,63 +314,24 @@ fun ProjectRulesAndSkillsScreen(
                         )
                     } else {
                         if (installedPlugins.isNotEmpty()) {
-                            RulesSectionHeader(tr("Installed plugins", "已安装插件"))
-                            PocketIonSegmentedGroup {
-                                installedPlugins.forEachIndexed { idx, plugin ->
-                                    PluginCatalogRow(
-                                        plugin = plugin,
-                                        segmentPosition = PocketIonSegmentedPosition.forIndex(idx, installedPlugins.size),
-                                        supportsToggle = catalog.supportsPluginToggle,
-                                        showComponentSummary = true,
-                                        onToggle = { enabled ->
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                runCatching {
-                                                    coordinator.togglePlugin(pluginId = plugin.id, isEnabled = enabled)
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                            }
+                            PluginSection(
+                                title = tr("Installed", "已安装"),
+                                plugins = installedPlugins,
+                                supportsToggle = catalog.supportsPluginToggle,
+                                onToggle = onTogglePlugin,
+                            )
                         }
-
                         if (builtInPlugins.isNotEmpty()) {
-                            RulesSectionHeader(tr("Built-in plugins", "内置插件"))
-                            PocketIonSegmentedGroup {
-                                builtInPlugins.forEachIndexed { idx, plugin ->
-                                    PluginCatalogRow(
-                                        plugin = plugin,
-                                        segmentPosition = PocketIonSegmentedPosition.forIndex(idx, builtInPlugins.size),
-                                        supportsToggle = catalog.supportsPluginToggle,
-                                        showComponentSummary = true,
-                                        onToggle = { enabled ->
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                runCatching {
-                                                    coordinator.togglePlugin(pluginId = plugin.id, isEnabled = enabled)
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                            }
+                            PluginSection(
+                                title = tr("Built-in", "内置"),
+                                plugins = builtInPlugins,
+                                supportsToggle = catalog.supportsPluginToggle,
+                                onToggle = onTogglePlugin,
+                            )
                         }
-
                         if (filteredAgents.isNotEmpty()) {
-                            RulesSectionHeader(tr("Custom agents", "自定义智能体"))
-                            PocketIonSegmentedGroup {
-                                filteredAgents.forEachIndexed { idx, agent ->
-                                    PocketIonListRow(
-                                        title = agent,
-                                        segmentPosition = PocketIonSegmentedPosition.forIndex(idx, filteredAgents.size),
-                                        leadingContent = {
-                                            PocketIonLeadingIconBox(
-                                                icon = Icons.Rounded.Person,
-                                                slot = PocketIonAccentSlot.ION_BLUE,
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("agent-row-$agent"),
-                                    )
-                                }
+                            PocketIonPageSection(title = tr("Custom agents", "自定义智能体")) {
+                                CustomAgentRows(filteredAgents)
                             }
                         }
                     }
@@ -514,6 +443,7 @@ fun ProjectRulesAndSkillsScreen(
                                         val showBadge = skill.scope.equals("Global", ignoreCase = true) || isPluginSkill
                                         PocketIonListRow(
                                             title = skill.name,
+                                            titleWeight = FontWeight.Normal,
                                             subtitle = skill.description,
                                             segmentPosition = PocketIonSegmentedPosition.forIndex(idx, visibleSkills.size),
                                             leadingContent = {
@@ -540,6 +470,7 @@ fun ProjectRulesAndSkillsScreen(
                                     catalog.rules.forEachIndexed { idx, rule ->
                                         PocketIonListRow(
                                             title = rule.name,
+                                            titleWeight = FontWeight.Normal,
                                             subtitle = rule.preview,
                                             segmentPosition = PocketIonSegmentedPosition.forIndex(idx, catalog.rules.size),
                                             leadingContent = {
@@ -568,79 +499,109 @@ fun ProjectRulesAndSkillsScreen(
                             if (catalog.customAgents.isEmpty()) {
                                 TabEmptyHint(tr("No custom agents configured on this host.", "当前主机暂未配置自定义智能体。"))
                             } else {
-                                PocketIonSegmentedGroup {
-                                    catalog.customAgents.forEachIndexed { idx, agent ->
-                                        PocketIonListRow(
-                                            title = agent,
-                                            segmentPosition = PocketIonSegmentedPosition.forIndex(idx, catalog.customAgents.size),
-                                            leadingContent = {
-                                                PocketIonLeadingIconBox(
-                                                    icon = Icons.Rounded.Person,
-                                                    slot = PocketIonAccentSlot.ION_BLUE,
-                                                )
-                                            },
-                                            modifier = Modifier.testTag("agent-row-$agent"),
-                                        )
-                                    }
-                                }
+                                CustomAgentRows(catalog.customAgents)
                             }
                         }
                     }
 
                     // Plugins in this project section (shown below Skills and on Plugins tab)
                     if ((selectedTabIndex == 0 || selectedTabIndex == 2) && catalog.plugins.isNotEmpty()) {
-                        RulesSectionHeader(tr("Plugins in this project", "此项目中的插件"))
-                        PocketIonSegmentedGroup {
-                            catalog.plugins.forEachIndexed { idx, plugin ->
-                                PluginCatalogRow(
-                                    plugin = plugin,
-                                    segmentPosition = PocketIonSegmentedPosition.forIndex(idx, catalog.plugins.size),
-                                    supportsToggle = catalog.supportsPluginToggle,
-                                    showComponentSummary = false,
-                                    onToggle = { enabled ->
-                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            runCatching {
-                                                coordinator.togglePlugin(pluginId = plugin.id, isEnabled = enabled)
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                        }
+                        PluginSection(
+                            title = tr("Plugins in this project", "此项目中的插件"),
+                            plugins = catalog.plugins,
+                            supportsToggle = catalog.supportsPluginToggle,
+                            onToggle = onTogglePlugin,
+                        )
                     }
                 }
             }
 
-            // Android-native honest capability footer (zero iOS "Face ID" leakage)
-            Text(
-                text = if (catalog.supportsPluginToggle) {
-                    tr(
-                        "Turning a plugin off is instant. Turning one on grants the agent its tools. Marketplace installs, editing rules / SKILL.md and API keys stay in Antigravity Desktop.",
-                        "关闭插件即时生效；开启插件会向代理开放对应工具。插件市场安装、编辑规则 / SKILL.md 与 API 密钥请在 Antigravity 桌面端操作。",
-                    )
-                } else {
-                    tr(
-                        "Read-only view of plugins installed on Antigravity Desktop. Switching plugins, Marketplace installs, editing rules / SKILL.md and API keys stay in Antigravity Desktop → Plugins.",
-                        "当前为只读视图，展示 Antigravity 桌面端已安装的插件。启停插件、插件市场安装、编辑规则 / SKILL.md 与 API 密钥请在 Antigravity 桌面端 → 插件中操作。",
-                    )
-                },
-                style = style.typography.bodyMedium.wholeLines(),
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(horizontal = spacing.s4),
-            )
+            customizationsNote(
+                supportsToggle = catalog.supportsPluginToggle,
+                hostName = activeHostLabel,
+                showsStateCard = showLiveStateCard,
+            )?.let { PocketIonPageNote(it) }
+        }
+    }
+
+    pendingEnablePlugin?.let { plugin ->
+        PocketIonConfirmDialog(
+            title = tr("Enable ${plugin.name}?", "启用 ${plugin.name}？"),
+            message = tr(
+                "Enabling this plugin grants the agent new tools and capabilities on the connected host.",
+                "启用此插件将为已连接主机上的代理授予新工具与能力。",
+            ),
+            confirmText = tr("Enable Plugin", "启用插件"),
+            cancelText = tr("Cancel", "取消"),
+            icon = SolidGlyphs.Puzzle,
+            isDestructive = false,
+            animated = true,
+            dialogTestTag = "dialog-enable-plugin",
+            cancelTestTag = "btn-cancel-enable-plugin",
+            confirmTestTag = "btn-confirm-enable-plugin",
+            onDismiss = { pendingEnablePlugin = null },
+            onConfirm = {
+                pendingEnablePlugin = null
+                setPluginEnabled(plugin, isEnabled = true)
+            },
+        )
+    }
+}
+
+/** The one line at the end: where the list comes from and what can be done about it from here. */
+@Composable
+private fun customizationsNote(supportsToggle: Boolean, hostName: String?, showsStateCard: Boolean): String? = when {
+    showsStateCard -> null
+    supportsToggle -> tr(
+        "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.",
+        "关闭插件立即生效；开启插件会为代理授予新工具，因此会先请求确认。",
+    )
+    hostName == null -> tr(
+        "Add plugins or change them in Antigravity on your computer.",
+        "请在电脑上的 Antigravity 中添加或更改插件。",
+    )
+    else -> tr(
+        "These come from $hostName. Add plugins or change them in Antigravity on that computer.",
+        "这些内容来自 $hostName。请在该电脑上的 Antigravity 中添加或更改插件。",
+    )
+}
+
+@Composable
+private fun PluginSection(
+    title: String,
+    plugins: List<PluginCatalogItem>,
+    supportsToggle: Boolean,
+    onToggle: (PluginCatalogItem, Boolean) -> Unit,
+) {
+    PocketIonPageSection(title = title) {
+        PocketIonSegmentedGroup {
+            plugins.forEachIndexed { index, plugin ->
+                PluginCatalogRow(
+                    plugin = plugin,
+                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, plugins.size),
+                    supportsToggle = supportsToggle,
+                    onToggle = { isEnabled -> onToggle(plugin, isEnabled) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun RulesSectionHeader(label: String) {
-    val style = LocalPocketIonStyle.current
-    Text(
-        text = label,
-        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = style.colors.inkSecondary,
-        modifier = Modifier.padding(horizontal = style.spacing.s16),
-    )
+private fun CustomAgentRows(agents: List<String>) {
+    PocketIonSegmentedGroup {
+        agents.forEachIndexed { index, agent ->
+            PocketIonListRow(
+                title = agent,
+                titleWeight = FontWeight.Normal,
+                segmentPosition = PocketIonSegmentedPosition.forIndex(index, agents.size),
+                leadingContent = {
+                    PocketIonLeadingIconBox(icon = Icons.Rounded.Memory, slot = PocketIonAccentSlot.ION_BLUE)
+                },
+                modifier = Modifier.testTag("agent-row-$agent"),
+            )
+        }
+    }
 }
 
 @Composable
@@ -825,54 +786,59 @@ private fun PluginCatalogRow(
     plugin: PluginCatalogItem,
     segmentPosition: PocketIonSegmentedPosition,
     supportsToggle: Boolean,
-    showComponentSummary: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val hasError = !plugin.mcpStartupError.isNullOrBlank() || plugin.summary.contains("API key", ignoreCase = true)
     val componentSummary = buildPluginComponentSummary(plugin)
-    val baseSummary = plugin.mcpStartupError?.takeIf { it.isNotBlank() }
+    val subtitleText = plugin.mcpStartupError?.takeIf { it.isNotBlank() }
         ?: plugin.summary.takeIf { it.isNotBlank() }
         ?: componentSummary.ifBlank { tr("Installed plugin", "已安装插件") }
-    val subtitleText = if (
-        showComponentSummary &&
-        !hasError &&
-        componentSummary.isNotBlank() &&
-        plugin.summary.isNotBlank() &&
-        !plugin.summary.contains(componentSummary, ignoreCase = true)
-    ) {
-        "$baseSummary · $componentSummary"
-    } else {
-        baseSummary
+    val slot = when {
+        hasError -> PocketIonAccentSlot.CORAL
+        plugin.isEnabled -> PocketIonAccentSlot.CYAN
+        else -> PocketIonAccentSlot.NEUTRAL
     }
 
     PocketIonListRow(
         title = plugin.name,
+        titleWeight = FontWeight.Normal,
         subtitle = subtitleText,
         segmentPosition = segmentPosition,
         leadingContent = {
             PocketIonLeadingIconBox(
                 icon = SolidGlyphs.Puzzle,
-                slot = if (hasError) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.CYAN,
+                slot = slot,
             )
         },
-        trailingContent = {
-            if (supportsToggle) {
-                PocketIonSwitch(
-                    checked = plugin.isEnabled,
-                    onCheckedChange = onToggle,
-                    modifier = Modifier.testTag("switch-plugin-${plugin.id}"),
-                )
-            } else {
-                PocketIonStatusPill(
-                    text = if (plugin.isEnabled) tr("On", "已启用") else tr("Off", "已停用"),
-                    slot = if (plugin.isEnabled) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.NEUTRAL,
-                    modifier = Modifier.testTag("status-plugin-${plugin.id}"),
-                )
+        // On is the normal state and gets no word.
+        trailingContent = when {
+            supportsToggle -> {
+                { PluginSwitch(plugin, onToggle) }
             }
+            !plugin.isEnabled -> {
+                {
+                    Text(
+                        text = tr("Off", "已停用"),
+                        style = style.typography.bodyMedium,
+                        color = style.colors.inkSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("status-plugin-${plugin.id}"),
+                    )
+                }
+            }
+            else -> null
         },
         modifier = Modifier.testTag("plugin-row-${plugin.id}"),
+    )
+}
+
+@Composable
+private fun PluginSwitch(plugin: PluginCatalogItem, onToggle: (Boolean) -> Unit) {
+    PocketIonSwitch(
+        checked = plugin.isEnabled,
+        onCheckedChange = onToggle,
+        modifier = Modifier.testTag("switch-plugin-${plugin.id}"),
     )
 }
 

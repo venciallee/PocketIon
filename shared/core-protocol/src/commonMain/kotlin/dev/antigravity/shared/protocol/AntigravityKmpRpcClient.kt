@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
+import dev.antigravity.shared.model.AutomationProjectChange
 import dev.antigravity.shared.model.AutomationRunRecord
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
@@ -536,6 +537,7 @@ public class AntigravityKmpRpcClient(
             "GetArtifactSnapshots",
             "GetRevisionArtifact",
         )
+        private const val MODEL_FLAG = "--model"
         private const val BULK_PAYLOAD_BYTE_THRESHOLD: Int = 32 * 1024
         private const val DESKTOP_SHEDDING_RECOVERY_SUCCESS_THRESHOLD: Int = 2
         // Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
@@ -22660,6 +22662,8 @@ public class AntigravityKmpRpcClient(
         } else {
             descriptionText.ifEmpty { displayName }
         }
+        val modelArg = if (isSchedule) scheduleModelArg(if (dashIdx >= 0) args.take(dashIdx) else args) else null
+        val modelBadge = scheduleModelBadge(modelArg)
         val agentPerms = (cfg["agentPermissions"] ?: cfg["agent_permissions"]) as? JsonObject
         val permWorkspaceUris = ((agentPerms?.get("workspaceUris") ?: agentPerms?.get("workspace_uris")) as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
@@ -22693,7 +22697,7 @@ public class AntigravityKmpRpcClient(
             id = sidecarId,
             title = displayName,
             projectSlug = projectSlug,
-            scheduleSummary = "$projectSlug · $scheduleLabel · Flash",
+            scheduleSummary = "$projectSlug · $scheduleLabel · $modelBadge",
             section = section,
             nextRunText = if (!isEnabled) "Paused" else if (isSchedule) "Scheduled" else "Listening",
             lastRunText = when {
@@ -22709,7 +22713,8 @@ public class AntigravityKmpRpcClient(
             cronExpression = cronExpr,
             projectId = userProjectId,
             allProjects = allProjects,
-            modelLabel = if (isSchedule) "Flash" else null,
+            modelLabel = if (isSchedule) modelBadge else null,
+            modelArg = modelArg,
             lastError = lastError,
             isEnabled = isEnabled,
             isScheduleBuiltin = isSchedule,
@@ -22719,6 +22724,20 @@ public class AntigravityKmpRpcClient(
             timezoneLabel = DirectOnePlatformCodec.extractCronTimezone(cronExpr),
             recentRuns = emptyList(),
         )
+    }
+
+    /** The short name of a model family, or the model itself when it belongs to none of the known ones. */
+    private fun scheduleModelBadge(modelArg: String?): String {
+        if (modelArg == null) return "Flash"
+        return DirectOnePlatformCodec.shortModelBadge(modelArg).takeUnless { it == "Cloud" } ?: modelArg
+    }
+
+    /** `--model=X` or `--model X` among the flags of a schedule. */
+    private fun scheduleModelArg(flags: List<String>): String? {
+        val index = flags.indexOfFirst { it == MODEL_FLAG || it.startsWith("$MODEL_FLAG=") }
+        if (index < 0) return null
+        val value = if (flags[index] == MODEL_FLAG) flags.getOrNull(index + 1).orEmpty() else flags[index].substringAfter('=')
+        return value.trim().ifEmpty { null }
     }
 
     internal fun parseSidecarRunRecords(
@@ -23122,6 +23141,25 @@ public class AntigravityKmpRpcClient(
         return AutomationListResult(items = sorted, unavailableHosts = unavailableHosts)
     }
 
+    /**
+     * Whether a new automation was asked for on a computer. A computer and the cloud can have projects of the same name,
+     * so the picked computer or the ID of a project on one decides, and the name only when there is neither.
+     */
+    private suspend fun isAutomationForComputer(
+        projectSlug: String,
+        projectId: String?,
+        instanceUuidOverride: String?,
+    ): Boolean {
+        if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) return false
+        if (projectSlug.startsWith("cloud:", ignoreCase = true)) return false
+        if (!instanceUuidOverride.isNullOrBlank()) return true
+        if (projectId.isNullOrBlank()) return false
+        return stateMutex.withLock {
+            projectId in cachedLocalProjectNameById ||
+                (projectId !in cachedCloudProjectsById && !projectId.startsWith("projects/"))
+        }
+    }
+
     /** Returns [latest] and remembers it, or the last known events when this read failed (`null`). */
     private suspend fun rememberSidecarEvents(key: String, latest: JsonArray?): JsonArray? =
         stateMutex.withLock {
@@ -23269,14 +23307,16 @@ public class AntigravityKmpRpcClient(
 
         // Route Cloud-scoped automations (or when no local Desktop host is online) 1-hop direct to OnePlatform `CreateTrigger`,
         // falling back to Desktop `LanguageServerService/CreateTrigger` (`BACKEND_TYPE_REMOTE_AICODE`) when Direct Cloud is unavailable.
-        val matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug, explicitProjectId = projectId)
+        val isForComputer = isAutomationForComputer(projectSlug, projectId, instanceUuidOverride)
+        val matchedCloudProjId =
+            if (isForComputer) null else resolveCloudProjectIdForAutomation(projectSlug, explicitProjectId = projectId)
         val hasReachableLocal = channel != RemoteConnectionChannel.CLOUD_RELAY ||
             selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover = true) != null
         val targetsCloud = instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID ||
             projectSlug.startsWith("cloud:", ignoreCase = true) ||
             projectSlug.equals("Antigravity Cloud", ignoreCase = true) ||
             matchedCloudProjId != null ||
-            !hasReachableLocal
+            (!hasReachableLocal && !isForComputer)
         if (targetsCloud) {
             if (channel == RemoteConnectionChannel.CLOUD_RELAY && !stateMutex.withLock { directOnePlatformCloudUnsupported }) {
                 val startMs = currentTimeMillis()
@@ -23399,7 +23439,7 @@ public class AntigravityKmpRpcClient(
                             add(JsonPrimitive("agentapi"))
                             add(JsonPrimitive("new-conversation"))
                             if (normalizedModelArg != null) {
-                                add(JsonPrimitive("--model=$normalizedModelArg"))
+                                add(JsonPrimitive("$MODEL_FLAG=$normalizedModelArg"))
                             }
                             add(JsonPrimitive("--"))
                             add(JsonPrimitive(trimmedPrompt))
@@ -23415,7 +23455,7 @@ public class AntigravityKmpRpcClient(
         }
 
         val slugLabel = projectSlug.trim().ifEmpty { if (effectiveAllProjects) "All projects" else "This Computer" }
-        val modelBadge = normalizedModelArg?.let { DirectOnePlatformCodec.shortModelBadge(it) } ?: "Flash"
+        val modelBadge = scheduleModelBadge(normalizedModelArg)
 
         suspend fun runPostCreateFollowUps(createdId: String, createResp: JsonObject) {
             val needsEnable = enableImmediately && !isCreateSidecarResponseAlreadyEnabled(createResp)
@@ -23504,6 +23544,7 @@ public class AntigravityKmpRpcClient(
                 projectId = resolvedLocalProjectId,
                 allProjects = effectiveAllProjects,
                 modelLabel = modelBadge,
+                modelArg = normalizedModelArg,
                 isEnabled = enableImmediately,
                 isScheduleBuiltin = true,
                 originInstanceUuid = relayUuid ?: currentResolvedInstanceUuid(),
@@ -23554,6 +23595,7 @@ public class AntigravityKmpRpcClient(
                     projectId = resolvedLocalProjectId,
                     allProjects = effectiveAllProjects,
                     modelLabel = modelBadge,
+                    modelArg = normalizedModelArg,
                     isEnabled = enableImmediately,
                     isScheduleBuiltin = true,
                     originInstanceUuid = relayUuid ?: currentResolvedInstanceUuid(),
@@ -23577,6 +23619,7 @@ public class AntigravityKmpRpcClient(
         paused: Boolean? = null,
         modelArg: String? = null,
         instanceUuidOverride: String? = null,
+        newProject: AutomationProjectChange? = null,
     ) {
         val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
@@ -23652,6 +23695,8 @@ public class AntigravityKmpRpcClient(
         }
 
         val relayUuid = instanceUuidOverride?.takeIf { it != DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID }
+        // Looked up first: when the project is gone, nothing is saved.
+        val projectBody = newProject?.let { moveAutomationBody(automationId, projectSlug, it, relayUuid) }
         val resolvedCron = cronExpression.ifBlank { V233RpcPayloadCodec.inferCronAndScheduleLabel(prompt).first }
         val normalizedModelArg = modelArg?.trim()?.takeIf { it.isNotEmpty() }
         val sidecarBody = buildJsonObject {
@@ -23671,7 +23716,7 @@ public class AntigravityKmpRpcClient(
                             add(JsonPrimitive("agentapi"))
                             add(JsonPrimitive("new-conversation"))
                             if (normalizedModelArg != null) {
-                                add(JsonPrimitive("--model=$normalizedModelArg"))
+                                add(JsonPrimitive("$MODEL_FLAG=$normalizedModelArg"))
                             }
                             add(JsonPrimitive("--"))
                             add(JsonPrimitive(prompt.trim()))
@@ -23681,8 +23726,39 @@ public class AntigravityKmpRpcClient(
             )
         }
         callUnaryJson("ManageSidecar", sidecarBody, instanceUuidOverride = relayUuid)
+        if (projectBody != null) {
+            callUnaryJson("ManageSidecar", projectBody, instanceUuidOverride = relayUuid, perCallTimeoutMs = 10_000L)
+        }
         if (paused != null) {
             setAutomationPaused(automationId = automationId, paused = paused, instanceUuidOverride = relayUuid)
+        }
+    }
+
+    /** `UPDATE` leaves the project alone, so moving a local automation is a request of its own. */
+    private suspend fun moveAutomationBody(
+        automationId: String,
+        projectSlug: String,
+        change: AutomationProjectChange,
+        relayUuid: String?,
+    ): JsonObject {
+        val projectId = resolveLocalProjectIdIfNeeded(
+            projectSlug = projectSlug,
+            explicitProjectId = change.projectId,
+            allProjects = change.allProjects,
+            instanceUuidOverride = relayUuid,
+        )
+        require(projectId != null || change.allProjects) {
+            "Project \"$projectSlug\" was not found on this computer. Refresh and try again."
+        }
+        return buildJsonObject {
+            put("sidecarId", automationId)
+            if (projectId != null) {
+                put("action", SidecarManageAction.SET_PROJECT.wireValue)
+                put("projectId", projectId)
+            } else {
+                put("action", SidecarManageAction.SET_ALL_PROJECTS.wireValue)
+                put("allProjects", true)
+            }
         }
     }
 

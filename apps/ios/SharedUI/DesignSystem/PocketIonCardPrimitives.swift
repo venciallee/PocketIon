@@ -78,6 +78,7 @@ public extension View {
 }
 
 /// Section eyebrow label placed above grouped cards (`footnoteSemibold` `13pt`, secondary ink).
+/// It starts and ends on the card's own edge (`16pt` from the screen, UE `v2-ds-pages`), never `4pt` inside it.
 public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var title: String
     public var horizontalPadding: CGFloat
@@ -85,7 +86,7 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
 
     public init(
         _ title: String,
-        horizontalPadding: CGFloat = PocketIonSpacing.s4,
+        horizontalPadding: CGFloat = 0,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
@@ -109,12 +110,12 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
 }
 
 public extension PocketIonSectionEyebrow where Trailing == EmptyView {
-    init(_ title: String, horizontalPadding: CGFloat = PocketIonSpacing.s4) {
+    init(_ title: String, horizontalPadding: CGFloat = 0) {
         self.init(title, horizontalPadding: horizontalPadding) { EmptyView() }
     }
 }
 
-// MARK: - 2. Board 005 Aligned List Row (`16 | 34 | 12 | text (x=62) | 12 | trail | 14`)
+// MARK: - 2. Aligned List Row (`16 | 34 | 12 | text (x=62) | 12 | trail | 16`)
 
 /// Leading visual slot for `PocketIonListRow`, always occupying the exact `34pt` Board 005 axis
 /// so text edges align down every stack and no icon ever touches a card edge.
@@ -138,7 +139,7 @@ public enum PocketIonRowLeading {
 /// - Lead slot: `34pt` wide (always)
 /// - Lead → text gap: `12pt` (text starts at `x = 62pt`)
 /// - Text → trailing gap: `12pt`
-/// - Trailing inset: `14pt`
+/// - Trailing inset: `16pt`, the same as the leading one (UE `v2-ds-pages`); Home and stream cards pass `14pt`
 /// - Height: `54pt` single-line / `60pt` with subtitle
 public struct PocketIonListRow<Trailing: View>: View {
     public var leading: PocketIonRowLeading?
@@ -147,7 +148,9 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var subtitle: String?
     public var subtitleColor: Color
     public var subtitleIsMonospaced: Bool
+    public var subtitleLineLimit: Int
     public var trailingValue: String?
+    public var trailingValueStyle: PocketIonTypography.Style
     public var showsChevron: Bool
     public var minHeight: CGFloat?
     public var trailingInset: CGFloat
@@ -160,10 +163,12 @@ public struct PocketIonListRow<Trailing: View>: View {
         subtitle: String? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
+        subtitleLineLimit: Int = 1,
         trailingValue: String? = nil,
+        trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
         minHeight: CGFloat? = nil,
-        trailingInset: CGFloat = PocketIonSpacing.rowTrailingInset,
+        trailingInset: CGFloat = PocketIonSpacing.pageRowTrailingInset,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.leading = leading
@@ -172,7 +177,9 @@ public struct PocketIonListRow<Trailing: View>: View {
         self.subtitle = subtitle
         self.subtitleColor = subtitleColor
         self.subtitleIsMonospaced = subtitleIsMonospaced
+        self.subtitleLineLimit = subtitleLineLimit
         self.trailingValue = trailingValue
+        self.trailingValueStyle = trailingValueStyle
         self.showsChevron = showsChevron
         self.minHeight = minHeight
         self.trailingInset = trailingInset
@@ -209,16 +216,18 @@ public struct PocketIonListRow<Trailing: View>: View {
                     Text(subtitle)
                         .pocketIonFont(subtitleIsMonospaced ? .monoSmall : .footnote, maxPointSize: 16)
                         .foregroundStyle(subtitleColor)
-                        .lineLimit(1)
+                        .lineSpacing(PocketIonSpacing.s2)
+                        .lineLimit(subtitleLineLimit)
+                        .multilineTextAlignment(.leading)
                         .truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: PocketIonSpacing.s6) {
+            HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
                 if let trailingValue, !trailingValue.isEmpty {
                     Text(trailingValue)
-                        .pocketIonFont(showsChevron ? .subhead : .footnote, maxPointSize: 18)
+                        .pocketIonFont(trailingValueStyle, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                 }
@@ -237,7 +246,12 @@ public struct PocketIonListRow<Trailing: View>: View {
         }
         .padding(.leading, PocketIonSpacing.rowLeadingInset)
         .padding(.trailing, trailingInset)
-        .padding(.vertical, hasSubtitle ? PocketIonSpacing.s8 : PocketIonSpacing.s6)
+        .padding(
+            .vertical,
+            hasSubtitle
+                ? (subtitleLineLimit > 1 ? PocketIonSpacing.s12 : PocketIonSpacing.s8)
+                : PocketIonSpacing.s6
+        )
         .frame(minHeight: resolvedMinHeight)
         .contentShape(Rectangle())
     }
@@ -279,10 +293,12 @@ public extension PocketIonListRow where Trailing == EmptyView {
         subtitle: String? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
         subtitleIsMonospaced: Bool = false,
+        subtitleLineLimit: Int = 1,
         trailingValue: String? = nil,
+        trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
         minHeight: CGFloat? = nil,
-        trailingInset: CGFloat = PocketIonSpacing.rowTrailingInset
+        trailingInset: CGFloat = PocketIonSpacing.pageRowTrailingInset
     ) {
         self.init(
             leading: leading,
@@ -291,7 +307,9 @@ public extension PocketIonListRow where Trailing == EmptyView {
             subtitle: subtitle,
             subtitleColor: subtitleColor,
             subtitleIsMonospaced: subtitleIsMonospaced,
+            subtitleLineLimit: subtitleLineLimit,
             trailingValue: trailingValue,
+            trailingValueStyle: trailingValueStyle,
             showsChevron: showsChevron,
             minHeight: minHeight,
             trailingInset: trailingInset,

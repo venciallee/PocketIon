@@ -123,7 +123,6 @@ public struct AutomationDetailView: View {
                         Text(item.title)
                             .pocketIonFont(.title1, maxPointSize: 34)
                             .foregroundStyle(AntigravityTheme.inkReading)
-                            .padding(.horizontal, PocketIonSpacing.s4)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("automation-detail-title")
 
@@ -134,7 +133,6 @@ public struct AutomationDetailView: View {
                         Text(displayNextRunCaption(for: item))
                             .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, PocketIonSpacing.s4)
 
                         instructionsSection(for: item)
                         recentRunsSection(for: item)
@@ -636,22 +634,24 @@ public struct AutomationEditSheetView: View {
     public var onDeleted: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
-    private let repeatOptions = ["Every hour", "Every day", "Weekdays", "Every week"]
-    private static let weekdayItems: [(Int, String, String)] = [
-        (1, "Mon", "周一"), (2, "Tue", "周二"), (3, "Wed", "周三"),
-        (4, "Thu", "周四"), (5, "Fri", "周五"), (6, "Sat", "周六"), (0, "Sun", "周日")
-    ]
-    private let isAlwaysOnAutomation: Bool
+    /// The slug the host stores for an automation outside of projects.
+    private static let noProjectSlug = "This Computer"
+    private static let allProjectsSlug = "All projects"
+    /// Started by events: there is no schedule to edit, and saving would replace the events with one.
+    private let isEventAutomation: Bool
+    private let isCloudAutomation: Bool
+    private let originalProjectSlug: String
 
     @State private var nameText: String
     @State private var promptText: String
     @State private var selectedProjectSlug: String
-    @State private var selectedRepeat: String
-    @State private var selectedTimeLabel: String
-    @State private var selectedWeekday: Int = 1
+    @State private var schedule: AutomationSchedule
     @State private var selectedModelArg: String?
     @State private var selectedModelLabel: String
     @State private var isShowingDeleteConfirm: Bool = false
+    @State private var isSaving: Bool = false
+    @State private var saveError: String? = nil
+    @State private var isShowingSignIn: Bool = false
     @FocusState private var isInstructionsFocused: Bool
 
     public init(
@@ -670,129 +670,92 @@ public struct AutomationEditSheetView: View {
         let initialName = target?.title ?? ""
         let initialPrompt = target?.prompt ?? ""
         let initialProject = target?.projectSlug ?? ""
-        self.isAlwaysOnAutomation = (target?.section == .alwaysOn)
-        let initialRepeat: String = {
-            let raw = target?.repeatsLabel.lowercased() ?? "every day"
-            if raw.contains("hour") { return "Every hour" }
-            if raw.contains("weekday") { return "Weekdays" }
-            if raw.contains("week") { return "Every week" }
-            return "Every day"
-        }()
-        let initialTime = target?.timeLabel.isEmpty == false ? (target?.timeLabel ?? "2:00 AM") : "2:00 AM"
-        let normalizedTime = initialTime == "02:00" ? "2:00 AM" : initialTime
+        self.isEventAutomation = target.map { $0.section == .alwaysOn || !$0.isScheduleBuiltin } ?? false
+        self.isCloudAutomation = target?.originInstanceUuid == DirectOnePlatformCodec.cloudTriggerOriginUuid
+        self.originalProjectSlug = initialProject
 
         let enabledModels = store.availableModels.filter { !$0.isDisabled }
+        let savedModel = target?.modelArg?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawModelLabel = target?.modelLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let modelName = savedModel.isEmpty ? rawModelLabel : savedModel
         let matchedModel = enabledModels.first(where: {
-            $0.modelId.caseInsensitiveCompare(rawModelLabel) == .orderedSame
-                || $0.displayName.caseInsensitiveCompare(rawModelLabel) == .orderedSame
-                || $0.canonicalDisplayName.caseInsensitiveCompare(rawModelLabel) == .orderedSame
+            $0.modelId.caseInsensitiveCompare(modelName) == .orderedSame
+                || $0.displayName.caseInsensitiveCompare(modelName) == .orderedSame
+                || $0.canonicalDisplayName.caseInsensitiveCompare(modelName) == .orderedSame
         })
-        let initialModelArg: String? = matchedModel?.modelId
-        let initialModelLabel: String = matchedModel?.displayName ?? (rawModelLabel.isEmpty ? store.selectedModelConfig.displayName : rawModelLabel)
+        // A model the phone doesn't know is kept as the host wrote it, or saving would quietly switch to the default.
+        let initialModelArg: String? = savedModel.isEmpty ? matchedModel?.modelId : savedModel
+        let initialModelLabel: String = matchedModel?.displayName
+            ?? (modelName.isEmpty ? store.selectedModelConfig.displayName : modelName)
 
         self._nameText = State(initialValue: initialName)
         self._promptText = State(initialValue: initialPrompt)
         self._selectedProjectSlug = State(initialValue: initialProject)
-        self._selectedRepeat = State(initialValue: initialRepeat)
-        self._selectedTimeLabel = State(initialValue: normalizedTime)
+        self._schedule = State(
+            initialValue: target.map(AutomationSchedule.init(automation:)) ?? AutomationSchedule(cadence: .daily)
+        )
         self._selectedModelArg = State(initialValue: initialModelArg)
         self._selectedModelLabel = State(initialValue: initialModelLabel)
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
-    private func localizedRepeatLabel(_ opt: String) -> String {
-        switch opt {
-        case "Every hour": return lang.t("Every hour", "每小时")
-        case "Every day": return lang.t("Every day", "每天")
-        case "Weekdays": return lang.t("Weekdays", "工作日")
-        case "Every week": return lang.t("Every week", "每周")
-        default: return opt
-        }
-    }
-
     private var targetAutomationId: String {
         automationId ?? store.selectedAutomationId
     }
 
-    private var activeHostDisplayName: String {
-        let trimmed = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? lang.t("Desktop", "桌面端") : trimmed
+    private var original: AutomationItem? {
+        store.automations.first { $0.id == targetAutomationId }
+    }
+
+    private var runsIn: AgentsHostFilterScope { store.automationScope(of: original) }
+
+    private var canSave: Bool {
+        !isSaving && !isEventAutomation && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func isNoProject(_ slug: String) -> Bool {
+        slug.isEmpty || AutomationListPresentation.namesNoProject(slug)
+    }
+
+    /// The host has no way to take a project off again, so "None" is only there for an automation without one.
+    private var offersNoProject: Bool { Self.isNoProject(originalProjectSlug) }
+
+    /// The cloud can't be told "all projects" either.
+    private var offersAllProjects: Bool { !isCloudAutomation || originalProjectSlug == Self.allProjectsSlug }
+
+    private var projectDisplayLabel: String {
+        if Self.isNoProject(selectedProjectSlug) {
+            return lang.t("None", "无")
+        }
+        return selectedProjectSlug == Self.allProjectsSlug ? lang.t("All projects", "所有项目") : selectedProjectSlug
     }
 
     private var selectableProjects: [String] {
-        let names = store.projects.filter { !$0.isNoProject }.map(\.name).filter { !$0.isEmpty }
-        if names.isEmpty {
-            if !selectedProjectSlug.isEmpty {
-                return [selectedProjectSlug]
-            }
-            return store.isVerificationMode ? ["ledger-svc", "web-console"] : []
-        }
-        return (selectedProjectSlug.isEmpty || names.contains(selectedProjectSlug))
-            ? names
-            : ([selectedProjectSlug] + names)
+        let names = store.automationProjects(in: runsIn).map(\.name)
+        let known = names.isEmpty && store.isVerificationMode ? ["ledger-svc", "web-console"] : names
+        let selected = selectedProjectSlug
+        let isSelectedListed = Self.isNoProject(selected)
+            || selected == Self.allProjectsSlug
+            || known.contains(selected)
+        return isSelectedListed ? known : [selected] + known
     }
 
     private var enabledModels: [CascadeModelConfig] {
         store.availableModels.filter { !$0.isDisabled }
     }
 
-    private var timeZoneShortLabel: String {
-        let offsetSec = TimeZone.current.secondsFromGMT()
-        let hours = offsetSec / 3600
-        let mins = abs(offsetSec % 3600) / 60
-        if mins == 0 {
-            return hours >= 0 ? "GMT+\(hours)" : "GMT\(hours)"
-        }
-        return String(format: "GMT%+d:%02d", hours, mins)
-    }
-
-    private var parsedHourMinute: (hour: Int, minute: Int) {
-        let trimmed = selectedTimeLabel.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let isPM = trimmed.hasSuffix("PM")
-        let isAM = trimmed.hasSuffix("AM")
-        let numeric = trimmed
-            .replacingOccurrences(of: "AM", with: "")
-            .replacingOccurrences(of: "PM", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        let parts = numeric.split(separator: ":")
-        guard let rawHour = parts.first.flatMap({ Int($0) }) else { return (2, 0) }
-        let minute = parts.count > 1 ? (Int(parts[1]) ?? 0) : 0
-        var hour = rawHour
-        if isPM && hour < 12 { hour += 12 }
-        if isAM && hour == 12 { hour = 0 }
-        return (min(max(hour, 0), 23), min(max(minute, 0), 59))
-    }
-
-    private var cronForSelection: String {
-        let tzId = TimeZone.current.identifier
-        let (hour, minute) = parsedHourMinute
-        switch selectedRepeat {
-        case "Every hour": return "CRON_TZ=\(tzId) \(minute) * * * *"
-        case "Weekdays": return "CRON_TZ=\(tzId) \(minute) \(hour) * * 1-5"
-        case "Every week": return "CRON_TZ=\(tzId) \(minute) \(hour) * * \(selectedWeekday)"
-        default: return "CRON_TZ=\(tzId) \(minute) \(hour) * * *"
-        }
-    }
-
-    private var timeOptions: [String] {
-        let defaults = ["12:00 AM", "2:00 AM", "3:00 AM", "8:00 AM", "9:00 AM", "9:30 AM", "12:00 PM", "6:00 PM", "9:00 PM"]
-        if defaults.contains(selectedTimeLabel) {
-            return defaults
-        }
-        return [selectedTimeLabel] + defaults
-    }
-
     public var body: some View {
         PocketIonModalSheet(
             title: lang.t("Edit Automation", "编辑自动化"),
             isPresentedAsNativeSheet: true,
-            contentHorizontalPadding: PocketIonSpacing.s14,
-            contentSpacing: PocketIonSpacing.s14,
+            contentHorizontalPadding: PocketIonSpacing.s16,
+            contentSpacing: PocketIonSpacing.s20,
+            isPage: true,
             leading: {
                 PocketIonSheetNestedPillButton(
                     lang.t("Cancel", "取消"),
+                    horizontalPadding: PocketIonSpacing.s16,
                     height: 40,
                     accessibilityIdentifier: "btn-cancel-automation-edit"
                 ) {
@@ -801,251 +764,82 @@ public struct AutomationEditSheetView: View {
             },
             trailing: {
                 PocketIonSheetNestedPillButton(
-                    lang.t("Save", "保存"),
+                    isSaving ? lang.t("Saving…", "保存中…") : lang.t("Save", "保存"),
+                    foregroundColor: canSave ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted,
+                    isProminent: canSave,
+                    horizontalPadding: PocketIonSpacing.s16,
                     height: 40,
                     accessibilityIdentifier: "btn-save-automation-edit"
                 ) {
-                    saveChanges()
+                    Task { await saveChanges() }
                 }
+                .disabled(!canSave)
             },
             content: {
-            // 1. Name Field Card
-            PocketIonGroupedCard {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                    Text(lang.t("Name", "名称"))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    TextField(lang.t("Automation name", "自动化名称"), text: $nameText)
-                        .pocketIonFont(.callout, maxPointSize: 19)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .tint(AntigravityTheme.accentPeriwinkle)
-                        .accessibilityIdentifier("field-automation-name")
+                if let saveError {
+                    AutomationSaveErrorBanner(
+                        message: saveError,
+                        lang: lang,
+                        onSignIn: store.automationsNeedSignIn ? { isShowingSignIn = true } : nil
+                    )
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
-            }
 
-            // 2. Host / Model / Project Glass-Nested Group Card (Board 120 `r=22pt`)
-            PocketIonSheetNestedCard {
-                PocketIonListRow(
-                    leading: .badge(systemName: "laptopcomputer", slot: .emerald),
-                    title: lang.t("This computer", "此电脑"),
-                    trailingValue: activeHostDisplayName,
-                    showsChevron: false,
-                    minHeight: PocketIonSpacing.streamCardMinHeight
+                AutomationInstructionsSection(
+                    lang: lang,
+                    text: $promptText,
+                    isFocused: $isInstructionsFocused,
+                    accessibilityIdentifier: "field-automation-prompt"
                 )
+                .disabled(isEventAutomation)
 
-                PocketIonInsetDivider()
+                if isEventAutomation {
+                    eventSection
+                } else {
+                    AutomationScheduleSection(
+                        lang: lang,
+                        schedule: $schedule,
+                        customLabel: original?.repeatsLabel ?? "",
+                        repeatIdentifier: "picker-automation-repeat",
+                        timeIdentifier: "picker-automation-time"
+                    )
+                }
 
-                Menu {
-                    Button {
-                        selectedModelArg = nil
-                        selectedModelLabel = store.selectedModelConfig.displayName
-                    } label: {
-                        let defaultTitle = lang.t(
-                            "\(store.selectedModelConfig.displayName) (Default)",
-                            "\(store.selectedModelConfig.displayName)（默认）"
+                PocketIonPageSection(lang.t("Options", "选项")) {
+                    PocketIonGroupedCard {
+                        // The cloud picks the model itself, and an automation started by events has none to show.
+                        if !isCloudAutomation && !isEventAutomation {
+                            modelMenu
+                            PocketIonInsetDivider()
+                        }
+                        projectMenu
+                        PocketIonInsetDivider()
+                        AutomationNameRow(
+                            lang: lang,
+                            text: $nameText,
+                            accessibilityIdentifier: "field-automation-name"
                         )
-                        if selectedModelArg == nil {
-                            Label(defaultTitle, systemImage: "checkmark")
-                        } else {
-                            Text(defaultTitle)
-                        }
                     }
-                    Divider()
-                    ForEach(enabledModels) { model in
-                        Button {
-                            selectedModelArg = model.modelId
-                            selectedModelLabel = model.displayName
-                        } label: {
-                            if selectedModelArg == model.modelId {
-                                Label(model.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(model.displayName)
-                            }
-                        }
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "sparkles", slot: .neutral),
-                        title: lang.t("Model", "模型"),
-                        trailingValue: selectedModelLabel,
-                        showsChevron: true,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
+                    .disabled(isEventAutomation)
+
+                    PocketIonPageNote(
+                        isEventAutomation
+                            ? AutomationFormText.eventNote(lang: lang)
+                            : AutomationFormText.runNote(host: store.automationHostName(of: runsIn), lang: lang)
                     )
                 }
-                .accessibilityIdentifier("picker-automation-model")
 
-                PocketIonInsetDivider()
-
-                Menu {
-                    ForEach(selectableProjects, id: \.self) { slug in
-                        Button {
-                            selectedProjectSlug = slug
-                        } label: {
-                            if slug == selectedProjectSlug {
-                                Label(slug, systemImage: "checkmark")
-                            } else {
-                                Text(slug)
-                            }
-                        }
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "folder.fill", slot: .neutral),
-                        title: lang.t("Project", "项目"),
-                        trailingValue: selectedProjectSlug.isEmpty ? lang.t("This computer", "此电脑") : selectedProjectSlug,
-                        showsChevron: true,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
-                    )
+                PocketIonCapsuleButton(
+                    lang.t("Delete Automation", "删除自动化任务"),
+                    role: .destructive,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-delete-automation"
+                ) {
+                    isShowingDeleteConfirm = true
                 }
-                .accessibilityIdentifier("picker-automation-project")
-            }
-
-            Text(
-                isAlwaysOnAutomation
-                    ? lang.t("Runs continuously on matching host events.", "在主机匹配事件发生时持续触发运行。")
-                    : lang.t("Uses your local files and tools. Schedules only.", "使用本地文件与工具，仅支持定时调度。")
-            )
-            .pocketIonFont(.footnote, maxPointSize: 16)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .padding(.horizontal, PocketIonSpacing.s4)
-
-            // 3. Trigger Section
-            PocketIonSectionEyebrow(lang.t("Trigger", "触发方式"))
-
-            PocketIonSheetNestedCard {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Image(systemName: isAlwaysOnAutomation ? "bolt.fill" : "clock")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                        Text(isAlwaysOnAutomation ? lang.t("Always on", "常驻运行") : lang.t("Scheduled", "定时执行"))
-                            .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    .accessibilityIdentifier("label-automation-trigger")
-
-                    if !isAlwaysOnAutomation {
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            Menu {
-                                ForEach(repeatOptions, id: \.self) { opt in
-                                    Button {
-                                        selectedRepeat = opt
-                                    } label: {
-                                        if selectedRepeat == opt {
-                                            Label(localizedRepeatLabel(opt), systemImage: "checkmark")
-                                        } else {
-                                            Text(localizedRepeatLabel(opt))
-                                        }
-                                    }
-                                }
-                            } label: {
-                                schedulePickerPillLabel(localizedRepeatLabel(selectedRepeat))
-                            }
-                            .accessibilityIdentifier("repeat-pill-\(selectedRepeat.lowercased().replacingOccurrences(of: " ", with: "-"))")
-
-                            if selectedRepeat != "Every hour" {
-                                Text(lang.t("at", "于"))
-                                    .pocketIonFont(.subhead, maxPointSize: 17)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                                Menu {
-                                    ForEach(timeOptions, id: \.self) { t in
-                                        Button {
-                                            selectedTimeLabel = t
-                                        } label: {
-                                            if selectedTimeLabel == t {
-                                                Label(t, systemImage: "checkmark")
-                                            } else {
-                                                Text(t)
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    schedulePickerPillLabel(selectedTimeLabel)
-                                }
-                                .accessibilityIdentifier("picker-automation-time")
-                            }
-
-                            Text(timeZoneShortLabel)
-                                .pocketIonFont(.footnote, maxPointSize: 15)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineLimit(1)
-
-                            Spacer(minLength: 0)
-                        }
-
-                        if selectedRepeat == "Every week" {
-                            HStack(spacing: PocketIonSpacing.s6) {
-                                ForEach(Self.weekdayItems, id: \.0) { dayNum, enLabel, zhLabel in
-                                    let active = (selectedWeekday == dayNum)
-                                    Button {
-                                        AntigravityHaptics.selection()
-                                        selectedWeekday = dayNum
-                                    } label: {
-                                        Text(lang.t(enLabel, zhLabel))
-                                            .pocketIonFont(.caption1Bold, maxPointSize: 14)
-                                            .foregroundStyle(active ? AntigravityTheme.pillActiveForeground : AntigravityTheme.inkSecondary)
-                                            .frame(maxWidth: .infinity, minHeight: 30)
-                                            .background(
-                                                Capsule()
-                                                    .fill(active ? AntigravityTheme.pillActiveBackground : AntigravityTheme.surfaceWell)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.vertical, PocketIonSpacing.s14)
-            }
-
-            // 4. Instructions Field Card (focused border highlight per Board 120)
-            PocketIonGroupedCard(isHighlighted: isInstructionsFocused) {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                    Text(lang.t("Instructions", "执行指令"))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    TextField(
-                        lang.t("What should this automation do?", "此自动化任务需要做什么？"),
-                        text: $promptText,
-                        axis: .vertical
-                    )
-                    .lineLimit(3...8)
-                    .pocketIonFont(.callout, maxPointSize: 19)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .tint(AntigravityTheme.accentPeriwinkle)
-                    .lineSpacing(3)
-                    .focused($isInstructionsFocused)
-                    .accessibilityIdentifier("field-automation-prompt")
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
-            }
-
-            Text(lang.t("Each run opens a new conversation.", "每次运行都会开启新对话。"))
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .padding(.horizontal, PocketIonSpacing.s4)
-
-            // Destructive Delete CTA (preserves delete action & UI test anchor)
-            PocketIonCapsuleButton(
-                lang.t("Delete Automation", "删除自动化任务"),
-                role: .destructive,
-                size: .regular,
-                accessibilityIdentifier: "btn-delete-automation"
-            ) {
-                isShowingDeleteConfirm = true
-            }
-            .frame(maxWidth: .infinity)
-        }, footer: {
-            EmptyView()
-        })
+            },
+            footer: { EmptyView() }
+        )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-edit-sheet")
         .alert(lang.t("Delete Automation?", "删除自动化任务？"), isPresented: $isShowingDeleteConfirm) {
@@ -1066,46 +860,134 @@ public struct AutomationEditSheetView: View {
                 )
             )
         }
+        .automationSignInSheet(isPresented: $isShowingSignIn, store: store) { saveError = nil }
     }
 
-    private func schedulePickerPillLabel(_ title: String) -> some View {
-        HStack(spacing: PocketIonSpacing.s6) {
-            Text(title)
-                .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-            Image(systemName: "chevron.down")
-                .font(.system(size: PocketIonMetrics.IconSize.inline - 3, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-        }
-        .padding(.horizontal, PocketIonSpacing.s12)
-        .frame(height: PocketIonMetrics.Button.compactHeight)
-        .background(Capsule().fill(AntigravityTheme.surfaceSheetChip))
-    }
-
-    private func saveChanges() {
-        let id = targetAutomationId
-        let repeatsCombined = "\(selectedRepeat) · \(selectedTimeLabel)"
-        let matchedLocalId = store.projects.first(where: {
-            $0.runtime != .cloud && !$0.isNoProject && ($0.name == selectedProjectSlug || $0.id == selectedProjectSlug)
-        })?.localProjectId
-        Task {
-            _ = await store.updateAutomation(
-                automationId: id,
-                displayName: nameText,
-                prompt: promptText,
-                cronExpression: cronForSelection,
-                projectSlug: selectedProjectSlug,
-                projectId: matchedLocalId,
-                modelArg: selectedModelArg
-            )
-            if let idx = store.automations.firstIndex(where: { $0.id == id }) {
-                store.automations[idx].repeatsLabel = repeatsCombined
-                store.automations[idx].timeLabel = selectedTimeLabel
-                store.automations[idx].modelLabel = selectedModelLabel
+    /// An automation started by events has no time to pick.
+    private var eventSection: some View {
+        PocketIonPageSection(lang.t("Schedule", "时间安排")) {
+            PocketIonGroupedCard {
+                PocketIonListRow(
+                    leading: .badge(systemName: "bolt.fill", slot: .emerald),
+                    title: lang.t("Always on", "常驻运行"),
+                    subtitle: lang.t("Runs on matching host events", "在主机匹配事件发生时运行")
+                )
             }
-            closeSheet()
         }
+        .accessibilityIdentifier("label-automation-trigger")
+    }
+
+    private var modelMenu: some View {
+        Menu {
+            Button {
+                selectedModelArg = nil
+                selectedModelLabel = store.selectedModelConfig.displayName
+            } label: {
+                let defaultTitle = lang.t(
+                    "\(store.selectedModelConfig.displayName) (Default)",
+                    "\(store.selectedModelConfig.displayName)（默认）"
+                )
+                if selectedModelArg == nil {
+                    Label(defaultTitle, systemImage: "checkmark")
+                } else {
+                    Text(defaultTitle)
+                }
+            }
+            Divider()
+            ForEach(enabledModels) { model in
+                Button {
+                    selectedModelArg = model.modelId
+                    selectedModelLabel = model.displayName
+                } label: {
+                    if selectedModelArg == model.modelId {
+                        Label(model.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(model.displayName)
+                    }
+                }
+            }
+        } label: {
+            PocketIonListRow(
+                leading: .badge(systemName: "sparkles", slot: .neutral),
+                title: lang.t("Model", "模型"),
+                trailingValue: selectedModelLabel,
+                showsChevron: true,
+                minHeight: PocketIonSpacing.streamCardMinHeight
+            )
+        }
+        .accessibilityIdentifier("picker-automation-model")
+    }
+
+    private var projectMenu: some View {
+        Menu {
+            if offersNoProject {
+                projectOption(Self.noProjectSlug, title: lang.t("None", "无"))
+            }
+            if offersAllProjects {
+                projectOption(Self.allProjectsSlug, title: lang.t("All projects", "所有项目"))
+            }
+            if !selectableProjects.isEmpty {
+                Divider()
+                ForEach(selectableProjects, id: \.self) { slug in
+                    projectOption(slug, title: slug)
+                }
+            }
+        } label: {
+            PocketIonListRow(
+                leading: .badge(systemName: "folder.fill", slot: .neutral),
+                title: lang.t("Project", "项目"),
+                trailingValue: projectDisplayLabel,
+                showsChevron: !isEventAutomation,
+                minHeight: PocketIonSpacing.streamCardMinHeight
+            )
+        }
+        .accessibilityIdentifier("picker-automation-project")
+    }
+
+    private func projectOption(_ slug: String, title: String) -> some View {
+        AutomationMenuChoice(title: title, isSelected: projectDisplayLabel == title) {
+            selectedProjectSlug = slug
+        }
+    }
+
+    private func saveChanges() async {
+        guard canSave else { return }
+        guard let existing = original else {
+            saveError = lang.t("This automation is no longer on the computer.", "电脑上已没有这个自动化任务。")
+            return
+        }
+        isSaving = true
+        saveError = nil
+        defer { isSaving = false }
+
+        let id = targetAutomationId
+        let slug = selectedProjectSlug
+        let matchedLocalId = isCloudAutomation ? nil : store.automationProjects(in: runsIn).first(where: {
+            $0.name == slug || $0.id == slug
+        })?.localProjectId
+        let didSave = await store.updateAutomation(
+            automationId: id,
+            displayName: AutomationFormText.effectiveName(typed: nameText, instructions: promptText),
+            prompt: promptText,
+            cronExpression: schedule.savedCron(replacing: existing),
+            projectSlug: slug,
+            projectId: matchedLocalId ?? (existing.projectSlug == slug ? existing.projectId : nil),
+            allProjects: slug == Self.allProjectsSlug,
+            modelArg: selectedModelArg
+        )
+        // The verification scenes have no host to save to.
+        guard didSave || store.isVerificationMode else {
+            saveError = store.automationsErrorText ?? lang.t("Failed to save automation.", "保存自动化任务失败。")
+            return
+        }
+        if let idx = store.automations.firstIndex(where: { $0.id == id }) {
+            if let cadence = schedule.cadence {
+                store.automations[idx].repeatsLabel = "\(cadence.rawValue) · \(schedule.timeLabel)"
+                store.automations[idx].timeLabel = schedule.timeLabel
+            }
+            store.automations[idx].modelLabel = selectedModelLabel
+        }
+        closeSheet()
     }
 
     private func closeSheet() {
