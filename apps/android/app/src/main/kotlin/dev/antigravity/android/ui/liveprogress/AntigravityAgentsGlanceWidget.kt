@@ -234,13 +234,16 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val coordinator = runCatching { AppGraph.coordinator(context) }.getOrNull()
+        val summaries = coordinator?.syncState?.value?.summaries.orEmpty()
+        val activeHostName = coordinator?.connectionState?.value?.activeHost?.hostname
+        val language = coordinator?.settingsStore?.state?.value?.appearance?.language ?: AppLanguage.ENGLISH
 
         provideContent {
             // Read here, so that the times are right whenever the widget is drawn. It is drawn when the app
             // updates it, and otherwise only every 30 minutes.
             val now = PageNow.read()
             val presentation = buildGlanceWidgetPresentation(
-                summaries = coordinator?.syncState?.value?.summaries.orEmpty(),
+                summaries = summaries,
                 isHostOnline = { summary ->
                     coordinator == null || coordinator.isVerificationMode || coordinator.isHostOnlineForSummary(summary)
                 },
@@ -249,8 +252,8 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
                 },
                 nowMs = now.nowMs,
                 utcOffsetSeconds = now.utcOffsetSeconds,
-                language = coordinator?.settingsStore?.state?.value?.appearance?.language ?: AppLanguage.ENGLISH,
-                fallbackHostName = coordinator?.connectionState?.value?.activeHost?.hostname,
+                language = language,
+                fallbackHostName = activeHostName,
             )
             GlanceTheme {
                 val size = LocalSize.current
