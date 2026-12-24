@@ -409,6 +409,7 @@ public struct PocketIonFloatingProgressStrip: View {
 public struct PocketIonSkeletonBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pocketIonIsSheetRow) private var isOnSheet
 
     public var width: CGFloat?
     public var height: CGFloat
@@ -424,14 +425,36 @@ public struct PocketIonSkeletonBar: View {
         self.cornerRadius = cornerRadius
     }
 
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let baseFill: Color = colorScheme == .dark
+    private var baseFill: Color {
+        if isOnSheet {
+            return AntigravityTheme.inkReading.opacity(
+                colorScheme == .dark
+                    ? PocketIonMotionSpec.skeletonOnSheetDarkOpacity
+                    : PocketIonMotionSpec.skeletonOnSheetLightOpacity
+            )
+        }
+        return colorScheme == .dark
             ? Color.white.opacity(PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
             : AntigravityTheme.surfaceWell
-        let highlightFill: Color = colorScheme == .dark
-            ? Color.white.opacity(PocketIonMotionSpec.skeletonShimmerHighlightOpacity + PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
+    }
+
+    private var highlightFill: Color {
+        let highlight = PocketIonMotionSpec.skeletonShimmerHighlightOpacity
+        if isOnSheet {
+            // Lighter in both: more of a white ink, less of a black one.
+            return AntigravityTheme.inkReading.opacity(
+                colorScheme == .dark
+                    ? PocketIonMotionSpec.skeletonOnSheetDarkOpacity + highlight
+                    : PocketIonMotionSpec.skeletonOnSheetLightOpacity / 2
+            )
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(highlight + PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
             : Color.white.opacity(0.75)
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         Group {
             if reduceMotion {

@@ -255,13 +255,19 @@ public struct PocketIonListRow<Trailing: View>: View {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     texts
                     trailingValueText
+                    // A row that opens something has only a label here. A switch stays at the right.
+                    if showsChevron { trailing }
                 }
-                HStack(spacing: PocketIonSpacing.s6) { accessories }
-                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
+                HStack(spacing: PocketIonSpacing.s6) {
+                    if !showsChevron { trailing }
+                    accessories
+                }
+                .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
             } else {
                 texts
                 HStack(spacing: showsChevron ? PocketIonSpacing.s14 : PocketIonSpacing.s6) {
                     trailingValueText
+                    trailing
                     accessories
                 }
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
@@ -325,8 +331,6 @@ public struct PocketIonListRow<Trailing: View>: View {
 
     @ViewBuilder
     private var accessories: some View {
-        trailing
-
         if isSelected {
             Image(systemName: "checkmark")
                 .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))

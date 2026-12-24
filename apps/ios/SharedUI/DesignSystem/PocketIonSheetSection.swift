@@ -50,7 +50,7 @@ public extension PocketIonSheetSection where Trailing == EmptyView {
 }
 
 extension EnvironmentValues {
-    /// Set by `PocketIonSheetSection`. A row in a sheet follows `v2-ds-row-spec` to the point; rows on pages keep their
+    /// Set by `PocketIonSheetSection` and by the grey rows. A row in a sheet follows `v2-ds-row-spec` to the point; rows on pages keep their
     /// own numbers until their page is done.
     @Entry var pocketIonIsSheetRow: Bool = false
 }
@@ -145,6 +145,7 @@ public struct PocketIonSheetSkeleton: View {
                 }
             }
         }
+        .environment(\.pocketIonIsSheetRow, true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(PocketIonWords.loading(what, lang).trimmingCharacters(in: .whitespaces))
     }
@@ -189,6 +190,8 @@ struct PocketIonSheetMessage: View {
             .accessibilityIdentifier(message.retry == nil ? identifiers.empty : identifiers.failed)
         }
         .defaultScrollAnchor(.center, for: .alignment)
+        // The middle of the sheet, also when the home indicator is in it.
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 }
 
