@@ -465,7 +465,7 @@ public struct AboutPocketIonView: View {
             return lang.t("Open Release on GitHub", "前往 GitHub 查看新版")
         }()
 
-        return PocketIonModalSheet(
+        return PocketIonTitledSheet(
             title: lang.t("Update Available", "发现新版本"),
             onClose: { activeModalSheet = nil }
         ) {
@@ -806,7 +806,7 @@ public struct OpenSourceLicensesView: View {
             return notice.licenseKind.spdxId
         }()
 
-        return PocketIonModalSheet(
+        return PocketIonTitledSheet(
             title: notice.name,
             subtitle: metadataLine,
             onClose: { selectedNotice = nil }

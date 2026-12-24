@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 // MARK: - 1. Brand Open-Ring Spinner (Board 002 & Board 154)
@@ -468,6 +469,17 @@ public struct PocketIonSkeletonRow: View {
     public var showsSubtitle: Bool
     public var titleWidth: CGFloat?
     public var subtitleWidth: CGFloat
+    public var showsIcon: Bool = true
+    /// In a sheet the bars are a share of the text's room, and the row is as high as the row that comes.
+    private var shares: (title: CGFloat, subtitle: CGFloat?)?
+
+    private enum SheetBar {
+        static let title: CGFloat = 12
+        static let titleCorner: CGFloat = 6
+        static let subtitle: CGFloat = 10
+        static let subtitleCorner: CGFloat = 5
+        static let gap: CGFloat = 9
+    }
 
     public init(
         showsSubtitle: Bool = true,
@@ -479,13 +491,52 @@ public struct PocketIonSkeletonRow: View {
         self.subtitleWidth = subtitleWidth
     }
 
+    /// A row of a sheet. Shares of 1 of the room for text; without a second one the row has one line.
+    public init(titleShare: CGFloat, subtitleShare: CGFloat? = nil, showsIcon: Bool = true) {
+        self.init(showsSubtitle: subtitleShare != nil)
+        self.showsIcon = showsIcon
+        self.shares = (titleShare, subtitleShare)
+    }
+
     public var body: some View {
+        if let shares {
+            sheetRow(shares.title, shares.subtitle)
+        } else {
+            pageRow
+        }
+    }
+
+    private func sheetRow(_ title: CGFloat, _ subtitle: CGFloat?) -> some View {
+        HStack(spacing: PocketIonSpec.Distance.iconGap) {
+            if showsIcon { icon }
+
+            VStack(alignment: .leading, spacing: SheetBar.gap) {
+                ShareOfWidth(share: title) {
+                    PocketIonSkeletonBar(height: SheetBar.title, cornerRadius: SheetBar.titleCorner)
+                }
+                if let subtitle {
+                    ShareOfWidth(share: subtitle) {
+                        PocketIonSkeletonBar(height: SheetBar.subtitle, cornerRadius: SheetBar.subtitleCorner)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .frame(height: subtitle == nil ? PocketIonSpec.Row.one : PocketIonSpec.Row.two)
+        .accessibilityHidden(true)
+    }
+
+    private var icon: some View {
+        PocketIonSkeletonBar(
+            width: PocketIonMetrics.IconBadge.width,
+            height: PocketIonMetrics.IconBadge.height,
+            cornerRadius: PocketIonMetrics.IconBadge.cornerRadius
+        )
+    }
+
+    private var pageRow: some View {
         HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-            PocketIonSkeletonBar(
-                width: PocketIonMetrics.IconBadge.width,
-                height: PocketIonMetrics.IconBadge.height,
-                cornerRadius: PocketIonMetrics.IconBadge.cornerRadius
-            )
+            icon
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.xs) {
                 PocketIonSkeletonBar(width: titleWidth, height: 13, cornerRadius: 6)
@@ -503,6 +554,21 @@ public struct PocketIonSkeletonRow: View {
                 : PocketIonSpacing.listRowHeightSingle
         )
         .accessibilityHidden(true)
+    }
+}
+
+/// Takes the whole width and gives its one child a share of it.
+private struct ShareOfWidth: Layout {
+    let share: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        let height = subviews.first?.sizeThatFits(.init(width: width * share, height: nil)).height ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width * share, height: bounds.height))
     }
 }
 
