@@ -30,10 +30,10 @@ extension AntigravitySessionStore {
     }
 
     /// Whether the conversations shown for the selected scope are known to be old or missing.
-    /// A computer that is offline, or a sign-in that has expired, already has its own notice.
+    /// A computer that is offline or reconnecting, or a sign-in that has expired, already has its own notice.
     public var isSelectedConversationListMissing: Bool {
         guard !isVerificationMode, !isInteractiveDemoMode, hasPairedBackend, !isCloudReauthRequired else { return false }
-        guard displaySyncState(for: selectedHostScope) != .unavailable else { return false }
+        guard !displaySyncState(for: selectedHostScope).isConnectionLost else { return false }
         switch selectedHostScope {
         case .localHost(let id, _):
             return failedListHostKeys.contains("host:\(id)")

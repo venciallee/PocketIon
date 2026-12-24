@@ -62,6 +62,12 @@ class ConversationListFailureTest {
     }
 
     @Test
+    fun aComputerThatIsReconnectingHasItsOwnNotice() {
+        assertFalse(failed.isListMissing(local("demo-a"), HostBusinessSyncState.RECONNECTING, connection))
+        assertFalse(failed.isListMissing(AgentsHostFilterScope.AllHosts, HostBusinessSyncState.RECONNECTING, connection))
+    }
+
+    @Test
     fun aRefreshThatFailsLateDoesNotHideAListThatHasArrivedSince() {
         val arrived = ConversationSyncState().withListOutcome(setOf(HOST_A), emptySet(), startedAtMs = 200L, nowMs = 300L)
 
