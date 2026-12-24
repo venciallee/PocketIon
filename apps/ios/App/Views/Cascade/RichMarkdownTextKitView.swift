@@ -493,8 +493,10 @@ internal struct InlinePillTextRenderer: TextRenderer {
         self.startsOnMargin = startsOnMargin
     }
 
+    /// No room at the sides: SwiftUI adds it to the width that lines wrap at, so full lines ran past the margin.
+    /// A chip that reaches a little outside the text is still drawn whole.
     var displayPadding: EdgeInsets {
-        EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 10)
+        EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
     }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {

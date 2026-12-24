@@ -64,6 +64,9 @@ APPEARANCE_VARIANT_CAPTURES: list[tuple[str, str, str]] = [
     ("SETTINGS_LIGHT", "settings", "light"),
 ]
 
+# Written by AntigravityShowcaseUITests only when the island is visibly on screen.
+DYNAMIC_ISLAND_STEMS = ("UE13B_DYNAMIC_ISLAND_COMPACT", "UE13C_DYNAMIC_ISLAND_EXPANDED")
+
 # Extra non-ESDD feature showcase captures run in full/release mode
 # Tuple format: (output_stem, --ui-showcase argument, --ui-appearance argument)
 SHOWCASE_EXTRA_CAPTURES: list[tuple[str, str, str]] = [
@@ -454,6 +457,9 @@ def _resolve_execution_config(args: argparse.Namespace, repo_root: Path, all_sta
         else:
             screens = [s.strip() for s in s_val.split(",") if s.strip()]
 
+    if args.skip_watch:
+        run_watchos_sim = False
+
     if args.skip_live_rpc:
         run_live_rpc = False
     elif args.run_live_rpc:
@@ -591,6 +597,9 @@ def main() -> None:
     parser.add_argument("--screens", default=None, help="Comma-separated UE state IDs, 'all', or 'none'")
     parser.add_argument("--skip-live-rpc", action="store_true", help="Skip Step 4 Live Connect-RPC App Handshake")
     parser.add_argument("--run-live-rpc", action="store_true", help="Force Step 4 Live Connect-RPC App Handshake")
+    parser.add_argument(
+        "--skip-watch", action="store_true", help="Skip the Apple Watch suite (CI runs it in its own job)"
+    )
     parser.add_argument("--base", default=None, help="Git base ref when using --mode auto")
     parser.add_argument("--head", default=None, help="Git head ref when using --mode auto")
     args = parser.parse_args()
@@ -943,6 +952,7 @@ def main() -> None:
     # Step 5: Capture impacted UE screens (or all 20 + Light/Dark visual verification in full/release mode)
     captured_state_ids: list[str] = []
     captured_appearance_variants: list[str] = []
+    dynamic_island_failed = False
     all_screen_entries = list(ir.get("states", [])) + list(ir.get("extendedScreens", []))
     screens_to_capture = list(cfg["screens"])
     if cfg["allScreensSelected"]:
@@ -1068,6 +1078,10 @@ def main() -> None:
             subprocess.run(["xcrun", "simctl", "ui", udid, "appearance", "dark"], check=False)
             di_xcresult = out_dir / "DynamicIslandShowcase.xcresult"
             shutil.rmtree(di_xcresult, ignore_errors=True)
+            # A capture left over from an earlier run must never stand in for this one.
+            for stem in DYNAMIC_ISLAND_STEMS:
+                (out_dir / f"{stem}.png").unlink(missing_ok=True)
+                (out_dir / f"NOT_VISIBLE_{stem}.png").unlink(missing_ok=True)
             di_env = dict(os.environ)
             di_env["TEST_RUNNER_ANTIGRAVITY_CAPTURE_LIVE_DI"] = "1"
             di_env["TEST_RUNNER_ANTIGRAVITY_DI_OUT_DIR"] = str(out_dir.resolve())
@@ -1090,7 +1104,7 @@ def main() -> None:
                 "AD_HOC_CODE_SIGNING_ALLOWED=YES",
             ]
             di_proc = subprocess.run(di_cmd, cwd=repo_root, env=di_env, capture_output=True, text=True, check=False)
-            if not (out_dir / "UE13B_DYNAMIC_ISLAND_COMPACT.png").is_file() and di_xcresult.exists():
+            if di_xcresult.exists() and not all((out_dir / f"{s}.png").is_file() for s in DYNAMIC_ISLAND_STEMS):
                 export_dir = out_dir / "_di_attachments"
                 shutil.rmtree(export_dir, ignore_errors=True)
                 export_dir.mkdir(parents=True, exist_ok=True)
@@ -1120,19 +1134,24 @@ def main() -> None:
                                 src = export_dir / exported if exported else None
                                 if not src or not src.is_file():
                                     continue
-                                if "UE13B_DYNAMIC_ISLAND_COMPACT" in suggested:
-                                    shutil.copy2(src, out_dir / "UE13B_DYNAMIC_ISLAND_COMPACT.png")
-                                elif "UE13C_DYNAMIC_ISLAND_EXPANDED" in suggested:
-                                    shutil.copy2(src, out_dir / "UE13C_DYNAMIC_ISLAND_EXPANDED.png")
+                                for stem in DYNAMIC_ISLAND_STEMS:
+                                    if stem in suggested:
+                                        # The test marks frames without a visible island; keep them for diagnosis only.
+                                        prefix = "NOT_VISIBLE_" if "NOT_VISIBLE" in suggested else ""
+                                        shutil.copy2(src, out_dir / f"{prefix}{stem}.png")
                     except Exception:
                         pass
                 shutil.rmtree(export_dir, ignore_errors=True)
-            compact_ok = (out_dir / "UE13B_DYNAMIC_ISLAND_COMPACT.png").is_file()
-            expanded_ok = (out_dir / "UE13C_DYNAMIC_ISLAND_EXPANDED.png").is_file()
+            compact_ok, expanded_ok = ((out_dir / f"{stem}.png").is_file() for stem in DYNAMIC_ISLAND_STEMS)
             print(
                 f"  [DYNAMIC ISLAND] rc={di_proc.returncode}, compact={compact_ok}, expanded={expanded_ok}",
                 flush=True,
             )
+            if di_proc.returncode != 0 or not compact_ok or not expanded_ok:
+                di_output = (di_proc.stdout + di_proc.stderr).splitlines()
+                di_errors = [line for line in di_output if "error:" in line]
+                print("\n".join(di_errors or di_output[-40:]), flush=True)
+                dynamic_island_failed = True
 
             timings["appearanceScreenshots"] = round(time.monotonic() - t_appearance, 2)
 
@@ -1173,6 +1192,7 @@ def main() -> None:
     manifest = {
         "mode": cfg["mode"],
         "simMode": cfg["simMode"],
+        "dynamicIslandCaptureFailed": dynamic_island_failed,
         "isRelease": cfg["isRelease"],
         "simulatorName": sim_name,
         "simulatorRuntime": sim_runtime,
@@ -1189,6 +1209,8 @@ def main() -> None:
         "timingsSec": timings,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if dynamic_island_failed:
+        raise SystemExit("[FAIL] No Live Activity was captured in the Dynamic Island; see [5b-di/5] above.")
     print(
         f"\n[PASS] iOS Simulator E2E Verified (mode={cfg['mode']}, XCUITests={len(cfg['xcuitests'])}/{total_xcuitests}, "
         f"LiveRPC={cfg['runLiveAppRPC']}, Screens={len(captured_state_ids)}/{total_screens}, "

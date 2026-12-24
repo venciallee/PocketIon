@@ -3322,8 +3322,19 @@ public class AntigravityKmpRpcClient(
         null
     }
 
-    public suspend fun setTargetRelayInstance(uuid: String, name: String) {
-        stateMutex.withLock {
+    /**
+     * Makes [uuid] the computer that requests without an explicit target go to.
+     *
+     * [isStillWanted] is asked under the same lock as the change, so a switch that was replaced while it
+     * waited can never undo the newer one. Returns false if it said no and nothing changed.
+     */
+    public suspend fun setTargetRelayInstance(
+        uuid: String,
+        name: String,
+        isStillWanted: () -> Boolean = { true },
+    ): Boolean {
+        return stateMutex.withLock {
+            if (!isStillWanted()) return@withLock false
             val trimmedUuid = uuid.trim()
             val trimmedName = name.trim()
             if (trimmedName.isNotEmpty() && !isWildcardRelayIdentifier(trimmedName)) {
@@ -3344,6 +3355,7 @@ public class AntigravityKmpRpcClient(
             } else if (trimmedName.isNotEmpty()) {
                 targetInstanceIdentifier = trimmedName
             }
+            true
         }
     }
 

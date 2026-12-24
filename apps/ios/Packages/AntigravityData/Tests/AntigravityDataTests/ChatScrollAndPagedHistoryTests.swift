@@ -34,8 +34,10 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
     var binaryDeltaHandler: (@Sendable (String, Int) -> [CascadeStep])? = nil
     var syncStepsHandler: (@Sendable (String) throws -> [CascadeStep])? = nil
     var supportsNativeLiveChatStreamFlag: Bool = false
+    var isSummaryStreamHealthyFlag: Bool = false
     private let liveStreamLock = NSLock()
     private var startedLiveStreamIdsStorage: [String] = []
+    private var openedChatIdsStorage: [String] = []
 
     var startedLiveStreamIds: [String] {
         liveStreamLock.lock()
@@ -43,9 +45,16 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
         return startedLiveStreamIdsStorage
     }
 
+    var openedChatIds: [String] {
+        liveStreamLock.lock()
+        defer { liveStreamLock.unlock() }
+        return openedChatIdsStorage
+    }
+
     var engineName: String { "MockPagedHistoryEngine" }
     var hasActiveBackendClient: Bool { true }
     var supportsNativeLiveChatStream: Bool { supportsNativeLiveChatStreamFlag }
+    var isSummaryStreamHealthy: Bool { isSummaryStreamHealthyFlag }
 
     func connectDirectLan(
         endpointURLString: String,
@@ -151,6 +160,11 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
         requireRemoteRefresh: Bool
     ) async throws -> [CascadeStep] { [] }
 
+    func markChatOpened(cascadeId: String) {
+        liveStreamLock.lock()
+        openedChatIdsStorage.append(cascadeId)
+        liveStreamLock.unlock()
+    }
     func startLiveChatStream(cascadeId: String, isCloud: Bool, instanceUuidOverride: String?) {
         liveStreamLock.lock()
         startedLiveStreamIdsStorage.append(cascadeId)
@@ -2023,6 +2037,92 @@ struct ChatScrollAndPagedHistoryTests {
             return copy
         }
         #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: smallSummary, isCloud: false))
+    }
+
+    private static let smallIdleChatId = "11111111-1111-4111-8111-0000000000a1"
+    private static let largeIdleChatId = "11111111-1111-4111-8111-0000000000b2"
+
+    /// A relay store with two fully cached idle chats. The large one leaves its live stream off.
+    @MainActor
+    private func makeStoreWithCachedIdleChats(engine: PagedHistoryMockKmpEngine) -> AntigravitySessionStore {
+        let host = RemoteHostInstance(
+            instanceId: "demo-relay-host-02",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-relay-host-02")!,
+            isOnline: true
+        )
+        engine.supportsNativeLiveChatStreamFlag = true
+        engine.isSummaryStreamHealthyFlag = true
+        let store = AntigravitySessionStore(activeHost: host, kmpEngine: engine, createInitialRPCClient: false)
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.isVerificationMode = false
+        store.kmpSummaryStreamTask = Task { try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        let stepCounts = [Self.smallIdleChatId: 4, Self.largeIdleChatId: 300]
+        store.summaries = [Self.smallIdleChatId, Self.largeIdleChatId].map { cid in
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Idle chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo-repo",
+                status: .done,
+                stepCount: stepCounts[cid] ?? 0,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_000),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        }
+        for (cid, count) in stepCounts {
+            let steps = (0..<count).map { idx in
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: .plannerResponse,
+                    status: .done,
+                    plannerResponse: PlannerResponsePayload(response: "Reply #\(idx)")
+                )
+            }
+            store.stepsByCascadeId[cid] = steps
+            store.confirmedServerStepsByCascadeId[cid] = steps
+        }
+        return store
+    }
+
+    @Test("Opening a cached idle chat tells the shared code, also when its live stream stays off")
+    @MainActor
+    func openingCachedIdleChatReportsItWithoutALiveStream() async {
+        let engine = PagedHistoryMockKmpEngine()
+        let store = makeStoreWithCachedIdleChats(engine: engine)
+        defer { store.kmpSummaryStreamTask?.cancel() }
+
+        store.selectCascade(Self.smallIdleChatId)
+        await store.stepPollingTask?.value
+        #expect(engine.startedLiveStreamIds == [Self.smallIdleChatId])
+
+        store.selectCascade(Self.largeIdleChatId)
+        await store.stepPollingTask?.value
+        #expect(engine.startedLiveStreamIds == [Self.smallIdleChatId])
+        #expect(await engine.recorder.syncStepsCalls.isEmpty)
+        #expect(engine.openedChatIds == [Self.smallIdleChatId, Self.largeIdleChatId])
+    }
+
+    @Test("The sync of a chat the user has left does not start its live stream")
+    @MainActor
+    func supersededSyncLeavesTheLiveStreamAlone() async {
+        let engine = PagedHistoryMockKmpEngine()
+        let store = makeStoreWithCachedIdleChats(engine: engine)
+        defer { store.kmpSummaryStreamTask?.cancel() }
+
+        // The first sync has not run yet when the second chat opens.
+        store.selectCascade(Self.smallIdleChatId)
+        let supersededSync = store.stepPollingTask
+        store.selectCascade(Self.largeIdleChatId)
+        await supersededSync?.value
+        await store.stepPollingTask?.value
+
+        #expect(engine.startedLiveStreamIds.isEmpty)
+        #expect(engine.openedChatIds.last == Self.largeIdleChatId)
     }
 
     @Test("P0 absolute server stepIndex, disjoint intervals, and negative/bounded StreamAgentStateUpdates request bounds")

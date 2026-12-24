@@ -250,6 +250,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -586,6 +587,7 @@ fun CascadeChatScreen(
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit,
     onRetryLoadSteps: () -> Unit = {},
     sendScope: CoroutineScope? = null,
+    readingPlaceKeeper: ChatReadingPlaceKeeper? = null,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -813,7 +815,10 @@ fun CascadeChatScreen(
     )
     val permissionLabel = activePermissionPreset.localizedTitle(lang)
     val voiceController = rememberVoiceDictationController()
-    var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(true) }
+    // Set when a screen on top of this chat has closed: the list goes back to where the reader was.
+    val returnPlace = remember(activeCascadeId) { readingPlaceKeeper?.placeFor(activeCascadeId) }
+    var isReturningToPlace by remember(activeCascadeId) { mutableStateOf(returnPlace != null) }
+    var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(returnPlace == null) }
     LaunchedEffect(isAutoScrollPinnedToBottom) {
         chatScrollGate.setPinnedToBottom(isAutoScrollPinnedToBottom)
     }
@@ -925,7 +930,7 @@ fun CascadeChatScreen(
     var isFeedbackSheetOpen by remember { mutableStateOf(false) }
     var feedbackInitialTitle by remember { mutableStateOf<String?>(null) }
     val terminalExpansionOverrides = remember(activeCascadeId) {
-        androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+        returnPlace?.terminalExpansion ?: androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
     }
 
     LaunchedEffect(pendingWaitingStep?.waitingInteractionKey) {
@@ -1513,7 +1518,7 @@ fun CascadeChatScreen(
     // items, so windowing, paging, anchors and rows agree. Each turn's fold is kept: a streaming tick only works on the
     // turn that changed, and turns far above the first screen fold on a background thread.
     val turnFoldSession = remember(activeCascadeId) {
-        ChatTurnFoldSession(
+        returnPlace?.turnFoldSession ?: ChatTurnFoldSession(
             syncItemBudget = if (coordinator.isVerificationMode) {
                 Int.MAX_VALUE
             } else {
@@ -2572,9 +2577,9 @@ fun CascadeChatScreen(
             }
         },
     ) { innerPadding ->
-        var anchoredTopItemId by remember(activeCascadeId) { mutableStateOf<String?>(null) }
-        var anchoredHiddenPrefixCount by remember(activeCascadeId) { mutableIntStateOf(0) }
-        var lastTotalDisplayItemCount by remember(activeCascadeId) { mutableIntStateOf(0) }
+        var anchoredTopItemId by remember(activeCascadeId) { mutableStateOf(returnPlace?.topItemId) }
+        var anchoredHiddenPrefixCount by remember(activeCascadeId) { mutableIntStateOf(returnPlace?.hiddenPrefixCount ?: 0) }
+        var lastTotalDisplayItemCount by remember(activeCascadeId) { mutableIntStateOf(returnPlace?.totalItemCount ?: 0) }
         var isPreparingLocalBatch by remember(activeCascadeId) { mutableStateOf(false) }
         var localExpandStartedAtMs by remember(activeCascadeId) { mutableStateOf<Long?>(null) }
         var isLocalExpandDelayElapsed by remember(activeCascadeId) { mutableStateOf(false) }
@@ -2624,7 +2629,9 @@ fun CascadeChatScreen(
         }
         val runningTaskCount = maxOf(summaryBgTaskCount, probedRunningTaskCount)
         var hasExploredHistoryInSession by remember(activeCascadeId) { mutableStateOf(false) }
-        var boundedWindowFirstVisibleDisplayIndex by remember(activeCascadeId) { mutableIntStateOf(0) }
+        var boundedWindowFirstVisibleDisplayIndex by remember(activeCascadeId) {
+            mutableIntStateOf(returnPlace?.windowDisplayIndex ?: 0)
+        }
         var confirmedStepTrackState by remember(activeCascadeId) { mutableStateOf(ConfirmedStepTrackState()) }
         var manualDataVersionOffset by remember(activeCascadeId) { mutableLongStateOf(0L) }
         val conversationDataVersion = confirmedStepTrackState.dataVersion + manualDataVersionOffset
@@ -4162,7 +4169,10 @@ fun CascadeChatScreen(
                     }
                 }
             } else {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = returnPlace?.listIndex ?: 0,
+                    initialFirstVisibleItemScrollOffset = returnPlace?.listOffsetPx ?: 0,
+                )
                 var isChatListScrollingForMedia by remember(activeCascadeId, listState) { mutableStateOf(false) }
                 LaunchedEffect(activeCascadeId, listState) {
                     snapshotFlow { listState.isScrollInProgress }
@@ -4559,12 +4569,18 @@ fun CascadeChatScreen(
 
                 LaunchedEffect(activeCascadeId, listState) {
                     snapshotFlow {
-                        Triple(
-                            isContentOccludedBelowComposer,
-                            listState.isScrollInProgress,
-                            isUserDragging,
-                        )
+                        // Until the list is back at the reader's place it says nothing about what they want.
+                        if (isReturningToPlace) {
+                            null
+                        } else {
+                            Triple(
+                                isContentOccludedBelowComposer,
+                                listState.isScrollInProgress,
+                                isUserDragging,
+                            )
+                        }
                     }
+                        .filterNotNull()
                         .distinctUntilChanged()
                         .collect { (occluded, scrolling, dragging) ->
                             val decision = resolveNextAutoScrollPinnedState(
@@ -4917,9 +4933,39 @@ fun CascadeChatScreen(
                     }
                 }
 
-                var unreadTailMessageCount by remember(activeCascadeId) { mutableIntStateOf(0) }
+                var unreadTailMessageCount by remember(activeCascadeId) { mutableIntStateOf(returnPlace?.unreadCount ?: 0) }
                 val previousUnreadTrackingStepsBox = remember(activeCascadeId) {
-                    arrayOf<List<CascadeStep>>(chatState.activeSteps)
+                    arrayOf<List<CascadeStep>>(returnPlace?.seenSteps ?: chatState.activeSteps)
+                }
+                DisposableEffect(readingPlaceKeeper, activeCascadeId, listState) {
+                    val detach = readingPlaceKeeper?.attach {
+                        val anchor = if (isAutoScrollPinnedToBottom) {
+                            null
+                        } else {
+                            captureCommitTimeAnchor(
+                                visibleItems = listState.visibleItemSnapshots(),
+                                renderedRowIdSet = latestRenderedRowIdSet,
+                                monotonicNowMs = SystemClock.elapsedRealtime(),
+                            )
+                        }
+                        anchor?.let {
+                            ChatReadingPlace(
+                                cascadeId = activeCascadeId,
+                                anchor = it,
+                                listIndex = listState.firstVisibleItemIndex,
+                                listOffsetPx = listState.firstVisibleItemScrollOffset,
+                                topItemId = anchoredTopItemId,
+                                hiddenPrefixCount = anchoredHiddenPrefixCount,
+                                totalItemCount = lastTotalDisplayItemCount,
+                                windowDisplayIndex = boundedWindowFirstVisibleDisplayIndex,
+                                seenSteps = previousUnreadTrackingStepsBox[0],
+                                unreadCount = unreadTailMessageCount,
+                                turnFoldSession = turnFoldSession,
+                                terminalExpansion = terminalExpansionOverrides,
+                            )
+                        }
+                    }
+                    onDispose { detach?.invoke() }
                 }
                 LaunchedEffect(activeCascadeId, chatState.activeSteps, isAutoScrollPinnedToBottom) {
                     if (isAutoScrollPinnedToBottom) {
@@ -4980,6 +5026,18 @@ fun CascadeChatScreen(
                     anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
                     lastTotalDisplayItemCount = displayItems.size
 
+                    if (isReturningToPlace && returnPlace != null && renderedRows.isNotEmpty()) {
+                        programmaticScrollDepth += 1
+                        try {
+                            // Rows can have come or gone while the other screen was open, so go by the row and not by its number.
+                            listState.returnTo(returnPlace.anchor, renderedRowIds)
+                        } finally {
+                            programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
+                            viewportScrollTracker.markLayoutCompensationApplied()
+                        }
+                        isReturningToPlace = false
+                    }
+
                     if (!coordinator.isVerificationMode && renderedRows.isNotEmpty()) {
                         val isInitialAnchor = anchoredCascadeId != activeCascadeId
                         if (shouldSnapListToBottomOnTailFollow(
@@ -5035,7 +5093,7 @@ fun CascadeChatScreen(
                     hasRenderedRows = renderedRows.isNotEmpty(),
                 )
                 LaunchedEffect(activeCascadeId, opensAtInlineDemoApproval) {
-                    if (opensAtInlineDemoApproval) snapListToBottom(maxPasses = 4, requiredSettledFrames = 2)
+                    if (opensAtInlineDemoApproval && returnPlace == null) snapListToBottom(maxPasses = 4, requiredSettledFrames = 2)
                 }
 
                 // Manual sentinel tap triggers explicit local expansion via the same prepare/commit path.

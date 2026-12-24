@@ -53,7 +53,7 @@ private enum WatchComplicationStyle {
 // MARK: - Shared Timeline Entry
 
 public struct WatchComplicationEntry: TimelineEntry {
-    public static let staleThresholdSeconds: TimeInterval = 600
+    public static let staleThresholdSeconds: TimeInterval = WatchComplicationReloadPlan.staleAfter
     public static let deterministicFixtureEpoch: TimeInterval = 1_760_000_000
 
     public let date: Date
@@ -197,14 +197,54 @@ public struct WatchComplicationProvider: TimelineProvider {
         )
         // Schedule a stale transition entry right when an active snapshot crosses staleThresholdSeconds.
         var entries = [entry]
-        if let snapshot, !entry.isStale, (entry.waitingCount > 0 || !entry.runningSessions.isEmpty) {
+        let hasActiveWork = entry.waitingCount > 0 || !entry.runningSessions.isEmpty
+        if let snapshot, !entry.isStale, hasActiveWork {
             let staleAt = snapshot.generatedAt.addingTimeInterval(WatchComplicationEntry.staleThresholdSeconds)
             if staleAt > now {
                 entries.append(WatchComplicationEntry(date: staleAt, snapshot: snapshot, isPreview: false))
             }
         }
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: now) ?? now.addingTimeInterval(900)
-        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+        // Status updates are push-driven by `WatchAppStore` (`WidgetCenter.reloadTimelines(ofKind:)`).
+        // Only schedule periodic background wakeups when displaying an offline relative-age label
+        // so idle/ready/done complications never wake the widget extension every 15 minutes 24/7.
+        let policy: TimelineReloadPolicy
+        if entry.isHostOffline || entry.isPhoneNoNetwork {
+            let elapsed = snapshot.map { max(0, now.timeIntervalSince($0.generatedAt)) } ?? 0
+            let minutes = elapsed >= 3600 ? 60 : 30
+            let nextRefresh = Calendar.current.date(byAdding: .minute, value: minutes, to: now)
+                ?? now.addingTimeInterval(TimeInterval(minutes * 60))
+            policy = .after(nextRefresh)
+        } else {
+            policy = .never
+        }
+        completion(Timeline(entries: entries, policy: policy))
+    }
+}
+
+/// Push-driven zero-timer provider for the static `PocketIonVoiceComplication` shortcut.
+/// Never schedules periodic wakeups; `WatchAppStore` reloads this kind only when host pairing flips.
+public struct WatchVoiceComplicationProvider: TimelineProvider {
+    public init() {}
+
+    public func placeholder(in context: Context) -> WatchComplicationEntry {
+        WatchComplicationEntry(
+            date: Date(),
+            snapshot: WatchVerificationFixtures.makeSnapshot(for: .sessions),
+            isPreview: true
+        )
+    }
+
+    public func getSnapshot(in context: Context, completion: @escaping (WatchComplicationEntry) -> Void) {
+        let snap: WatchCompanionSnapshot? = context.isPreview
+            ? WatchVerificationFixtures.makeSnapshot(for: .sessions)
+            : WatchComplicationSnapshotStore.load()
+        completion(WatchComplicationEntry(date: Date(), snapshot: snap, isPreview: context.isPreview))
+    }
+
+    public func getTimeline(in context: Context, completion: @escaping (Timeline<WatchComplicationEntry>) -> Void) {
+        let snapshot = WatchComplicationSnapshotStore.load()
+        let entry = WatchComplicationEntry(date: Date(), snapshot: snapshot, isPreview: false)
+        completion(Timeline(entries: [entry], policy: .never))
     }
 }
 
@@ -216,7 +256,7 @@ public struct PocketIonVoiceComplication: Widget {
     public init() {}
 
     public var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: WatchComplicationProvider()) { entry in
+        StaticConfiguration(kind: Self.kind, provider: WatchVoiceComplicationProvider()) { entry in
             VoiceComplicationView()
                 .widgetURL(entry.voiceDeepLink)
                 .containerBackground(.clear, for: .widget)

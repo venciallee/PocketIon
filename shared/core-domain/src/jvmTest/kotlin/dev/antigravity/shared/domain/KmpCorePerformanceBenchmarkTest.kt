@@ -14,9 +14,10 @@ import kotlin.test.assertTrue
  * Deterministic KMP core micro-benchmarks covering S6 (Markdown streaming/rich parsing)
  * and S7 (605-step binary Protobuf decoding & 100-summary sync diff/sort).
  *
- * Runs as a fast 1-iteration sanity check during regular `jvmTest` (~50 ms), and executes
- * multi-iteration P50/P95 measurements emitting `PERF_METRIC` JSON lines when invoked with
- * `-Dpocketion.perf.run=true` (e.g. `./scripts/verify.py --suite perf` or release workflows).
+ * Regular `jvmTest` runs a quick check: the median of a few samples against the ceilings, because the
+ * first sample in a cold JVM measures class loading and one busy moment on the machine can spoil any
+ * single sample. With `-Dpocketion.perf.run=true` (e.g. `./scripts/verify.py --suite perf` or release
+ * workflows) it takes more samples, judges their P95 and also applies the strict limits when asked to.
  */
 class KmpCorePerformanceBenchmarkTest {
 
@@ -34,7 +35,7 @@ class KmpCorePerformanceBenchmarkTest {
         assertEquals(CortexStepType.USER_INPUT, warmupSteps.first().type)
         assertEquals(CortexStepType.PLANNER_RESPONSE, warmupSteps[603].type)
 
-        val iterations = if (fullPerfMode) 15 else 1
+        val iterations = if (fullPerfMode) 15 else QUICK_ITERATIONS
         val samplesMs = measureSamplesMs(iterations) {
             val decoded = ProtobufStepCodec.decodeStepsResponse(payload, cascadeId = "perf-cas-605")
             assertEquals(605, decoded.size)
@@ -48,7 +49,7 @@ class KmpCorePerformanceBenchmarkTest {
             p95Ms = p95,
             iterations = iterations,
         )
-        assertTrue(p95 < 150.0, "605-step Protobuf decode P95 exceeded catastrophic ceiling (150ms): $p95 ms")
+        assertBelowCeiling("605-step Protobuf decode", ceilingMs = 150.0, p50Ms = p50, p95Ms = p95)
         if (strictMode) {
             assertTrue(p95 <= 25.0, "605-step Protobuf decode P95 exceeded strict SLO (25ms): $p95 ms")
         }
@@ -63,7 +64,7 @@ class KmpCorePerformanceBenchmarkTest {
         val warmupBlocks = AntigravityMarkdownParser.parse(richDoc)
         assertTrue(warmupBlocks.size >= 40)
 
-        val iterations = if (fullPerfMode) 15 else 1
+        val iterations = if (fullPerfMode) 15 else QUICK_ITERATIONS
         val fullParseSamples = measureSamplesMs(iterations) {
             val blocks = AntigravityMarkdownParser.parse(richDoc)
             assertTrue(blocks.isNotEmpty())
@@ -77,7 +78,7 @@ class KmpCorePerformanceBenchmarkTest {
             p95Ms = fullP95,
             iterations = iterations,
         )
-        assertTrue(fullP95 < 60.0, "20KB Markdown parse P95 exceeded catastrophic ceiling (60ms): $fullP95 ms")
+        assertBelowCeiling("20KB Markdown parse", ceilingMs = 60.0, p50Ms = fullP50, p95Ms = fullP95)
         if (strictMode) {
             assertTrue(fullP95 <= 8.0, "20KB Markdown parse P95 exceeded strict SLO (8ms): $fullP95 ms")
         }
@@ -89,7 +90,7 @@ class KmpCorePerformanceBenchmarkTest {
             val end = ((streamTarget.length * step) / frames).coerceAtMost(streamTarget.length)
             streamTarget.substring(0, end)
         }
-        val streamIterations = if (fullPerfMode) 5 else 1
+        val streamIterations = if (fullPerfMode) 5 else QUICK_STREAM_ITERATIONS
         val streamTotals = measureSamplesMs(streamIterations) {
             var totalBlocks = 0
             for (prefix in prefixes) {
@@ -106,10 +107,7 @@ class KmpCorePerformanceBenchmarkTest {
             p95Ms = streamP95,
             iterations = streamIterations,
         )
-        assertTrue(
-            streamP95 < 600.0,
-            "30-frame streaming Markdown total exceeded catastrophic ceiling (600ms): $streamP95 ms",
-        )
+        assertBelowCeiling("30-frame streaming Markdown total", ceilingMs = 600.0, p50Ms = streamP50, p95Ms = streamP95)
         if (strictMode) {
             assertTrue(
                 streamP95 <= 80.0,
@@ -121,7 +119,7 @@ class KmpCorePerformanceBenchmarkTest {
     @Test
     fun benchmarkSummarySortAndProjectGrouping100Items() {
         val summaries = buildSynthetic100Summaries()
-        val iterations = if (fullPerfMode) 30 else 1
+        val iterations = if (fullPerfMode) 30 else QUICK_ITERATIONS
         val samples = measureSamplesMs(iterations) {
             val grouped = summaries
                 .sortedWith(
@@ -141,7 +139,7 @@ class KmpCorePerformanceBenchmarkTest {
             p95Ms = p95,
             iterations = iterations,
         )
-        assertTrue(p95 < 30.0, "100-summary sort/group P95 exceeded ceiling (30ms): $p95 ms")
+        assertBelowCeiling("100-summary sort/group", ceilingMs = 30.0, p50Ms = p50, p95Ms = p95)
         if (strictMode) {
             assertTrue(p95 <= 3.0, "100-summary sort/group P95 exceeded strict SLO (3ms): $p95 ms")
         }
@@ -215,6 +213,12 @@ class KmpCorePerformanceBenchmarkTest {
             )
         }
 
+    /** Judges the P95 in full performance mode, and the median of the quick samples otherwise. */
+    private fun assertBelowCeiling(name: String, ceilingMs: Double, p50Ms: Double, p95Ms: Double) {
+        val (label, value) = if (fullPerfMode) "P95" to p95Ms else "median" to p50Ms
+        assertTrue(value < ceilingMs, "$name $label exceeded ceiling ($ceilingMs ms): $value ms")
+    }
+
     private inline fun measureSamplesMs(iterations: Int, block: () -> Unit): List<Double> {
         val samples = ArrayList<Double>(iterations)
         repeat(iterations) {
@@ -247,5 +251,10 @@ class KmpCorePerformanceBenchmarkTest {
             append(""""unit":"ms","iterations":$iterations}""")
         }
         println(line)
+    }
+
+    private companion object {
+        const val QUICK_ITERATIONS = 9
+        const val QUICK_STREAM_ITERATIONS = 5
     }
 }

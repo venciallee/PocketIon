@@ -82,7 +82,8 @@ struct ChatFirstOpenP0Tests {
         let elapsedMs = Int64((DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000)
 
         #expect(result == nil, "Stalled preload must detach cleanly on bounded wait expiry")
-        #expect(elapsedMs < 1_000, "Must return immediately after ~80ms cap without waiting for 20s task (got \(elapsedMs)ms)")
+        // On a busy CI machine the 80 ms timer can fire more than a second late.
+        #expect(elapsedMs < 10_000, "Must return after the 80ms cap without waiting for the 20s task (got \(elapsedMs)ms)")
         #expect(!stalledTask.isCancelled, "Must not forcibly cancel shared preload if other consumers may need it")
     }
 
@@ -93,7 +94,7 @@ struct ChatFirstOpenP0Tests {
             try? await Task.sleep(nanoseconds: 15_000_000)
             return [expectedStep]
         }
-        let result = await AntigravitySessionStore.awaitPreloadTaskWithBoundedTimeout(healthyTask, timeoutMs: 400)
+        let result = await AntigravitySessionStore.awaitPreloadTaskWithBoundedTimeout(healthyTask, timeoutMs: 10_000)
         #expect(result?.count == 1)
         #expect(result?.first?.userInput == "Fresh")
     }

@@ -1215,8 +1215,8 @@ public struct StepInlineApprovalCardView: View {
                         .accessibilityHidden(true)
                     Text(
                         lang.t(
-                            "Submission failed: \(failure). Please try again.",
-                            "刚才提交失败：\(failure)，请重试"
+                            ApprovalFailureNotice.english(failure),
+                            ApprovalFailureNotice.chinese(failure)
                         )
                     )
                     .pocketIonFont(.footnote, maxPointSize: 15)

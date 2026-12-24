@@ -2,6 +2,10 @@ package dev.antigravity.shared.markdown
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.measureTime
 
 /**
  * Blocks and inline styles nest eight deep. Below that their marks go and their content stays, so no reply can use up the
@@ -128,5 +132,29 @@ class MarkdownNestingLimitTest {
         assertEquals(listOf("p a", "p <details open"), outline("a\n\n<details open"))
         assertEquals(listOf("p a", "p <blockquote"), outline("a\n\n<blockquote"))
         assertEquals(listOf("fold Details (p b)"), outline("<details\n  open>\nb\n</details>"))
+    }
+
+    @Test
+    fun cardsInATextKeepTheirOrder() {
+        val open = "<agent-embed src=\"a\">"
+        val closed = "$open x </AGENT-embed>"
+        val short = "<agent-embed src=\"a\"/>"
+        assertEquals(listOf("p a", "other", "p b", "other", "p c", "other", "p d"), outline("a $short b $closed c $open d"))
+        assertEquals(listOf("p a", "other", "p b"), outline("a $open $short $closed b"))
+    }
+
+    @Test
+    fun manyCardsInATextStayLinear() {
+        for (card in listOf("<agent-embed src=\"a\"/>", "<agent-embed src=\"a\">", "<agent-embed src=\"a\"></agent-embed>")) {
+            fun time(count: Int): Duration {
+                val markdown = "text " + card.repeat(count)
+                return measureTime { assertEquals(count + 1, AntigravityMarkdownParser.parse(markdown).size) }
+            }
+            time(2_000)
+            val small = time(2_000)
+            val large = time(8_000)
+            // Four times the text: about four times the time. Sixteen would be quadratic.
+            assertTrue(large < maxOf(small, 5.milliseconds) * 10, "$card: $small, then $large")
+        }
     }
 }

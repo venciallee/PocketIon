@@ -174,14 +174,28 @@ public enum WatchComplicationSnapshotStore {
         suiteName: String = SharedAppGroupBridge.appGroupSuiteName
     ) {
         guard let data = WatchConnectivityCodec.encodeSnapshot(snapshot) else { return }
+        saveEncoded(data, suiteName: suiteName)
+    }
+
+    /// Persists pre-encoded snapshot bytes once, avoiding redundant JSON re-encoding and
+    /// duplicate `UserDefaults` writes when the shared App Group file container is available.
+    @discardableResult
+    public static func saveEncoded(
+        _ data: Data,
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName
+    ) -> Bool {
         if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
             let fileURL = groupURL.appendingPathComponent("\(snapshotDefaultsKey).json")
-            try? data.write(to: fileURL, options: .atomic)
+            if (try? data.write(to: fileURL, options: .atomic)) != nil {
+                return true
+            }
         }
         if let suiteDefaults = UserDefaults(suiteName: suiteName) {
             suiteDefaults.set(data, forKey: snapshotDefaultsKey)
+            return true
         }
         UserDefaults.standard.set(data, forKey: snapshotDefaultsKey)
+        return true
     }
 
     public static func load(

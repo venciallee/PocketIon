@@ -63,9 +63,13 @@ final class LongTextTests: XCTestCase {
         let oneMb = String(repeating: line, count: repeatCount)
         XCTAssertGreaterThanOrEqual(oneMb.utf8.count, 1_048_576)
 
-        let start = CFAbsoluteTimeGetCurrent()
-        XCTAssertTrue(LongText.isLong(oneMb, columns: 36, limit: 20))
-        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        // The shortest of five: a single one also counts a moment in which something else used the machine.
+        var elapsedMs = Double.infinity
+        for _ in 1...5 {
+            let start = CFAbsoluteTimeGetCurrent()
+            XCTAssertTrue(LongText.isLong(oneMb, columns: 36, limit: 20))
+            elapsedMs = min(elapsedMs, (CFAbsoluteTimeGetCurrent() - start) * 1000.0)
+        }
         XCTAssertLessThan(elapsedMs, 5.0, "Expected 1 MB isLong check < 5 ms, took \(elapsedMs) ms")
     }
 

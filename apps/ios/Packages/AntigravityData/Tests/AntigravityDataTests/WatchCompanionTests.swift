@@ -2656,6 +2656,222 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertFalse(store.isLiveBackendConnected)
         XCTAssertTrue(store.summaryPollingTask == nil, "Suspended background Watch sync must not start foreground offline recovery loop")
     }
+
+    // MARK: - Battery & Sync Efficiency Guardrails (Watch Background Throttling, Complications & Live Activity Dedup)
+
+    func testWatchSyncDeliveryPolicySkipsStreamingChurnAndDoubleContextWrites() {
+        let base = WatchVerificationFixtures.makeSnapshot(for: .sessions)
+        let now = Date(timeIntervalSince1970: 1_760_001_000)
+
+        // 1. Streaming chat text mutation while Watch is NOT reachable must NOT wake Watch via applicationContext.
+        var streamed = base
+        if !streamed.sessions.isEmpty {
+            streamed.sessions[0].recentMessages.append(
+                WatchChatBubbleItem(id: "stream-chunk-1", isUser: false, text: "Streaming token delta...")
+            )
+        }
+        XCTAssertTrue(base.backgroundContextEquals(streamed))
+        let bgStreamingDecision = WatchSyncDeliveryPolicy.decide(
+            snapshot: streamed,
+            lastLiveSnapshot: nil,
+            lastContextSnapshot: base,
+            lastContextDispatchedAt: now.addingTimeInterval(-1),
+            now: now,
+            isReachable: false,
+            isWatchAppInstalled: true,
+            suppressLiveMessage: false,
+            immediate: false,
+            force: false
+        )
+        XCTAssertFalse(bgStreamingDecision.shouldSendLiveMessage)
+        XCTAssertFalse(bgStreamingDecision.shouldUpdateApplicationContext)
+
+        // 2. Non-urgent step progress tick while Watch is NOT reachable is throttled until backgroundContextMinInterval (30s).
+        var stepped = base
+        if streamed.sessions.count > 1 {
+            stepped.sessions[1].currentStepIndex += 1
+        }
+        let throttledStepDecision = WatchSyncDeliveryPolicy.decide(
+            snapshot: stepped,
+            lastLiveSnapshot: nil,
+            lastContextSnapshot: base,
+            lastContextDispatchedAt: now.addingTimeInterval(-5),
+            now: now,
+            isReachable: false,
+            isWatchAppInstalled: true,
+            suppressLiveMessage: false,
+            immediate: false,
+            force: false
+        )
+        XCTAssertFalse(throttledStepDecision.shouldUpdateApplicationContext)
+
+        let allowedAfterWindow = WatchSyncDeliveryPolicy.decide(
+            snapshot: stepped,
+            lastLiveSnapshot: nil,
+            lastContextSnapshot: base,
+            lastContextDispatchedAt: now.addingTimeInterval(-WatchSyncDeliveryPolicy.backgroundContextMinInterval),
+            now: now,
+            isReachable: false,
+            isWatchAppInstalled: true,
+            suppressLiveMessage: false,
+            immediate: false,
+            force: false
+        )
+        XCTAssertTrue(allowedAfterWindow.shouldUpdateApplicationContext)
+
+        // 3. Urgent state transition (approval cleared or host offline) flushes immediately even inside the 30s window.
+        var approvalCleared = base
+        approvalCleared.activeApproval = nil
+        if !approvalCleared.sessions.isEmpty {
+            approvalCleared.sessions[0].status = .done
+            approvalCleared.sessions[0].pendingApproval = nil
+        }
+        XCTAssertTrue(approvalCleared.hasUrgentBackgroundTransition(from: base))
+        let urgentDecision = WatchSyncDeliveryPolicy.decide(
+            snapshot: approvalCleared,
+            lastLiveSnapshot: nil,
+            lastContextSnapshot: base,
+            lastContextDispatchedAt: now.addingTimeInterval(-2),
+            now: now,
+            isReachable: false,
+            isWatchAppInstalled: true,
+            suppressLiveMessage: false,
+            immediate: false,
+            force: false
+        )
+        XCTAssertTrue(urgentDecision.shouldUpdateApplicationContext)
+
+        // 4. When Watch IS reachable, deliver ONLY via live sendMessage — never double-write updateApplicationContext.
+        let liveDecision = WatchSyncDeliveryPolicy.decide(
+            snapshot: streamed,
+            lastLiveSnapshot: base,
+            lastContextSnapshot: base,
+            lastContextDispatchedAt: now.addingTimeInterval(-120),
+            now: now,
+            isReachable: true,
+            isWatchAppInstalled: true,
+            suppressLiveMessage: false,
+            immediate: false,
+            force: false
+        )
+        XCTAssertTrue(liveDecision.shouldSendLiveMessage)
+        XCTAssertFalse(liveDecision.shouldUpdateApplicationContext)
+
+        // 5. When replyHandler already delivers the snapshot (suppressLiveMessage == true), do not send duplicate context.
+        let replyDecision = WatchSyncDeliveryPolicy.decide(
+            snapshot: streamed,
+            lastLiveSnapshot: base,
+            lastContextSnapshot: base,
+            lastContextDispatchedAt: now.addingTimeInterval(-120),
+            now: now,
+            isReachable: true,
+            isWatchAppInstalled: true,
+            suppressLiveMessage: true,
+            immediate: true,
+            force: true
+        )
+        XCTAssertFalse(replyDecision.shouldSendLiveMessage)
+        XCTAssertFalse(replyDecision.shouldUpdateApplicationContext)
+    }
+
+    func testComplicationContentSignatureIgnoresChatChurnAndDetectsDisplayChanges() throws {
+        let base = WatchVerificationFixtures.makeSnapshot(for: .sessions)
+
+        var chatOnly = base
+        chatOnly.sessions[0].recentMessages.append(
+            WatchChatBubbleItem(id: "m-extra", isUser: false, text: "More details in chat")
+        )
+        chatOnly.sessions[0].artifactSummary = nil
+        chatOnly.sessions[0].changes = nil
+        XCTAssertEqual(base.complicationContentSignature, chatOnly.complicationContentSignature)
+
+        var hostOffline = base
+        hostOffline.activeDeviceOnline = false
+        XCTAssertNotEqual(base.complicationContentSignature, hostOffline.complicationContentSignature)
+
+        var approvalChanged = base
+        approvalChanged.activeApproval = nil
+        approvalChanged.sessions[0].status = .running
+        approvalChanged.sessions[0].pendingApproval = nil
+        XCTAssertNotEqual(base.complicationContentSignature, approvalChanged.complicationContentSignature)
+
+        // Verify single-encode persistence round-trip.
+        let encoded = try XCTUnwrap(WatchConnectivityCodec.encodeSnapshot(base))
+        XCTAssertTrue(WatchComplicationSnapshotStore.saveEncoded(encoded))
+        let loaded = try XCTUnwrap(WatchComplicationSnapshotStore.load())
+        XCTAssertEqual(loaded.activeDeviceName, base.activeDeviceName)
+        XCTAssertEqual(loaded.sessions.count, base.sessions.count)
+    }
+
+    @MainActor
+    func testBackgroundProjectorPreloadZeroOmitsHeavyDetailsWhilePreservingApprovals() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let bgSnapshot = WatchCompanionProjector.project(from: store, preloadDetailCount: 0)
+
+        XCTAssertFalse(bgSnapshot.sessions.isEmpty)
+        XCTAssertNotNil(bgSnapshot.activeApproval)
+        for session in bgSnapshot.sessions {
+            XCTAssertTrue(session.recentMessages.isEmpty, "Background context should omit heavy chat messages")
+            XCTAssertNil(session.artifactSummary, "Background context should omit artifact summaries")
+            XCTAssertNil(session.changes, "Background context should omit file diff trees")
+            XCTAssertFalse(session.hasHydratedDetails)
+        }
+    }
+
+    func testLiveActivitySemanticBroadcastEqualsIgnoresVolatileClockFields() {
+        let now = Date(timeIntervalSince1970: 1_760_002_000)
+        let first = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 3,
+            totalSteps: 7,
+            activeToolAction: "Running tests",
+            elapsedSeconds: 120,
+            runningTaskCount: 1,
+            waitingTaskCount: 0,
+            startedAt: now.addingTimeInterval(-120),
+            focusTitle: "Rate limiter",
+            focusCascadeId: "cas-1",
+            topAgents: [
+                AntigravityActivityAttributes.AgentSummaryItem(
+                    id: "cas-1",
+                    title: "Rate limiter",
+                    subtitle: "MacBook Pro · 3 of 7 done",
+                    phase: .running,
+                    trailingLabel: "2:00",
+                    startedAt: now.addingTimeInterval(-120),
+                    shownAt: now
+                )
+            ],
+            shownAt: now
+        )
+        var sixSecondsLater = first
+        sixSecondsLater.elapsedSeconds = 126
+        sixSecondsLater.shownAt = now.addingTimeInterval(6)
+        sixSecondsLater.topAgents?[0].trailingLabel = "2:06"
+        sixSecondsLater.topAgents?[0].shownAt = now.addingTimeInterval(6)
+
+        XCTAssertTrue(first.semanticBroadcastEquals(sixSecondsLater))
+
+        // A card that is paused later shows the time its clocks had reached, not that of the last update.
+        let paused = first.stoppingClocks(at: now.addingTimeInterval(30))
+        XCTAssertEqual(paused.topAgents?[0].trailingLabel, "2:30")
+        XCTAssertEqual(paused.elapsedSeconds, 150)
+
+        // Without a start time the row's clock is plain text, which only moves when an update is sent.
+        var plainText = first
+        plainText.topAgents?[0].startedAt = nil
+        var plainTextLater = sixSecondsLater
+        plainTextLater.topAgents?[0].startedAt = nil
+        XCTAssertFalse(plainText.semanticBroadcastEquals(plainTextLater))
+
+        var stepAdvanced = sixSecondsLater
+        stepAdvanced.currentStepIndex = 4
+        XCTAssertFalse(first.semanticBroadcastEquals(stepAdvanced))
+
+        var actionChanged = sixSecondsLater
+        actionChanged.activeToolAction = "Formatting diff"
+        XCTAssertFalse(first.semanticBroadcastEquals(actionChanged))
+    }
 }
 
 private actor WatchSyncTestKmpEngineDouble: AntigravityKmpEnginePort {

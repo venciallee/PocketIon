@@ -26,11 +26,17 @@ public struct WatchChatStreamView: View {
             }
         }
         .onAppear {
-            store.requestRefreshFromPhone(
-                userInitiated: false,
-                allowColdWakeRetry: false,
-                focusCascadeId: cascadeId
-            )
+            let needsFreshTail = resolvedSession == nil
+                || resolvedSession?.status == .running
+                || resolvedSession?.status == .waitingApproval
+                || Date().timeIntervalSince(store.lastSnapshotAppliedAt) >= 5.0
+            if needsFreshTail {
+                store.requestRefreshFromPhone(
+                    userInitiated: false,
+                    allowColdWakeRetry: false,
+                    focusCascadeId: cascadeId
+                )
+            }
         }
     }
 

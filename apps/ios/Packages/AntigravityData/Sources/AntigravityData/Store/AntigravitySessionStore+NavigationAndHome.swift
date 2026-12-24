@@ -4014,6 +4014,7 @@ extension AntigravitySessionStore {
             flushPendingStepsPersistence(for: activeCascadeId)
         }
         activeCascadeId = cascadeId
+        kmpEngine?.markChatOpened(cascadeId: cascadeId)
         isAutoScrollPinnedToBottom = true
         openTurnFold(for: cascadeId)
         if (stepsByCascadeId[cascadeId] ?? []).isEmpty,
