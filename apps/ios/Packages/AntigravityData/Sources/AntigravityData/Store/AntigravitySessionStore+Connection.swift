@@ -1649,7 +1649,7 @@ extension AntigravitySessionStore {
             }
             isCloudReauthRequired = true
             // Preserve `accounts.google.com` SSO cookies in WebKit so re-sign-in is 1-tap or silent
-            // (users still have the explicit "Reset Cookies" button inside the sign-in sheet).
+            // (users still have the explicit "Use another account" inside the sign-in sheet).
             shouldClearCookiesOnNextCloudReauth = false
             let errMsg = "Google session unauthorized: please sign in again. (\(reason))"
             if isRestoringSavedSession {
