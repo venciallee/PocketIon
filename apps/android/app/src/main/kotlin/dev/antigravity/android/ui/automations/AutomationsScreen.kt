@@ -368,7 +368,7 @@ fun AutomationsScreen(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(start = spacing.s16, end = spacing.s16, top = spacing.s8, bottom = spacing.s32),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s20),
+                    verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                 ) {
                     if (showsFilters) {
                         AutomationFilterStrip(
@@ -631,7 +631,7 @@ internal fun AutomationsEmptyState(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("automations-empty-card"),
-            shape = RoundedCornerShape(style.radii.xl20),
+            shape = RoundedCornerShape(style.radii.card),
             color = colors.surfaceElevated,
         ) {
             Column(
@@ -1353,7 +1353,7 @@ fun AutomationDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("automation-prompt-card"),
-                    shape = RoundedCornerShape(radii.xl20),
+                    shape = RoundedCornerShape(radii.card),
                     color = colors.surfaceElevated,
                 ) {
                     Text(

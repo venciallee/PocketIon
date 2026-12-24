@@ -465,7 +465,7 @@ fun SettingsAndCustomizationsScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = spacing.s16)
                             .padding(top = spacing.s8, bottom = spacing.s24),
-                        verticalArrangement = Arrangement.spacedBy(spacing.s20),
+                        verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                     ) {
                         if (showRecoveryBanner) {
                             val bannerTone = when {

@@ -935,7 +935,7 @@ fun OpenSourceLicensesScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = spacing.s12)
                     .padding(top = spacing.s8, bottom = spacing.s28),
-                verticalArrangement = Arrangement.spacedBy(spacing.s16),
+                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
             ) {
                 Text(
                     text = tr(
