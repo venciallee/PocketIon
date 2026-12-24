@@ -214,6 +214,18 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| SignIn | iPhone | Android | Name |
+|---|---|---|---|
+| The mark on the cover, its ring across | 56 | 56 | `SignIn.mark` |
+| The mark and its words sit this much above the middle | 65 | 65 | `SignIn.higher` |
+| From the mark to the words, from the words to a button | 20 | 20 | `SignIn.underMark` |
+| Between the two lines | 4 | 4 | `SignIn.words` |
+| Words to the sides of the screen | 32 | 32 | `SignIn.sides` |
+| The note and the code, from the bottom edge | 50 | 50 | `SignIn.bottom` |
+| Continue and Retry: the text and this on each side | 28 | 28 | `SignIn.buttonSides` |
+| The triangle when Google can’t be reached | 40 | 40 | `SignIn.warning` |
+| How far the page has loaded, under the bar | 2 | 2 | `SignIn.line` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
@@ -474,6 +486,7 @@ That is iPhone. Android has the ripple.
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 
 ## Time and numbers
 

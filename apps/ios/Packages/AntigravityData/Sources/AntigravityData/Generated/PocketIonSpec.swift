@@ -90,6 +90,27 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum SignIn {
+        /// The mark on the cover, its ring across
+        public static let mark: CGFloat = 56
+        /// The mark and its words sit this much above the middle
+        public static let higher: CGFloat = 65
+        /// From the mark to the words, from the words to a button
+        public static let underMark: CGFloat = 20
+        /// Between the two lines
+        public static let words: CGFloat = 4
+        /// Words to the sides of the screen
+        public static let sides: CGFloat = 32
+        /// The note and the code, from the bottom edge
+        public static let bottom: CGFloat = 50
+        /// Continue and Retry: the text and this on each side
+        public static let buttonSides: CGFloat = 28
+        /// The triangle when Google can’t be reached
+        public static let warning: CGFloat = 40
+        /// How far the page has loaded, under the bar
+        public static let line: CGFloat = 2
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
@@ -467,6 +488,8 @@ public enum PocketIonWords {
     public static func isOffline(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) is offline", "\(what) 已离线") }
     /// A search without results. Not: No results
     public static func noMatches(_ what: String, _ language: AppLanguage) -> String { language.t("No matches for “\(what)”", "没有找到“\(what)”") }
+    /// Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait
+    public static func connectingTo(_ what: String, _ language: AppLanguage) -> String { language.t("Connecting to \(what)", "正在连接 \(what)") }
     /// 7, 99+
     public static func short(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
 }
