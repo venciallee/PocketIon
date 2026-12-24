@@ -1,6 +1,6 @@
 """Steps v4: one rail, one line, names not paths.
 
-Taken from Claude's step timeline: a thin rail with small dots, one plain sentence per row, the chevron right after
+A step timeline: a thin rail with small dots, one plain sentence per row, the chevron right after
 the text, the older steps as the first item on the rail, and a fold line that counts what was done by kind.
 Taken from Antigravity: the "Worked for" fold with the reply outside it, commands described in plain language
 (2.30.0), status marks for working / waiting / skipped (2.28.0, 2.34.0), parallel subagents as one row (2.35.0), and
@@ -10,6 +10,7 @@ Drawn in PocketIon's monochrome: grey sentence, the object a step brighter, colo
 It replaces the row look of v2-ds-steps-running / -levels / -process-weight; their rules on what folds and when
 still apply. All values are synthetic placeholders (AGENTS.md)."""
 from v2common import *
+from v2_plan_marks import MARKS
 import io, contextlib
 with contextlib.redirect_stdout(io.StringIO()):
     import v2_ios as I
@@ -80,7 +81,7 @@ def rail(th, items, plat='ios', chev=True):
 
 
 def fold_line(th, text, open_=False, plat='ios', fail=0):
-    """Antigravity's "Worked for" with Claude's counts by kind. Chevron right after the text."""
+    """Antigravity's "Worked for" with counts by kind. Chevron right after the text."""
     t = T[th]
     f_ = f'<span style="color: {tone(th, "coral", True)}"> · {fail} failed</span>' if fail else ''
     return (f'<button aria-expanded="{str(open_).lower()}" style="display: flex; align-items: center; gap: 5px; height: {SZ[plat]["row"]}px; font-size: {SZ[plat]["fs"]}px; '
@@ -247,7 +248,7 @@ ref_rows = [('Fold line', '“Created 4 files, updated an artifact, and 81 more�
             ('Parallel', '—', 'Parallel subagent launches collapse into one row (2.35.0)', 'Same: “Ran 3 subagents ›”')]
 th_ = lambda s: f'<th style="text-align: left; padding: 8px 12px; font-size: 12px; font-weight: 600; color: {D["sec"]}; border-bottom: 1px solid {D["hair2"]}">{s}</th>'
 td_ = lambda s, b=False: f'<td style="padding: 8px 12px; font-size: 13px; line-height: 1.4; vertical-align: top; border-bottom: 1px solid {D["hair"]}; {"font-weight: 600;" if b else "color: " + D["body"] + ";"}">{s}</td>'
-ref = (f'<table style="border-collapse: collapse; width: 100%"><tr>{th_("")}{th_("Claude")}{th_("Antigravity")}{th_("PocketIon v4")}</tr>'
+ref = (f'<table style="border-collapse: collapse; width: 100%"><tr>{th_("")}{th_("A plain timeline")}{th_("Antigravity")}{th_("PocketIon v4")}</tr>'
        + ''.join(f'<tr>{td_(a, True)}{td_(b)}{td_(c)}{td_(d, True)}</tr>' for a, b, c, d in ref_rows) + '</table>')
 
 words = [('Read a file', 'Reading bucket.go', 'Read bucket.go'), ('Open a folder', 'Exploring ratelimit/', 'Explored ratelimit/'),
@@ -322,7 +323,7 @@ def plan_block():
 
 
 rules = [('One line', 'Every row is one line (lineLimit 1). Long objects truncate in the middle (bucket_ref…test.go) so the extension stays; the sentence never wraps under the rail.'),
-         ('Names, not paths', 'A file is its name; a folder its name + “/”; a page its host. Files outside the workspace (e.g. a /tmp worktree) also show only the name. The full path lives in the detail. StepDisplayPathFormatter today keeps absolute paths outside the workspace and home folder — fix that there.'),
+         ('Names, not paths', 'A file is its name; a folder its name + “/”; a page its site. Files outside the workspace (e.g. a /tmp worktree) also show only the name. The full path lives in the detail. StepDisplayPathFormatter today keeps absolute paths outside the workspace and home folder — fix that there.'),
          ('Tense', 'While a step runs: “Reading / Editing / Running / Searching for / Exploring …”. When done: “Read / Edited / Ran / Searched for / Explored …”. Today a running read says “Read …”.'),
          ('Plain language first', 'Use the agent’s summary of a step when it has one (Antigravity 2.30.0). Otherwise verb + name; a command without a summary keeps the short command in mono (≤ 32 chars).'),
          ('Weight', 'Verb grey 400, object one step brighter at 500, meta muted. The live row: body colour 500 + the turn’s clock. Colour only for state: coral failed, amber waiting, green/coral diff counts.'),
@@ -336,7 +337,7 @@ lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top
 body = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px; color: {D["ink"]}">
   <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Steps v4 · one rail, one line, names not paths</h1>
-  <span style="font-size: 15px; color: {D["sec"]}">Claude’s timeline and Antigravity’s “Worked for” and plain-language progress, drawn in PocketIon’s quiet monochrome. Replaces the row look of v2-ds-steps-running / -levels / -process-weight.</span></div>
+  <span style="font-size: 15px; color: {D["sec"]}">A plain timeline and Antigravity’s “Worked for” and plain-language progress, drawn in PocketIon’s quiet monochrome. Replaces the row look of v2-ds-steps-running / -levels / -process-weight.</span></div>
   <div style="display: flex; align-items: flex-start">{row1}</div>
   <div style="display: flex; gap: 40px; align-items: flex-start">
     <div style="flex: 1.25; min-width: 0"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">What we take from each</div>{ref}</div>
@@ -345,9 +346,9 @@ body = f'''
   <div style="display: flex; gap: 40px; align-items: flex-start">
     <div style="width: 640px; flex: none"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Anatomy</div>{anatomy()}</div>
     {mini('A', 'Android', 'Same rail, 40dp rows, 14sp.', and_running(), S=0.5, w0=AW, h0=AH, fam='Roboto, Inter, system-ui, sans-serif', fs=16)}
-    {plan_block()}
+  {MARKS}
   </div>
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''
-page('v2-ds-steps-rail', 'PocketIon v4 · Steps on a rail', body, 1720, 2260, 'dark', bg='#0B0C0E')
+page('v2-ds-steps-rail', 'PocketIon v4 · Steps on a rail', body, 1720, 2280, 'dark', bg='#0B0C0E')
 print('steps rail ok')

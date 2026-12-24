@@ -57,10 +57,10 @@ def dock():
 
 
 def composer(running, placeholder=None):
-    act = (f'<span style="width: 30px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; {glass_in(th)}"><span style="width: 10px; height: 10px; border-radius: 3px; background: {tone(th, "coral")}"></span></span>'
-           if running else f'<span style="width: 30px; display: flex; justify-content: center; color: {SEC}">{ic("mic", 16)}</span>')
-    return (f'<div style="margin: 0 10px; height: 40px; border-radius: 20px; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 10px; {glass(th)}">'
-            f'{ic("plus", 16)}<span style="flex: 1; font-size: 12.5px; color: {MUT}">{placeholder or ("Queue a message…" if running else "Ask anything…")}</span>{act}</div>')
+    act = (f'<span style="width: 28px; height: 28px; border-radius: 14px; display: flex; align-items: center; justify-content: center; {glass_in(th)}"><span style="width: 10px; height: 10px; border-radius: 3px; background: {tone(th, "coral")}"></span></span>'
+           if running else f'<span style="width: 28px; display: flex; justify-content: center; color: {INK}">{ic("mic", 19, sw=2)}</span>')
+    return (f'<div style="margin: 0 10px; height: 40px; border-radius: 20px; display: flex; align-items: center; gap: 6px; padding: 0 5px; {glass(th)}">'
+            f'<span style="width: 28px; display: flex; justify-content: center">{ic("plus", 19, sw=2)}</span><span style="flex: 1; font-size: 12.5px; color: {MUT}">{placeholder or ("Queue a message…" if running else "Ask anything…")}</span>{act}</div>')
 
 
 def phone(label, sub, strip_kind, stream_items, bottom, running=True, bad=False, placeholder=None):
@@ -78,7 +78,7 @@ import v2_process as PR
 K = 0.86
 current = PR.live(th, 'Searching the host folders for the 504', k=K, clock='11:29')
 current_e = PR.live(th, 'Searching the host folders for the 504', earlier=18, k=K, clock='11:29')
-current_plan = PR.live(th, 'Running the load test at 2000 rps', k=K, clock='11:29', open_=True)
+current_plan = PR.live(th, 'Running the load test at 2000 rps', k=K, clock='11:29', under=plan_card())
 done_row = PR.summary(th, 'done', 'Worked for 11m 29s', open_=False, k=K)
 answer = f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: {t["body"]}">The 504 comes from SearchFiles timing out on large folders. I added a 10 s limit and a retry…</p>'
 stopped = PR.summary(th, 'stopped', 'Stopped after 2m 10s', open_=False, k=K)
@@ -96,7 +96,7 @@ panels = [
     phone('① Running', 'No top strip. The turn ends in one grey live line: spinner, what the agent is doing in its own words, and the turn clock — like Antigravity desktop.',
           'work', user + [current_e], '', True),
     phone('② Running with a plan', 'Tap the live line: the plan is the first thing under it, then the steps. Closed, only the line shows. No bar, no count elsewhere.',
-          'plan', [bubble('Add a rate limiter, then load test.'), f'<div style="display: flex; flex-direction: column">{current_plan}{plan_card()}</div>'], '', True),
+          'plan', [bubble('Add a rate limiter, then load test.'), current_plan], '', True),
     phone('③ Needs approval', 'The panel above the composer is the only signal: question, command, Deny · Allow. No strip, no divider, no badge, no host line. Typing instead = deny and tell the agent.',
           'ask', [bubble('Add a rate limiter, then load test.'), earlier(6)], dock(), True, placeholder='Or tell the agent what to do instead…'),
     phone('④ Done', 'The live line becomes one grey summary line; the answer follows.',

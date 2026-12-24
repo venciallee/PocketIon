@@ -28,9 +28,9 @@ def home(kind):
                 + row(GREY(dot_c=AMBER), 'Add rate limiter', lock() + 'Needs approval', 'v2-watch-approve-blocked.dc.html')
                 + row(GREY(), 'Dark mode', f'Cached · {age} ago'))
     elif kind == 'host_offline':
-        rows = (row(GREY(dot_c=AMBER), 'Add rate limiter', lock() + 'MacBook offline') + row(SPIN(), 'Dark mode', 'Cloud · 2 of 5') + row(DONE(), 'Fix flaky test', 'Done · 12m'))
+        rows = (row(GREY(dot_c=AMBER), 'Add rate limiter', lock() + 'MacBook offline') + row(SPIN(), 'Dark mode', 'Cloud · 2 of 5') + row(UNREAD(), 'Fix flaky test', 'Done · 12m'))
     else:
-        rows = (row(ASK(), 'Add rate limiter', 'Needs approval · 3m', sub_c=AMBER) + row(SPIN(), 'Dark mode', 'Cloud · 2 of 5') + row(DONE(), 'Fix flaky test', 'Done · 12m'))
+        rows = (row(ASK(), 'Add rate limiter', 'Needs approval · 3m', sub_c=AMBER) + row(SPIN(), 'Dark mode', 'Cloud · 2 of 5') + row(UNREAD(), 'Fix flaky test', 'Done · 12m'))
     return frame('PocketIon', *top, shapes(rows))
 
 

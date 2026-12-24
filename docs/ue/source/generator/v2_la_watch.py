@@ -9,13 +9,19 @@ def _pt(cx, cy, r, deg):
     return cx + r * math.cos(a), cy + r * math.sin(a)
 
 
+GREYS = ('#8B8D93', '#808288', '#FFFFFF')            # not connected; and where the system gives one colour
+
+
 def ring(size, frac, color, track, sw=2.2, prompt=True, prompt_color=None, dot_color=None, knock='#000'):
-    """The app-icon mark, unchanged, wherever a conversation needs an icon (lists, Island, widgets, Watch).
-    It is never redrawn as a partial progress gauge: progress lives in the step count / segments next to it.
-    `frac` is kept for call-site compatibility and only used for the accessible label.
-    State: colour (silver = running/idle, emerald = done) + an amber dot in the gap = needs you."""
+    """The app's mark wherever a conversation needs an icon (lists, Island, widgets, Watch), always in its colours. It is never
+    a progress gauge: progress lives in the step count / segments next to it. `frac` is only used for the accessible label.
+    State: one dot in the gap. Amber needs you, green unread, coral failed; none while it runs or once it is read. Not connected: grey.
+    Without the prompt it is a progress ring, not the mark, and keeps the colour it is given."""
     cx = cy = 12
     r = 8.2
+    lbl = {EMR: 'Unread', '#F07167': 'Failed', '#F48A81': 'Failed'}.get(dot_color, 'Needs you') if dot_color else ('Done' if frac >= 1 else f'Step progress {round(frac * 100)} percent')
+    if prompt and color not in GREYS:
+        return brand(size, 'light' if color == '#0C0D10' else 'dark', sw, dot_c=dot_color, label=lbl)
     x0, y0 = _pt(cx, cy, r, GAP_START)
     x1, y1 = _pt(cx, cy, r, GAP_START + SWEEP)
     parts = [f'<path d="M{x0:.2f} {y0:.2f}A{r} {r} 0 1 1 {x1:.2f} {y1:.2f}" stroke="{color}"/>']
@@ -26,7 +32,6 @@ def ring(size, frac, color, track, sw=2.2, prompt=True, prompt_color=None, dot_c
         xd, yd = _pt(cx, cy, r, GAP_START - 27)
         ko = f' stroke="{knock}" stroke-width="1.2"' if size <= 26 and knock else ' stroke="none"'
         parts.append(f'<circle cx="{xd:.2f}" cy="{yd:.2f}" r="{1.9 if size <= 26 else 2.1}" fill="{dot_color}"{ko}/>')
-    lbl = 'Needs you' if dot_color else ('Done' if frac >= 1 else f'Step progress {round(frac * 100)} percent')
     return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke-width="{sw}" stroke-linecap="round" '
             f'stroke-linejoin="round" role="img" aria-label="{lbl}" style="flex: none">{"".join(parts)}</svg>')
 
@@ -118,7 +123,7 @@ def live_activity():
         return f'''<section style="display: flex; flex-direction: column; gap: 26px; width: {w + 20}px">
         <div style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.08)"><span style="font-size: 17px; font-weight: 700">{title}</span><span style="font-size: 12.5px; color: {t['sec']}">{sub}</span></div>
         {label('Compact · running / needs you / done', 'Leading = ring only, snug to the camera · trailing ≤ 3 glyphs')}
-        <div style="display: flex; flex-direction: column; gap: 12px">{compact(side, ring(22, 4/7, SILVER, TRK), run_t)}{compact(side, ring(22, 4/7, SILVER, TRK, dot_color=AMB), wait_t)}{compact(side, ring(22, 1, EMR, TRK, prompt_color=SILVER), done_t)}</div>
+        <div style="display: flex; flex-direction: column; gap: 12px">{compact(side, ring(22, 4/7, SILVER, TRK), run_t)}{compact(side, ring(22, 4/7, SILVER, TRK, dot_color=AMB), wait_t)}{compact(side, ring(22, 1, SILVER, TRK), done_t)}</div>
         {label('Minimal & limited width', 'Two activities share the island · 28pt circle when width is limited')}
         <div style="display: flex; gap: 24px; align-items: flex-start">{minimal(36.67, 22, '36.67')}{minimal(45, 22, '45 × 36.67')}{minimal(28, 18, '28 limited')}</div>
         {label('Expanded · needs you', 'Long-press or alert · ≤ 160 tall')}{expanded_wait(w)}
@@ -139,7 +144,7 @@ def live_activity():
   <div style="position: absolute; inset: 0; padding: 40px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 26px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between">
       <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em">Live Activity · Dynamic Island · sized per device</h1><span style="font-size: 14px; color: {t['sec']}">Dashed blue = the size iOS gives us (HIG › Live Activities › Specifications, points). Content never leaves the dashed box.</span></div>
-      <div style="display: flex; gap: 16px; font-size: 13px; color: {t['sec']}"><span style="display: flex; align-items: center; gap: 6px">{ring(16, 4/7, SILVER, TRK, prompt=False)}Running</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 4px; background: {AMB}"></span>Needs you</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 4px; background: {EMR}"></span>Done</span></div>
+      <div style="display: flex; gap: 16px; font-size: 13px; color: {t['sec']}"><span style="display: flex; align-items: center; gap: 6px">{ring(16, 4/7, SILVER, TRK, prompt=False)}Running</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 4px; background: {AMB}"></span>Needs you</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 4px; background: {EMR}"></span>Unread</span></div>
     </div>
     <div style="display: flex; gap: 40px; align-items: flex-start">
       {col('393 × 852 class · design here first', 'compact 52.33 · expanded 371 · Lock Screen 371', 52.33, 371)}

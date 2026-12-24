@@ -177,7 +177,8 @@ def card(title, body, btn=''):
 
 SPIN = lambda size=24, frac=1 / 3: ring(size, frac, INK, TRK)
 ASK = lambda size=24: ring(size, 4 / 7, INK, TRK, dot_color=AMBER)
-DONE = lambda size=24: ring(size, 1, EMERALD, TRK, prompt_color=INK)
+UNREAD = lambda size=24: ring(size, 1, INK, TRK, dot_color=EMERALD)        # finished, not read yet
+READ = lambda size=24: ring(size, 1, INK, TRK)
 GREY = lambda size=24, dot_c=None: ring(size, 4 / 7, '#808288', TRK, prompt_color='#808288', dot_color=dot_c)
 
 

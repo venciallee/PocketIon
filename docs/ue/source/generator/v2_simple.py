@@ -41,21 +41,21 @@ old_dock = (f'<section style="position: absolute; left: 12px; right: 12px; botto
             f'<code style="display: block; {MONO}; font-size: 12px; line-height: 1.5; color: {BODY}; background: {t["code"]}; border-radius: 12px; padding: 10px 11px 30px; overflow-wrap: anywhere">{PATH}</code>'
             f'<div style="display: flex; gap: 8px"><span style="width: 96px; height: 50px; border-radius: 25px; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; {glass_in(th)}">Deny</span>'
             f'<span style="flex: 1; height: 50px; border-radius: 25px; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; {glass_prominent(th)}">Allow</span></div></section>')
-now = (mist(th, 150) + I.nav_chat(th, 'Claude Design UE update') + stream([p('CI passed: 7 checks, 0 failed.'), bub('Apply the new UE and open the PR.'), old_card, old_div], 330)
+now = (mist(th, 150) + I.nav_chat(th, 'Token refresh after sleep') + stream([p('CI passed: 7 checks, 0 failed.'), bub('Refresh the token on wake, then open the PR.'), old_card, old_div], 330)
        + old_dock + old_strip + I.composer_running(th, 'Ask anything…'))
 
 # ---------------------------------------------------------------- ✓ waiting
-wait = (mist(th, 150) + I.nav_chat(th, 'Claude Design UE update')
-        + stream([p('CI passed: 7 checks, 0 failed.'), bub('Apply the new UE and open the PR.'), PR.summary(th, 'failed', 'Failed after 10m 48s', '', '1 failed', open_=False),
+wait = (mist(th, 150) + I.nav_chat(th, 'Token refresh after sleep')
+        + stream([p('CI passed: 7 checks, 0 failed.'), bub('Refresh the token on wake, then open the PR.'), PR.summary(th, 'failed', 'Failed after 10m 48s', '', '1 failed', open_=False),
                   p('Launch and the model chip are done. I need to update the brand skill next.')], 316)
         + AP.panel(th, 'ios', 'Allow write access to this path?', [PATH], mono=True) + I.composer_running(th, AP.PLACEHOLDER))
 
 # ---------------------------------------------------------------- ✓ running
 plan = PR.plan(th, [('done', 'Inspect brand skill, launch and model chip'), ('done', 'Implement the v2 launch screen'), ('done', 'Implement the composer model chip'),
                     ('run', 'Run brand, unit and guardrail checks'), ('todo', 'Open PR, watch CI and merge')])
-run = (mist(th, 150) + I.nav_chat(th, 'Claude Design UE update')
-       + stream([bub('Apply the new UE and open the PR.'), PR.summary(th, 'done', 'Worked for 4m', open_=False), p('Applied the package to a clean worktree; local checks pass.'),
-                 PR.live(th, 'Running the guardrail script for the launch assets', clock='7m 6s', open_=True), plan], 96)
+run = (mist(th, 150) + I.nav_chat(th, 'Token refresh after sleep')
+       + stream([bub('Refresh the token on wake, then open the PR.'), PR.summary(th, 'done', 'Worked for 4m', open_=False), p('Applied the package to a clean worktree; local checks pass.'),
+                 PR.live(th, 'Running the guardrail script for the launch assets', clock='7m 6s', under=plan)], 96)
        + I.composer_running(th))
 
 

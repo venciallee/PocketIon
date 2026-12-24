@@ -125,5 +125,5 @@ body = f'''
     <div style="flex: 1"><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{rule_html}</div>
   </div>
 </div>'''
-page('v2-ds-process-weight', 'PocketIon v2 · Process layer', body, 1440, 1440, th, bg='#0B0C0E')
+page('v2-ds-process-weight', 'PocketIon v2 · Process layer', body, 1440, 1580, th, bg='#0B0C0E')
 print('process weight ok')

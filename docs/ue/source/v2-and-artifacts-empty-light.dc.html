@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PocketIon v5 · Android · Artifacts, none yet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Roboto:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:inherit}
+input,textarea{font:inherit;color:inherit}
+a{color:inherit}a:hover{opacity:.85}
+@keyframes ion-spin{to{transform:rotate(360deg)}}
+@keyframes ion-breathe{0%{stroke-dasharray:5 60}50%{stroke-dasharray:24 60}100%{stroke-dasharray:5 60}}
+.ion-arc{animation:ion-spin 1.1s linear infinite;transform-origin:50% 50%}
+.ion-arc circle.arc{animation:ion-breathe 1.4s cubic-bezier(.45,0,.25,1) infinite}
+</style>
+</helmet>
+<div style="width: 412px; height: 915px; position: relative; overflow: hidden; background: #F4F5F7; color: #0C0D10; font-family: Roboto, Inter, system-ui, sans-serif; font-size: 16px; line-height: 1.38; -webkit-font-smoothing: antialiased">
+<header style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px; z-index: 3"><button aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; flex: none"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0C0D10" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><span style="flex: 1; font-size: 22px; line-height: 28px">Rate limiter for transfers</span><button aria-label="More" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; flex: none"><svg width="24" height="24" viewBox="0 0 24 24" fill="#0C0D10" aria-hidden="true"><circle cx="12" cy="5.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="18.5" r="1.8"/></svg></button></header><div style="position: absolute; left: 16px; right: 16px; top: 120px; display: flex; flex-direction: column; gap: 16px"><p style="margin: 0; font-size: 14px; line-height: 20px; color: #55585F">Worked for 12m · 6 files</p><p style="margin: 0; font-size: 16px; line-height: 24px">The limiter now falls back to an in-memory bucket when Redis is away, and logs once per minute instead of on every request.</p><p style="margin: 0; font-size: 16px; line-height: 24px">Load test at 2,000 requests per second: p99 is 8 ms, no dropped transfers.</p></div><div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.32); z-index: 4"></div><section aria-label="Artifacts" style="position: absolute; left: 0; right: 0; top: 457px; bottom: 0; border-radius: 28px 28px 0 0; background: #F9FAFB; padding: 0 16px; box-sizing: border-box; overflow: hidden; z-index: 5; display: flex; flex-direction: column"><span aria-hidden="true" style="align-self: center; flex: none; width: 32px; height: 4px; margin: 16px 0; border-radius: 2px; background: rgba(12,13,16,0.4)"></span><div style="flex: none"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 400">Artifacts</h2></div><div style="flex: 1; min-height: 0; overflow: hidden; margin-top: 16px; "><div role="status" style="height: 100%; padding-bottom: 60px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px"><span style="text-align: center; padding: 0 16px"><span style="display: block; font-size: 16px; line-height: 24px; font-weight: 500">No artifacts yet</span><span style="font-size: 14px; line-height: 20px; color: #55585F">Plans, files and recordings show up here.</span></span></div></div></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

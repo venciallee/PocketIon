@@ -59,7 +59,7 @@ def scope_row(th, plat, remembers=None, always=True):
     t = T[th]
     fs, h = (15, 44) if plat == 'ios' else (14, 40)
     fw = 600 if plat == 'ios' else 500
-    btn = lambda label: (f'<button style="flex: 1; height: {h}px; border-radius: {h // 2}px; font-size: {fs}px; font-weight: {fw}; color: {t["ink"]}; '
+    btn = lambda label: (f'<button style="flex: 1 0 auto; white-space: nowrap; height: {h}px; border-radius: {h // 2}px; font-size: {fs}px; font-weight: {fw}; color: {t["ink"]}; '
                          f'display: flex; align-items: center; justify-content: center">{label}</button>')
     row = f'<div role="group" aria-label="Remember this answer" style="display: flex; gap: 8px; margin-top: -6px">{btn("Allow in this chat")}' + (btn('Always allow') if always else '') + '</div>'
     if remembers:

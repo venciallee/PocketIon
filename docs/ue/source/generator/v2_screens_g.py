@@ -111,7 +111,7 @@ def _ios_home(state):
     return mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
     {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
-    {gpill(th, dot(EM, 8) + 'MacBook Pro' + ic('chev_d', 14, SEC, 2.4), 'Host', h=40, pad='0 12px 0 14px', fs=14)}
+    {gpill(th, dot(EM, 8) + 'MacBook Pro' + ic('chev_d', 14, SEC, 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}
     {gbtn(th, ic('search', 20), 'Search conversations')}
   </div>
   <div style="position: absolute; left: 20px; right: 20px; top: 124px; display: flex; align-items: center; gap: 12px">

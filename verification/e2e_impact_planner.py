@@ -358,6 +358,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "scripts/mac-real-env-verify.sh",
             "scripts/sync-xcode.sh",
             "scripts/render-brand-icons.py",
+            "scripts/render-ue-spec.py",
             "scripts/update-visual-showcase.py",
             "scripts/verify.py",
             "scripts/xcode_cloud.py",
@@ -371,6 +372,8 @@ def classify_file(path: str) -> dict[str, Any]:
             "verification/perf_verify.py",
             "verification/verify_no_prod_mock_leak.py",
             "verification/verify_ui_perf_guardrails.py",
+            "verification/verify_ui_standard.py",
+            "verification/ui_standard_baseline.json",
             ".design-sync.json",
             ".github/workflows/visual-showcase-release.yml",
         }
@@ -462,6 +465,13 @@ def classify_file(path: str) -> dict[str, Any]:
 
         if rel == "Models/AntigravityMarkdownParser.swift":
             res = _empty_impact("data-markdown", "Markdown parser changed (verified via swift test + iOS build)")
+            res["gate1_swift_data_tests"] = True
+            res["gate3_ios_build"] = True
+            return res
+
+        # Made from specs/ue/ue-spec.json: what a value looks like is checked by its unit tests and reference pictures
+        if rel == "Generated/PocketIonSpec.swift":
+            res = _empty_impact("design-values", "Design values made from specs/ue/ue-spec.json changed")
             res["gate1_swift_data_tests"] = True
             res["gate3_ios_build"] = True
             return res
@@ -1632,6 +1642,16 @@ def run_self_tests() -> None:
     assert p4b["gates"]["gate0CompatGuardrails"] is True
     assert p4b["gates"]["gate1SwiftDataTests"] is True
     assert p4b["gates"]["iosSimulatorMode"] == "build-only"
+
+    # 4c. Design values made from specs/ue/ue-spec.json -> Swift tests + build, no full escalation
+    p4c = build_verification_plan(changed_files=[
+        "specs/ue/ue-spec.json",
+        "verification/ui_standard_baseline.json",
+        "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Generated/PocketIonSpec.swift",
+    ])
+    assert p4c["mode"] == "scoped"
+    assert p4c["gates"]["gate1SwiftDataTests"] is True
+    assert p4c["gates"]["iosSimulatorMode"] == "build-only"
 
     # 5. Single UI screen (Automations) -> ONLY Automations XCUITest + UE06 screen, compat guardrails skipped!
     p5 = build_verification_plan(changed_files=["apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift"])

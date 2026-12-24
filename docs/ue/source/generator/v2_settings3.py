@@ -28,7 +28,7 @@ def version_status(th, kind):
     if kind == 'ok':
         return f'<span style="font-size: 15px; color: {t["sec"]}; white-space: nowrap">Compatible</span>'
     if kind == 'pc_behind':
-        return f'<span style="{base} color: {tone(th, "amber", True)}">{dot(tone(th, "amber"), 7)}Update PC</span>'
+        return f'<span style="{base} color: {tone(th, "amber", True)}">{dot(tone(th, "amber"), 7)}Update</span>'
     if kind == 'pc_newer':
         return f'<span style="{base} color: {t["ink"]}">Update app</span>'
     return f'<span style="{base} color: {t["sec"]}">Check versions</span>'
@@ -70,8 +70,8 @@ moves = [('Connection › Hosts & Connection', 'System › Hosts'), ('General �
          ('(new) Versions', 'System › Versions'), ('Help & about › Feedback, Rate, About', 'Help & about')]
 mt = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid {D["hair"]}; font-size: 13px"><span style="flex: 1; color: {D["sec"]}">{a}</span><span style="flex: 1">{b}</span></div>' for a, b in moves)
 rules = [('Three sections', 'Preferences (how the app looks and reaches you) · Agent (how the agent works) · System (what it runs on, versions). Same names and order as desktop 2.42.0. Help & about closes the page.'),
-         ('Versions row', 'Antigravity’s version; the app’s own is in About. Trailing state: Compatible (grey, nothing to do) · Update PC (amber; which version it needs is in the How to update sheet) · Update app (store) · Check versions (Retry + Copy diagnostics). This is where “PC newer than tested, but working” is said — nowhere else.'),
-         ('Rows', '52 pt (58 with a subtitle), badge 34×28, title 16/600, value 15 sec. Section title 13/600 sec, on the card’s edge. Groups: 22 pt radius on the card surface; 18 pt between groups.'),
+         ('Versions row', 'Antigravity’s version; the app’s own is in About. Trailing state: Compatible (grey, nothing to do) · Update (amber; which version it needs is in the How to update sheet) · Update app (store) · Check versions (Retry + Copy diagnostics). This is where “PC newer than tested, but working” is said — nowhere else.'),
+         ('Rows', '52, with a second line 60. Badge 34 × 28, title 16 semibold, value 15 in the second colour. Section title 13 semibold, on the edge of its box. Corner 22, 20 between groups.'),
          ('Not added', 'No search field (desktop has one; ten rows don’t need it), no second Hosts entry, no Scan QR in the header (it lives in Hosts & Connection).')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 130px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
 body = f'''
@@ -86,4 +86,14 @@ body = f'''
   <div><div style="font-size: 13px; font-weight: 700; padding-bottom: 6px">Rules</div>{lst}</div>
 </div>'''
 page('v2-ds-settings-3', 'PocketIon v3 · Settings in three sections', body, 1720, 1060, 'dark', bg='#0B0C0E')
+# A computer that needs an update, and the same page in Chinese
+ZH = [('Settings', '设置'), ('Preferences', '偏好设置'), ('Appearance', '外观'), ('Dark', '深色'), ('Light', '浅色'), ('Language', '语言'), ('English', '简体中文'), ('Notifications &amp; live progress', '通知与实时进度'), ('On', '已开启'), ('Permissions', '权限'),
+      ('Mid-turn messages', '运行中消息'), ('Queue', '排队等待'), ('System', '系统'), ('Hosts &amp; Connection', '电脑'), ('MacBook Pro · Online', 'MacBook Pro · 在线'), ('Versions', '版本'), ('Update', '更新'), ('Help &amp; about', '帮助与关于'), ('Feedback', '问题反馈'),
+      ('Rate PocketIon', '去评分'), ('About PocketIon', '关于 PocketIon'), ('Independent client for Antigravity · not affiliated with Google', 'Antigravity 的独立第三方客户端 · 与 Google 无关联')]
+for th in ('dark', 'light'):
+    x, html = '' if th == 'dark' else '-light', settings(th, update=True)
+    page('v2-ios-settings' + x, 'PocketIon v5 · Settings, an update is needed', html, W, H, th)
+    for a, b in ZH:
+        html = html.replace(f'>{a}<', f'>{b}<')
+    page('v2-ios-settings-zh' + x, 'PocketIon v5 · Settings · 简体中文', html, W, H, th)
 print('settings3 ok')

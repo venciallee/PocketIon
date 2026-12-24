@@ -38,7 +38,7 @@ ROWS = {
     'test': PR.row(th, 'Ran the race tests for middleware and router', chev('r'), k=K),
     'edit2': PR.row(th, 'Edited router.go', PR.diff(th, 12, 2, K) + chev('r'), k=K),
     'load': PR.row(th, 'Ran a 30-second load test at 2000 rps', chev('r'), k=K),
-    'web': PR.row(th, 'Read redis.io · Rate limiting with Redis', chev('x'), k=K),
+    'web': PR.row(th, 'Read docs.example.dev · Rate limiting', chev('x'), k=K),
 }
 
 OUT_LINES = ['=== RUN   TestRateLimit/burst', '--- PASS: TestRateLimit/burst (0.21s)', '=== RUN   TestTransfers/limited',

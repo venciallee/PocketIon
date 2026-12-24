@@ -105,7 +105,7 @@ def steps_tools(plat):
         PR.row(th, 'Queried p99 latency for the last hour · metrics', PR.chev(th, 'r')),
         PR.row(th, 'Ran the Verify workflow · 4 phases', PR.chev(th, 'r')),
         PR.row(th, '3 agents split the work · 3 done', PR.chev(th, 'r')),
-        PR.row(th, 'Read redis.io · Rate limiting with Redis', PR.chev(th, 'x')))
+        PR.row(th, 'Read docs.example.dev · Rate limiting', PR.chev(th, 'x')))
     head_ = PR.summary(th, 'done', '8 earlier steps', '', open_=True)
     block = f'<div style="display: flex; flex-direction: column; gap: 2px">{head_}{rows}</div>'
     live = PR.live(th, 'Load testing /transfers at 2000 rps…', clock='2m 41s')
@@ -130,9 +130,9 @@ def steps_plan(plat):
     # v3: workflows, subagents and swarms are steps like any other — one grey sentence in the step list,
     # never a card of their own. The running one is the live line.
     PR.PLAT = 'and' if plat == 'and' else 'ios'
-    live = PR.live(th, 'Load testing in a subagent…', clock='2m 41s', open_=True)
+    live = PR.live(th, 'Load testing in a subagent…', clock='2m 41s', under=plan)
     PR.PLAT = 'ios'
-    items = [P('Load test is next.', plat), f'<div style="display: flex; flex-direction: column">{live}{plan}</div>']
+    items = [P('Load test is next.', plat), live]
     return page_with(items, plat, 'running')
 
 
@@ -158,7 +158,7 @@ def steps_asks(plat):
     """Several asks waiting: one panel at a time, with "1 of 3". After an answer the next one slides in.
     The same panel for every kind of ask (command, browser action, URL, tool). Answered asks leave one grey line."""
     import v2_approval as AP
-    panel = AP.panel(th, plat, 'Allow fetching this URL?', ['https://raw.githubusercontent.com/acme/ledger-config/main/limits.yaml'], count='1 of 3')
+    panel = AP.panel(th, plat, 'Allow fetching this URL?', ['https://files.ledger.example/config/main/limits.yaml'], count='1 of 3')
     items = [bub('Check the shared limits file, then set up a p99 alert.', plat), _line(plat, 'You allowed vegeta attack -rate=2000/s'),
              P('Next I’ll read the shared limits file and add the alert.', plat)]
     if plat == 'ios':

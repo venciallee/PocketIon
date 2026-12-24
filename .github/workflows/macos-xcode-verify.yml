@@ -107,6 +107,7 @@ jobs:
           python3 -m py_compile \
             scripts/verify.py \
             scripts/release_version.py \
+            scripts/render-ue-spec.py \
             scripts/sync-antigravity-docs.py \
             scripts/run-doc-sync-agent.py \
             scripts/prepare-cr-context.py \
@@ -118,6 +119,7 @@ jobs:
             verification/verify-v233-capabilities.py \
             verification/verify_compat_guardrails.py \
             verification/verify_ui_perf_guardrails.py \
+            verification/verify_ui_standard.py \
             verification/verify_advisory_hygiene.py \
             verification/verify_doc_hygiene.py \
             verification/verify-compat-matrix.py \
@@ -137,6 +139,9 @@ jobs:
           fi
           python3 verification/verify_ui_perf_guardrails.py --self-test
           python3 verification/verify_ui_perf_guardrails.py
+          python3 scripts/render-ue-spec.py --check
+          python3 verification/verify_ui_standard.py --self-test
+          python3 verification/verify_ui_standard.py
           python3 verification/verify_advisory_hygiene.py --self-test
           python3 verification/verify_advisory_hygiene.py --strict
           python3 scripts/prepare-cr-context.py --validate-config --self-test

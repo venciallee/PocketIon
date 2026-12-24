@@ -1,0 +1,564 @@
+#!/usr/bin/env python3
+"""The design standard, from one file to both apps.
+
+Edit only specs/ue/ue-spec.json, then run
+
+    python3 scripts/render-ue-spec.py            write everything below
+    python3 scripts/render-ue-spec.py --check    CI: nothing below differs from the JSON
+
+It writes
+  - PocketIonSpec.swift and its tests   sizes, colours, waits, motion, words, time and states for every Apple target
+  - UeSpec.kt and its tests             the same for Android and shared code
+  - docs/ue/STANDARD.md                 the standard to read, for people and agents
+
+The boards in docs/ue/source read the same JSON, and verification/verify_ui_standard.py takes its words and parts from it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = ROOT / "specs/ue/ue-spec.json"
+SWIFT = "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Generated/PocketIonSpec.swift"
+SWIFT_TEST = "apps/ios/Packages/AntigravityData/Tests/AntigravityDataTests/PocketIonSpecTests.swift"
+KOTLIN = "shared/core-model/src/commonMain/kotlin/dev/antigravity/shared/model/UeSpec.kt"
+KOTLIN_TEST = "shared/core-model/src/commonTest/kotlin/dev/antigravity/shared/model/UeSpecTest.kt"
+TEXT = "docs/ue/STANDARD.md"
+HEAD = "Made from specs/ue/ue-spec.json by scripts/render-ue-spec.py. Don't edit: change the JSON and run the script."
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+MONTHS_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+
+# ------------------------------------------------------------------ time, as both platforms do it
+def ago(then: int, now: int, offset: int, style: str, zh: bool) -> str:
+    """Seconds since 1970, the phone's offset from UTC in seconds. style: row, line or voice."""
+    gone = max(0, now - then)
+    day_then, day_now = (then + offset) // 86400, (now + offset) // 86400
+    days = max(0, day_now - day_then)
+
+    def unit(n: int, short: str, long: str, han: str) -> str:
+        if zh:
+            return f"{n} {han}前"
+        if style == "voice":
+            return f"{n} {long}{'' if n == 1 else 's'} ago"
+        return f"{n}{short}" + (" ago" if style == "line" else "")
+
+    if gone < 60:
+        return "刚刚" if zh else "now" if style == "row" else "just now"
+    if gone < 3600:
+        return unit(gone // 60, "m", "minute", "分钟")
+    if days == 0 or gone < 12 * 3600:
+        return unit(gone // 3600, "h", "hour", "小时")
+    if days == 1:
+        return "昨天" if zh else "Yesterday" if style == "row" else "yesterday"
+    if days < 7:
+        return unit(days, "d", "day", "天")
+    a, b = datetime.fromtimestamp(then + offset, timezone.utc), datetime.fromtimestamp(now + offset, timezone.utc)
+    if zh:
+        return f"{a.month}月{a.day}日" if a.year == b.year else f"{a.year}年{a.month}月{a.day}日"
+    month = (MONTHS_FULL if style == "voice" else MONTHS)[a.month - 1]
+    return f"{month} {a.day}" if a.year == b.year else f"{month} {a.day}, {a.year}"
+
+
+def clock(seconds: int) -> str:
+    s = max(0, seconds)
+    return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60}:{s % 60:02}"
+
+
+def took(seconds: int, zh: bool) -> str:
+    s = max(0, seconds)
+    if s < 60:
+        return f"{s} 秒" if zh else f"{s}s"
+    if s < 3600:
+        return f"{s // 60} 分钟" if zh else f"{s // 60}m"
+    h, m = s // 3600, s // 60 % 60
+    if m == 0:
+        return f"{h} 小时" if zh else f"{h}h"
+    return f"{h} 小时 {m} 分钟" if zh else f"{h}h {m}m"
+
+
+def at(text: str) -> int:
+    return int(datetime.fromisoformat(text + "+00:00").timestamp())
+
+
+NOW = "2026-03-10 09:30:00"
+# then, now, offset in hours
+AGO_CASES = [
+    ("2026-03-10 09:29:30", NOW, 0), ("2026-03-10 09:31:00", NOW, 0), ("2026-03-10 09:29:00", NOW, 0), ("2026-03-10 09:25:00", NOW, 0),
+    ("2026-03-10 08:30:00", NOW, 0), ("2026-03-10 00:10:00", NOW, 0), ("2026-03-09 23:50:00", NOW, 0), ("2026-03-09 21:00:00", NOW, 0),
+    ("2026-03-09 08:00:00", NOW, 0), ("2026-03-09 23:50:00", "2026-03-10 00:10:00", 0), ("2026-03-08 23:00:00", NOW, 0), ("2026-03-04 10:00:00", NOW, 0),
+    ("2026-03-03 10:00:00", NOW, 0), ("2026-01-05 10:00:00", NOW, 0), ("2025-12-19 10:00:00", NOW, 0), ("2024-02-29 12:00:00", NOW, 0),
+    ("2026-03-08 17:00:00", NOW, 8), ("2026-03-08 15:00:00", NOW, 8), ("2026-03-09 03:00:00", NOW, -7),
+]
+CLOCK_CASES = [0, 42, 372, 3599, 3849]
+TOOK_CASES = [0, 42, 60, 372, 3600, 3849, 7200]
+
+
+# ------------------------------------------------------------------ helpers
+def up(key: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).upper()
+
+
+def cap(key: str) -> str:
+    return key[0].upper() + key[1:]
+
+
+def q(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+
+
+def sq(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def num(value: float) -> str:
+    return f"{value:g}"
+
+
+# ------------------------------------------------------------------ Swift
+def swift(d: dict) -> str:
+    o = [f"// {HEAD}", "", "import CoreGraphics", "import Foundation", "", "/// Sizes, colours, waits and motion. One use, one value. Pick by use, not by number.",
+         "public enum PocketIonSpec {"]
+    for group, items in d["size"].items():
+        o.append(f"    public enum {cap(group)} {{")
+        for k, (use, ios, _) in items.items():
+            o += [f"        /// {use}", f"        public static let {k}: CGFloat = {num(ios)}"]
+        o += ["    }", ""]
+    o += ["    /// The only distances there are.", f"    public static let steps: [CGFloat] = {d['steps']}", "", "    /// How many a list shows before the rest", "    public enum Limit {"]
+    for k, (use, n) in d["limit"].items():
+        o += [f"        /// {use}", f"        public static let {k}: Int = {n}"]
+    o += ["    }", "", "    /// 0xRRGGBB", "    public enum Palette {"]
+    for k, (use, light, dark) in d["color"].items():
+        o += [f"        /// {use}", f"        public static let {k}Light: UInt32 = 0x{light[1:]}", f"        public static let {k}Dark: UInt32 = 0x{dark[1:]}"]
+    for k, (use, light, dark) in d["accent"].items():
+        o.append(f"        /// {use}")
+        for name, pair in (("Light", light), ("Dark", dark)):
+            o += [f"        public static let {k}{name}: UInt32 = 0x{pair[0][1:]}", f"        public static let {k}Text{name}: UInt32 = 0x{pair[1][1:]}"]
+    o += ["    }", "", "    /// Seconds", "    public enum Wait {"]
+    for k, (ms, _, use, what) in d["wait"].items():
+        o += [f"        /// {use}. {what}", f"        public static let {k}: Double = {num(ms / 1000)}"]
+    o += ["    }", "", "    /// Milliseconds a toast stays", "    public enum Toast {"]
+    o += [f"        public static let {k}: UInt64 = {v}" for k, v in d["toast"].items()]
+    o += ["    }", "", "    /// What a finger on it does", "    public enum Press {"]
+    for k, (use, scale, opacity) in d["press"].items():
+        o += [f"        /// {use}", f"        public static let {k}Scale: CGFloat = {num(scale)}", f"        public static let {k}Opacity: Double = {num(opacity)}"]
+    o += ["    }", ""] + swift_motion(d["motion"]) + ["}", ""]
+
+    states = d["states"]
+    o += ["/// What a conversation says about itself, the same in lists, the mark, the island, widgets, the Watch and notifications.",
+          "public enum PocketIonConversationState: String, CaseIterable, Sendable {"]
+    o += [f"    case {s['key']}" for s in states]
+    o += ["", "    /// Same names as the accent slots of the design system.", "    public enum Accent: String, CaseIterable, Sendable {"]
+    o += [f"        case {a}" for a in dict.fromkeys(s["accent"] for s in states if s["accent"])]
+    o += ["    }", "", "    /// The first that is true. Not connected takes the place of needs you and running only: the others can't get old.",
+          "    public static func of(needsYou: Bool, running: Bool, failed: Bool, unread: Bool, connected: Bool = true) -> Self {",
+          "        if needsYou || running { return connected ? (needsYou ? .needsYou : .running) : .notConnected }",
+          "        return failed ? .failed : unread ? .unread : .read", "    }", "",
+          "    /// The dot on the mark and in a list, the word, the count. nil: no dot, no colour.", "    public var accent: Accent? {", "        switch self {"]
+    o += [f"        case .{s['key']}: return {'.' + s['accent'] if s['accent'] else 'nil'}" for s in states]
+    o += ["        }", "    }"]
+    for name, doc in (("word", "What it says. nil: nothing, or for running the step it is at."), ("voice", "What VoiceOver says.")):
+        o += ["", f"    /// {doc}", f"    public func {name}(_ language: AppLanguage) -> String? {{", "        switch self {"]
+        o += [f"        case .{s['key']}: return " + (f"language.t({sq(s[name][0])}, {sq(s[name][1])})" if s[name] else "nil") for s in states]
+        o += ["        }", "    }"]
+    o += ["}", "", "/// Words that are the same everywhere. A new sentence takes its nouns from docs/ue/STANDARD.md.", "public enum PocketIonWords {"]
+    for k, (en, zh, use, never) in d["words"]["fixed"].items():
+        o += [f"    /// {use}. Not: {never}", f"    public static func {k}(_ language: AppLanguage) -> String {{ language.t({sq(en)}, {sq(zh)}) }}"]
+    for k, (one, many, zh) in d["words"]["counts"].items():
+        f = lambda s: sq(s).replace("{n}", "\\(count)")
+        o.append(f"    public static func {k}(_ count: Int, _ language: AppLanguage) -> String {{ language.t(" + (f(one) if one == many else f"count == 1 ? {f(one)} : {f(many)}") + f", {f(zh)}) }}")
+    for k, (en, zh, use, never) in d["words"]["patterns"].items():
+        f = lambda s: sq(s).replace("{what}", "\\(what)")
+        o += [f"    /// {use}. Not: {never}", f"    public static func {k}(_ what: String, _ language: AppLanguage) -> String {{ language.t({f(en)}, {f(zh)}) }}"]
+    o += ["    /// 7, 99+", "    public static func short(_ count: Int) -> String { count > 99 ? \"99+\" : \"\\(count)\" }", "}", "", SWIFT_TIME.strip("\n"), ""]
+    return "\n".join(o)
+
+
+def swift_motion(m: dict) -> list[str]:
+    o = ["    /// What moves, and how. Seconds, points, shares of 1 and degrees.", "    public enum Motion {", "        public enum Spring {"]
+    for k, (use, response, damping, _) in m["spring"].items():
+        o += [f"            /// {use}", f"            public static let {k}Response: Double = {num(response)}", f"            public static let {k}Damping: Double = {num(damping)}"]
+    o += ["        }", "", "        /// Cubic curves: x1, y1, x2, y2", "        public enum Curve {"]
+    for k, (use, *c) in m["curve"].items():
+        o += [f"            /// {use}", f"            public static let {k}: [Double] = [{', '.join(map(num, c))}]"]
+    for group, items in m["value"].items():
+        o += ["        }", "", f"        public enum {cap(group)} {{"]
+        for k, (use, v, unit) in items.items():
+            value = f"Int = {v}" if unit == "n" else f"CGFloat = {num(v)}" if unit in ("pt", "x") else f"Double = {num(v / 1000 if unit == 'ms' else v)}"
+            o += [f"            /// {use}", f"            public static let {k}: {value}"]
+    return o + ["        }", "    }"]
+
+
+SWIFT_TIME = r'''
+/// Every time the app shows. Made when it is shown, from the time itself, so it never gets old.
+public enum PocketIonTime {
+    public enum Style: Sendable {
+        /// Alone at the right of a row: 5m
+        case row
+        /// In a line with other words: 5m ago
+        case line
+        /// For VoiceOver: 5 minutes ago
+        case voice
+    }
+
+    public static func ago(
+        _ then: Date, now: Date = Date(), timeZone: TimeZone = .current, style: Style = .row, _ language: AppLanguage
+    ) -> String {
+        ago(
+            thenSeconds: Int(then.timeIntervalSince1970.rounded(.down)),
+            nowSeconds: Int(now.timeIntervalSince1970.rounded(.down)),
+            utcOffsetSeconds: timeZone.secondsFromGMT(for: now),
+            style: style, language
+        )
+    }
+
+    static func ago(thenSeconds: Int, nowSeconds: Int, utcOffsetSeconds: Int, style: Style, _ language: AppLanguage) -> String {
+        let gone = max(0, nowSeconds - thenSeconds)
+        let dayThen = floorDiv(thenSeconds + utcOffsetSeconds, 86_400)
+        let dayNow = floorDiv(nowSeconds + utcOffsetSeconds, 86_400)
+        let days = max(0, dayNow - dayThen)
+        func unit(_ n: Int, _ short: String, _ long: String, _ han: String) -> String {
+            let english: String
+            switch style {
+            case .row: english = "\(n)\(short)"
+            case .line: english = "\(n)\(short) ago"
+            case .voice: english = "\(n) \(long)\(n == 1 ? "" : "s") ago"
+            }
+            return language.t(english, "\(n) \(han)前")
+        }
+        if gone < 60 { return language.t(style == .row ? "now" : "just now", "刚刚") }
+        if gone < 3_600 { return unit(gone / 60, "m", "minute", "分钟") }
+        if days == 0 || gone < 43_200 { return unit(gone / 3_600, "h", "hour", "小时") }
+        if days == 1 { return language.t(style == .row ? "Yesterday" : "yesterday", "昨天") }
+        if days < 7 { return unit(days, "d", "day", "天") }
+        let (year, month, day) = civil(dayThen)
+        let sameYear = year == civil(dayNow).year
+        let name = (style == .voice ? monthsFull : months)[month - 1]
+        return language.t(
+            sameYear ? "\(name) \(day)" : "\(name) \(day), \(year)",
+            sameYear ? "\(month)月\(day)日" : "\(year)年\(month)月\(day)日"
+        )
+    }
+
+    /// While it runs: 0:42, 6:12, 1:04:09
+    public static func clock(_ seconds: Int) -> String {
+        let s = max(0, seconds)
+        let two = { (n: Int) in n < 10 ? "0\(n)" : "\(n)" }
+        return s >= 3_600 ? "\(s / 3_600):\(two(s / 60 % 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
+    }
+
+    /// How long it took: 42s, 6m, 1h 4m
+    public static func took(_ seconds: Int, _ language: AppLanguage) -> String {
+        let s = max(0, seconds)
+        if s < 60 { return language.t("\(s)s", "\(s) 秒") }
+        if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
+        let h = s / 3_600, m = s / 60 % 60
+        return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+    }
+
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private static let monthsFull = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    ]
+
+    private static func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : (a - b + 1) / b }
+
+    /// Year, month and day of a day counted from 1970-01-01.
+    private static func civil(_ days: Int) -> (year: Int, month: Int, day: Int) {
+        let z = days + 719_468
+        let era = floorDiv(z, 146_097)
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let month = mp < 10 ? mp + 3 : mp - 9
+        return (yoe + era * 400 + (month <= 2 ? 1 : 0), month, doy - (153 * mp + 2) / 5 + 1)
+    }
+}
+'''
+
+
+# ------------------------------------------------------------------ Kotlin
+def kotlin(d: dict) -> str:
+    o = [f"// {HEAD}", "", "package dev.antigravity.shared.model", "", "/** Sizes, colours, waits and motion. One use, one value. Pick by use, not by number. Sizes are Android's, in dp. */",
+         "public object UeSpec {"]
+    for group, items in d["size"].items():
+        o.append(f"    public object {cap(group)} {{")
+        for k, (use, _, android) in items.items():
+            o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {num(android)}"]
+        o += ["    }", ""]
+    o += ["    /** The only distances there are. */", f"    public val steps: List<Int> = listOf({', '.join(map(str, d['steps']))})", "", "    /** How many a list shows before the rest */", "    public object Limit {"]
+    for k, (use, n) in d["limit"].items():
+        o += [f"        /** {use} */", f"        public const val {up(k)}: Int = {n}"]
+    o += ["    }", "", "    /** 0xAARRGGBB */", "    public object Palette {"]
+    for k, (use, light, dark) in d["color"].items():
+        o += [f"        /** {use} */", f"        public const val {up(k)}_LIGHT: Long = 0xFF{light[1:]}", f"        public const val {up(k)}_DARK: Long = 0xFF{dark[1:]}"]
+    for k, (use, light, dark) in d["accent"].items():
+        o.append(f"        /** {use} */")
+        for name, pair in (("LIGHT", light), ("DARK", dark)):
+            o += [f"        public const val {up(k)}_{name}: Long = 0xFF{pair[0][1:]}", f"        public const val {up(k)}_TEXT_{name}: Long = 0xFF{pair[1][1:]}"]
+    o += ["    }", "", "    /** Milliseconds */", "    public object Wait {"]
+    for k, (ms, _, use, what) in d["wait"].items():
+        o += [f"        /** {use}. {what} */", f"        public const val {up(k)}: Long = {ms}L"]
+    o += ["    }", "", "    /** Milliseconds a toast stays */", "    public object Toast {"]
+    o += [f"        public const val {up(k)}: Long = {v}L" for k, v in d["toast"].items()]
+    o += ["    }", ""] + kotlin_motion(d["motion"]) + ["}", ""]
+
+    states = d["states"]
+    accents = list(dict.fromkeys(s["accent"] for s in states if s["accent"]))
+    o += ["/** What a conversation says about itself, the same in lists, the mark, widgets and notifications. */", "public enum class UeConversationState(", "    /** The dot on the mark and in a list, the word, the count. null: no dot, no colour. */", "    public val accent: Accent?,", ") {"]
+    o += [f"    {up(s['key'])}({'Accent.' + up(s['accent']) if s['accent'] else 'null'}){';' if s is states[-1] else ','}" for s in states]
+    o += ["", "    /** Same names as the accent slots of the design system. */", f"    public enum class Accent {{ {', '.join(up(a) for a in accents)} }}"]
+    for name, doc in (("word", "What it says. null: nothing, or for running the step it is at."), ("voice", "What TalkBack says.")):
+        o += ["", f"    /** {doc} */", f"    public fun {name}(language: AppLanguage): String? = when (this) {{"]
+        o += [f"        {up(s['key'])} -> " + (f"language.t({q(s[name][0])}, {q(s[name][1])})" if s[name] else "null") for s in states]
+        o += ["    }"]
+    o += ["", "    public companion object {", "        /** The first that is true. Not connected takes the place of needs you and running only: the others can't get old. */",
+          "        public fun of(needsYou: Boolean, running: Boolean, failed: Boolean, unread: Boolean, connected: Boolean = true): UeConversationState = when {",
+          "            (needsYou || running) && !connected -> NOT_CONNECTED", "            needsYou -> NEEDS_YOU", "            running -> RUNNING", "            failed -> FAILED", "            unread -> UNREAD", "            else -> READ",
+          "        }", "    }", "}", "", "/** Words that are the same everywhere. A new sentence takes its nouns from docs/ue/STANDARD.md. */", "public object UeWords {"]
+    for k, (en, zh, use, never) in d["words"]["fixed"].items():
+        o += [f"    /** {use}. Not: {never} */", f"    public fun {k}(language: AppLanguage): String = language.t({q(en)}, {q(zh)})"]
+    for k, (one, many, zh) in d["words"]["counts"].items():
+        f = lambda s: q(s).replace("{n}", "$count")
+        o.append(f"    public fun {k}(count: Int, language: AppLanguage): String = language.t(" + (f(one) if one == many else f"if (count == 1) {f(one)} else {f(many)}") + f", {f(zh)})")
+    for k, (en, zh, use, never) in d["words"]["patterns"].items():
+        f = lambda s: q(s).replace("{what}", "${what}")
+        o += [f"    /** {use}. Not: {never} */", f"    public fun {k}(what: String, language: AppLanguage): String = language.t({f(en)}, {f(zh)})"]
+    o += ["    /** 7, 99+ */", "    public fun short(count: Int): String = if (count > 99) \"99+\" else \"$count\"", "}", "", KOTLIN_TIME.strip("\n"), ""]
+    return "\n".join(o)
+
+
+def kotlin_motion(m: dict) -> list[str]:
+    o = ["    /** What moves, and how. Milliseconds, dp, shares of 1 and degrees. */", "    public object Motion {",
+         "        /** For Compose: damping ratio and stiffness. Where Material has one for it, that one is named and wins. */", "        public object Spring {"]
+    for k, (use, response, damping, material) in m["spring"].items():
+        o += [f"            /** {use}{'. Material: ' + material if material else ''} */", f"            public const val {up(k)}_DAMPING: Float = {num(damping)}f",
+              f"            public const val {up(k)}_STIFFNESS: Float = {num(round((6.283185307 / response) ** 2, 1))}f"]
+    o += ["        }", "", "        /** Cubic curves: x1, y1, x2, y2 */", "        public object Curve {"]
+    for k, (use, *c) in m["curve"].items():
+        o += [f"            /** {use} */", f"            public val {k}: List<Float> = listOf({', '.join(num(x) + 'f' for x in c)})"]
+    for group, items in m["value"].items():
+        o += ["        }", "", f"        public object {cap(group)} {{"]
+        for k, (use, v, unit) in items.items():
+            o += [f"            /** {use} */", f"            public const val {up(k)}: " + (f"Int = {v}" if unit in ("ms", "n") else f"Float = {num(v)}f")]
+    return o + ["        }", "    }"]
+
+
+KOTLIN_TIME = r'''
+/** Every time the app shows. Made when it is shown, from the time itself, so it never gets old. */
+public object UeTime {
+    public enum class Style {
+        /** Alone at the right of a row: 5m */
+        ROW,
+
+        /** In a line with other words: 5m ago */
+        LINE,
+
+        /** For TalkBack: 5 minutes ago */
+        VOICE,
+    }
+
+    /** [utcOffsetSeconds] is the phone's own, at [nowMs]: `TimeZone.getDefault().getOffset(nowMs) / 1000`. */
+    public fun ago(thenMs: Long, nowMs: Long, utcOffsetSeconds: Int, language: AppLanguage, style: Style = Style.ROW): String {
+        val then = thenMs.floorDiv(1_000L)
+        val now = nowMs.floorDiv(1_000L)
+        val gone = (now - then).coerceAtLeast(0L)
+        val dayThen = (then + utcOffsetSeconds).floorDiv(86_400L)
+        val dayNow = (now + utcOffsetSeconds).floorDiv(86_400L)
+        val days = (dayNow - dayThen).coerceAtLeast(0L)
+        fun unit(n: Long, short: String, long: String, han: String): String {
+            val english = when (style) {
+                Style.ROW -> "$n$short"
+                Style.LINE -> "$n$short ago"
+                Style.VOICE -> "$n $long${if (n == 1L) "" else "s"} ago"
+            }
+            return language.t(english, "$n ${han}前")
+        }
+        return when {
+            gone < 60L -> language.t(if (style == Style.ROW) "now" else "just now", "刚刚")
+            gone < 3_600L -> unit(gone / 60L, "m", "minute", "分钟")
+            days == 0L || gone < 43_200L -> unit(gone / 3_600L, "h", "hour", "小时")
+            days == 1L -> language.t(if (style == Style.ROW) "Yesterday" else "yesterday", "昨天")
+            days < 7L -> unit(days, "d", "day", "天")
+            else -> {
+                val (year, month, day) = civil(dayThen)
+                val sameYear = year == civil(dayNow).first
+                val name = (if (style == Style.VOICE) monthsFull else months)[month - 1]
+                language.t(
+                    if (sameYear) "$name $day" else "$name $day, $year",
+                    if (sameYear) "${month}月${day}日" else "${year}年${month}月${day}日",
+                )
+            }
+        }
+    }
+
+    /** While it runs: 0:42, 6:12, 1:04:09 */
+    public fun clock(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0L)
+        fun two(n: Long): String = n.toString().padStart(2, '0')
+        return if (s >= 3_600L) "${s / 3_600L}:${two(s / 60L % 60L)}:${two(s % 60L)}" else "${s / 60L}:${two(s % 60L)}"
+    }
+
+    /** How long it took: 42s, 6m, 1h 4m */
+    public fun took(seconds: Long, language: AppLanguage): String {
+        val s = seconds.coerceAtLeast(0L)
+        val h = s / 3_600L
+        val m = s / 60L % 60L
+        return when {
+            s < 60L -> language.t("${s}s", "$s 秒")
+            s < 3_600L -> language.t("${m}m", "$m 分钟")
+            m == 0L -> language.t("${h}h", "$h 小时")
+            else -> language.t("${h}h ${m}m", "$h 小时 $m 分钟")
+        }
+    }
+
+    private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    private val monthsFull = listOf(
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    )
+
+    /** Year, month and day of a day counted from 1970-01-01. */
+    private fun civil(days: Long): Triple<Int, Int, Int> {
+        val z = days + 719_468L
+        val era = z.floorDiv(146_097L)
+        val doe = z - era * 146_097L
+        val yoe = (doe - doe / 1_460L + doe / 36_524L - doe / 146_096L) / 365L
+        val doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+        val mp = (5L * doy + 2L) / 153L
+        val month = if (mp < 10L) mp + 3L else mp - 9L
+        val year = yoe + era * 400L + (if (month <= 2L) 1L else 0L)
+        return Triple(year.toInt(), month.toInt(), (doy - (153L * mp + 2L) / 5L + 1L).toInt())
+    }
+}
+'''
+
+
+# ------------------------------------------------------------------ the same tests on both sides
+def cases() -> list[tuple[int, int, int, str, bool, str]]:
+    return [(at(a), at(b), h * 3600, style, zh, ago(at(a), at(b), h * 3600, style, zh)) for a, b, h in AGO_CASES for style in ("row", "line", "voice") for zh in (False, True)]
+
+
+def swift_test(d: dict) -> str:
+    o = [f"// {HEAD}", "", "import Foundation", "import XCTest", "@testable import AntigravityData", "", "final class PocketIonSpecTests: XCTestCase {", "    func testAgo() {",
+         "        let cases: [(Int, Int, Int, PocketIonTime.Style, AppLanguage, String)] = ["]
+    o += [f"            ({a}, {b}, {h}, .{s}, .{'zhHans' if zh else 'english'}, {sq(x)})," for a, b, h, s, zh, x in cases()]
+    o += ["        ]", "        for (then, now, offset, style, language, expected) in cases {",
+          "            XCTAssertEqual(PocketIonTime.ago(thenSeconds: then, nowSeconds: now, utcOffsetSeconds: offset, style: style, language), expected)", "        }", "    }", "", "    func testClockAndTook() {"]
+    o += [f"        XCTAssertEqual(PocketIonTime.clock({s}), {sq(clock(s))})" for s in CLOCK_CASES]
+    for s in TOOK_CASES:
+        o += [f"        XCTAssertEqual(PocketIonTime.took({s}, .english), {sq(took(s, False))})", f"        XCTAssertEqual(PocketIonTime.took({s}, .zhHans), {sq(took(s, True))})"]
+    o += ["    }", "", "    func testTheFirstStateThatIsTrue() {"]
+    for args, want in STATE_CASES:
+        o.append("        XCTAssertEqual(PocketIonConversationState.of(" + ", ".join(f"{k}: {str(v).lower()}" for k, v in args.items()) + f"), .{want})")
+    o += [f"        XCTAssertEqual(PocketIonConversationState.{s['key']}.accent, {'.' + s['accent'] if s['accent'] else 'nil'})" for s in d["states"]]
+    return "\n".join(o + ["    }", "}", ""])
+
+
+STATE_CASES = [
+    (dict(needsYou=True, running=True, failed=True, unread=True, connected=True), "needsYou"), (dict(needsYou=False, running=True, failed=True, unread=True, connected=True), "running"),
+    (dict(needsYou=False, running=False, failed=True, unread=True, connected=True), "failed"), (dict(needsYou=False, running=False, failed=False, unread=True, connected=True), "unread"),
+    (dict(needsYou=False, running=False, failed=False, unread=False, connected=True), "read"), (dict(needsYou=True, running=False, failed=False, unread=False, connected=False), "notConnected"),
+    (dict(needsYou=False, running=False, failed=False, unread=True, connected=False), "unread"),
+]
+
+
+def kotlin_test(d: dict) -> str:
+    o = [f"// {HEAD}", "", "package dev.antigravity.shared.model", "", "import kotlin.test.Test", "import kotlin.test.assertEquals", "", "class UeSpecTest {",
+         "    private class Case(val then: Long, val now: Long, val offset: Int, val style: UeTime.Style, val language: AppLanguage, val expected: String)", "", "    @Test", "    fun ago() {", "        listOf("]
+    o += [f"            Case({a}L, {b}L, {h}, UeTime.Style.{s.upper()}, AppLanguage.{'ZH_HANS' if zh else 'ENGLISH'}, {q(x)})," for a, b, h, s, zh, x in cases()]
+    o += ["        ).forEach { assertEquals(it.expected, UeTime.ago(it.then * 1_000L, it.now * 1_000L, it.offset, it.language, it.style)) }", "    }", "", "    @Test", "    fun clockAndTook() {"]
+    o += [f"        assertEquals({q(clock(s))}, UeTime.clock({s}L))" for s in CLOCK_CASES]
+    for s in TOOK_CASES:
+        o += [f"        assertEquals({q(took(s, False))}, UeTime.took({s}L, AppLanguage.ENGLISH))", f"        assertEquals({q(took(s, True))}, UeTime.took({s}L, AppLanguage.ZH_HANS))"]
+    o += ["    }", "", "    @Test", "    fun theFirstStateThatIsTrue() {"]
+    for args, want in STATE_CASES:
+        o.append(f"        assertEquals(UeConversationState.{up(want)}, UeConversationState.of(" + ", ".join(f"{k} = {str(v).lower()}" for k, v in args.items()) + "))")
+    o += [f"        assertEquals({'UeConversationState.Accent.' + up(s['accent']) if s['accent'] else 'null'}, UeConversationState.{up(s['key'])}.accent)" for s in d["states"]]
+    return "\n".join(o + ["    }", "}", ""])
+
+
+# ------------------------------------------------------------------ the text
+def table(head: list[str], rows: list[list]) -> list[str]:
+    esc = lambda x: str("" if x is None else x).replace("|", "\\|")
+    return ["| " + " | ".join(map(esc, head)) + " |", "|" + "---|" * len(head)] + ["| " + " | ".join(map(esc, r)) + " |" for r in rows] + [""]
+
+
+def text(d: dict) -> str:
+    o = [f"<!-- {HEAD} -->", "<!-- doc-hygiene-allow-long: generated from ue-spec.json, one place to look up every value and rule -->", "", "# The design standard", "",
+         "For everyone who draws or builds PocketIon, people and agents. Read this before any change to what the app shows. The pictures are in `docs/ue/system`: `v2-ds-standard` (sizes, colours, states), `v2-ds-parts` (parts), `v2-ds-interaction` (how it behaves, words), `v2-ds-sheets` (popups), `v2-ds-composer-model` (the composer), `v2-ds-chat-render` (what a reply can hold).", "",
+         "## What wins", "", "In this order, when two disagree:", ""]
+    o += [f"{i}. **{a}.** {b}" for i, (a, b) in enumerate(d["order"], 1)] + ["", d["sameness"], ""]
+    p = d["platforms"]
+    o += table(p["columns"], p["rows"]) + [" · ".join(f"[{a}]({b})" for a, b in p["links"]), ""]
+    o += ["## When the design changes", ""] + table(d["change"]["columns"], d["change"]["rows"])
+    o += ["`python3 scripts/render-ue-spec.py` after a change to `specs/ue/ue-spec.json`. CI runs it with `--check`, and `verification/verify_ui_standard.py` counts what is still made by hand: the count only goes down.", ""]
+    o += ["Before a design or a change goes out:", ""] + [f"- {x}" for x in d["check"]] + [""]
+
+    o += ["## Parts", "", "A page is made of these. Each has one component on each platform; a second one for the same use is a mistake.", ""]
+    for x in d["parts"]:
+        o += [f"### {x['name']}", "", f"{x['use']}. {x['holds']}.", ""] + [f"- {r}" for r in x["rules"]] + ["", f"iPhone `{x['ios']}` · Android `{x['android']}` · Watch {x['watch']}", ""]
+
+    o += ["## Sizes", ""]
+    for group, items in d["size"].items():
+        o += table([cap(group), "iPhone", "Android", "Name"], [[use, num(i), num(a), f"`{cap(group)}.{k}`"] for k, (use, i, a) in items.items()])
+    o += [f"Allowed distances: {', '.join(map(str, d['steps']))}.", ""] + [f"{use}: {n} (`Limit.{k}`)." for k, (use, n) in d["limit"].items()] + ["", "## Colours", ""]
+    o += table(["Name", "For", "Light", "Dark"], [[k, u, a, b] for k, (u, a, b) in d["color"].items()] + [[k, u, " text ".join(dict.fromkeys(a)), " text ".join(dict.fromkeys(b))] for k, (u, a, b) in d["accent"].items()])
+    o += ["Colour only with a reason from the last four. What is normal has none.", "", "## States of a conversation", "", "The first that is true. The same in lists, on the mark, in the island, on the Lock Screen, in widgets, on the Watch and in notifications.", ""]
+    o += table(["State", "Colour", "Dot", "Word"], [[s["name"], s["accent"] or "none", "yes" if s["dot"] else "no", " · ".join(s["word"]) if s["word"] else ("the step it is at" if s["key"] == "running" else "none")] for s in d["states"]])
+    o += ["Not connected takes the place of Needs you and Running only, and makes the whole mark grey. The dot goes out when you open the conversation or mark it as read. Finished is not a state: it is unread, then read.", ""]
+
+    o += ["## From a tap to its result", ""] + table(["After", "", "What happens"], [[f"{ms} ms", a, b] for ms, _, a, b in d["wait"].values()])
+    o += table(d["result"]["columns"], d["result"]["rows"]) + [f"A toast stays {num(d['toast']['plain'] / 1000)} s, with a button {num(d['toast']['withAction'] / 1000)} s.", "", "### Ask first, or undo", ""]
+    o += table(["When", "What", "For example"], d["ask"]) + ["### Under the finger", ""] + table(d["touch"]["columns"], d["touch"]["rows"]) + [d["touch"]["note"], ""]
+    o += table(["Press", "Scale", "Opacity"], [[u, num(a), num(b)] for u, a, b in d["press"].values()]) + ["That is iPhone. Android has the ripple.", "", "### Gestures", ""] + table(["", ""], d["gesture"])
+    o += ["## For everyone", ""] + table(["", ""], d["access"])
+
+    m = d["motion"]
+    o += ["## Motion", ""] + table(["", ""], m["rules"])
+    o += table(["Spring", "Response", "Damping", "Android", "Name"], [[u, f"{num(a)} s", num(b), t or "the same", f"`Motion.Spring.{k}`"] for k, (u, a, b, t) in m["spring"].items()])
+    o += table(["Curve", "x1, y1, x2, y2", "Name"], [[u, ", ".join(map(num, c)), f"`Motion.Curve.{k}`"] for k, (u, *c) in m["curve"].items()])
+    unit = lambda v, u: f"{num(v * 100)} %" if u == "x" and v < 1 else f"{num(v)} ×" if u == "x" else f"{num(v)}{' ms' if u == 'ms' else '°' if u == 'deg' else ''}"
+    for group, items in m["value"].items():
+        o += table([cap(group), "", "Name"], [[u, unit(v, n), f"`Motion.{cap(group)}.{k}`"] for k, (u, v, n) in items.items()])
+
+    w = d["words"]
+    o += ["## Words", ""] + table(["", ""], w["rules"]) + table(["Say", "说", "It is", "Not"], [[x["en"], x["zh"], x["is"], x["not"]] for x in w["things"]])
+    o += table(["Button, state", "", "When", "Not"], [[en, zh, use, never] for en, zh, use, never in w["fixed"].values()] + [[en, zh, use, never] for en, zh, use, never in w["patterns"].values()])
+    o += ["## Time and numbers", ""] + table(["Where", "English", "中文"], d["time"]["rules"]) + [d["time"]["note"], ""]
+    return "\n".join(o)
+
+
+# ------------------------------------------------------------------ run
+def outputs(d: dict) -> dict[str, str]:
+    return {SWIFT: swift(d), SWIFT_TEST: swift_test(d), KOTLIN: kotlin(d), KOTLIN_TEST: kotlin_test(d), TEXT: text(d)}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+    stale = []
+    for name, body in outputs(json.loads(SPEC.read_text(encoding="utf-8"))).items():
+        path = ROOT / name
+        if path.exists() and path.read_text(encoding="utf-8") == body:
+            continue
+        stale.append(name)
+        if not args.check:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+    if args.check and stale:
+        print("✗ These don't match specs/ue/ue-spec.json. Run python3 scripts/render-ue-spec.py\n  " + "\n  ".join(stale))
+        return 1
+    print("✓ The design standard: " + ("everything matches" if args.check or not stale else f"{len(stale)} files written"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

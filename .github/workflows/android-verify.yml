@@ -69,13 +69,16 @@ jobs:
         if: github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true'
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Bidirectional Compatibility & UI Performance Guardrails
+      - name: Run Bidirectional Compatibility, UI Performance & Design Standard Guardrails
         if: github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true'
         run: |
           set -euo pipefail
           python3 verification/verify_compat_guardrails.py
           python3 verification/verify_ui_perf_guardrails.py --self-test
           python3 verification/verify_ui_perf_guardrails.py
+          python3 scripts/render-ue-spec.py --check
+          python3 verification/verify_ui_standard.py --self-test
+          python3 verification/verify_ui_standard.py
 
       - name: "[PR Fast] Assemble Debug APK & JVM Unit/Compose E2E Tests (Lint runs in parallel)"
         if: (github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true') && steps.plan.outputs.android_release_and_visual != 'true' && github.event_name == 'pull_request'

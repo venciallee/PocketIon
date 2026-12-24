@@ -61,6 +61,7 @@ ANDROID_GRADLE_TASKS = [
 PY_COMPILE_FILES = [
     "scripts/verify.py",
     "scripts/release_version.py",
+    "scripts/render-ue-spec.py",
     "scripts/macos_queue.py",
     "scripts/sync-antigravity-docs.py",
     "scripts/sync-upstream-rpc-catalog.py",
@@ -74,6 +75,7 @@ PY_COMPILE_FILES = [
     "verification/verify-v233-capabilities.py",
     "verification/verify_compat_guardrails.py",
     "verification/verify_ui_perf_guardrails.py",
+    "verification/verify_ui_standard.py",
     "verification/verify_no_prod_mock_leak.py",
     "verification/verify_advisory_hygiene.py",
     "verification/verify_doc_hygiene.py",
@@ -398,6 +400,23 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 command="python3 verification/verify_ui_perf_guardrails.py",
                 summary="UI performance guardrails check failed",
                 tail_log=filter_noise_lines(up_out)[-args.tail_lines :],
+            )
+
+    ui_standard_path = VERIFICATION_DIR / "verify_ui_standard.py"
+    for script, flags, problem in (
+        (SCRIPTS_DIR / "render-ue-spec.py", ["--check"], "Files made from specs/ue/ue-spec.json don't match it: run render-ue-spec.py"),
+        (ui_standard_path, ["--self-test"], "verify_ui_standard.py --self-test failed"),
+        (ui_standard_path, [], "Design standard check failed (see docs/ue/STANDARD.md)"),
+    ):
+        us_rc, us_out = run_subprocess([sys.executable, str(script), *flags])
+        if us_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command=" ".join(["python3", script.relative_to(REPO_ROOT).as_posix(), *flags]),
+                summary=problem,
+                tail_log=filter_noise_lines(us_out)[-args.tail_lines :],
             )
 
     no_mock_leak_path = VERIFICATION_DIR / "verify_no_prod_mock_leak.py"

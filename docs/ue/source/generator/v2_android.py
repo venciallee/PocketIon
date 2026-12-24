@@ -45,17 +45,24 @@ def lead_box(inner, bg=CONT_HI):
     return f'<span style="width: 40px; height: 40px; border-radius: 12px; background: {bg}; display: flex; align-items: center; justify-content: center; flex: none">{inner}</span>'
 
 
+def _act(kind):
+    """The one button of the composer, always in the box and always in the same place: 48 to touch, a circle of 40 when it is send or stop."""
+    if kind == 'mic':
+        return f'<button aria-label="Voice input" style="width: 48px; height: 48px; border-radius: 24px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none">{ic("mic", 24, sw=2)}</button>'
+    look, inner = ((f'background: {t["cta_bg"]}; color: {t["cta_fg"]}', ic("up", 22, sw=2.4)) if kind == 'send' else (f'background: {t["cta_bg"]}; color: {t["cta_fg"]}', ic("check", 22, sw=2.4)) if kind == 'save'
+                   else (f'background: {rgba(t["ink"], 0.10)}', f'<span style="width: 13px; height: 13px; border-radius: 3px; background: {tone(th, "coral")}"></span>'))
+    return (f'<button aria-label="{ {"send": "Send", "stop": "Stop agent", "save": "Save"}[kind] }" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; flex: none">'
+            f'<span style="width: 40px; height: 40px; border-radius: 20px; {look}; display: flex; align-items: center; justify-content: center">{inner}</span></button>')
+
+
 def input_bar(placeholder, running=True):
-    trail = (f'<button aria-label="Stop agent" style="width: 48px; height: 48px; border-radius: 16px; background: {CONT_HI}; display: flex; align-items: center; justify-content: center; flex: none"><span style="width: 14px; height: 14px; border-radius: 4px; background: {tone(th,"coral")}"></span></button>'
-             if running else '')
     return f'''
-  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px">
-    <div style="flex: 1; height: 56px; border-radius: 28px; background: {CONT_HI}; display: flex; align-items: center; gap: 2px; padding: 0 4px; box-sizing: border-box">
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px">
+    <div style="height: 56px; border-radius: 28px; background: {CONT_HI}; display: flex; align-items: center; gap: 2px; padding: 0 4px; box-sizing: border-box">
       {icon_btn(ic('plus', 22, sw=2), 'Add context')}
       <span style="flex: 1; min-width: 0; font-size: 16px; color: {t['muted']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{placeholder}</span>
-      {'' if running else icon_btn(ic('mic', 22), 'Voice input', extra=f'color: {t["sec"]}')}
+      {_act('stop' if running else 'mic')}
     </div>
-    {trail}
   </div>'''
 
 
@@ -66,17 +73,15 @@ def model_chip_m3(pressed=False, href='v2-and-model.dc.html'):
             f'<span style="overflow: hidden; text-overflow: ellipsis">{MODEL_NAME}</span><span style="color: {t["sec"]}">· {MODEL_EFFORT}</span>{ic("chev_d", 18, t["sec"], 2.2)}</a>')
 
 
-def input_bar_idle(placeholder='Ask anything, @ files, / actions', text=None, pressed=False):
-    """Composer when a new turn can start: text field on top, toolbar (+, model chip, mic/send) below. Height 104."""
+def input_bar_idle(placeholder='Ask anything, @ files, / actions', text=None, pressed=False, top='', bottom=24, act=None):
+    """Composer with two lines or more: the text, below it the row that is there with one line too. The box is always as wide as the page."""
     txt = f'<span style="color: {t["ink"]}">{text}</span>' if text else f'<span style="color: {t["muted"]}">{placeholder}</span>'
-    act = (f'<button aria-label="Send" style="width: 40px; height: 40px; border-radius: 20px; background: {t["cta_bg"]}; color: {t["cta_fg"]}; display: flex; align-items: center; justify-content: center; flex: none">{ic("up", 20, sw=2.4)}</button>'
-           if text else f'<button aria-label="Voice input" style="width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; flex: none">{ic("mic", 22)}</button>')
     return f'''
-  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; border-radius: 28px; background: {CONT_HI}; padding: 16px 8px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px">
-    <div style="padding: 0 12px; min-height: 24px; display: flex; align-items: center; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>
+  <div style="position: absolute; left: 16px; right: 16px; bottom: {bottom}px; border-radius: 28px; background: {CONT_HI}; padding: 16px 4px 4px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    {top}<div style="padding: 0 12px; min-height: 24px; font-size: 16px; line-height: 1.4">{txt}</div>
     <div style="display: flex; align-items: center; gap: 8px">
-      <a href="v2-and-add-context.dc.html" aria-label="Add context and permissions" style="width: 40px; height: 40px; border-radius: 20px; background: #2B2C2F; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none">{ic('plus', 22, sw=2)}</a>
-      {model_chip_m3(pressed)}<span style="flex: 1"></span>{act}
+      <a href="v2-and-add-context.dc.html" aria-label="Add context and permissions" style="width: 48px; height: 48px; border-radius: 24px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none">{ic('plus', 24, sw=2)}</a>
+      {model_chip_m3(pressed)}<span style="flex: 1"></span>{_act(act or ('send' if text else 'mic'))}
     </div>
   </div>'''
 
@@ -86,7 +91,7 @@ def and_title(dot_tone=None, pressed=False, title='Add rate limiter'):
     br = f'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">{S["branch"]}</svg>'
     bg = f'background: {rgba(t["ink"], 0.12)}; color: {t["ink"]};' if pressed else f'color: {t["sec"]};'
     return (f'<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; color: {t["ink"]}"><span role="heading" aria-level="1" style="max-width: 100%; font-size: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>'
-            f'<a href="v2-and-chat-info.dc.html" aria-label="Where this runs: MacBook Pro, ledger-svc, branch main" aria-expanded="{str(pressed).lower()}" style="display: flex; align-items: center; gap: 5px; margin: 0 -8px; padding: 2px 8px; border-radius: 10px; font-size: 13px; text-decoration: none; {bg}">{pre}ledger-svc<span style="opacity: 0.6">·</span>{br}main{ic("chev_d", 14, t["sec"], 2.4)}</a></div>')
+            f'<a href="v2-and-chat-location.dc.html" aria-label="Where this runs: MacBook Pro, ledger-svc, branch main" aria-expanded="{str(pressed).lower()}" style="display: flex; align-items: center; gap: 5px; margin: 0 -8px; padding: 2px 8px; border-radius: 10px; font-size: 13px; text-decoration: none; {bg}">{pre}ledger-svc<span style="opacity: 0.6">·</span>{br}main{ic("chev_d", 14, t["sec"], 2.4)}</a></div>')
 
 
 def chat_bar(title='Add rate limiter'):
@@ -142,41 +147,9 @@ def home():
     page('v2-and-home', 'PocketIon v2 · Android home', margins(body, 'and'), W, H, th, family=ROBOTO, font_size=16)
 
 
-# ------------------------------------------------------------------ artifacts bottom sheet
-def artifacts():
-    def frow(key, name, folder, add, rem, pos, tag=''):
-        tg = f'<span style="height: 20px; padding: 0 6px; border-radius: 6px; border: 1px solid {OUTL}; font-size: 11px; color: {t["sec"]}; display: inline-flex; align-items: center; margin-left: 6px">{tag}</span>' if tag else ''
-        trail = f'<span style="{MONO}; font-size: 13px"><span style="color: {tone(th,"emerald",True)}">+{add}</span> <span style="color: {tone(th,"coral",True)}">−{rem}</span></span>'
-        return seg_item(lead_box(lang(key, 20, th)), f'<span style="{MONO}; font-size: 15px">{name}</span>{tg}', f'<span style="{MONO}; font-size: 12.5px">{folder}</span>', trail, pos, '#', 64)
-
-    body = f'''
-  <div aria-hidden="true" style="position: absolute; inset: 0; padding: 40px 16px; display: flex; flex-direction: column; gap: 14px"><div style="height: 64px; display: flex; align-items: center; font-size: 20px">Add rate limiter</div><div style="align-self: flex-end; width: 260px; height: 64px; border-radius: 20px; background: {CONT_HI}"></div></div>
-  <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0,0,0,0.6)"></div>
-  <section aria-label="Artifacts" style="position: absolute; left: 0; right: 0; top: 64px; bottom: 0; border-radius: 28px 28px 0 0; background: #141517; padding: 0 12px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
-    <span aria-hidden="true" style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: #6E7076; margin: 16px 0 4px; flex: none"></span>
-    <div style="display: flex; align-items: center; padding: 0 4px 0 12px"><span style="flex: 1; display: flex; flex-direction: column"><h2 style="margin: 0; font-size: 24px; font-weight: 500">Artifacts</h2><span style="font-size: 14px; color: {t['sec']}">Add rate limiter · 8 items</span></span>{icon_btn(ic('close', 22, sw=2), 'Close', 'v2-and-chat.dc.html')}</div>
-    <div role="radiogroup" aria-label="Filter" style="display: flex; gap: 8px; padding: 0 4px">
-      {m3chip(ic('check', 18, sw=2.4) + 'All 8', sel=True)}{m3chip('Docs 3').replace('padding: 0 12px 0 8px', 'padding: 0 12px')}{m3chip('Code 4').replace('padding: 0 12px 0 8px', 'padding: 0 12px')}{m3chip('Media 1').replace('padding: 0 12px 0 8px', 'padding: 0 12px')}
-    </div>
-    <span style="padding: 6px 16px 0; font-size: 14px; font-weight: 600; color: {t['sec']}">Documents</span>
-    <div style="display: flex; flex-direction: column; gap: 2px">
-      {seg_item(lead_box(fi('doc', 20, tone(th,'amber'))), 'Rate Limiter Design', 'Draft · needs your review', ic('chev_r', 20, t['sec'], 2), 'first', '#', 64)}
-      {seg_item(lead_box(fi('doc', 20, tone(th,'violet'))), 'Implementation Plan', 'v2 · Approved · 2 comments', ic('chev_r', 20, t['sec'], 2), 'mid', '#', 64)}
-      {seg_item(lead_box(fi('doc', 20, tone(th,'emerald'))), 'Walkthrough', 'Ready · 1 recording', ic('chev_r', 20, t['sec'], 2), 'last', '#', 64)}
-    </div>
-    <div style="display: flex; justify-content: space-between; padding: 6px 16px 0; font-size: 14px; font-weight: 600; color: {t['sec']}"><span>Code changes · 4 files</span><span style="{MONO}"><span style="color: {tone(th,'emerald',True)}">+128</span> <span style="color: {tone(th,'coral',True)}">−14</span></span></div>
-    <div style="display: flex; flex-direction: column; gap: 2px">
-      {frow('go', 'ratelimit.go', 'middleware/', 96, 4, 'first')}
-      {frow('go', 'transfers.go', 'router/', 18, 6, 'mid')}
-      {frow('go', 'ratelimit_test.go', 'middleware/', 10, 2, 'mid', 'test')}
-      {frow('yaml', 'limits.yaml', 'config/', 4, 2, 'last')}
-    </div>
-    <button style="align-self: center; height: 40px; padding: 0 16px; border-radius: 20px; color: {t['ink']}; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px">Review all changes{ic('chev_r', 18, t['sec'], 2)}</button>
-  </section>'''
-    page('v2-and-artifacts', 'PocketIon v2 · Android artifacts', body, W, H, th, family=ROBOTO, font_size=16)
+# The Artifacts sheet is drawn in v2_popups.py.
 
 
 chat()
 home()
-artifacts()
 print('android ok')
