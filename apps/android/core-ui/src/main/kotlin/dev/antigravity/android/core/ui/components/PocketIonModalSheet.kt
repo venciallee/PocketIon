@@ -121,7 +121,8 @@ data class SheetTags(
  * @param isDirty something was typed: no swipe and no tap outside closes it any more. Back does, without asking.
  * @param lastRow under the rows, only with [SheetContentState.Content].
  * @param page what was opened inside: it takes the place of header, list and [pinned]. A sheet never opens a sheet.
- * @param pinned one button or one box with a switch. It stays at the lower end of what is visible.
+ * @param pinned one button, or one box with a switch: a [PocketIonListRow] with [PocketIonSegmentedPosition.SINGLE]. It stays
+ *   at the lower end of what is visible.
  */
 @Composable
 fun PocketIonModalSheet(

@@ -39,7 +39,10 @@ private const val LARGE_TEXT_FROM = 1.3f
 @Composable
 internal fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT_FROM
 
-/** The first line of a sheet, with the room above and under it. */
+/**
+ * The first line of a sheet, with the room above it and half of the room under it. The other half is the list's, so that
+ * what stands at its top can be touched around its edge.
+ */
 @Composable
 internal fun SheetHeaderRow(
     header: SheetHeader,
@@ -50,13 +53,15 @@ internal fun SheetHeaderRow(
     modifier: Modifier = Modifier,
 ) {
     val spacing = LocalPocketIonStyle.current.spacing
+    val hasButton = action != null || (header as? SheetHeader.Title)?.onBack != null
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = PocketIonPopupSpec.edge)
             // The handle brings its own room.
-            .padding(top = if (hasHandle) 0.dp else spacing.s16, bottom = PocketIonPopupSpec.underHeader)
-            .heightIn(min = PocketIonPopupSpec.headerHeight),
+            .padding(top = if (hasHandle) 0.dp else spacing.s16, bottom = PocketIonPopupSpec.underHeader / 2)
+            // A title alone is as high as its text on every board.
+            .then(if (hasButton) Modifier.heightIn(min = PocketIonPopupSpec.headerHeight) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.s4),
     ) {

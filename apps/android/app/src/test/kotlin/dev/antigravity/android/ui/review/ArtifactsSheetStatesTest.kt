@@ -1,0 +1,228 @@
+package dev.antigravity.android.ui.review
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.automations.AutomationLiveHost
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** What the Artifacts sheet says while its list is on the way, doesn't come, or is all there is. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class ArtifactsSheetStatesTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val host = AutomationLiveHost(name = "MacBook Pro").apply { openSampleConversation() }
+
+    @After
+    fun close() = host.close()
+
+    private fun open(language: AppLanguage = AppLanguage.ENGLISH) {
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true, language = language) {
+                ArtifactsSheet(coordinator = host.coordinator, onDismiss = {})
+            }
+        }
+    }
+
+    private fun exists(tag: String) =
+        composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun waitFor(tag: String) = composeRule.waitUntil("no $tag", WAIT_MS) { exists(tag) }
+
+    private fun waitForText(text: String) = composeRule.waitUntil("nothing says $text", WAIT_MS) {
+        composeRule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun sheetTop(): Dp =
+        composeRule.onNodeWithTag("sheet-handle", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+
+    /** From half to full. Scrolling to a row by itself doesn't raise the sheet, so the row could be under the screen. */
+    private fun pullUp() {
+        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+    }
+
+    private fun loseTheNetwork() {
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+    }
+
+    @Test
+    fun `a computer that doesn't answer is named, and Retry brings the list`() {
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        val answer = CompletableDeferred<Unit>()
+        host.gate = answer
+        open()
+        waitFor("sheet-skeleton")
+        composeRule.onNode(hasContentDescription("Loading artifacts")).assertExists()
+        val loading = sheetTop()
+
+        answer.complete(Unit)
+        waitFor("artifacts-failed")
+        composeRule.onNodeWithText("Couldn’t load artifacts").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro didn’t answer.").assertIsDisplayed()
+        composeRule.waitForIdle()
+        assertEquals("the sheet moved", loading.value, sheetTop().value, 0.6f)
+
+        val second = CompletableDeferred<Unit>()
+        host.gate = second
+        host.failsWith = null
+        host.answers["GetArtifactSnapshots"] = SAMPLE_ANSWER
+        composeRule.onNodeWithTag("btn-sheet-retry", useUnmergedTree = true).performClick()
+        waitFor("sheet-skeleton")
+        second.complete(Unit)
+        waitForText("Move transfers to the outbox")
+    }
+
+    @Test
+    fun `a rejected sign-in is not an empty list`() {
+        host.failsWith = HttpStatusCode.Unauthorized
+        open()
+        waitFor("artifacts-failed")
+        composeRule.onNodeWithText("Sign in again on MacBook Pro, then retry.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `opened offline without a stored list it says so at once`() {
+        loseTheNetwork()
+        open()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("artifacts-failed").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro is offline").assertIsDisplayed()
+    }
+
+    @Test
+    fun `offline the stored list stays and its last row says why it is old`() {
+        host.storeSampleArtifacts()
+        loseTheNetwork()
+        open()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Move transfers to the outbox").assertIsDisplayed()
+        pullUp()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("sheet-last-row"))
+        composeRule.onNodeWithText("MacBook Pro is offline").assertIsDisplayed()
+        assertEquals("nothing to retry", false, exists("btn-sheet-last-row-retry"))
+    }
+
+    @Test
+    fun `a list that can't be refreshed stays, with Retry in its last row`() {
+        host.storeSampleArtifacts()
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        open()
+        composeRule.waitUntil("the refresh didn't fail", WAIT_MS) {
+            host.coordinator.reviewStore.state.value.artifactsLoadFailure != null
+        }
+        composeRule.waitForIdle()
+        pullUp()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("sheet-last-row"))
+        composeRule.onNodeWithText("Couldn’t load artifacts").assertIsDisplayed()
+
+        host.failsWith = null
+        host.answers["GetArtifactSnapshots"] = SAMPLE_ANSWER
+        composeRule.onNodeWithTag("btn-sheet-last-row-retry", useUnmergedTree = true).performClick()
+        composeRule.waitUntil("the last row stays", WAIT_MS) { !exists("sheet-last-row") }
+    }
+
+    @Test
+    fun `a conversation that made nothing says so`() {
+        host.answers["GetArtifactSnapshots"] = """{"artifactSnapshots":[]}"""
+        open()
+        waitFor("overview-empty-state")
+        composeRule.onNodeWithText("No artifacts yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Plans, files and recordings show up here.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `it speaks Chinese`() {
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        open(AppLanguage.ZH_HANS)
+        waitFor("artifacts-failed")
+        composeRule.onNodeWithText("产物").assertIsDisplayed()
+        composeRule.onNodeWithText("无法加载产物").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro 没有回应。").assertIsDisplayed()
+        composeRule.onNodeWithText("重试").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the filters stand where their grey ones stood, and take a touch around their edge`() {
+        // What is stored comes while the computer still thinks about it, and then it fails.
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        val answer = CompletableDeferred<Unit>()
+        host.gate = answer
+        open()
+        waitFor("sheet-skeleton")
+        val grey = composeRule.onNodeWithTag("sheet-skeleton", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+
+        host.storeSampleArtifacts()
+        answer.complete(Unit)
+        waitFor("artifacts-filter-changes")
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+        val filter = composeRule.onNodeWithTag("artifacts-filter-changes").getUnclippedBoundsInRoot()
+        assertEquals("height of a filter", 32f, (filter.bottom - filter.top).value, 0.6f)
+        assertEquals("they jumped", grey.value + 8f, filter.top.value, 0.6f)
+
+        composeRule.onNodeWithTag("artifacts-filter-changes").performTouchInput { click(Offset(centerX, -6.dp.toPx())) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("artifacts-filter-changes").assertIsSelected()
+    }
+
+    @Test
+    fun `a document and a file open in the same sheet, and Back returns to the list`() {
+        host.storeSampleArtifacts()
+        host.failsWith = HttpStatusCode.GatewayTimeout
+        open()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Move transfers to the outbox").performClick()
+        composeRule.waitForIdle()
+        assertEquals("the list is still there", false, exists("sheet-list"))
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasText("TransferLedger.kt", substring = true))
+        composeRule.onNode(hasText("TransferLedger.kt", substring = true)).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-list").assertIsDisplayed()
+        assertEquals(false, exists("btn-close-overview"))
+    }
+
+    private companion object {
+        const val WAIT_MS = 20_000L
+    }
+}

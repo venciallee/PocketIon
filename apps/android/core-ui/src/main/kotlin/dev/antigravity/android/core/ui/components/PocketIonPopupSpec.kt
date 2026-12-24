@@ -17,6 +17,7 @@ object PocketIonPopupSpec {
     var edge: Dp by mutableStateOf(UeSpec.Distance.EDGE.dp)
         @VisibleForTesting set
 
+    /** The header when it has a button. A title alone is as high as its text. */
     val headerHeight: Dp = UeSpec.Button.BAR.dp
     /** The header when it is a search field. */
     val fieldHeight: Dp = UeSpec.Sheet.FIELD.dp

@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,7 +96,7 @@ internal fun ArtifactsM3FilterChip(
     ) {
         Row(
             modifier = Modifier
-                .height(style.metrics.filterPillHeight)
+                .heightIn(min = style.metrics.filterPillHeight)
                 .padding(
                     start = if (selected) spacing.s8 else spacing.s12,
                     end = spacing.s12,
@@ -126,7 +126,6 @@ internal fun ArtifactsM3FilterChip(
 /** A document, a picture or a recording. */
 @Composable
 internal fun ArtifactDocumentRow(artifact: ArtifactSnapshot, commentCount: Int, onClick: () -> Unit) {
-    val colors = LocalPocketIonStyle.current.colors
     val lang = LocalAppLanguage.current
     val slot = when {
         artifact.requestFeedback -> PocketIonAccentSlot.AMBER
@@ -156,16 +155,13 @@ internal fun ArtifactDocumentRow(artifact: ArtifactSnapshot, commentCount: Int, 
         subtitleMaxLines = 1,
         showChevron = true,
         onClick = onClick,
-        leadingContent = {
-            PocketIonLeadingIconBox(icon = icon, slot = slot, containerColor = colors.androidIconBoxNeutral)
-        },
+        leadingContent = { PocketIonLeadingIconBox(icon = icon, slot = slot) },
     )
 }
 
 /** A pull request the conversation opened. It opens in the browser. */
 @Composable
 internal fun ArtifactPullRequestRow(pr: GitHubPullRequestInfo, onClick: () -> Unit) {
-    val colors = LocalPocketIonStyle.current.colors
     val state = pr.normalizedState
     val slot = when (state) {
         "OPEN" -> PocketIonAccentSlot.EMERALD
@@ -180,13 +176,7 @@ internal fun ArtifactPullRequestRow(pr: GitHubPullRequestInfo, onClick: () -> Un
         subtitleMaxLines = 1,
         showChevron = true,
         onClick = onClick,
-        leadingContent = {
-            PocketIonLeadingIconBox(
-                icon = Icons.Rounded.DeviceHub,
-                slot = slot,
-                containerColor = colors.androidIconBoxNeutral,
-            )
-        },
+        leadingContent = { PocketIonLeadingIconBox(icon = Icons.Rounded.DeviceHub, slot = slot) },
     )
 }
 
