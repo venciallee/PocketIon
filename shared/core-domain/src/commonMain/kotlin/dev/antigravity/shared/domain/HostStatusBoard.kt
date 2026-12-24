@@ -12,7 +12,10 @@ public enum class HostStatusReason { NONE, RECONNECTING, NO_NETWORK, SIGN_IN }
 public data class HostStatusInput(
     public val fact: HostFact,
     public val reason: HostStatusReason = HostStatusReason.NONE,
-)
+) {
+    /** For a computer that was found just now, before its settler has seen it. */
+    public fun shownAtOnce(): HostStatusShown = HostStatusBoard().next(mapOf("" to this), now = 0).shown.getValue("")
+}
 
 public data class HostStatusShown(
     public val state: HostShown,
@@ -67,7 +70,8 @@ public fun ConnectionState.hostStatusInput(
     if (verification || !hasPairedBackend) return HostStatusInput(HostFact.ONLINE)
     if (!isDeviceNetworkReachable) return HostStatusInput(HostFact.OFFLINE, HostStatusReason.NO_NETWORK)
     if (scope.statusKey == selectedHostScope.statusKey && isTryingSelectedHost) return HostStatusInput(HostFact.TRYING)
-    return when (displaySyncState(scope, health)) {
+    // Whether the selected host is still connecting was answered above, and the cloud doesn't wait for a computer.
+    return when (copy(isConnecting = false).displaySyncState(scope, health)) {
         HostBusinessSyncState.FRESH -> HostStatusInput(HostFact.ONLINE)
         HostBusinessSyncState.UNKNOWN, HostBusinessSyncState.SYNCING -> HostStatusInput(HostFact.BEHIND)
         HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> HostStatusInput(HostFact.LATE)

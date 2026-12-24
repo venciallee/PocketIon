@@ -77,6 +77,15 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Computer {
+        /// Its capsule in the bar of Home
+        public static let height: CGFloat = 44
+        /// Room for the dot or the ring
+        public static let mark: CGFloat = 14
+        /// The dot
+        public static let dot: CGFloat = 8
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
@@ -253,6 +262,26 @@ public enum PocketIonSpec {
             public static let haloLeast: Int = 1
             /// Breaths, at most. After that only the word stays
             public static let haloMost: Int = 10
+            /// Its size when it comes and when it has closed
+            public static let haloAway: CGFloat = 0.4
+            /// Its light is even up to this part of the way out
+            public static let haloInner: CGFloat = 0.3
+            /// as strong as
+            public static let haloInnerLight: CGFloat = 0.6
+            /// and at this part of the way
+            public static let haloMiddle: CGFloat = 0.55
+            /// as strong as
+            public static let haloMiddleLight: CGFloat = 0.34
+            /// The line of the ring
+            public static let ringLine: CGFloat = 1.8
+            /// How much of it is drawn while it turns
+            public static let ringArc: CGFloat = 0.28
+            /// One round of the ring
+            public static let ringRound: Double = 1
+            /// The dot grows to, as the ring comes
+            public static let dotAway: CGFloat = 1.5
+            /// The dot comes back from, as the ring shrinks
+            public static let dotBack: CGFloat = 1.2
         }
 
         public enum Launch {

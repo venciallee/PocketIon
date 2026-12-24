@@ -57,6 +57,11 @@
       "corner": ["Its corner, with one line and with more", 25, 28],
       "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
       "inset": ["From that button to the sides and the bottom", 7, 4]
+    },
+    "computer": {
+      "height": ["Its capsule in the bar of Home", 44, 44],
+      "mark": ["Room for the dot or the ring", 14, 14],
+      "dot": ["The dot", 8, 8]
     }
   },
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
@@ -141,7 +146,17 @@
         "haloLow": ["Its opacity at its smallest", 0.25, "x"],
         "haloHigh": ["Its opacity at its largest", 0.95, "x"],
         "haloLeast": ["Breaths, at least", 1, "n"],
-        "haloMost": ["Breaths, at most. After that only the word stays", 10, "n"]
+        "haloMost": ["Breaths, at most. After that only the word stays", 10, "n"],
+        "haloAway": ["Its size when it comes and when it has closed", 0.4, "x"],
+        "haloInner": ["Its light is even up to this part of the way out", 0.3, "x"],
+        "haloInnerLight": ["as strong as", 0.6, "x"],
+        "haloMiddle": ["and at this part of the way", 0.55, "x"],
+        "haloMiddleLight": ["as strong as", 0.34, "x"],
+        "ringLine": ["The line of the ring", 1.8, "pt"],
+        "ringArc": ["How much of it is drawn while it turns", 0.28, "x"],
+        "ringRound": ["One round of the ring", 1000, "ms"],
+        "dotAway": ["The dot grows to, as the ring comes", 1.5, "x"],
+        "dotBack": ["The dot comes back from, as the ring shrinks", 1.2, "x"]
       },
       "launch": {
         "go": ["The ring comes off, if the stored data is there", 300, "ms"],

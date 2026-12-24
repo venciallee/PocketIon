@@ -57,6 +57,17 @@ final class HostStatusBoardTests: XCTestCase {
         XCTAssertEqual(connected.hostStatusInput(for: scopeA), .init(.behind))
     }
 
+    func testTheCloudDoesNotWaitForAComputer() {
+        let store = makeStore()
+        store.selectedHostScope = .antigravityCloud
+        store.isVerifyingSelectedHost = false
+        store.isLiveBackendConnected = false
+        store.isConnectingToBackend = true
+        XCTAssertEqual(store.hostStatusInput(for: .antigravityCloud).fact, .online)
+        store.isCloudOnline = false
+        XCTAssertEqual(store.hostStatusInput(for: .antigravityCloud).fact, .trying)
+    }
+
     func testOfflineKeepsItsReason() {
         let noNetwork = makeStore(["a": .fresh])
         noNetwork.isDeviceNetworkReachable = false
@@ -125,6 +136,33 @@ final class HostStatusBoardTests: XCTestCase {
         XCTAssertNil(online.wakeAtMs)
         // A network that is gone for less than the wait leaves no trace of its reason.
         XCTAssertEqual(online.next(["host:a": .init(.offline, .noNetwork)], now: 1_000).shown["host:a"], HostStatusShown(.online))
+    }
+
+    /// Offline, ring, halo, Online: each once.
+    func testANetworkThatGoesAndComesBackShowsEachStateOnce() {
+        let store = makeStore(["a": .fresh, "b": .fresh])
+        var board = HostStatusBoard()
+        var shown: [HostStatusShown] = []
+        func ask(at now: Int64) {
+            board = board.next(store.hostStatusInputs(), now: now)
+            if let state = board.shown[scopeA.statusKey], shown.last != state { shown.append(state) }
+        }
+        ask(at: 0)
+        store.isDeviceNetworkReachable = false
+        store.isLiveBackendConnected = false
+        ask(at: 1_000)
+        ask(at: 1_300)
+        store.isDeviceNetworkReachable = true
+        store.isConnectingToBackend = true
+        ask(at: 20_000)
+        store.isLiveBackendConnected = true
+        store.isConnectingToBackend = false
+        store.kmpDisplayStatusByHost = ["a": .syncing, "b": .fresh]
+        ask(at: 21_000)
+        store.kmpDisplayStatusByHost = ["a": .fresh, "b": .fresh]
+        ask(at: 22_000)
+        XCTAssertEqual(shown, [.init(.online), .init(.offline, .noNetwork), .init(.trying), .init(.catchingUp), .init(.online)])
+        XCTAssertNil(board.wakeAtMs)
     }
 
     func testARemovedComputerIsForgotten() {

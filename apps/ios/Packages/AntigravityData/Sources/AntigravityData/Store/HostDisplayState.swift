@@ -3,13 +3,17 @@ import Foundation
 extension AntigravitySessionStore {
     /// Match the device actually being displayed. This is presentation only, never a routing or write guard.
     public func displaySyncState(for scope: AgentsHostFilterScope) -> HostBusinessSyncState {
+        displaySyncState(for: scope, isConnectingCounted: true)
+    }
+
+    internal func displaySyncState(for scope: AgentsHostFilterScope, isConnectingCounted: Bool) -> HostBusinessSyncState {
         _ = syncHealthRevision
         if isVerificationMode || !hasPairedBackend { return .fresh }
         guard isDeviceNetworkReachable, activeHost.channel != .cloudRelay || !isCloudReauthRequired else {
             return .unavailable
         }
         if scope == selectedHostScope && (isSwitchingHost || isVerifyingSelectedHost ||
-            (!isLiveBackendConnected && (isConnectingToBackend || connectionLifecyclePhase == .connecting))) {
+            (isConnectingCounted && !isLiveBackendConnected && (isConnectingToBackend || connectionLifecyclePhase == .connecting))) {
             return .syncing
         }
         switch scope {

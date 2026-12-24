@@ -36,7 +36,8 @@ extension AntigravitySessionStore {
         if isVerificationMode || !hasPairedBackend { return HostStatusInput(.online) }
         if !isDeviceNetworkReachable { return HostStatusInput(.offline, .noNetwork) }
         if scope.statusKey == selectedHostScope.statusKey, isTryingSelectedHost { return HostStatusInput(.trying) }
-        switch displaySyncState(for: scope) {
+        // Whether the selected host is still connecting was answered above, and the cloud doesn't wait for a computer.
+        switch displaySyncState(for: scope, isConnectingCounted: false) {
         case .fresh: return HostStatusInput(.online)
         case .unknown, .syncing: return HostStatusInput(.behind)
         case .stale, .degraded: return HostStatusInput(.late)

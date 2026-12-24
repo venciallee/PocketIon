@@ -142,6 +142,37 @@ class HostStatusBoardTest {
         assertEquals(HostStatusShown(HostShown.ONLINE), blip.shown["host:a"])
     }
 
+    /** Offline, ring, halo, Online: each once. */
+    @Test
+    fun aNetworkThatGoesAndComesBackShowsEachStateOnce() {
+        val fresh = health("a" to HostBusinessSyncState.FRESH, "b" to HostBusinessSyncState.FRESH)
+        val syncing = health("a" to HostBusinessSyncState.SYNCING, "b" to HostBusinessSyncState.FRESH)
+        val gone = connected.copy(isDeviceNetworkReachable = false, isConnected = false)
+        val course = listOf(
+            0L to connected.hostStatusInputs(fresh),
+            1_000L to gone.hostStatusInputs(fresh),
+            1_300L to gone.hostStatusInputs(fresh),
+            20_000L to connected.copy(isConnected = false, isConnecting = true).hostStatusInputs(fresh),
+            21_000L to connected.hostStatusInputs(syncing),
+            22_000L to connected.hostStatusInputs(fresh),
+        )
+        var board = HostStatusBoard()
+        val shown = mutableListOf<HostStatusShown>()
+        for ((now, inputs) in course) {
+            board = board.next(inputs, now)
+            val state = board.shown.getValue(scopeA.statusKey)
+            if (shown.lastOrNull() != state) shown += state
+        }
+        assertEquals(
+            listOf(
+                HostStatusShown(HostShown.ONLINE), HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK),
+                HostStatusShown(HostShown.TRYING), HostStatusShown(HostShown.CATCHING_UP), HostStatusShown(HostShown.ONLINE),
+            ),
+            shown,
+        )
+        assertNull(board.wakeAtMs)
+    }
+
     @Test
     fun aRemovedComputerIsForgotten() {
         val inputs = connected.hostStatusInputs(health("b" to HostBusinessSyncState.SYNCING))

@@ -206,6 +206,12 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| Computer | iPhone | Android | Name |
+|---|---|---|---|
+| Its capsule in the bar of Home | 44 | 44 | `Computer.height` |
+| Room for the dot or the ring | 14 | 14 | `Computer.mark` |
+| The dot | 8 | 8 | `Computer.dot` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
@@ -372,6 +378,16 @@ That is iPhone. Android has the ripple.
 | Its opacity at its largest | 95 % | `Motion.Computer.haloHigh` |
 | Breaths, at least | 1 | `Motion.Computer.haloLeast` |
 | Breaths, at most. After that only the word stays | 10 | `Motion.Computer.haloMost` |
+| Its size when it comes and when it has closed | 40 % | `Motion.Computer.haloAway` |
+| Its light is even up to this part of the way out | 30 % | `Motion.Computer.haloInner` |
+| as strong as | 60 % | `Motion.Computer.haloInnerLight` |
+| and at this part of the way | 55 % | `Motion.Computer.haloMiddle` |
+| as strong as | 34 % | `Motion.Computer.haloMiddleLight` |
+| The line of the ring | 1.8 | `Motion.Computer.ringLine` |
+| How much of it is drawn while it turns | 28 % | `Motion.Computer.ringArc` |
+| One round of the ring | 1000 ms | `Motion.Computer.ringRound` |
+| The dot grows to, as the ring comes | 1.5 × | `Motion.Computer.dotAway` |
+| The dot comes back from, as the ring shrinks | 1.2 × | `Motion.Computer.dotBack` |
 
 | Launch |  | Name |
 |---|---|---|
