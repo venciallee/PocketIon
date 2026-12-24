@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * Closed 7-slot PocketIon v2 accent & icon carrier palette (Board 001 + Board 002).
@@ -314,7 +315,7 @@ data class PocketIonIconSizes(
  *
  * Canonical step scale: `2 · 4 · 6 · 8 · 10 · 12 · 14 · 16 · 20 · 24 · 28 · 32 · 40 · 48 dp`.
  * Guarantees a single consistent leading slot per stack so text edges always align vertically
- * and no icon ever touches a card edge.
+ * and no icon ever touches a card edge. What `specs/ue/ue-spec.json` has comes from there.
  */
 @Immutable
 data class PocketIonSpacing(
@@ -345,22 +346,23 @@ data class PocketIonSpacing(
     val xxxl: Dp = 32.dp,
 
     // Screen & section rhythm
-    val screenHorizontal: Dp = 16.dp,
-    val sectionGap: Dp = 16.dp,
+    val screenHorizontal: Dp = UeSpec.Distance.EDGE.dp,
+    /** Between the titled sections of a page or a sheet. */
+    val sectionGap: Dp = UeSpec.Distance.SECTION.dp,
     val cardGap: Dp = 8.dp,
-    val cardInnerPadding: Dp = 16.dp,
+    val cardInnerPadding: Dp = UeSpec.Distance.INSET.dp,
     val cardInnerVerticalPadding: Dp = 12.dp,
 
-    // Android 16 M3 Row Rhythm (Board 005 · Android 16 dp spec)
-    val androidRowLeadingInset: Dp = 16.dp,
-    val androidRowLeadSlotWidth: Dp = 40.dp,
-    val androidRowLeadToTextGap: Dp = 16.dp,
+    // Android 16 M3 Row Rhythm (`v2-ds-standard`). Least heights: a row with large text grows.
+    val androidRowLeadingInset: Dp = UeSpec.Distance.INSET.dp,
+    val androidRowLeadSlotWidth: Dp = UeSpec.Row.SLOT.dp,
+    val androidRowLeadToTextGap: Dp = UeSpec.Distance.ICON_GAP.dp,
     val androidRowTextToTrailingGap: Dp = 16.dp,
-    val androidRowTrailingInset: Dp = 16.dp,
-    /** Text start x = 16 + 40 + 16 = 72dp (Board 005). */
-    val androidRowTextStartX: Dp = 72.dp,
-    val androidRowSingleLineHeight: Dp = 56.dp,
-    val androidRowTwoLineHeight: Dp = 72.dp,
+    val androidRowTrailingInset: Dp = UeSpec.Distance.INSET.dp,
+    /** Where a row's text starts, from the edge of its box. */
+    val androidRowTextStartX: Dp = androidRowLeadingInset + androidRowLeadSlotWidth + androidRowLeadToTextGap,
+    val androidRowSingleLineHeight: Dp = UeSpec.Row.ONE.dp,
+    val androidRowTwoLineHeight: Dp = UeSpec.Row.TWO.dp,
     /** Segmented M3 list items use 2dp gaps instead of hairline dividers (Board 005). */
     val androidSegmentedRowGap: Dp = 2.dp,
 
@@ -386,7 +388,8 @@ data class PocketIonSpacing(
 @Immutable
 data class PocketIonRadii(
     // Official Android M3 Shape Scale (`v2-ds-standard`)
-    val xs4: Dp = 4.dp,
+    /** Between the rows of a box. */
+    val xs4: Dp = UeSpec.Corner.BETWEEN.dp,
     val sm8: Dp = 8.dp,
     val md12: Dp = 12.dp,
     val lg16: Dp = 16.dp,
@@ -398,14 +401,14 @@ data class PocketIonRadii(
     // Semantic component radii
     /** Full capsule pill for controls, CTAs, status pills & chips (`v2-ds-standard`: full). */
     val capsule: Dp = 100.dp,
-    /** Grouped content cards on Android (`v2-ds-standard` / Board 001: 20dp). */
-    val card: Dp = 20.dp,
+    /** A box: grouped content cards on Android (`v2-ds-standard`). */
+    val card: Dp = UeSpec.Corner.BOX.dp,
     /** Compact / cross-platform grouped card corner radius (Board 001: 18dp). */
     val cardCompact: Dp = 18.dp,
     /** Segmented Android M3 list item card corner radius (Board 005: 16dp). */
     val segmentedRow: Dp = 16.dp,
-    /** Bottom sheet / floating modal sheet corner radius (Board 001: 28dp Android). */
-    val sheet: Dp = 28.dp,
+    /** Bottom sheet / floating modal sheet corner radius (`v2-ds-standard`). */
+    val sheet: Dp = UeSpec.Corner.SHEET.dp,
     /** Modal navigation drawer trailing corner radius. */
     val drawer: Dp = 24.dp,
     /** Single-line 50dp floating composer pill radius (Board 002 / 158: 25dp). */
@@ -420,20 +423,20 @@ data class PocketIonRadii(
     val chip: Dp = 8.dp,
     /** 30dp floating glass-on-glass attachment chip radius (`v2-ds-standard`: 15dp). */
     val attachmentChip: Dp = 15.dp,
-    /** 32dp filter pill radius (`v2-ds-standard`: 16dp). */
-    val filterPill: Dp = 16.dp,
+    /** Filter pill: half its height. */
+    val filterPill: Dp = UeSpec.Button.CHIP.dp / 2,
     /** 36dp toolbar glass pill radius (`v2-ds-standard`: 18dp). */
     val toolbarPill: Dp = 18.dp,
-    /** Android M3 Expressive S 40dp button radius (`v2-ds-standard`: 20dp). */
-    val buttonSmall: Dp = 20.dp,
-    /** Android M3 Expressive M 56dp button radius (`v2-ds-standard`: 28dp). */
-    val buttonMedium: Dp = 28.dp,
+    /** Button in a row or a card: half its height. */
+    val buttonSmall: Dp = UeSpec.Button.ROW.dp / 2,
+    /** Full-width button: half its height. */
+    val buttonMedium: Dp = UeSpec.Button.FULL.dp / 2,
     /** Android 16 40×40dp leading icon container corner radius (`v2-ds-standard` / Board 005: 12dp). */
     val androidIconBox: Dp = 12.dp,
     /** 34×28dp Liquid Glass capsule icon badge corner radius (`v2-ds-standard`: 14dp). */
     val iconCapsule: Dp = 14.dp,
-    /** Inline code / terminal command block corner radius. */
-    val codeBlock: Dp = 12.dp,
+    /** Code / terminal command block, a picture. */
+    val codeBlock: Dp = UeSpec.Corner.CONTENT.dp,
     /** Popover / dropdown menu corner radius. */
     val popover: Dp = 18.dp,
     /** Predictive back gesture corner radius (Board 155: 28dp). */
@@ -448,15 +451,15 @@ data class PocketIonRadii(
 @Immutable
 data class PocketIonComponentMetrics(
     // Accessible touch target baseline (Android Material 3)
-    val minTouchTarget: Dp = 48.dp,
+    val minTouchTarget: Dp = UeSpec.Button.BAR.dp,
 
-    // Android M3 Expressive Round Buttons (`v2-ds-standard`: S 40 / M 56)
-    /** M 56 primary/approval button height (`tonal + filled`, 16sp Medium, r28). */
-    val buttonMediumHeight: Dp = 56.dp,
+    // Android M3 Expressive Round Buttons (`v2-ds-standard`)
+    /** Full-width primary/approval button height (`tonal + filled`, 16sp Medium). */
+    val buttonMediumHeight: Dp = UeSpec.Button.FULL.dp,
     val buttonMediumDenyMinWidth: Dp = 120.dp,
     val buttonMediumHorizontalPadding: Dp = 24.dp,
-    /** S 40 inline/card action button height (`text / tonal / filled`, 14sp Medium, r20). */
-    val buttonSmallHeight: Dp = 40.dp,
+    /** Inline/card action button height (`text / tonal / filled`, 14sp Medium). */
+    val buttonSmallHeight: Dp = UeSpec.Button.ROW.dp,
     val buttonSmallHorizontalPadding: Dp = 16.dp,
 
     // 34×28dp Tinted Capsule Icon Badge (`v2-ds-standard` + Boards 002, 004, 005)
@@ -473,8 +476,8 @@ data class PocketIonComponentMetrics(
     val androidIconBoxWideGlyphSize: Dp = 29.dp,
 
     // Filter Pill & Floating Glass Controls (`v2-ds-standard` + Board 002)
-    /** 32dp filter pill ("All 8" / "Docs 3", `v2-ds-standard`: height 32, padH 13, r16). */
-    val filterPillHeight: Dp = 32.dp,
+    /** Filter pill ("All 8" / "Docs 3", `v2-ds-standard`). */
+    val filterPillHeight: Dp = UeSpec.Button.CHIP.dp,
     val filterPillHorizontalPadding: Dp = 13.dp,
     /** 36dp floating glass toolbar pill ("MacBook Pro", `+128 −14`, `v2-ds-standard`: height 36, padH 14, r18). */
     val toolbarPillHeight: Dp = 36.dp,

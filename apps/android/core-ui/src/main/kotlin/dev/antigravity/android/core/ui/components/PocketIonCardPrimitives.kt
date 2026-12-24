@@ -512,9 +512,9 @@ fun PocketIonNestedSurfaceCard(
 /**
  * Reusable collapsible disclosure container matching Board 157 (Expand & Collapse):
  * - Header stays anchored in place; chevron rotates `0° → 180°` in `200ms` (`Disclosure.chevronSpec`)
- * - Body height expands with spring `.32/.90` (`expandEnterTransition`) and collapses with snappy
- *   no-bounce spring `.24/1.0` (`collapseExitTransition`)
- * - Under `LocalReducedMotion`, height snaps cleanly and revealed content cross-fades in `120ms`.
+ * - Body height expands with Material's `defaultSpatial` (`expandEnterTransition`) and collapses with its
+ *   `fastSpatial` (`collapseExitTransition`)
+ * - Under `LocalReducedMotion`, height snaps cleanly and revealed content takes the one fade.
  */
 @Composable
 fun PocketIonCollapsibleDisclosureCard(
