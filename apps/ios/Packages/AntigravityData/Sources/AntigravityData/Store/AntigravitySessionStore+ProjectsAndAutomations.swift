@@ -1995,6 +1995,7 @@ extension AntigravitySessionStore {
                 with: summaries
             )
             automations = reconciled
+            automationSetupIssue = automationSetupIssue?.stillOpen(in: reconciled)
             if unavailableAutomationHosts != result.list.unavailableHosts {
                 unavailableAutomationHosts = result.list.unavailableHosts
                 isUnavailableAutomationsNoticeDismissed = false
@@ -2341,6 +2342,7 @@ extension AntigravitySessionStore {
         if isLive {
             isMutatingAutomation = true
         }
+        let scope = selectedHostScope
 
         Task { [weak self] in
             if !isLive {
@@ -2389,6 +2391,7 @@ extension AntigravitySessionStore {
                     self.automations.insert(created, at: 0)
                 }
                 self.automationsErrorText = nil
+                self.showSetupIssue(of: created, createdIn: scope)
                 let updatedSnapshot = self.automations
                 Task { @MainActor [weak self] in
                     await storeRef.saveAutomations(updatedSnapshot)
@@ -2471,6 +2474,7 @@ extension AntigravitySessionStore {
         let engineRef = kmpEngine
         let clientRef = rpcClient
         guard (engineRef?.hasActiveBackendClient == true) || clientRef != nil else { return false }
+        let scope = selectedHostScope
         isMutatingAutomation = true
         defer { isMutatingAutomation = false }
 
@@ -2509,6 +2513,7 @@ extension AntigravitySessionStore {
             automations.removeAll { $0.id == created.id }
             automations.insert(created, at: 0)
             automationsErrorText = nil
+            showSetupIssue(of: created, createdIn: scope)
             // Dismiss the Create sheet immediately once the authoritative write succeeds;
             // persist cache and reconcile full list quietly in the background.
             let snapshot = automations
@@ -2618,6 +2623,21 @@ extension AntigravitySessionStore {
     public func dismissAutomationsError() {
         automationsErrorText = nil
         isUnavailableAutomationsNoticeDismissed = true
+    }
+
+    public func dismissAutomationSetupIssue() {
+        automationSetupIssue = nil
+    }
+
+    /// Says what is left to do for a new automation, unless another computer is shown by now.
+    private func showSetupIssue(of created: AutomationItem, createdIn scope: AgentsHostFilterScope) {
+        guard let issue = created.setupIssue, Self.isSameComputer(scope, selectedHostScope) else { return }
+        automationSetupIssue = issue
+    }
+
+    /// The name does not count: it can change when the computer connects again.
+    static func isSameComputer(_ first: AgentsHostFilterScope, _ second: AgentsHostFilterScope) -> Bool {
+        DeviceSwitchTelemetryRecorder.scopeHostKey(first) == DeviceSwitchTelemetryRecorder.scopeHostKey(second)
     }
 
     /// Forgets what the last read covered. The listed automations stay until the next read.
@@ -2940,6 +2960,10 @@ extension AntigravitySessionStore {
                     isPaused: false,
                     instanceUuidOverride: originUuid
                 )
+                // Only now: when the computer refuses again, the notice has to stay.
+                if self?.automationSetupIssue?.automationId == automationId {
+                    self?.automationSetupIssue = self?.automationSetupIssue?.withoutEnabling
+                }
                 await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 guard let self else { return }
@@ -2956,6 +2980,7 @@ extension AntigravitySessionStore {
         guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
         let removed = automations.remove(at: idx)
         automationsErrorText = nil
+        if automationSetupIssue?.automationId == automationId { automationSetupIssue = nil }
 
         let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil
         let snapshot = automations

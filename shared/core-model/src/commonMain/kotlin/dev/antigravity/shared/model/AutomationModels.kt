@@ -1,6 +1,7 @@
 package dev.antigravity.shared.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable(with = AutomationSectionKindSerializer::class)
 public enum class AutomationSectionKind(public val displayTitle: String) {
@@ -116,6 +117,9 @@ public data class AutomationItem(
     public val credentialExpirationTimeEpochMs: Long? = null,
     /** The model as the host stores it (`--model=…`), `null` for the host's default. [modelLabel] is only its short name. */
     public val modelArg: String? = null,
+    /** Only on the answer to a create: what the computer refused right after it. A list never has it. */
+    @Transient
+    public val setupIssue: AutomationSetupIssue? = null,
 ) {
     /** The host accepted "Run Now" but has not reported a run yet. */
     public val isAwaitingRunReport: Boolean
@@ -124,6 +128,34 @@ public data class AutomationItem(
     public companion object {
         public const val AWAITING_RUN_REPORT_TEXT: String = "Triggered · just now"
     }
+}
+
+/**
+ * An automation that exists, but without its project or not turned on, because the computer refused that after creating
+ * it. Creating it again would make a second one, so it is kept and the user is told what is missing.
+ */
+public data class AutomationSetupIssue(
+    public val automationId: String,
+    public val title: String,
+    /** The project the computer did not set, `null` when the project is fine. */
+    public val missingProject: String? = null,
+    public val isNotEnabled: Boolean = false,
+    /** What the computer answered. An expired sign-in is reported by the list, which is read right after a create. */
+    public val detail: String = "",
+) {
+    /** What is still missing according to [items], `null` when nothing is. A list without the automation says nothing. */
+    public fun stillOpenIn(items: List<AutomationItem>): AutomationSetupIssue? {
+        val item = items.firstOrNull { it.id == automationId } ?: return this
+        return copy(
+            missingProject = missingProject.takeIf { item.projectId == null && !item.allProjects },
+            isNotEnabled = isNotEnabled && !item.isEnabled,
+        ).orNullIfSettled()
+    }
+
+    /** What is left once the user turns the automation on. If that fails, it is reported as the error of that action. */
+    public fun withoutEnabling(): AutomationSetupIssue? = copy(isNotEnabled = false).orNullIfSettled()
+
+    private fun orNullIfSettled(): AutomationSetupIssue? = takeIf { missingProject != null || isNotEnabled }
 }
 
 /** Automations that could be read, plus the hosts whose automations could not. */

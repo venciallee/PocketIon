@@ -339,6 +339,8 @@ public final class AntigravitySessionStore {
     /// False until the list has been read once, so an empty list is not mistaken for "no automations".
     public var hasLoadedAutomations: Bool { lastAutomationsSyncAt != nil }
     public var isAutomationsAuthExpired: Bool = false
+    /// What the computer refused right after it created an automation, until that is settled or dismissed.
+    public internal(set) var automationSetupIssue: AutomationSetupIssue?
     public var cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState()
     public var isAuthorizingCloudTriggers: Bool = false
     public var isAwaitingCloudTriggerOAuthReturn: Bool = false
@@ -1415,6 +1417,7 @@ public final class AntigravitySessionStore {
     public var pendingOutboxCount: Int = 0
     public var selectedHostScope: AgentsHostFilterScope = .allHosts {
         didSet {
+            if !Self.isSameComputer(oldValue, selectedHostScope) { automationSetupIssue = nil }
             guard oldValue != selectedHostScope, hasPairedBackend, !isVerificationMode else { return }
             kmpEngine?.syncSelectedHostScope(selectedHostScope)
         }

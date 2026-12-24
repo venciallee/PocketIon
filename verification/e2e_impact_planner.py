@@ -40,6 +40,7 @@ ALL_XCUITESTS: list[str] = [
     "testOfflineHostRecoveryAndSettingsAttribution",
     "testAutomationsCreateWithPromptDraftFlow",
     "testAutomationNewAndEditPagesSaveToTheHost",
+    "testNewAutomationThatCannotBeTurnedOnSaysSo",
     "testComposeFABStartCascadeAndStreamedReply",
     "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
     "testDisplayOptionsPopoverDismissAndStoreSync",
@@ -470,7 +471,11 @@ def classify_file(path: str) -> dict[str, Any]:
             res["gate1_swift_data_tests"] = True
             res["gate2_v233"] = True
             res["gate3_ios_build"] = True
-            res["xcuitests"] = ["testAutomationsCreateWithPromptDraftFlow", "testAutomationNewAndEditPagesSaveToTheHost"]
+            res["xcuitests"] = [
+                "testAutomationsCreateWithPromptDraftFlow",
+                "testAutomationNewAndEditPagesSaveToTheHost",
+                "testNewAutomationThatCannotBeTurnedOnSaysSo",
+            ]
             res["esdd_stages"] = [1, 3]
             res["esdd_tcs"] = ["TC-06", "TC-09"]
             return res
@@ -584,6 +589,7 @@ def classify_file(path: str) -> dict[str, Any]:
                 "testSidebarProjectCollapseAndConversationNavigationBack",
                 "testAutomationsCreateWithPromptDraftFlow",
                 "testAutomationNewAndEditPagesSaveToTheHost",
+                "testNewAutomationThatCannotBeTurnedOnSaysSo",
             ]
             res["simulator_screens"] = ["UE05_CREATE_PROJECT", "UE06_AUTOMATIONS"]
             res["esdd_stages"] = [1, 2, 3, 4]
@@ -725,7 +731,11 @@ def classify_file(path: str) -> dict[str, Any]:
     if norm.startswith("apps/ios/App/ViewControllers/Automations/"):
         res = _empty_impact("ui-automations", "Automations view (UE06) changed")
         res["gate3_ios_build"] = True
-        res["xcuitests"] = ["testAutomationsCreateWithPromptDraftFlow", "testAutomationNewAndEditPagesSaveToTheHost"]
+        res["xcuitests"] = [
+            "testAutomationsCreateWithPromptDraftFlow",
+            "testAutomationNewAndEditPagesSaveToTheHost",
+            "testNewAutomationThatCannotBeTurnedOnSaysSo",
+        ]
         res["simulator_screens"] = ["UE06_AUTOMATIONS"]
         res["esdd_stages"] = [1, 3, 4]
         res["esdd_tcs"] = ["TC-06"]
@@ -1630,7 +1640,11 @@ def run_self_tests() -> None:
     assert p5["gates"]["gate1SwiftDataTests"] is False
     assert p5["gates"]["gate2LiveRPC"] is False
     assert p5["gates"]["iosSimulatorMode"] == "scoped"
-    assert p5["xcuitests"] == ["testAutomationsCreateWithPromptDraftFlow", "testAutomationNewAndEditPagesSaveToTheHost"]
+    assert p5["xcuitests"] == [
+        "testAutomationsCreateWithPromptDraftFlow",
+        "testAutomationNewAndEditPagesSaveToTheHost",
+        "testNewAutomationThatCannotBeTurnedOnSaysSo",
+    ]
     assert p5["simulatorScreens"] == ["UE06_AUTOMATIONS"]
     assert p5["gates"]["runLiveAppRPC"] is False
     assert p5["esdd"]["testCases"] == ["TC-06"]
@@ -1721,6 +1735,7 @@ def run_self_tests() -> None:
     assert p10["xcuitests"] == [
         "testAutomationsCreateWithPromptDraftFlow",
         "testAutomationNewAndEditPagesSaveToTheHost",
+        "testNewAutomationThatCannotBeTurnedOnSaysSo",
     ]
     assert p10["simulatorScreens"] == ["UE05_CREATE_PROJECT", "UE06_AUTOMATIONS"]
 
@@ -1766,6 +1781,7 @@ def run_self_tests() -> None:
     assert plan["xcuitests"] == [
         "testAutomationsCreateWithPromptDraftFlow",
         "testAutomationNewAndEditPagesSaveToTheHost",
+        "testNewAutomationThatCannotBeTurnedOnSaysSo",
     ] and plan["gates"]["gate1SwiftDataTests"]
     plan = build_verification_plan(changed_files=["apps/ios/Extensions/Share/ShareViewController.swift"], batch=True)
     assert plan["xcuitests"] == [] and plan["gates"]["iosSimulatorMode"] == "build-only"

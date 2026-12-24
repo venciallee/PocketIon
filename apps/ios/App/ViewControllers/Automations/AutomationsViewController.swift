@@ -539,6 +539,16 @@ public struct AutomationsViewController: View {
             )
         }
 
+        if let issue = store.automationSetupIssue {
+            dismissibleNotice(
+                issue.message(in: store.appearancePreferences.language),
+                systemImage: "exclamationmark.triangle.fill",
+                slot: .coral,
+                accessibilityIdentifier: "banner-automation-setup-issue",
+                onDismiss: store.dismissAutomationSetupIssue
+            )
+        }
+
         if let notice = store.cloudTriggerAuthNotice, !notice.isEmpty {
             cloudTriggerAuthNoticeBanner(notice, isError: store.cloudTriggerAuthNoticeIsError)
         }
@@ -1064,19 +1074,36 @@ public struct AutomationsViewController: View {
         let isSuccess = notice == "Refreshed credentials for all automations."
         let slot: PocketIonAccentSlot = isError ? .coral : (isSuccess ? .emerald : .amber)
         let icon = isError ? "exclamationmark.triangle.fill" : (isSuccess ? "checkmark.circle.fill" : "info.circle.fill")
-        return HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            Image(systemName: icon)
+        return dismissibleNotice(
+            localizedCloudTriggerNotice(notice),
+            systemImage: icon,
+            slot: slot,
+            accessibilityIdentifier: "banner-cloud-trigger-auth-notice",
+            onDismiss: store.clearCloudTriggerAuthNotice
+        )
+    }
+
+    /// A line in the list that the user can close.
+    private func dismissibleNotice(
+        _ text: String,
+        systemImage: String,
+        slot: PocketIonAccentSlot,
+        accessibilityIdentifier: String,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
+            Image(systemName: systemImage)
                 .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                 .foregroundStyle(slot.glyphColor)
 
-            Text(localizedCloudTriggerNotice(notice))
+            Text(text)
                 .pocketIonFont(.footnote, maxPointSize: 16)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                store.clearCloudTriggerAuthNotice()
+                onDismiss()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: PocketIonMetrics.IconSize.inline - 1, weight: .semibold))
@@ -1084,6 +1111,7 @@ public struct AutomationsViewController: View {
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Dismiss", "关闭"))
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .padding(.vertical, PocketIonSpacing.s10)
@@ -1096,7 +1124,7 @@ public struct AutomationsViewController: View {
                 .strokeBorder(slot.swatchColor.opacity(0.28), lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-cloud-trigger-auth-notice")
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func createInlineAutomation() {

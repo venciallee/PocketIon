@@ -14,7 +14,9 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
+import java.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
@@ -33,9 +35,15 @@ internal fun AntigravityCoreCoordinator.showAutomations(automations: List<Automa
         contextCandidates = emptyList(),
     )
 
-/** A stand-in computer behind the relay. It answers everything until [failsWith] is set. */
+/** A stand-in computer behind the relay. It answers everything until [failsWith] is set, except [refusedActions]. */
 internal class AutomationLiveHost {
     @Volatile var failsWith: HttpStatusCode? = null
+
+    /** The `ManageSidecar` actions it refuses. */
+    @Volatile var refusedActions: Set<String> = emptySet()
+
+    /** What it answers when the app reads its automations. */
+    @Volatile var sidecars: String = "{}"
 
     /** Holds every answer back until it is completed. */
     @Volatile var gate: CompletableDeferred<Unit>? = null
@@ -51,13 +59,20 @@ internal class AutomationLiveHost {
                 headers,
             )
             path.endsWith("/ProxyCommand") -> {
-                calls += request.url.parameters["\$unique"].orEmpty()
+                val method = request.url.parameters["\$unique"].orEmpty()
+                calls += method
                 gate?.await()
-                val failure = failsWith
+                val body = (request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                val sent = BASE64_PART.findAll(body).joinToString(" ") { part ->
+                    runCatching { String(Base64.getDecoder().decode(part.groupValues[1])) }.getOrDefault("")
+                }
+                val failure = failsWith ?: HttpStatusCode.InternalServerError.takeIf { refusedActions.any(sent::contains) }
                 if (failure != null) {
                     respond("refused", failure, headers)
                 } else {
-                    respond("""["e30=",[["content-type","application/json"]]]""", HttpStatusCode.OK, headers)
+                    val answer = if (method == "GetSidecars") sidecars else "{}"
+                    val encoded = Base64.getEncoder().encodeToString(answer.toByteArray())
+                    respond("""["$encoded",[["content-type","application/json"]]]""", HttpStatusCode.OK, headers)
                 }
             }
             else -> respond("", HttpStatusCode.NotFound)
@@ -105,6 +120,7 @@ internal class AutomationLiveHost {
 
     companion object {
         const val HOST_UUID = "inst-demo-mac-1"
+        private val BASE64_PART = Regex("\"([A-Za-z0-9+/=]{8,})\"")
     }
 }
 

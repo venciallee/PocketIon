@@ -1129,7 +1129,16 @@ enum KmpModelConverters {
             recentRuns: runs,
             optionId: kmp.optionId,
             credentialExpirationTimeEpochMs: kmp.credentialExpirationTimeEpochMs?.int64Value,
-            modelArg: kmp.modelArg
+            modelArg: kmp.modelArg,
+            setupIssue: kmp.setupIssue.map { issue in
+                AntigravityData.AutomationSetupIssue(
+                    automationId: issue.automationId,
+                    title: issue.title,
+                    missingProject: issue.missingProject,
+                    isNotEnabled: issue.isNotEnabled,
+                    detail: issue.detail
+                )
+            }
         )
     }
 

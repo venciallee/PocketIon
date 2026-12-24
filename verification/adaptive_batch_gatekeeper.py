@@ -355,6 +355,7 @@ def run_self_tests() -> None:
     assert d3["e2ePlan"]["xcuitests"] == [
         "testAutomationsCreateWithPromptDraftFlow",
         "testAutomationNewAndEditPagesSaveToTheHost",
+        "testNewAutomationThatCannotBeTurnedOnSaysSo",
     ]
 
     # 4. Android only -> no macOS runner
@@ -366,6 +367,7 @@ def run_self_tests() -> None:
     assert set(d5["e2ePlan"]["xcuitests"]) == core | {
         "testAutomationsCreateWithPromptDraftFlow",
         "testAutomationNewAndEditPagesSaveToTheHost",
+        "testNewAutomationThatCannotBeTurnedOnSaysSo",
     } < everything
     assert d5["lanes"]["runIosE2e"] and d5["lanes"]["runAndroidE2e"] and d5["lanes"]["runKmpIosTests"]
     assert batch(["apps/ios/Watch/Views/WatchSessionsListView.swift"])["lanes"]["runWatchosSim"]

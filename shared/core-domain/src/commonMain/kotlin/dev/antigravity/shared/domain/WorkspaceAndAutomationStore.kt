@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
+import dev.antigravity.shared.model.AutomationSetupIssue
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.CloudTriggerOAuthValidator
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
@@ -92,6 +93,8 @@ public data class WorkspaceAndAutomationState(
     public val lastCapabilityError: String? = null,
     /** The automation [lastCapabilityError] is about, if it is about one. */
     public val capabilityErrorAutomationId: String? = null,
+    /** What the computer refused right after it created an automation, until that is settled or dismissed. */
+    public val automationSetupIssue: AutomationSetupIssue? = null,
     public val repoBranchesByKey: Map<String, RepoBranchesSnapshot> = emptyMap(),
     public val loadingRepoBranchKeys: Set<String> = emptySet(),
     public val refreshingRepoBranchKeys: Set<String> = emptySet(),
@@ -514,6 +517,7 @@ public class WorkspaceAndAutomationStore(
                         unavailableAutomationHosts = result.unavailableHosts,
                         automationsLoadError = null,
                         lastCapabilityError = null,
+                        automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
                     )
                 }
                 val optionsSnapshot = optionsDeferred.await()
@@ -568,8 +572,21 @@ public class WorkspaceAndAutomationStore(
                 hasLoadedAutomations = false,
                 unavailableAutomationHosts = emptyList(),
                 automationsLoadError = null,
+                automationSetupIssue = null,
             )
         }
+    }
+
+    /** Shows [issue], unless the computer was switched after [readGeneration]: it is about the previous one. */
+    internal fun reportAutomationSetupIssue(
+        issue: AutomationSetupIssue,
+        readGeneration: Int = _state.value.automationsReadGeneration,
+    ) {
+        _state.update { if (it.automationsReadGeneration == readGeneration) it.copy(automationSetupIssue = issue) else it }
+    }
+
+    public fun dismissAutomationSetupIssue() {
+        _state.update { it.copy(automationSetupIssue = null) }
     }
 
     @Throws(Throwable::class)
@@ -1056,6 +1073,7 @@ public class WorkspaceAndAutomationStore(
         )
 
         val previous = _state.value.automations
+        val readGeneration = _state.value.automationsReadGeneration
         _state.update { prev ->
             prev.copy(
                 automations = listOf(optimistic) + prev.automations,
@@ -1080,6 +1098,7 @@ public class WorkspaceAndAutomationStore(
                     },
                 )
             }
+            remote.setupIssue?.let { reportAutomationSetupIssue(it, readGeneration) }
             return remote
         }
         return optimistic
@@ -1364,6 +1383,14 @@ public class WorkspaceAndAutomationStore(
                 paused = false,
                 instanceUuidOverride = targetOrigin,
             )
+            // Only now: when the computer refuses again, the notice has to stay.
+            _state.update { prev ->
+                prev.copy(
+                    automationSetupIssue = prev.automationSetupIssue?.let { issue ->
+                        if (issue.automationId == automationId) issue.withoutEnabling() else issue
+                    },
+                )
+            }
         }
     }
 
@@ -1528,6 +1555,7 @@ public class WorkspaceAndAutomationStore(
                     prev.selectedAutomationId
                 },
                 lastCapabilityError = null,
+                automationSetupIssue = prev.automationSetupIssue?.takeIf { it.automationId != automationId },
             )
         }
         val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid

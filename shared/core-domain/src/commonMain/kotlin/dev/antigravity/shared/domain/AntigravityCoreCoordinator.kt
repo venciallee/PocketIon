@@ -11617,6 +11617,7 @@ public class AntigravityCoreCoordinator(
     ): AutomationItem? =
         withContext(workDispatcher) {
             val client = awaitActiveClientIfConnecting() ?: return@withContext null
+            val readGeneration = workspaceStore.state.value.automationsReadGeneration
             client.createAutomationStructured(
                 displayName = displayName,
                 prompt = prompt,
@@ -11628,7 +11629,9 @@ public class AntigravityCoreCoordinator(
                 description = description,
                 enableImmediately = enableImmediately,
                 instanceUuidOverride = instanceUuidOverride,
-            )
+            ).also { created ->
+                created.setupIssue?.let { workspaceStore.reportAutomationSetupIssue(it, readGeneration) }
+            }
         }
 
     @Throws(Throwable::class)
