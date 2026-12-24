@@ -245,6 +245,13 @@ extension AntigravityInteractiveUITests {
         // one in several drags used to be lost.
         let start = expand.frame
         let onDiagram = CGPoint(x: start.minX - 120, y: start.minY - 120)
+        // The page in the card is taller than the card, and must stay where it is: what it scrolls, the conversation loses.
+        let firstStep = app.staticTexts["Order received"].firstMatch
+        let place = start.minY - firstStep.frame.minY
+        func assertDiagramStays(_ moment: String) {
+            let moved = expand.frame.minY - firstStep.frame.minY - place
+            XCTAssertLessThan(abs(moved), 2, "The diagram must not scroll inside of its card (\(moment))")
+        }
         var moves: [String] = []
         for round in 1...3 {
             let before = expand.frame.minY
@@ -254,9 +261,11 @@ extension AntigravityInteractiveUITests {
                 (84...160).contains(movedDown),
                 "The conversation must move with a finger that starts on the diagram: 140 pt, not \(movedDown) (\(round))"
             )
+            assertDiagramStays("\(round), down")
             drag(in: app, from: onDiagram, by: CGVector(dx: 0, dy: -140))
             let movedBack = expand.frame.minY - before
             XCTAssertLessThan(abs(movedBack), 40, "The same drag upwards must lead back (\(round))")
+            assertDiagramStays("\(round), up")
             moves.append("\(movedDown) and back to \(movedBack)")
         }
         XCTAssertFalse(

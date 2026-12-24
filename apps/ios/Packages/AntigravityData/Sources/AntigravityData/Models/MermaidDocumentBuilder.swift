@@ -305,6 +305,11 @@ public enum MermaidDocumentBuilder {
               overflow-y: \(isFullscreen ? "auto" : "hidden");
               -webkit-overflow-scrolling: touch;
             }
+            /* A diagram cut to the card's height ends there. `hidden` alone leaves the rest within reach of a finger on iOS,
+               and a drag then moves the page in the card instead of the conversation. */
+            body {
+              \(isFullscreen ? "" : "height: 100vh; overflow-y: clip;")
+            }
             #stage {
               \(isFullscreen
                 ? "min-width: 100%; width: max-content; min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 24px 24px 88px 24px;"
