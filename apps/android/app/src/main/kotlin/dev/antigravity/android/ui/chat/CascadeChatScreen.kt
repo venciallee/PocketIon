@@ -4,9 +4,7 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,12 +21,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.input.key.Key
@@ -37,6 +32,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
+import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
+import dev.antigravity.android.core.ui.components.PocketIonComposerTextLine
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -71,7 +68,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.ForkLeft
@@ -79,7 +75,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -128,7 +123,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -210,7 +204,6 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
-import dev.antigravity.android.core.ui.components.animatedRim
 import dev.antigravity.android.core.ui.components.keepsEndInView
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
@@ -7235,23 +7228,10 @@ private fun DraftTargetSelectorBar(
 }
 
 /**
- * Boards 002, 051, 057, 058, 059, 060, 065, 158, 159:
- * Android 16 Material 3 Expressive 3-Stage 2-Piece Chat Composer:
- * - Voice Active (`060`/`159`): Full-width `r28` [VoiceComposerInputCard] (`2dp slotIonBlue`
- *   border, confirmed + tentative live transcript, borderless `×` Cancel, `slotIonBlue` waveform,
- *   mono `0:07` timer, single `48×48dp r16` Stop-to-edit button — NEVER auto-sends).
- * - Typing / Idle / Running / Offline (`002`, `051`, `057`, `058`, `059`, `065`, `158`):
- *   - Left flex-1 `r28` `surfacePopover` card (`2dp slotIonBlue` border when focused/typing,
- *     `1dp cardBorder` when idle, zero Model/Permissions pills).
- *   - Persistent `BasicTextField` (never unmounts between collapsed & expanded so IME & CJK
- *     composition never drop).
- *   - Right sibling `48×48dp` rounded-square action button (`16dp -> 12dp` M3 press morph):
- *     - Stop (`surfacePopover` + `14×14dp r4` Coral square) when running & empty.
- *     - Send (`monochromeCtaBackground` + `ArrowUpward` / `Bolt`) with long-press opening
- *       Board 057 `"Send while running"` `260dp r16` floating menu (`Queue`, `Steer now`,
- *       `Stop & send now`).
+ * The composer of a conversation: [PocketIonComposerChrome] with the text, what is attached to it, and while
+ * someone speaks the words that were said. The text field stays the same one with one line and with more, so the
+ * keyboard and a half-typed Chinese word survive.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatComposerCard(
     draftText: String,
@@ -7294,67 +7274,19 @@ private fun ChatComposerCard(
     val composerScope = rememberCoroutineScope()
     val inputFocusRequester = remember { FocusRequester() }
 
-    val isVoiceRecording = voiceController.isRecording
-    val isVoiceStarting = voiceController.isStarting
-    val isVoiceFinishing = voiceController.isFinishingForSend
-    val isVoiceToolbarActive = voiceController.isVoiceSessionUiActive
+    val isVoiceActive = voiceController.isVoiceSessionUiActive
     val voiceErrorMessage = voiceController.errorMessage
 
     var editHandoffHighlight by remember { mutableStateOf(false) }
     var isInputFocused by remember { mutableStateOf(false) }
-    var chatVoiceMenuExpanded by remember { mutableStateOf(false) }
-
-    // Board 060/159: Inline 2-row voice recording card replaces text composer during live dictation
-    if (isVoiceToolbarActive) {
-        VoiceComposerInputCard(
-            preDictationPrefix = voiceController.preDictationDraftPrefix,
-            confirmedTranscript = voiceController.confirmedTranscript,
-            tentativeTranscript = voiceController.tentativeTranscript,
-            fallbackDraftText = draftText,
-            startedElapsedMs = voiceController.recordingStartedElapsedMs,
-            samples = voiceController.waveformSamples,
-            feed = voiceController.waveformFeed,
-            isStarting = isVoiceStarting,
-            isRecording = isVoiceRecording,
-            isFinishingForSend = isVoiceFinishing,
-            onCancel = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                voiceController.cancelRecordingAndRestoreDraft()
-            },
-            onStopToEdit = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                voiceController.stopRecordingAndKeepDraft()
-                if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
-                    composerScope.launch {
-                        editHandoffHighlight = true
-                        delay(260L)
-                        editHandoffHighlight = false
-                    }
-                }
-            },
-            modifier = modifier,
-        )
-        return
-    }
 
     val hasContent = draftText.isNotBlank() || chips.isNotEmpty() || !workflowCommand.isNullOrBlank()
-    val isComposerExpanded = isEditingQueuedMessage || isComposerExpandedState(
+    val isComposerExpanded = isVoiceActive || isEditingQueuedMessage || isComposerExpandedState(
         isInputFocused = isInputFocused,
         draftText = draftText,
         hasAttachments = chips.isNotEmpty(),
         workflowCommand = workflowCommand,
     )
-    val showStopAction = !isEditingQueuedMessage && !hasContent && isCascadeStreaming && !isSendBlocked
-    val showExternalActionButton = isEditingQueuedMessage || hasContent || showStopAction
-    val expandedToolbarAlphaState = animateFloatAsState(
-        targetValue = if (isComposerExpanded) 1f else 0f,
-        animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
-            expanding = isComposerExpanded,
-            reducedMotion = style.reducedMotion,
-        ),
-        label = "chat-composer-toolbar-alpha",
-    )
-
     val editHighlightBgState = animateColorAsState(
         targetValue = if (editHandoffHighlight) {
             colors.slotIonBlue.copy(alpha = 0.14f)
@@ -7364,18 +7296,6 @@ private fun ChatComposerCard(
         animationSpec = tween(durationMillis = if (editHandoffHighlight) 160 else 300),
         label = "chat-voice-edit-handoff",
     )
-    val borderColor = animateColorAsState(
-        targetValue = if (isComposerExpanded) colors.slotIonBlue else colors.slotIonBlue.copy(alpha = 0f),
-        animationSpec = tween(durationMillis = 160),
-        label = "chat-composer-border",
-    )
-    val borderWidth = animateDpAsState(
-        targetValue = if (isComposerExpanded) 2.dp else 1.dp,
-        animationSpec = tween(durationMillis = 160),
-        label = "chat-composer-border-width",
-    )
-    val shellShape = RoundedCornerShape(style.radii.xxl28)
-
     val placeholderText = resolveComposerPlaceholder(
         isRunning = isCascadeStreaming,
         isWaitingForApproval = isWaitingForApproval,
@@ -7393,451 +7313,295 @@ private fun ChatComposerCard(
         )
     }
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Left flex-1 Input Container (r28 surfacePopover, 2dp slotIonBlue focus border)
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .pointerInput(Unit) {
-                    detectTapGestures {
-                        runCatching { inputFocusRequester.requestFocus() }
-                        keyboardController?.show()
+    val hideKeyboard: () -> Unit = {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+    }
+    val openModel: () -> Unit = {
+        hideKeyboard()
+        onOpenModelAndMode()
+    }
+
+    PocketIonComposerChrome(
+        isExpanded = isComposerExpanded,
+        isActive = isComposerExpanded,
+        onTapEmptySpace = {
+            if (!isVoiceActive) {
+                runCatching { inputFocusRequester.requestFocus() }
+                keyboardController?.show()
+            }
+        },
+        modifier = modifier.testTag("chat-composer-shell"),
+        rowModifier = if (isVoiceActive) Modifier.testTag("composer-voice-recording-bar") else Modifier,
+        leading = {
+            ComposerLeadingSlot(
+                isVoiceActive = isVoiceActive,
+                permissionPreset = permissionPreset,
+                onAddContext = onAddContext,
+                onCancelVoice = voiceController::cancelRecordingAndRestoreDraft,
+            )
+        },
+        middle = {
+            ComposerRowMiddle(
+                isExpanded = isComposerExpanded,
+                voiceController = voiceController,
+                model = modelPillParts,
+                modelTestTag = "composer-btn-model",
+                onOpenModel = openModel,
+            )
+        },
+        action = {
+            ComposerActionSlot(
+                state = ComposerActionState(
+                    hasContent = hasContent,
+                    isRunning = isCascadeStreaming,
+                    isSendBlocked = isSendBlocked,
+                    isWaitingForInput = isWaitingForApproval || isWaitingForQuestion,
+                    isHostOffline = isHostOffline,
+                    isEditingQueuedMessage = isEditingQueuedMessage,
+                    isVoiceActive = isVoiceActive,
+                    isVoiceFinishing = voiceController.isFinishingForSend,
+                ),
+                dictationLanguage = voiceController.preferredLanguage,
+                onSelectDictationLanguage = { chosen ->
+                    voiceController.selectLanguage(
+                        language = chosen,
+                        appLanguage = appLanguage,
+                        existingDraft = draftText,
+                        contextTextHint = voiceContextHint,
+                        onDraftUpdated = onDraftChange,
+                    )
+                },
+                onDictate = onOpenVoice,
+                onStopDictation = {
+                    voiceController.stopRecordingAndKeepDraft()
+                    if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
+                        composerScope.launch {
+                            editHandoffHighlight = true
+                            delay(260L)
+                            editHandoffHighlight = false
+                        }
                     }
-                }
-                .animatedRim(borderWidth, borderColor, cornerRadius = style.radii.xxl28)
-                .testTag("chat-composer-shell"),
-            shape = shellShape,
-            color = colors.surfacePopover,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-        ) {
-            Column(
+                },
+                onSend = {
+                    onSendWithStrategy(null)
+                    hideKeyboard()
+                },
+                onQueueSend = {
+                    onSendWithStrategy(MessageDeliveryStrategy.WHEN_IDLE)
+                    hideKeyboard()
+                },
+                onSendNow = {
+                    onSendWithStrategy(MessageDeliveryStrategy.NEXT_INVOCATION)
+                    hideKeyboard()
+                },
+                onConfirmQueuedEdit = {
+                    onConfirmQueuedEdit()
+                    hideKeyboard()
+                },
+                onStop = onStop,
+            )
+        },
+    ) {
+        if (isEditingQueuedMessage && !isVoiceActive) {
+            V3EditingQueuedMessageBar(onCancel = onCancelQueuedEdit)
+        }
+
+        // Attached File / Folder / Media Chips Row (Board 057: 32dp r8 MIT-icon mono chips)
+        if (chips.isNotEmpty() && !isVoiceActive) {
+            ComposerAttachmentsStrip(
+                chips = chips,
+                onRemoveChip = onRemoveChip,
+                onOpenPastedText = onOpenPastedText,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            )
+        }
+
+        // Active Workflow Command Chip (e.g. `/automation` or `/browser`)
+        val cleanWorkflow = workflowCommand?.trim().orEmpty()
+        if (cleanWorkflow.isNotEmpty() && !isVoiceActive) {
+            val workflowName = cleanWorkflow.removePrefix("/")
+            val workflowDisplay = "/$workflowName"
+            val slashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = AntigravityMotion.Composer.heightSpec(style.reducedMotion),
-                    ),
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isEditingQueuedMessage) {
-                    V3EditingQueuedMessageBar(onCancel = onCancelQueuedEdit)
-                }
-
-                // Attached File / Folder / Media Chips Row (Board 057: 32dp r8 MIT-icon mono chips)
-                if (chips.isNotEmpty()) {
-                    ComposerAttachmentsStrip(
-                        chips = chips,
-                        onRemoveChip = onRemoveChip,
-                        onOpenPastedText = onOpenPastedText,
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
-                    )
-                }
-
-                // Active Workflow Command Chip (e.g. `/automation` or `/browser`)
-                val cleanWorkflow = workflowCommand?.trim().orEmpty()
-                if (cleanWorkflow.isNotEmpty()) {
-                    val workflowName = cleanWorkflow.removePrefix("/")
-                    val workflowDisplay = "/$workflowName"
-                    val slashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, top = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            onClick = onRemoveWorkflowCommand,
-                            shape = RoundedCornerShape(style.radii.chip),
-                            color = slashPalette.fill,
-                            border = BorderStroke(0.9.dp, slashPalette.border),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("composer-workflow-chip"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(
-                                    imageVector = when (workflowName.lowercase()) {
-                                        "automation" -> SolidGlyphs.Clock
-                                        "browser" -> Icons.Rounded.Public
-                                        else -> SolidGlyphs.Sparkle
-                                    },
-                                    contentDescription = null,
-                                    tint = slashPalette.iconTint,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = workflowDisplay,
-                                    style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
-                                    color = slashPalette.foreground,
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = tr("Remove workflow", "移除工作流"),
-                                    tint = slashPalette.foreground.copy(alpha = 0.78f),
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (!voiceErrorMessage.isNullOrBlank()) {
-                    Text(
-                        text = voiceErrorMessage,
-                        style = style.typography.labelMedium,
-                        color = colors.slotAmberText,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
-                            .clickable(onClick = { voiceController.clearError() })
-                            .testTag("composer-voice-error"),
-                    )
-                }
-
-                // Single Persistent Input Row (BasicTextField never unmounts across collapsed <-> expanded)
-                Row(
+                Surface(
+                    onClick = onRemoveWorkflowCommand,
+                    shape = RoundedCornerShape(style.radii.chip),
+                    color = slashPalette.fill,
+                    border = BorderStroke(0.9.dp, slashPalette.border),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = if (isComposerExpanded) 32.dp else 56.dp)
-                        .padding(
-                            start = if (isComposerExpanded) 18.dp else 4.dp,
-                            end = if (isComposerExpanded) 18.dp else 4.dp,
-                            top = if (isComposerExpanded) 12.dp else 0.dp,
-                            bottom = if (isComposerExpanded) 4.dp else 0.dp,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .height(32.dp)
+                        .testTag("composer-workflow-chip"),
                 ) {
-                    if (!isComposerExpanded) {
-                        Box(
-                            modifier = Modifier
-                                .size(style.metrics.minTouchTarget)
-                                .clip(CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = tr("Add context", "添加上下文"),
-                                    onClick = onAddContext,
-                                )
-                                .testTag("composer-btn-add-context"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = LineGlyphs.Plus,
-                                contentDescription = tr("Add context", "添加上下文"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(style.iconSizes.composer),
-                            )
-                            if (permissionPreset == AgentPermissionPreset.TURBO) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 11.dp, end = 11.dp)
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.slotAmber),
-                                )
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(style.radii.sm8))
-                            .drawBehind { drawRect(editHighlightBgState.value) }
-                            .padding(vertical = if (isComposerExpanded) 2.dp else 0.dp),
-                        contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
-                    ) {
-                        val inputMinHeight = if (isComposerExpanded) 28.dp else 40.dp
-                        val composerLongTextLimit = LongTextDeviceThreshold.rememberLimit()
-                        var chatFieldValue by remember {
-                            mutableStateOf(
-                                TextFieldValue(
-                                    text = draftText,
-                                    selection = TextRange(draftText.length),
-                                ),
-                                policy = neverEqualPolicy(),
-                            )
-                        }
-                        val resolvedChatFieldValue = if (chatFieldValue.text == draftText) {
-                            chatFieldValue
-                        } else {
-                            TextFieldValue(
-                                text = draftText,
-                                selection = TextRange(draftText.length),
-                            )
-                        }
-                        SideEffect {
-                            if (chatFieldValue.text != draftText) {
-                                chatFieldValue = resolvedChatFieldValue
-                            }
-                        }
-                        BasicTextField(
-                            value = resolvedChatFieldValue,
-                            onValueChange = { nextFieldValue ->
-                                val updated = nextFieldValue.text
-                                if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
-                                        previous = draftText,
-                                        updated = updated,
-                                    ) &&
-                                    onSelectHighlightedAutocomplete?.invoke() == true
-                                ) {
-                                    return@BasicTextField
-                                }
-                                val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
-                                    previous = draftText,
-                                    updated = updated,
-                                    columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
-                                    limit = composerLongTextLimit,
-                                )
-                                if (extraction != null) {
-                                    onAddPastedTextChip(
-                                        ComposerAttachmentChip.pastedText(
-                                            id = "pasted-${System.nanoTime()}",
-                                            text = extraction.card.text,
-                                        ),
-                                    )
-                                    val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
-                                    chatFieldValue = TextFieldValue(
-                                        text = extraction.remainingText,
-                                        selection = TextRange(clampedCursor),
-                                    )
-                                    onDraftChange(extraction.remainingText)
-                                    return@BasicTextField
-                                }
-                                chatFieldValue = nextFieldValue
-                                onDraftChange(updated)
-                            },
-                            textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                            visualTransformation = chatSlashVisual,
-                            cursorBrush = SolidColor(colors.slotIonBlue),
-                            maxLines = 6,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = inputMinHeight)
-                                .focusRequester(inputFocusRequester)
-                                .onFocusChanged {
-                                    isInputFocused = it.isFocused
-                                    onInputFocusChanged(it.isFocused)
-                                }
-                                .onPreviewKeyEvent { keyEvent ->
-                                    if (keyEvent.type == KeyEventType.KeyDown &&
-                                        (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                                        onSelectHighlightedAutocomplete?.invoke() == true
-                                    ) {
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                .testTag("composer-text-input"),
-                            decorationBox = { innerTextField ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = inputMinHeight),
-                                    contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
-                                ) {
-                                    if (draftText.isEmpty()) {
-                                        Text(
-                                            text = placeholderText,
-                                            style = style.typography.bodyLarge,
-                                            color = colors.inkMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    innerTextField()
-                                }
-                            },
-                        )
-                    }
-
-                    // Collapsed empty idle composer: inline 48dp Mic on right inside capsule (Stop replaces it while running)
-                    if (!isComposerExpanded && !hasContent && !showStopAction) {
-                        Box {
-                            Box(
-                                modifier = Modifier
-                                    .size(style.metrics.minTouchTarget)
-                                    .clip(CircleShape)
-                                    .combinedClickable(
-                                        role = Role.Button,
-                                        onClickLabel = tr("Dictate message", "语音听写"),
-                                        onClick = {
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            onOpenVoice()
-                                        },
-                                        onLongClick = { chatVoiceMenuExpanded = true },
-                                    )
-                                    .testTag("composer-btn-voice"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = LineGlyphs.Mic,
-                                    contentDescription = tr("Dictate message", "语音听写"),
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier.size(style.iconSizes.composer),
-                                )
-                            }
-                            VoiceLanguageDropdownMenu(
-                                expanded = chatVoiceMenuExpanded,
-                                selectedLanguage = voiceController.preferredLanguage,
-                                onDismiss = { chatVoiceMenuExpanded = false },
-                                onSelect = { chosen ->
-                                    chatVoiceMenuExpanded = false
-                                    voiceController.selectLanguage(
-                                        language = chosen,
-                                        appLanguage = appLanguage,
-                                        existingDraft = draftText,
-                                        contextTextHint = voiceContextHint,
-                                        onDraftUpdated = onDraftChange,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // Expanded bottom 48dp action row (`+ · ModelChip · Spacer · Mic` when idle & empty)
-                if (isComposerExpanded) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
-                            .height(style.metrics.minTouchTarget)
-                            .graphicsLayer { alpha = expandedToolbarAlphaState.value },
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(style.metrics.minTouchTarget)
-                                .clip(CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = tr("Add context and permissions", "添加上下文与权限"),
-                                    onClick = onAddContext,
-                                )
-                                .testTag("composer-btn-add-context"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = LineGlyphs.Plus,
-                                contentDescription = tr("Add context and permissions", "添加上下文与权限"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(style.iconSizes.composer),
-                            )
-                            if (permissionPreset == AgentPermissionPreset.TURBO) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 11.dp, end = 11.dp)
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.slotAmber),
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            ComposerModelAssistChip(
-                                parts = modelPillParts,
-                                onClick = {
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                    onOpenModelAndMode()
-                                },
-                                modifier = Modifier.testTag("composer-btn-model"),
-                            )
-                        }
-
-                        if (!showStopAction) {
-                            Box {
-                                Box(
-                                    modifier = Modifier
-                                        .size(style.metrics.minTouchTarget)
-                                        .clip(CircleShape)
-                                        .combinedClickable(
-                                            role = Role.Button,
-                                            onClickLabel = tr("Dictate message", "语音听写"),
-                                            onClick = {
-                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                onOpenVoice()
-                                            },
-                                            onLongClick = { chatVoiceMenuExpanded = true },
-                                        )
-                                        .testTag("composer-btn-voice"),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = LineGlyphs.Mic,
-                                        contentDescription = tr("Dictate message", "语音听写"),
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.composer),
-                                    )
-                                }
-                                VoiceLanguageDropdownMenu(
-                                    expanded = chatVoiceMenuExpanded,
-                                    selectedLanguage = voiceController.preferredLanguage,
-                                    onDismiss = { chatVoiceMenuExpanded = false },
-                                    onSelect = { chosen ->
-                                        chatVoiceMenuExpanded = false
-                                        voiceController.selectLanguage(
-                                            language = chosen,
-                                            appLanguage = appLanguage,
-                                            existingDraft = draftText,
-                                            contextTextHint = voiceContextHint,
-                                            onDraftUpdated = onDraftChange,
-                                        )
-                                    },
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = when (workflowName.lowercase()) {
+                                "automation" -> SolidGlyphs.Clock
+                                "browser" -> Icons.Rounded.Public
+                                else -> SolidGlyphs.Sparkle
+                            },
+                            contentDescription = null,
+                            tint = slashPalette.iconTint,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = workflowDisplay,
+                            style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
+                            color = slashPalette.foreground,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = tr("Remove workflow", "移除工作流"),
+                            tint = slashPalette.foreground.copy(alpha = 0.78f),
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
                 }
             }
         }
 
-        // Right Sibling 48×48dp Rounded-Square Action Button (UE v3 Simple: tap = queue while running, long-press = send now, ✓ = save edit)
-        if (showExternalActionButton) {
-            V3ComposerSendButton(
-                hasContent = hasContent,
-                isRunning = isCascadeStreaming,
-                isSendBlocked = isSendBlocked,
-                isWaitingForInput = isWaitingForApproval || isWaitingForQuestion,
-                isHostOffline = isHostOffline,
-                isEditingQueuedMessage = isEditingQueuedMessage,
-                onSend = {
-                    onSendWithStrategy(null)
-                    keyboardController?.hide()
-                    focusManager.clearFocus()
-                },
-                onQueueSend = {
-                    onSendWithStrategy(MessageDeliveryStrategy.WHEN_IDLE)
-                    keyboardController?.hide()
-                    focusManager.clearFocus()
-                },
-                onSendNow = {
-                    onSendWithStrategy(MessageDeliveryStrategy.NEXT_INVOCATION)
-                    keyboardController?.hide()
-                    focusManager.clearFocus()
-                },
-                onConfirmQueuedEdit = {
-                    onConfirmQueuedEdit()
-                    keyboardController?.hide()
-                    focusManager.clearFocus()
-                },
-                onStop = onStop,
+        if (!voiceErrorMessage.isNullOrBlank()) {
+            Text(
+                text = voiceErrorMessage,
+                style = style.typography.labelMedium,
+                color = colors.slotAmberText,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                    .clickable(onClick = { voiceController.clearError() })
+                    .testTag("composer-voice-error"),
             )
+        }
+
+        if (isVoiceActive) {
+            PocketIonComposerTextLine(isExpanded = true) {
+                ComposerVoiceTranscript(voiceController, draftText)
+            }
+        } else {
+            PocketIonComposerTextLine(isExpanded = isComposerExpanded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(style.radii.sm8))
+                        .drawBehind { drawRect(editHighlightBgState.value) },
+                ) {
+                    val inputMinHeight = if (isComposerExpanded) 28.dp else 40.dp
+                    val composerLongTextLimit = LongTextDeviceThreshold.rememberLimit()
+                    var chatFieldValue by remember {
+                        mutableStateOf(
+                            TextFieldValue(
+                                text = draftText,
+                                selection = TextRange(draftText.length),
+                            ),
+                            policy = neverEqualPolicy(),
+                        )
+                    }
+                    val resolvedChatFieldValue = if (chatFieldValue.text == draftText) {
+                        chatFieldValue
+                    } else {
+                        TextFieldValue(
+                            text = draftText,
+                            selection = TextRange(draftText.length),
+                        )
+                    }
+                    SideEffect {
+                        if (chatFieldValue.text != draftText) {
+                            chatFieldValue = resolvedChatFieldValue
+                        }
+                    }
+                    BasicTextField(
+                        value = resolvedChatFieldValue,
+                        onValueChange = { nextFieldValue ->
+                            val updated = nextFieldValue.text
+                            if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
+                                    previous = draftText,
+                                    updated = updated,
+                                ) &&
+                                onSelectHighlightedAutocomplete?.invoke() == true
+                            ) {
+                                return@BasicTextField
+                            }
+                            val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
+                                previous = draftText,
+                                updated = updated,
+                                columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                                limit = composerLongTextLimit,
+                            )
+                            if (extraction != null) {
+                                onAddPastedTextChip(
+                                    ComposerAttachmentChip.pastedText(
+                                        id = "pasted-${System.nanoTime()}",
+                                        text = extraction.card.text,
+                                    ),
+                                )
+                                val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
+                                chatFieldValue = TextFieldValue(
+                                    text = extraction.remainingText,
+                                    selection = TextRange(clampedCursor),
+                                )
+                                onDraftChange(extraction.remainingText)
+                                return@BasicTextField
+                            }
+                            chatFieldValue = nextFieldValue
+                            onDraftChange(updated)
+                        },
+                        textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
+                        visualTransformation = chatSlashVisual,
+                        cursorBrush = SolidColor(colors.slotIonBlue),
+                        maxLines = 6,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = inputMinHeight)
+                            .focusRequester(inputFocusRequester)
+                            .onFocusChanged {
+                                isInputFocused = it.isFocused
+                                onInputFocusChanged(it.isFocused)
+                            }
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (keyEvent.type == KeyEventType.KeyDown &&
+                                    (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                    onSelectHighlightedAutocomplete?.invoke() == true
+                                ) {
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            .testTag("composer-text-input"),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = inputMinHeight),
+                                contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
+                            ) {
+                                if (draftText.isEmpty()) {
+                                    Text(
+                                        text = placeholderText,
+                                        style = style.typography.bodyLarge,
+                                        color = colors.inkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+                }
+            }
+            if (isComposerExpanded) {
+                ComposerModelLine(modelPillParts, modelTestTag = "composer-btn-model", onOpenModel = openModel)
+            }
         }
     }
 }

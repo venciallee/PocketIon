@@ -2295,9 +2295,10 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("home-voice-error").fetchSemanticsNodes().size)
 
-        // 3. Navigate into Chat and verify composer mic button never crashes and shows no Listening/Auto bar
+        // 3. Navigate into a Chat in which nothing runs (the one button is the mic there) and verify it never
+        //    crashes and shows no Listening/Auto bar
         composeRule.onNodeWithTag("btn-sidebar").performClick()
-        composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").performClick()
+        composeRule.onNodeWithTag("conversation-row-cas-upgrade-go").performClick()
         composeRule.onNodeWithTag("composer-btn-voice").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-btn-voice").performClick()
         composeRule.waitForIdle()

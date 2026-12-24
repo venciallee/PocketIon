@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * Closed 7-slot PocketIon v2 accent & icon carrier palette (Board 001 + Board 002).
@@ -301,8 +302,10 @@ data class PocketIonIconSizes(
     val row: Dp = 18.dp,
     /** 20dp toolbar glyph & Android 40×40 icon box glyph. */
     val toolbar: Dp = 20.dp,
-    /** 22dp composer leading/trailing glyph & Android row file icon. */
-    val composer: Dp = 22.dp,
+    /** 22dp brand mark, progress ring and drawer glyph: what stands in no bar and not in the composer. */
+    val mark: Dp = 22.dp,
+    /** 24dp glyph in the composer (`+` and the microphone are the same) and in a bar. */
+    val composer: Dp = UeSpec.Icon.BAR.dp,
     /** 24dp Android top app bar / navigation bar icon. */
     val androidBar: Dp = 24.dp,
     /** Canonical stroke width on 24dp icon grid. */
@@ -408,14 +411,8 @@ data class PocketIonRadii(
     val sheet: Dp = 28.dp,
     /** Modal navigation drawer trailing corner radius. */
     val drawer: Dp = 24.dp,
-    /** Single-line 50dp floating composer pill radius (Board 002 / 158: 25dp). */
-    val composerPill: Dp = 25.dp,
-    /** Multi-line expanded composer container radius (Board 001: 22dp). */
-    val composerExpanded: Dp = 22.dp,
-    /** Android 16 send↔stop 48dp rounded-square idle corner radius (Board 158: 16dp). */
-    val composerActionIdle: Dp = 16.dp,
-    /** Android 16 send↔stop 48dp rounded-square pressed corner radius (Board 158: 12dp). */
-    val composerActionPressed: Dp = 12.dp,
+    /** The composer's corner, with one line and with more. */
+    val composerPill: Dp = UeSpec.Composer.CORNER.dp,
     /** Inline Android chip corner radius (Board 001: 8dp Android). */
     val chip: Dp = 8.dp,
     /** 30dp floating glass-on-glass attachment chip radius (`v2-ds-standard`: 15dp). */
@@ -499,13 +496,21 @@ data class PocketIonComponentMetrics(
     val attachmentChipGap: Dp = 6.dp,
     val attachmentChipCloseSize: Dp = 20.dp,
 
-    // 3-Stage Composer Chrome (Board 002 + Board 158)
-    val composerMinHeight: Dp = 50.dp,
-    val composerLeadingSlotWidth: Dp = 42.dp,
-    val composerActionSlotSize: Dp = 40.dp,
-    val composerAndroidActionSize: Dp = 48.dp,
-    val composerStopSquareSize: Dp = 12.dp,
-    val composerStopSquareRadius: Dp = 3.dp,
+    // Composer: one row that never moves (`v2-ds-composer-model`)
+    /** The box with one line. */
+    val composerHeight: Dp = UeSpec.Composer.HEIGHT.dp,
+    /** The room of `+` and of the one button. */
+    val composerButton: Dp = UeSpec.Composer.BUTTON.dp,
+    /** From those two to the sides and the bottom of the box. */
+    val composerInset: Dp = UeSpec.Composer.INSET.dp,
+    /** From `+` to what stands beside it. */
+    val composerGap: Dp = UeSpec.Distance.INLINE.dp,
+    /** Where the text starts with two lines. */
+    val composerTextInset: Dp = UeSpec.Distance.INSET.dp,
+    /** The circle inside the button's room. */
+    val composerCircle: Dp = 40.dp,
+    /** The coral square of stop, on the soft circle and on the solid one. */
+    val composerStopSquare: Dp = 14.dp,
     val composerMaxVisibleLines: Int = 6,
 
     // Progress Indicators (Board 002 + Board 154)

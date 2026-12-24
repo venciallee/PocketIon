@@ -183,12 +183,12 @@ fun ChatHeaderActivityCapsuleButton(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
                 Box(
-                    modifier = Modifier.size(style.iconSizes.composer),
+                    modifier = Modifier.size(style.iconSizes.mark),
                     contentAlignment = Alignment.Center,
                 ) {
                     val trackColor = contentColor.copy(alpha = 0.2f)
                     val sweep = (snapshot.completionFraction.toFloat().coerceIn(0.08f, 1f)) * 360f
-                    Canvas(modifier = Modifier.size(style.iconSizes.composer)) {
+                    Canvas(modifier = Modifier.size(style.iconSizes.mark)) {
                         drawArc(
                             color = trackColor,
                             startAngle = 0f,
@@ -1245,7 +1245,7 @@ private fun SwarmWorkerMiniCard(
                 horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 PocketIonBrandMark(
-                    size = style.iconSizes.composer,
+                    size = style.iconSizes.mark,
                     tint = colors.brandRingStroke,
                     status = markStatus,
                     dotKnockoutColor = colors.surfacePopover,

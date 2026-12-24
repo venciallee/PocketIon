@@ -2,7 +2,6 @@ package dev.antigravity.android.ui.chat
 
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -12,15 +11,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,7 +32,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +63,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.LocalReducedMotion
@@ -766,217 +759,87 @@ fun VoiceRecordingToolbar(
     }
 }
 
-/**
- * Board 060 & Board 159 Android Material 3 Expressive 2-row inline voice composer:
- * - Full-width `r28` `surfacePopover` card with `2dp` `slotIonBlue` active listening border
- * - Row 1: live transcript (`confirmed` in `inkReading`, `tentative` in `inkSecondary`) + blinking caret
- * - Row 2: `48dp` borderless `×` Cancel + `36dp` `slotIonBlue` `VoiceWaveformStrip` + isolated
- *   leaf elapsed timer (`0:07` mono) + single `48×48dp r16` monochrome Stop button (`14×14dp r4`
- *   inner square). Tapping Stop ALWAYS returns to editable typing state and NEVER auto-sends.
- */
+/** What was said so far, where the text of the composer is: the words that stay in ink, the ones that may change grey. */
 @Composable
-fun VoiceComposerInputCard(
-    preDictationPrefix: String,
-    confirmedTranscript: String,
-    tentativeTranscript: String,
-    fallbackDraftText: String,
-    startedElapsedMs: Long?,
-    samples: List<Float>,
-    feed: VoiceWaveformFeed?,
-    isStarting: Boolean,
-    isRecording: Boolean,
-    isFinishingForSend: Boolean,
-    onCancel: () -> Unit,
-    onStopToEdit: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+internal fun ComposerVoiceTranscript(voiceController: VoiceDictationController, draftText: String) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val spacing = style.spacing
-    val reducedMotion = style.reducedMotion
+    val prefix = voiceController.preDictationDraftPrefix
+    val confirmed = voiceController.confirmedTranscript
+    val tentative = voiceController.tentativeTranscript
+    val settledText = remember(prefix, confirmed, tentative, draftText) {
+        settledTranscript(prefix, confirmed, tentative, draftText)
+    }
+    if (settledText.isEmpty() && tentative.isEmpty()) {
+        Text(
+            text = if (voiceController.isStarting) {
+                tr("Starting microphone…", "正在启动麦克风…")
+            } else {
+                tr("Listening…", "正在聆听…")
+            },
+            style = style.typography.bodyLarge,
+            color = colors.inkSecondary,
+            modifier = Modifier.testTag("composer-voice-placeholder"),
+        )
+        return
+    }
+    val needsSpace = settledText.isNotEmpty() && tentative.isNotEmpty() &&
+        !settledText.last().isWhitespace() && !tentative.first().isWhitespace()
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.inkReading)) { append(settledText) }
+            if (needsSpace) append(" ")
+            withStyle(SpanStyle(color = colors.inkSecondary)) { append(tentative) }
+            appendInlineContent(VOICE_CARET, " ")
+        },
+        style = style.typography.bodyLarge,
+        inlineContent = VoiceCaretContent,
+        modifier = Modifier.testTag("composer-voice-transcript"),
+    )
+}
 
-    val cancelCd = tr("Cancel voice input", "取消语音输入")
-    val stopCd = tr("Stop dictation and edit", "停止收音并编辑")
+private fun settledTranscript(prefix: String, confirmed: String, tentative: String, draftText: String): String = when {
+    confirmed.isEmpty() && tentative.isEmpty() -> draftText
+    prefix.isBlank() -> confirmed
+    confirmed.isEmpty() -> prefix
+    else -> mergeDictatedTranscript(prefix, confirmed)
+}
+
+/** The wave and the time, between the two buttons of the composer. */
+@Composable
+internal fun ComposerVoiceWaveAndTime(voiceController: VoiceDictationController, modifier: Modifier = Modifier) {
+    val style = LocalPocketIonStyle.current
+    val isStarting = voiceController.isStarting
+    val isRecording = voiceController.isRecording
+    val isFinishing = voiceController.isFinishingForSend
     val waveformCd = when {
         isStarting -> tr("Starting microphone", "正在启动麦克风")
-        isFinishingForSend -> tr("Finalizing speech", "正在收尾语音")
+        isFinishing -> tr("Finalizing speech", "正在收尾语音")
         else -> tr("Listening to voice input", "正在聆听语音输入")
     }
-
-    val stopInteraction = remember { MutableInteractionSource() }
-    val stopPressed by stopInteraction.collectIsPressedAsState()
-    val stopRadius by animateDpAsState(
-        targetValue = if (stopPressed) {
-            AntigravityMotion.Composer.AndroidActionPressedRadius
-        } else {
-            AntigravityMotion.Composer.AndroidActionIdleRadius
-        },
-        animationSpec = AntigravityMotion.Composer.shapeMorphSpec(reducedMotion),
-        label = "voice-stop-corner-morph",
-    )
-
-    val settledText = remember(preDictationPrefix, confirmedTranscript, tentativeTranscript, fallbackDraftText) {
-        when {
-            confirmedTranscript.isNotEmpty() || tentativeTranscript.isNotEmpty() -> {
-                if (preDictationPrefix.isNotBlank() && confirmedTranscript.isNotEmpty()) {
-                    mergeDictatedTranscript(preDictationPrefix, confirmedTranscript)
-                } else if (preDictationPrefix.isNotBlank()) {
-                    preDictationPrefix
-                } else {
-                    confirmedTranscript
-                }
-            }
-            fallbackDraftText.isNotEmpty() -> fallbackDraftText
-            else -> ""
-        }
-    }
-    val hasSpokenText = settledText.isNotEmpty() || tentativeTranscript.isNotEmpty()
-    val needsLeadingSpaceBeforeTentative = settledText.isNotEmpty() &&
-        tentativeTranscript.isNotEmpty() &&
-        !settledText.last().isWhitespace() &&
-        !tentativeTranscript.first().isWhitespace()
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("composer-voice-recording-bar"),
-        shape = RoundedCornerShape(style.radii.xxl28),
-        color = colors.surfacePopover,
-        border = BorderStroke(2.dp, colors.slotIonBlue),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(style.metrics.composerGap),
     ) {
-        Column(
+        VoiceWaveformStrip(
+            samples = voiceController.waveformSamples,
+            feed = voiceController.waveformFeed,
+            isStarting = isStarting,
+            isRecording = isRecording,
+            isFlushing = isFinishing,
+            revealProgress = 1f,
+            barColor = style.colors.slotIonBlue,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = spacing.s14, bottom = spacing.s10, start = spacing.s10, end = spacing.s10),
-            verticalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            // Row 1: Live transcript (confirmed inkReading + tentative inkSecondary + caret)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 28.dp)
-                    .padding(horizontal = spacing.s10),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hasSpokenText) {
-                    val annotated = buildAnnotatedString {
-                        if (settledText.isNotEmpty()) {
-                            withStyle(SpanStyle(color = colors.inkReading)) {
-                                append(settledText)
-                            }
-                        }
-                        if (tentativeTranscript.isNotEmpty()) {
-                            if (needsLeadingSpaceBeforeTentative) append(" ")
-                            withStyle(SpanStyle(color = colors.inkSecondary)) {
-                                append(tentativeTranscript)
-                            }
-                        }
-                        appendInlineContent(VOICE_CARET, " ")
-                    }
-                    Text(
-                        text = annotated,
-                        style = style.typography.bodyLarge,
-                        inlineContent = VoiceCaretContent,
-                        modifier = Modifier.testTag("composer-voice-transcript"),
-                    )
-                } else {
-                    Text(
-                        text = if (isStarting) {
-                            tr("Starting microphone…", "正在启动麦克风…")
-                        } else {
-                            tr("Listening…", "正在聆听…")
-                        },
-                        style = style.typography.bodyLarge,
-                        color = colors.inkSecondary,
-                        modifier = Modifier.testTag("composer-voice-placeholder"),
-                    )
-                }
-            }
-
-            // Row 2: Borderless 48dp Cancel × + 36dp Ion Blue Waveform + Mono Timer + 48×48 r16 Stop-to-Edit
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(style.metrics.minTouchTarget),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(style.metrics.minTouchTarget)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = cancelCd,
-                            onClick = onCancel,
-                        )
-                        .semantics { contentDescription = cancelCd }
-                        .testTag("composer-btn-voice-cancel"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = LineGlyphs.Close,
-                        contentDescription = cancelCd,
-                        tint = colors.inkReading,
-                        modifier = Modifier.size(style.iconSizes.composer),
-                    )
-                }
-
-                VoiceWaveformStrip(
-                    samples = samples,
-                    feed = feed,
-                    isStarting = isStarting,
-                    isRecording = isRecording,
-                    isFlushing = isFinishingForSend,
-                    revealProgress = 1f,
-                    barColor = colors.slotIonBlue,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .semantics { contentDescription = waveformCd }
-                        .testTag("composer-voice-waveform"),
-                )
-
-                VoiceElapsedTimerText(
-                    startedElapsedMs = startedElapsedMs,
-                    isActive = isRecording || isStarting,
-                )
-
-                Box(
-                    modifier = Modifier
-                        .size(style.metrics.minTouchTarget)
-                        .clip(RoundedCornerShape(stopRadius))
-                        .background(colors.monochromeCtaBackground)
-                        .clickable(
-                            enabled = !isFinishingForSend,
-                            interactionSource = stopInteraction,
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = stopCd,
-                            onClick = onStopToEdit,
-                        )
-                        .semantics { contentDescription = stopCd }
-                        .testTag("composer-btn-voice-stop"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isFinishingForSend) {
-                        PocketIonBrandRingSpinner(
-                            size = style.iconSizes.inline,
-                            tint = colors.monochromeCtaForeground,
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(RoundedCornerShape(style.radii.xs4))
-                                .background(colors.monochromeCtaForeground),
-                        )
-                    }
-                }
-            }
-        }
+                .weight(1f)
+                .height(36.dp)
+                .semantics { contentDescription = waveformCd }
+                .testTag("composer-voice-waveform"),
+        )
+        VoiceElapsedTimerText(
+            startedElapsedMs = voiceController.recordingStartedElapsedMs,
+            isActive = isRecording || isStarting,
+        )
     }
 }
 

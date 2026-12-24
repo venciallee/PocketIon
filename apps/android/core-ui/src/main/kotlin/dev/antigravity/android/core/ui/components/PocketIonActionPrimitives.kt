@@ -1,22 +1,14 @@
 package dev.antigravity.android.core.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -28,13 +20,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -608,254 +597,6 @@ fun PocketIonFloatingGlassPill(
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
         content = content,
     )
-}
-
-/**
- * Single morphing trailing action state for PocketIon's 3-stage composer (Boards 002, 051, 057, 158):
- * `MIC` (idle empty) → `SEND` (has draft text/attachments) → `STOP` (agent running with empty draft).
- */
-enum class PocketIonComposerActionMode {
-    MIC,
-    SEND,
-    STOP,
-}
-
-/**
- * Reusable 3-stage composer chrome (`+` │ text + attachment chips │ single morphing action) matching
- * Boards 002, 027, 051, 057, and 158:
- * - Single-line capsule (`56dp` Android M3 height) that springs smoothly as lines or chips are added
- * - Optional `2dp` `slotIonBlue` focus border when focused/expanded
- * - Android 16 M3 Expressive `48×48dp` rounded-square external Send/Stop button (`16dp → 12dp` press
- *   shape morph per Board 158), or inline `48dp` mic icon when idle
- * - Respects `LocalReducedMotion` cleanly.
- */
-@Composable
-fun PocketIonComposerChrome(
-    actionMode: PocketIonComposerActionMode,
-    onAddClick: () -> Unit,
-    onActionClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    isFocused: Boolean = false,
-    isExpanded: Boolean = false,
-    addContentDescription: String = tr("Add context", "添加上下文"),
-    micContentDescription: String = tr("Voice input", "语音输入"),
-    sendContentDescription: String = tr("Send", "发送"),
-    stopContentDescription: String = tr("Stop agent", "停止代理"),
-    onActionLongClick: (() -> Unit)? = null,
-    attachmentChips: (@Composable RowScope.() -> Unit)? = null,
-    inputContent: @Composable BoxScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val radii = style.radii
-    val metrics = style.metrics
-    val reducedMotion = style.reducedMotion
-
-    val showExternalActionButton = actionMode != PocketIonComposerActionMode.MIC
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) colors.slotIonBlue else colors.cardBorder,
-        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
-        label = "composerBorderColor",
-    )
-    val borderWidth = if (isFocused) spacing.s2 else metrics.dividerThickness
-    val containerRadius = if (isExpanded || attachmentChips != null) radii.composerExpanded else radii.xxl28
-
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-    ) {
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .defaultMinSize(minHeight = metrics.buttonMediumHeight)
-                .animateContentSize(
-                    animationSpec = AntigravityMotion.Composer.heightSpec(reducedMotion = reducedMotion),
-                ),
-            shape = RoundedCornerShape(containerRadius),
-            color = colors.surfacePopover,
-            border = BorderStroke(borderWidth, borderColor),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = spacing.s4,
-                        vertical = if (attachmentChips != null) spacing.s4 else 0.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(spacing.s4),
-            ) {
-                if (attachmentChips != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = spacing.s8, end = spacing.s8, top = spacing.s4),
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                        verticalAlignment = Alignment.CenterVertically,
-                        content = attachmentChips,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = metrics.buttonMediumHeight),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s2),
-                ) {
-                    IconButton(
-                        onClick = onAddClick,
-                        modifier = Modifier.size(metrics.minTouchTarget),
-                    ) {
-                        Icon(
-                            imageVector = LineGlyphs.Plus,
-                            contentDescription = addContentDescription,
-                            tint = colors.inkReading,
-                            modifier = Modifier.size(style.iconSizes.composer),
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(
-                                end = if (showExternalActionButton) spacing.s12 else spacing.s4,
-                            ),
-                        contentAlignment = Alignment.CenterStart,
-                        content = inputContent,
-                    )
-
-                    if (!showExternalActionButton) {
-                        IconButton(
-                            onClick = onActionClick,
-                            modifier = Modifier.size(metrics.minTouchTarget),
-                        ) {
-                            Icon(
-                                imageVector = LineGlyphs.Mic,
-                                contentDescription = micContentDescription,
-                                tint = colors.inkSecondary,
-                                modifier = Modifier.size(style.iconSizes.composer),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (showExternalActionButton) {
-            PocketIonComposerMorphingActionButton(
-                mode = actionMode,
-                onClick = onActionClick,
-                onLongClick = onActionLongClick,
-                sendContentDescription = sendContentDescription,
-                stopContentDescription = stopContentDescription,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun PocketIonComposerMorphingActionButton(
-    mode: PocketIonComposerActionMode,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)?,
-    sendContentDescription: String,
-    stopContentDescription: String,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val metrics = style.metrics
-    val reducedMotion = style.reducedMotion
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    val targetRadius = when {
-        isPressed && style.profile.supportsShapeMorph && !reducedMotion ->
-            AntigravityMotion.Composer.AndroidActionPressedRadius
-        else -> AntigravityMotion.Composer.AndroidActionIdleRadius
-    }
-    val cornerRadius by animateDpAsState(
-        targetValue = targetRadius,
-        animationSpec = AntigravityMotion.Composer.shapeMorphSpec(reducedMotion = reducedMotion),
-        label = "composerActionCornerMorph",
-    )
-    val bgColor by animateColorAsState(
-        targetValue = when (mode) {
-            PocketIonComposerActionMode.SEND -> colors.monochromeCtaBackground
-            PocketIonComposerActionMode.STOP -> colors.surfacePopover
-            PocketIonComposerActionMode.MIC -> colors.surfacePopover
-        },
-        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
-        label = "composerActionBg",
-    )
-    val border = if (mode == PocketIonComposerActionMode.STOP) {
-        BorderStroke(metrics.dividerThickness, colors.cardBorder)
-    } else {
-        null
-    }
-    val shape = RoundedCornerShape(cornerRadius)
-    val description = if (mode == PocketIonComposerActionMode.STOP) stopContentDescription else sendContentDescription
-
-    Surface(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(metrics.composerAndroidActionSize)
-            .antigravityTactilePress(interactionSource = interactionSource)
-            .clip(shape)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
-            .semantics {
-                this.contentDescription = description
-                this.role = Role.Button
-            },
-        shape = shape,
-        color = bgColor,
-        border = border,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            AnimatedContent(
-                targetState = mode,
-                transitionSpec = { AntigravityMotion.Composer.actionSlotTransition(reducedMotion = reducedMotion) },
-                label = "composerActionIconMorph",
-            ) { activeMode ->
-                when (activeMode) {
-                    PocketIonComposerActionMode.SEND -> {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = null,
-                            tint = colors.monochromeCtaForeground,
-                            modifier = Modifier.size(style.iconSizes.composer),
-                        )
-                    }
-
-                    PocketIonComposerActionMode.STOP -> {
-                        Box(
-                            modifier = Modifier
-                                .size(metrics.composerStopSquareSize + style.spacing.s2)
-                                .clip(RoundedCornerShape(style.radii.xs4))
-                                .background(colors.composerStopIcon),
-                        )
-                    }
-
-                    PocketIonComposerActionMode.MIC -> {
-                        Icon(
-                            imageVector = LineGlyphs.Mic,
-                            contentDescription = null,
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(style.iconSizes.composer),
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 /**
