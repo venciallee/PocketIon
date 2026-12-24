@@ -2,6 +2,7 @@ package dev.antigravity.shared.model
 
 import kotlin.math.ceil
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable(with = PrimaryTabSerializer::class)
 public enum class PrimaryTab(public val displayTitle: String) {
@@ -2565,6 +2566,9 @@ public data class LiveModelCatalogResult(
     public val accountPlanDisplayName: String? = null,
     public val isStarterOrFreeTier: Boolean = false,
     public val upgradeSubscriptionUri: String? = null,
+    /** Why the computer's own list isn't in it. Only without [isFromLiveServer]. */
+    @Transient
+    public val error: Throwable? = null,
 )
 
 @Serializable(with = SlashCommandCategorySerializer::class)

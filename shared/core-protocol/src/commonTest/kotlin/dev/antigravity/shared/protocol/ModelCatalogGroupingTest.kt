@@ -18,6 +18,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ModelCatalogGroupingTest {
@@ -511,15 +512,13 @@ class ModelCatalogGroupingTest {
     fun fetchModelCatalogQueriesGetUserStatusAndMarksOfflineFallbackAsNonLive() = runTest {
         val lock = kotlinx.coroutines.sync.Mutex()
         val requestedMethods = mutableListOf<String>()
-        var failAll = false
+        var failsWith: HttpStatusCode? = null
         val mockEngine = MockEngine { request ->
             val method = request.url.encodedPath.substringAfterLast('/')
             lock.withLock { requestedMethods.add(method) }
-            if (failAll) {
-                respond(
-                    content = "host offline",
-                    status = HttpStatusCode.ServiceUnavailable,
-                )
+            val failure = failsWith
+            if (failure != null) {
+                respond(content = "refused", status = failure)
             } else if (method == "GetUserStatus") {
                 respond(
                     content = """
@@ -580,10 +579,23 @@ class ModelCatalogGroupingTest {
         assertTrue(liveResult.models.last().isDisabled)
         assertTrue("GetUserStatus" in requestedMethods)
 
-        failAll = true
+        assertNull(liveResult.error)
+
+        failsWith = HttpStatusCode.ServiceUnavailable
         val offlineResult = client.fetchModelCatalog(forceRefresh = true)
         assertFalse(offlineResult.isFromLiveServer)
         assertEquals(CascadeModelConfig.liveDefaultCatalog, offlineResult.models)
+        assertEquals(503, (offlineResult.error as? AntigravityRpcError.HttpError)?.statusCode)
+
+        // A rejected session must not look like a computer without models.
+        failsWith = HttpStatusCode.Unauthorized
+        val rejectedResult = client.fetchModelCatalog(forceRefresh = true)
+        assertFalse(rejectedResult.isFromLiveServer)
+        val rejection = rejectedResult.error
+        assertTrue(
+            rejection is AntigravityRpcError.Unauthorized ||
+                (rejection as? AntigravityRpcError.HttpError)?.statusCode == 401,
+        )
     }
 
     @Test

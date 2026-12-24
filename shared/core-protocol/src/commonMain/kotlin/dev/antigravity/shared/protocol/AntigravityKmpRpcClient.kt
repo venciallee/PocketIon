@@ -18392,6 +18392,9 @@ public class AntigravityKmpRpcClient(
                 cachedCloudModelsFetchedAtMs = 0L
             }
         }
+        // The list can come from several methods, so one that fails only counts when none of them had it.
+        val errors = mutableListOf<Throwable>()
+        val errorsMutex = Mutex()
         suspend fun callCatalogRpc(
             method: String,
             body: JsonObject,
@@ -18406,7 +18409,8 @@ public class AntigravityKmpRpcClient(
             )
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            errorsMutex.withLock { errors += e }
             null
         }
 
@@ -18634,8 +18638,13 @@ public class AntigravityKmpRpcClient(
             accountPlanDisplayName = accountTier?.planDisplayName ?: parsedQuota?.planTierLabel,
             isStarterOrFreeTier = accountTier?.isStarterOrFreeTier == true,
             upgradeSubscriptionUri = accountTier?.upgradeSubscriptionUri,
+            error = if (isFromLiveServer) null else errors.firstOrNull(::isRejectedSession) ?: errors.firstOrNull(),
         )
     }
+
+    private fun isRejectedSession(error: Throwable): Boolean =
+        error is AntigravityRpcError.Unauthorized ||
+            (error is AntigravityRpcError.HttpError && (error.statusCode == 401 || error.statusCode == 403))
 
     // MARK: - Artifacts, Plan Review, Turn Diff Review & Git VCS (`UE11`, `UE12`)
 
