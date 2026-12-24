@@ -445,7 +445,13 @@
       "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],
       "syncing": ["Syncing", "正在同步", "Reached, getting what is new, for more than 2 s", "Loading, Refreshing"],
       "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
-      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"]
+      "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
+      "thisComputer": ["This computer", "这台电脑", "Stands for the name of the computer when it isn’t known", "Desktop, This Mac/PC, Host"],
+      "allComputers": ["All computers", "全部电脑", "The choice that shows every computer", "All hosts"],
+      "cloud": ["Cloud", "云端", "The computer Antigravity runs for you", "Remote, VM"],
+      "needsUpdate": ["Needs an update", "需要更新", "The Antigravity on the computer is too old for it", "Needs PC update"],
+      "update": ["Update", "更新", "Shows how to update Antigravity or this app", "Update PC, Upgrade"],
+      "close": ["Close", "关闭", "Said by VoiceOver and TalkBack for ×, never shown", "Dismiss"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
@@ -455,7 +461,9 @@
     "patterns": {
       "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],
       "isOffline": ["{what} is offline", "{what} 已离线", "The computer can’t be reached. what: its name", "Host offline"],
-      "noMatches": ["No matches for “{what}”", "没有找到“{what}”", "A search without results", "No results"]
+      "noMatches": ["No matches for “{what}”", "没有找到“{what}”", "A search without results", "No results"],
+      "didntAnswer": ["{what} didn’t answer", "{what} 没有响应", "Asked, and nothing came back in time. what: its name", "Host unreachable, Timed out"],
+      "refusedAccess": ["{what} refused access", "{what} 拒绝了访问", "The computer said no to this phone. what: its name", "Host rejected access, 401, 403"]
     },
     "catch": {
       "en": {

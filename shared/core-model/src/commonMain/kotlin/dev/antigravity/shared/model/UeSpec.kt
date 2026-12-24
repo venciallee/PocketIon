@@ -424,6 +424,18 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** Stands for the name of the computer when it isn’t known. Not: Desktop, This Mac/PC, Host */
+    public fun thisComputer(language: AppLanguage): String = language.t("This computer", "这台电脑")
+    /** The choice that shows every computer. Not: All hosts */
+    public fun allComputers(language: AppLanguage): String = language.t("All computers", "全部电脑")
+    /** The computer Antigravity runs for you. Not: Remote, VM */
+    public fun cloud(language: AppLanguage): String = language.t("Cloud", "云端")
+    /** The Antigravity on the computer is too old for it. Not: Needs PC update */
+    public fun needsUpdate(language: AppLanguage): String = language.t("Needs an update", "需要更新")
+    /** Shows how to update Antigravity or this app. Not: Update PC, Upgrade */
+    public fun update(language: AppLanguage): String = language.t("Update", "更新")
+    /** Said by VoiceOver and TalkBack for ×, never shown. Not: Dismiss */
+    public fun close(language: AppLanguage): String = language.t("Close", "关闭")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
@@ -433,6 +445,10 @@ public object UeWords {
     public fun isOffline(what: String, language: AppLanguage): String = language.t("${what} is offline", "${what} 已离线")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** Asked, and nothing came back in time. what: its name. Not: Host unreachable, Timed out */
+    public fun didntAnswer(what: String, language: AppLanguage): String = language.t("${what} didn’t answer", "${what} 没有响应")
+    /** The computer said no to this phone. what: its name. Not: Host rejected access, 401, 403 */
+    public fun refusedAccess(what: String, language: AppLanguage): String = language.t("${what} refused access", "${what} 拒绝了访问")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

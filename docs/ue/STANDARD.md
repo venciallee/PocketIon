@@ -463,9 +463,17 @@ That is iPhone. Android has the ripple.
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| This computer | 这台电脑 | Stands for the name of the computer when it isn’t known | Desktop, This Mac/PC, Host |
+| All computers | 全部电脑 | The choice that shows every computer | All hosts |
+| Cloud | 云端 | The computer Antigravity runs for you | Remote, VM |
+| Needs an update | 需要更新 | The Antigravity on the computer is too old for it | Needs PC update |
+| Update | 更新 | Shows how to update Antigravity or this app | Update PC, Upgrade |
+| Close | 关闭 | Said by VoiceOver and TalkBack for ×, never shown | Dismiss |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| {what} didn’t answer | {what} 没有响应 | Asked, and nothing came back in time. what: its name | Host unreachable, Timed out |
+| {what} refused access | {what} 拒绝了访问 | The computer said no to this phone. what: its name | Host rejected access, 401, 403 |
 
 ## Time and numbers
 
