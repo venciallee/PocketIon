@@ -1,0 +1,357 @@
+package dev.antigravity.android
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
+import dev.antigravity.android.core.ui.components.SheetContentState
+import dev.antigravity.android.core.ui.components.SheetLastRow
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** How the one sheet opens, closes and changes what it shows. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class PocketIonSheetBehaviorTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private var isOpen by mutableStateOf(true)
+    private var closed by mutableIntStateOf(0)
+    private val close: () -> Unit = {
+        closed += 1
+        isOpen = false
+    }
+
+    private fun open(fontScale: Float = 1f, reducedMotion: Boolean? = null, sheet: @Composable () -> Unit) {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                AntigravityTheme(darkTheme = true, reducedMotionOverride = reducedMotion) { if (isOpen) sheet() }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun node(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+
+    private fun bounds(tag: String) = node(tag).getUnclippedBoundsInRoot()
+
+    private fun count(tag: String) = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    private fun assertDp(expected: Dp, actual: Dp, what: String) =
+        assertEquals("$what should be $expected", expected.value, actual.value, 0.6f)
+
+    /** Longer than the grey rows are held, and the fade after them. */
+    private fun waitForContent() {
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+    }
+
+    private fun swipeDownFrom(tag: String) {
+        node(tag).performTouchInput { swipe(center, center + Offset(0f, 700.dp.toPx()), durationMillis = 200) }
+        composeRule.waitForIdle()
+    }
+
+    /** On the scrim. It is a node of its own only while it closes something, so the window takes the tap. */
+    private fun tapAbove() {
+        composeRule.onNode(isRoot() and hasAnyDescendant(hasTestTag("sheet-title")), useUnmergedTree = true)
+            .performTouchInput { click(Offset(width / 2f, 60f)) }
+        composeRule.waitForIdle()
+    }
+
+    /** While the clock is held nobody else hands a change on to the composition. */
+    private fun change(block: () -> Unit) = composeRule.runOnUiThread {
+        block()
+        Snapshot.sendApplyNotifications()
+    }
+
+    // region Closing
+
+    @Test
+    fun `a form with typed text closes only with Back`() {
+        open { SampleFormSheet(onDismiss = close) }
+        swipeDownFrom("sheet-title")
+        assertEquals("a swipe closed it", 0, closed)
+        node("sample-prompt").assertIsDisplayed()
+
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+        assertEquals("Back should close it without asking", 1, closed)
+        assertEquals(0, count("sheet-title"))
+    }
+
+    @Test
+    fun `an empty form closes with a swipe`() {
+        open { SampleFormSheet(onDismiss = close, typed = "") }
+        swipeDownFrom("sheet-title")
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun `a tap outside closes a sheet unless something was changed in it`() {
+        var isDirty by mutableStateOf(true)
+        open { SamplePermissionsSheet(onDismiss = close, isDirty = isDirty) }
+        tapAbove()
+        assertEquals("a tap outside closed it", 0, closed)
+
+        isDirty = false
+        composeRule.waitForIdle()
+        tapAbove()
+        assertEquals(1, closed)
+    }
+
+    // endregion
+
+    // region Height
+
+    @Test
+    fun `the field makes the sheet full, and what is pinned stays in sight`() {
+        open { SampleBranchesSheet(onDismiss = close) }
+        assertDp(PocketIonSheetFrameTest.ScreenHeight, bounds("sheet-pinned").bottom, "end of what is pinned, at half")
+        assertTrue(bounds("sheet-handle").top > 400.dp)
+
+        node("sheet-search-field").performClick()
+        composeRule.waitForIdle()
+        assertTrue("it is at ${bounds("sheet-handle").top}", bounds("sheet-handle").top <= PocketIonSheetFrameTest.FullTop)
+        assertDp(PocketIonSheetFrameTest.ScreenHeight, bounds("sheet-pinned").bottom, "end of what is pinned, full")
+
+        node("sheet-search-field").performTextInput("rounding")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("fix/rounding-in-daily-settlement").assertIsDisplayed()
+        assertTrue("one result shouldn't move the field", bounds("sheet-handle").top <= PocketIonSheetFrameTest.FullTop)
+        node("btn-sheet-search-clear").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+        assertEquals(0, count("btn-sheet-search-clear"))
+    }
+
+    @Test
+    fun `the last row can be scrolled out from under what is pinned`() {
+        open { SampleBranchesSheet(onDismiss = close) }
+        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasText("release/2026.20"))
+        composeRule.waitForIdle()
+        val last = composeRule.onNodeWithText("release/2026.20").getUnclippedBoundsInRoot()
+        assertTrue("$last is under ${bounds("sheet-pinned")}", last.bottom <= bounds("sheet-pinned").top)
+    }
+
+    @Test
+    fun `a short list is as high as its rows and never higher than half`() {
+        open { SampleBranchesSheet(onDismiss = close, branches = sampleBranches.take(2)) }
+        assertTrue(bounds("sheet-handle").top > PocketIonSheetFrameTest.ScreenHeight / 2)
+        assertDp(PocketIonSheetFrameTest.ScreenHeight, bounds("sheet-pinned").bottom, "end of what is pinned")
+    }
+
+    @Test
+    fun `a message stands where the grey rows stood`() {
+        var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
+        open { SampleBranchesSheet(onDismiss = close, state = state) }
+        val loading = bounds("sheet-handle").top
+
+        state = SheetContentState.Failed("Couldn’t load branches", "MacBook Pro didn’t answer.", onRetry = {})
+        waitForContent()
+        assertDp(loading, bounds("sheet-handle").top, "top of the sheet with a message")
+        val message = bounds("sheet-failed")
+        assertTrue("$message isn't in what is visible", message.top > loading && message.bottom < bounds("sheet-pinned").top)
+
+        state = SheetContentState.Content
+        waitForContent()
+        assertDp(loading, bounds("sheet-handle").top, "top of the sheet with rows")
+    }
+
+    // endregion
+
+    // region States
+
+    @Test
+    fun `grey rows that were seen stay for half a second`() {
+        var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
+        open { SampleBranchesSheet(onDismiss = close, state = state) }
+        composeRule.mainClock.autoAdvance = false
+        node("sheet-skeleton").assertContentDescriptionEquals("Loading branches")
+        // `open` has used up some of it: start again.
+        change { state = SheetContentState.Content }
+        composeRule.mainClock.advanceTimeBy(1_500)
+        assertEquals(0, count("sheet-skeleton"))
+
+        change { state = SheetContentState.Loading }
+        composeRule.mainClock.advanceTimeBy(100)
+        change { state = SheetContentState.Content }
+        composeRule.mainClock.advanceTimeBy(200)
+        assertEquals("gone too early", 1, count("sheet-skeleton"))
+        composeRule.mainClock.advanceTimeBy(800)
+        assertEquals("still there", 0, count("sheet-skeleton"))
+    }
+
+    @Test
+    fun `an empty list says so and is read out`() {
+        open { SampleBranchesSheet(onDismiss = close, state = SheetContentState.Empty("No branches yet", "They show up here.")) }
+        node("sheet-empty").assertIsDisplayed()
+        composeRule.onNodeWithText("No branches yet", useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertEquals("nothing to retry", 0, count("btn-sheet-retry"))
+    }
+
+    @Test
+    fun `the last row shows a ring, words, or words with Retry`() {
+        var retries = 0
+        var row by mutableStateOf<SheetLastRow>(SheetLastRow.Failed("Couldn’t load branches", onRetry = { retries += 1 }))
+        open { SampleBranchesSheet(onDismiss = close, lastRow = row, branches = sampleBranches.take(1)) }
+        composeRule.onNodeWithText("Couldn’t load branches").assertIsDisplayed()
+        node("btn-sheet-last-row-retry").performClick()
+        assertEquals(1, retries)
+
+        row = SheetLastRow.Loading
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Loading").assertIsDisplayed()
+        val ring = bounds("sheet-last-row")
+        assertTrue("$ring is lower than 52", ring.bottom - ring.top >= 52.dp)
+
+        row = SheetLastRow.Note("MacBook Pro is offline")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("MacBook Pro is offline").assertIsDisplayed()
+        assertEquals(0, count("btn-sheet-last-row-retry"))
+    }
+
+    // endregion
+
+    // region Rows
+
+    @Test
+    fun `text without an icon starts at 32, and a chosen row says so`() {
+        open { SampleBranchesSheet(onDismiss = close) }
+        val title = composeRule.onNodeWithText("feat/transfer-retries", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertDp(32.dp, title.left, "start of a row's text")
+        composeRule.onNodeWithText("main").assertIsSelected()
+    }
+
+    @Test
+    fun `a row that can't be chosen says so`() {
+        open { SamplePermissionsSheet(onDismiss = close) }
+        composeRule.onNodeWithText("Everything").assertIsNotEnabled()
+    }
+
+    // endregion
+
+    // region Pages
+
+    @Test
+    fun `what is opened inside takes the whole sheet and Back returns to the list`() {
+        var opened by mutableStateOf<SampleBranch?>(null)
+        open {
+            SampleBranchesSheet(
+                onDismiss = close,
+                onBranch = { opened = it },
+                page = opened?.let { branch ->
+                    {
+                        BackHandler { opened = null }
+                        Text(branch.reason)
+                    }
+                },
+            )
+        }
+        composeRule.onNodeWithText("feat/transfer-retries").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your last branch").assertIsDisplayed()
+        assertEquals(0, count("sheet-list"))
+        assertTrue(bounds("sheet-handle").top <= PocketIonSheetFrameTest.FullTop)
+
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+        assertEquals("Back closed the sheet instead of the page", 0, closed)
+        composeRule.onNodeWithText("feat/transfer-retries").assertIsDisplayed()
+    }
+
+    // endregion
+
+    // region Text and TalkBack
+
+    @Test
+    fun `the sheet is named after its title`() {
+        open { SamplePermissionsSheet(onDismiss = close) }
+        composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "What it may do without asking")).assertExists()
+        node("sheet-title").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun `nothing is cut at twice the text size`() {
+        open(fontScale = 2f) { SamplePermissionsSheet(onDismiss = close, onBack = {}) }
+        listOf("What it may do without asking", "Ask each time", "Files, commands and the web").forEach { text ->
+            assertFalse("“$text” is cut", isCut(text))
+        }
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasText("Everything"))
+        composeRule.onNodeWithText("Everything").assertIsDisplayed()
+        assertFalse(isCut("Off on this computer"))
+    }
+
+    private fun isCut(text: String): Boolean {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val textNode = composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        textNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        // Not hasVisualOverflow: it is measured against the row's width, so every short line would count as cut.
+        val layout = layouts.single()
+        return layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized)
+    }
+
+    @Test
+    fun `it works the same without animations`() {
+        var state by mutableStateOf<SheetContentState>(SheetContentState.Loading)
+        open(reducedMotion = true) { SampleBranchesSheet(onDismiss = close, state = state) }
+        assertEquals(1, count("sheet-skeleton"))
+        state = SheetContentState.Content
+        waitForContent()
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+        composeRule.onNode(hasTestTag("sheet-list")).assertIsDisplayed()
+    }
+
+    // endregion
+}
