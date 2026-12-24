@@ -1043,6 +1043,9 @@ public final class AntigravitySessionStore {
     public var isVerificationMode: Bool = false
     public var isInteractiveDemoMode: Bool = false
     public var isInitialSessionCheckComplete: Bool = false
+    /// What the phone has stored is on Home, or there is nothing stored. The launch picture waits for it, never for the
+    /// network. It doesn't go back to false.
+    public var isLaunchDataReady: Bool = false
     public var hasPairedBackend: Bool = false
     @ObservationIgnored private var _isLiveBackendConnected: Bool = false
     public var isLiveBackendConnected: Bool {
