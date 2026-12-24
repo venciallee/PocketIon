@@ -3,10 +3,15 @@ package dev.antigravity.android
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -28,6 +33,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
@@ -40,6 +46,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CustomizationsCatalog
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.PluginCatalogItem
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -68,15 +75,18 @@ class AndroidUeV5BehaviorTest {
         showcase: AndroidShowcaseScene? = null,
         coordinator: AntigravityCoreCoordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator(),
         darkTheme: Boolean? = null,
+        fontScale: Float = 1f,
     ): AntigravityCoreCoordinator {
         composeRule.setContent {
             rootView = LocalView.current
-            AntigravityAppRoot(
-                coordinator = coordinator,
-                initialVerifyScene = verify,
-                initialShowcaseScene = showcase,
-                darkThemeOverride = darkTheme,
-            )
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = verify,
+                    initialShowcaseScene = showcase,
+                    darkThemeOverride = darkTheme,
+                )
+            }
         }
         composeRule.waitForIdle()
         return coordinator
@@ -86,6 +96,10 @@ class AndroidUeV5BehaviorTest {
 
     private fun assertDp(expected: Dp, actual: Dp, what: String) =
         assertEquals("$what should be at $expected", expected.value, actual.value, 0.6f)
+
+    private fun hasTagStart(start: String) = SemanticsMatcher("tag starts with $start") {
+        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(start) == true
+    }
 
     private fun assertPageMargins(tag: String) {
         val box = bounds(tag)
@@ -100,6 +114,37 @@ class AndroidUeV5BehaviorTest {
         open(verify = EsddVerifySceneCase.SETTINGS)
         assertPageMargins("row-settings-hosts")
         assertPageMargins("row-settings-about")
+    }
+
+    @Test
+    fun `sections stand as far apart as the data says`() {
+        open(verify = EsddVerifySceneCase.SETTINGS)
+        // From box to box: the gap, the title's line and what is under a title
+        val apart = UeSpec.Distance.SECTION.dp + SectionTitleLine + UeSpec.Distance.UNDER_TITLE.dp
+        assertDp(apart, bounds("row-settings-permissions").top - bounds("row-settings-notifications").bottom, "Preferences to Agent")
+        assertDp(apart, bounds("row-settings-hosts").top - bounds("row-settings-midturn").bottom, "Agent to System")
+        assertDp(apart, bounds("row-settings-feedback").top - bounds("row-settings-versions").bottom, "System to Help & about")
+    }
+
+    @Test
+    fun `the groups of Search stand as far apart as sections`() {
+        open(showcase = AndroidShowcaseScene.GLOBAL_SEARCH)
+        composeRule.onNodeWithTag("search-input").performTextInput("o")
+        composeRule.waitForIdle()
+        val lastProject = composeRule.onAllNodes(hasTagStart("search-project-"), useUnmergedTree = true).fetchSemanticsNodes()
+            .maxOf { it.boundsInRoot.bottom }
+        val chats = composeRule.onNodeWithText("Chats (", substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        val gap = with(composeRule.density) { (chats - lastProject).toDp() }
+        assertDp(UeSpec.Distance.SECTION.dp, gap, "projects to chats")
+    }
+
+    @Test
+    fun `a row is at least as tall as the data says and grows with large text`() {
+        open(verify = EsddVerifySceneCase.SETTINGS, fontScale = 2f)
+        val oneLine = bounds("row-settings-permissions")
+        assertTrue("one line: ${oneLine.bottom - oneLine.top}", oneLine.bottom - oneLine.top >= UeSpec.Row.ONE.dp)
+        val twoLines = bounds("row-settings-versions")
+        assertTrue("two lines: ${twoLines.bottom - twoLines.top}", twoLines.bottom - twoLines.top > UeSpec.Row.TWO.dp)
     }
 
     @Test
@@ -515,6 +560,7 @@ class AndroidUeV5BehaviorTest {
 
     private companion object {
         val ScreenWidth = 412.dp
+        val SectionTitleLine = 20.dp
         val PageMargin = 16.dp
 
         /** 84 % of a 915 screen. */
