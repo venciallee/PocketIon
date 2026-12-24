@@ -1202,7 +1202,7 @@ internal object V233RpcPayloadCodec {
 
     // MARK: - Artifacts & Plan Review
 
-    fun parseArtifactSnapshots(res: JsonObject, nowEpochMs: Long = currentTimeMillis()): List<ArtifactSnapshot> {
+    fun parseArtifactSnapshots(res: JsonObject): List<ArtifactSnapshot> {
         val arr = res.arr("artifacts")
             ?: res.arr("artifactSnapshots")
             ?: res.arr("snapshots")
@@ -1258,7 +1258,6 @@ internal object V233RpcPayloadCodec {
                 requestFeedback = requestFeedback,
                 userFacing = userFacing,
                 version = version,
-                updatedAtEpochMs = nowEpochMs,
                 rawKindName = rawKindName,
             )
         }

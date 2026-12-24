@@ -1875,6 +1875,7 @@ class CoreProtocolParityTest {
         assertFalse(parsed[2].isUserVisibleArtifact)
         assertEquals(dev.antigravity.shared.model.ArtifactKind.IMPLEMENTATION_PLAN, parsed[3].kind)
         assertTrue(parsed[3].isUserVisibleArtifact)
+        assertEquals(0L, parsed[3].updatedAtEpochMs, "The computer didn't say when, and now would be wrong")
 
         val merged = dev.antigravity.shared.model.ArtifactSnapshot.mergeUserVisible(
             remote = parsed,

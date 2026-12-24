@@ -1325,6 +1325,7 @@ class ExtendedDomainStoresTest {
             stepIndex = 4,
             type = CortexStepType.CODE_ACTION,
             status = CortexStepStatus.DONE,
+            createdAtEpochMs = 1_773_135_000_000L,
             codeAction = CodeActionPayload(
                 targetFileUri = "file:///Users/dev/.gemini/antigravity/brain/cas-live-kmp/plan.md",
                 description = "Write plan",
@@ -1352,6 +1353,16 @@ class ExtendedDomainStoresTest {
         assertEquals(1, synthesizedArtifacts.size)
         assertEquals("plan.md", synthesizedArtifacts[0].title)
         assertEquals(dev.antigravity.shared.model.ArtifactKind.IMPLEMENTATION_PLAN, synthesizedArtifacts[0].kind)
+        assertEquals(1_773_135_000_000L, synthesizedArtifacts[0].updatedAtEpochMs)
+
+        // The computer's list has no time of its own, so the step that wrote the document gives it.
+        val listed = synthesizedArtifacts.map { it.copy(updatedAtEpochMs = 0L) }
+        assertEquals(
+            listOf(1_773_135_000_000L),
+            dev.antigravity.shared.model.ArtifactSnapshot
+                .mergeUserVisible(remote = listed, steps = listOf(artifactStep))
+                .map { it.updatedAtEpochMs },
+        )
 
         reviewStore.refreshArtifacts(
             client = null,
