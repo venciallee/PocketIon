@@ -253,6 +253,20 @@ The first that is true. The same in lists, on the mark, in the island, on the Lo
 
 Not connected takes the place of Needs you and Running only, and makes the whole mark grey. The dot goes out when you open the conversation or mark it as read. Finished is not a state: it is unread, then read.
 
+The mark is always the blue and gold ring with `>_`, only the dot says the state. A ring without `>_` is progress. One colour only where the system gives it, and in grey when it is not connected.
+
+| The mark |  | Name |
+|---|---|---|
+| The square all of these are measured in | 24 | `Mark.grid` |
+| The ring and the prompt | 2.2 | `Mark.line` |
+| The same on the Watch, where it is small and on black | 2.3 | `Mark.watchLine` |
+| The ring, around the middle of the square | 8.2 | `Mark.radius` |
+| Where the ring starts, in degrees from the right, clockwise | -25 | `Mark.start` |
+| How far it goes; what is left is the gap for the dot | 305 | `Mark.sweep` |
+| The dot, across. No edge around it | 3.8 | `Mark.dot` |
+| Its middle, from the left | 17.05 | `Mark.dotX` |
+| Its middle, from the top | 5.54 | `Mark.dotY` |
+
 ## From a tap to its result
 
 | After |  | What happens |

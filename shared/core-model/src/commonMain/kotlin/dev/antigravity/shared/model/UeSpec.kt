@@ -169,6 +169,28 @@ public object UeSpec {
         public const val WITH_ACTION: Long = 3000L
     }
 
+    /** The brand mark: a ring with a gap at the top right, >_ in it, and in the gap a dot for what needs a look */
+    public object Mark {
+        /** The square all of these are measured in */
+        public const val GRID: Float = 24f
+        /** The ring and the prompt */
+        public const val LINE: Float = 2.2f
+        /** The same on the Watch, where it is small and on black */
+        public const val WATCH_LINE: Float = 2.3f
+        /** The ring, around the middle of the square */
+        public const val RADIUS: Float = 8.2f
+        /** Where the ring starts, in degrees from the right, clockwise */
+        public const val START: Float = -25f
+        /** How far it goes; what is left is the gap for the dot */
+        public const val SWEEP: Float = 305f
+        /** The dot, across. No edge around it */
+        public const val DOT: Float = 3.8f
+        /** Its middle, from the left */
+        public const val DOT_X: Float = 17.05f
+        /** Its middle, from the top */
+        public const val DOT_Y: Float = 5.54f
+    }
+
     /** What moves, and how. Milliseconds, dp, shares of 1 and degrees. */
     public object Motion {
         /** For Compose: damping ratio and stiffness. Where Material has one for it, that one is named and wins. */

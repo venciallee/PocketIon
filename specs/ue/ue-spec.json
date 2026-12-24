@@ -95,6 +95,17 @@
     {"key": "read", "name": "Read", "accent": null, "dot": false, "word": null, "voice": null},
     {"key": "notConnected", "name": "Not connected", "accent": null, "dot": false, "word": ["Not live", "未实时同步"], "voice": ["Not live", "未实时同步"]}
   ],
+  "mark": {
+    "grid": ["The square all of these are measured in", 24],
+    "line": ["The ring and the prompt", 2.2],
+    "watchLine": ["The same on the Watch, where it is small and on black", 2.3],
+    "radius": ["The ring, around the middle of the square", 8.2],
+    "start": ["Where the ring starts, in degrees from the right, clockwise", -25],
+    "sweep": ["How far it goes; what is left is the gap for the dot", 305],
+    "dot": ["The dot, across. No edge around it", 3.8],
+    "dotX": ["Its middle, from the left", 17.05],
+    "dotY": ["Its middle, from the top", 5.54]
+  },
   "wait": {
     "press": [100, "ms", "It answers the finger", "The press shows. Nothing else moves."],
     "show": [300, "ms", "Quicker than this: show nothing", "Then grey bars for a page, a ring for one thing. Content that is there stays."],
