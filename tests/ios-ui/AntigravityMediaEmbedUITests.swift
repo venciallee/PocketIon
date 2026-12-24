@@ -553,7 +553,14 @@ extension AntigravityInteractiveUITests {
                 middle.tap()
                 _ = play.waitForExistence(timeout: 1.5)
             }
-            if play.exists && play.isHittable { play.tap() } else { middle.tap() }
+            // The player hides its buttons again after a few seconds. A tap by place still lands then, on the picture.
+            if let frame = (try? play.snapshot())?.frame, !frame.isEmpty {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+                    .tap()
+            } else {
+                middle.tap()
+            }
             if isClipPlaying() { return true }
         }
         return false
