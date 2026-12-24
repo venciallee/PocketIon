@@ -151,7 +151,7 @@
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/SideQuestionBottomSheet.kt": 7,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/VoiceDictationHelper.kt": 2,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/feedback/FeedbackIssueSheet.kt": 3,
-  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/home/AgentsHomeScreen.kt": 44,
+  "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/home/AgentsHomeScreen.kt": 38,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/home/ConversationContextSheet.kt": 7,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/home/ConversationRowMenu.kt": 3,
   "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/home/DisplayOptionsSheet.kt": 3,

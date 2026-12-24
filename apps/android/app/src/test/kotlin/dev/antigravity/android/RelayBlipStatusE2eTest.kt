@@ -6,6 +6,8 @@ import android.view.View
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -166,6 +168,8 @@ class RelayBlipStatusE2eTest {
     }
 
     private fun shows(text: String) = composeRule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun capsuleSays(state: String) =
+        composeRule.onAllNodes(hasTestTag("host-switcher-pill") and hasStateDescription(state)).fetchSemanticsNodes().isNotEmpty()
     private fun has(tag: String) = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     @Test
@@ -180,13 +184,15 @@ class RelayBlipStatusE2eTest {
             composeRule.onNodeWithText("Deploy to staging", useUnmergedTree = true).assertIsDisplayed()
 
             coordinator.loseTheApprovalAnswer()
-            composeRule.waitUntil(10_000L) { shows("Demo-Mac · Reconnecting") && shows("Reconnecting") }
+            // The capsule only shows the name and a ring, and says the word aloud.
+            composeRule.waitUntil(10_000L) { capsuleSays("Reconnecting") && has("host-switcher-loading-indicator") && shows("Reconnecting") }
+            assertTrue(shows("Demo-Mac") && !has("host-switcher-word"))
             assertTrue(!shows("Check status") && !shows("Host offline") && !shows("Approval unconfirmed"))
 
             isTunnelUp = true
             composeRule.waitUntil(20_000L) { has("home-check-approval-spinner-$cid") }
             assertTrue(shows("Checking approval…"))
-            composeRule.waitUntil(10_000L) { !shows("Demo-Mac · Reconnecting") && !shows("Reconnecting") }
+            composeRule.waitUntil(10_000L) { !capsuleSays("Reconnecting") && !has("host-switcher-loading-indicator") && !shows("Reconnecting") }
 
             firstCheck.complete(Unit)
             composeRule.waitUntil(20_000L) { cid !in coordinator.pendingApprovalChecks.value }

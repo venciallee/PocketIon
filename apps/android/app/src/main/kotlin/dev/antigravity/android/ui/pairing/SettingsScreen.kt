@@ -117,6 +117,8 @@ import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
@@ -126,6 +128,9 @@ import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.SettingsState
 import dev.antigravity.shared.domain.canRemoveOfflineHost
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusReason
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -197,6 +202,8 @@ fun SettingsAndCustomizationsScreen(
     }
     val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
     val selectedStatus = connectionState.displaySyncState(connectionState.selectedHostScope, health, coordinator.isVerificationMode)
+    val shownHostStatus = rememberShownHostStatus(coordinator)
+    val shownStatus = shownHostStatus(connectionState.selectedHostScope)
     var didRefreshHosts by remember { mutableStateOf(false) }
     var isPullRefreshingHosts by remember { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -328,8 +335,8 @@ fun SettingsAndCustomizationsScreen(
     val heroSlot = when {
         isDemoMode -> PocketIonAccentSlot.ION_BLUE
         isUnpaired -> PocketIonAccentSlot.ION_BLUE
-        isOnlineConnected -> selectedStatus.hostStatusSlot(isSelectedCloudScope)
-        isCloudOnlyOnline -> selectedStatus.hostStatusSlot(cloud = true)
+        coordinator.isVerificationMode || connectionState.hasPairedBackend ->
+            shownStatus.hostStatusSlot(cloud = isSelectedCloudScope || isCloudOnlyOnline)
         isConnectingHero -> PocketIonAccentSlot.ION_BLUE
         else -> PocketIonAccentSlot.CORAL
     }
@@ -410,22 +417,22 @@ fun SettingsAndCustomizationsScreen(
                     AgentsHostFilterScope.AllHosts -> if (displayHosts.size > 1) tr("All Hosts", "全部主机") else activeHost?.hostname?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面端")
                 }
                 val hostSubtitleText = when {
-                    isConnectingHero -> tr("Connecting…", "连接中…")
                     isDemoMode -> tr("Offline Demo", "离线演示")
-                    isOnlineConnected -> "$hostDisplayName · ${selectedStatus.hostStatusText(lang)}"
-                    isCloudOnlyOnline -> "Antigravity Cloud · ${selectedStatus.hostStatusText(lang)}"
-                    isNoInternet -> tr("No Internet", "无网络")
-                    isGoogleAuthExpired -> tr("Sign-in Expired", "登录已过期")
                     isUnpaired -> tr("Not Connected", "未连接")
-                    else -> tr("$hostDisplayName · Offline", "$hostDisplayName · 离线")
+                    shownStatus.state == HostShown.TRYING && shownStatus.reason == HostStatusReason.NONE ||
+                        isConnectingHero && !connectionState.hasPairedBackend -> tr("Connecting…", "连接中…")
+                    shownStatus.reason == HostStatusReason.NO_NETWORK -> tr("No Internet", "无网络")
+                    shownStatus.state == HostShown.OFFLINE && isGoogleAuthExpired -> tr("Sign-in Expired", "登录已过期")
+                    isCloudOnlyOnline -> "Antigravity Cloud · ${shownStatus.hostStatusText(lang)}"
+                    else -> "$hostDisplayName · ${shownStatus.hostStatusText(lang)}"
                 }
                 val hostIcon = when {
                     isDemoMode -> Icons.Rounded.PlayArrow
-                    isOnlineConnected -> SolidGlyphs.Laptop
-                    isCloudOnlyOnline -> Icons.Rounded.CloudDone
-                    isGoogleAuthExpired -> Icons.Rounded.Warning
                     isUnpaired -> LineGlyphs.QrCode
-                    isNoInternet -> Icons.Rounded.WifiOff
+                    isCloudOnlyOnline -> Icons.Rounded.CloudDone
+                    shownStatus.state != HostShown.OFFLINE -> SolidGlyphs.Laptop
+                    isGoogleAuthExpired -> Icons.Rounded.Warning
+                    shownStatus.reason == HostStatusReason.NO_NETWORK -> Icons.Rounded.WifiOff
                     else -> SolidGlyphs.Laptop
                 }
                 val activePermissionSummary = settingsState.permissionPresetFor(isRemote = false).localizedTitle(lang)
@@ -962,19 +969,15 @@ fun SettingsAndCustomizationsScreen(
                             // 2. Hosts Segmented Card Stack (Board 135: local online -> Antigravity Cloud -> offline)
                             val totalHostRows = displayHosts.size + if (showCloudRow) 1 else 0
                             if (totalHostRows > 0) {
-                                fun localHostSyncState(host: RemoteHostInstance): HostBusinessSyncState =
+                                fun shownStatusOf(host: RemoteHostInstance): HostStatusShown =
                                     if (coordinator.isVerificationMode) {
-                                        if (host.isOnline) HostBusinessSyncState.FRESH else HostBusinessSyncState.UNAVAILABLE
+                                        HostStatusShown(if (host.isOnline) HostShown.ONLINE else HostShown.OFFLINE)
                                     } else {
-                                        connectionState.displaySyncState(
-                                            AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
-                                            health,
-                                            false,
-                                        )
+                                        shownHostStatus(AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname))
                                     }
 
                                 val (onlineLocalHosts, offlineLocalHosts) = displayHosts.partition { host ->
-                                    localHostSyncState(host) != HostBusinessSyncState.UNAVAILABLE
+                                    shownStatusOf(host).state != HostShown.OFFLINE
                                 }
                                 val sortedLocalHosts = onlineLocalHosts + offlineLocalHosts
                                 val maxCollapsed = RelayInstanceInfo.DEFAULT_COLLAPSED_DISPLAY_LIMIT
@@ -987,11 +990,8 @@ fun SettingsAndCustomizationsScreen(
                                 }
                                 val canCollapseHosts = collapsedLocalHosts.size < sortedLocalHosts.size
                                 val visibleLocalHosts = if (showAllHosts || !canCollapseHosts) sortedLocalHosts else collapsedLocalHosts
-                                val visibleOnlineLocal = visibleLocalHosts.filter { host ->
-                                    localHostSyncState(host) != HostBusinessSyncState.UNAVAILABLE
-                                }
-                                val visibleOfflineLocal = visibleLocalHosts.filter { host ->
-                                    localHostSyncState(host) == HostBusinessSyncState.UNAVAILABLE
+                                val (visibleOnlineLocal, visibleOfflineLocal) = visibleLocalHosts.partition { host ->
+                                    shownStatusOf(host).state != HostShown.OFFLINE
                                 }
                                 // Preserve exact Board 135 order: online local hosts -> Antigravity Cloud -> offline hosts
                                 val orderedEntries = buildList<HostListEntry> {
@@ -1011,19 +1011,16 @@ fun SettingsAndCustomizationsScreen(
                                         when (entry) {
                                             is HostListEntry.Cloud -> {
                                                 val isCloudSelected = selectedHostId == ANTIGRAVITY_CLOUD_HOST_ID
-                                                val cloudState = connectionState.displaySyncState(
-                                                    AgentsHostFilterScope.AntigravityCloud, health, coordinator.isVerificationMode,
-                                                )
+                                                val cloudStatus = shownHostStatus(AgentsHostFilterScope.AntigravityCloud)
                                                 val cloudSubtitle = when {
-                                                    !connectionState.isDeviceNetworkReachable ->
+                                                    cloudStatus.reason == HostStatusReason.NO_NETWORK ->
                                                         tr("Remote · No internet", "云端 · 无网络")
-                                                    connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                                                        connectionState.requiresCloudSignIn ->
+                                                    cloudStatus.reason == HostStatusReason.SIGN_IN ->
                                                         tr("Remote · Sign-in required", "云端 · 需要登录")
-                                                    connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                                                        !connectionState.isCloudOnline ->
+                                                    cloudStatus.state == HostShown.OFFLINE &&
+                                                        connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY ->
                                                         tr("Remote · Offline", "云端 · 离线")
-                                                    else -> cloudState.hostStatusText(lang)
+                                                    else -> cloudStatus.hostStatusText(lang)
                                                 }
                                                 PocketIonListRow(
                                                     title = "Antigravity Cloud",
@@ -1034,7 +1031,7 @@ fun SettingsAndCustomizationsScreen(
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = Icons.Rounded.CloudDone,
-                                                            slot = cloudState.hostStatusSlot(cloud = true),
+                                                            slot = cloudStatus.hostStatusSlot(cloud = true),
                                                         )
                                                     },
                                                     onClick = {
@@ -1051,7 +1048,8 @@ fun SettingsAndCustomizationsScreen(
 
                                             is HostListEntry.Local -> {
                                                 val host = entry.host
-                                                val status = localHostSyncState(host)
+                                                val status = shownStatusOf(host)
+                                                val statusWord = status.hostStatusWord(lang)
                                                 val hostOnline = entry.isOnline
                                                 val isDeleting = host.instanceId in connectionState.deletingHostIds
                                                 val isSelected = selectedHostId == host.instanceId
@@ -1059,8 +1057,8 @@ fun SettingsAndCustomizationsScreen(
                                                 val versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, lang)
                                                 val subtitle = if (isDeleting) {
                                                     tr("Removing…", "正在移除…")
-                                                } else if (hostOnline && status != HostBusinessSyncState.FRESH) {
-                                                    status.hostStatusText(lang)
+                                                } else if (hostOnline && statusWord != null) {
+                                                    statusWord
                                                 } else if (hostOnline) {
                                                     val base = if (isSelected) {
                                                         tr("This Computer · Connected", "本机电脑 · 已连接")

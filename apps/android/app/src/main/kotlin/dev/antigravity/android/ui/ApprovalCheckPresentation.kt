@@ -20,6 +20,7 @@ import dev.antigravity.shared.domain.ApprovalCheckProgress
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.protocol.HostSyncHealth
 
@@ -34,9 +35,9 @@ internal fun HostBusinessSyncState.connectionLostText(
     health: HostSyncHealth?,
 ): String? = when {
     !isConnectionLost -> null
-    !connection.isDeviceNetworkReachable -> lang.t("No Network", "无网络")
+    !connection.isDeviceNetworkReachable -> UeWords.noNetwork(lang)
     connection.isSignInNeeded(health) -> lang.t("Sign in needed", "需要重新登录")
-    this == HostBusinessSyncState.RECONNECTING -> hostStatusText(lang)
+    this == HostBusinessSyncState.RECONNECTING -> UeWords.reconnecting(lang)
     else -> lang.t("Host offline", "主机离线")
 }
 
