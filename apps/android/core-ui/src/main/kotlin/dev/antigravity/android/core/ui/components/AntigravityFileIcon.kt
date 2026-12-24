@@ -192,7 +192,7 @@ fun AntigravityFileIcon(
                 modifier = modifier
                     .size(metrics.androidIconBoxSize)
                     .clip(RoundedCornerShape(radii.androidIconBox))
-                    .background(colors.androidIconBoxNeutral)
+                    .background(neutralIconBoxColor())
                     .clearAndSetSemantics {},
                 contentAlignment = Alignment.Center,
             ) {

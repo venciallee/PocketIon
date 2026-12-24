@@ -120,7 +120,7 @@ private fun SheetRowsList(
     }
     LazyColumn(
         state = state,
-        contentPadding = PaddingValues(bottom = bottom),
+        contentPadding = PaddingValues(top = PocketIonPopupSpec.underHeader / 2, bottom = bottom),
         modifier = Modifier.fillMaxWidth().testTag(tags.list),
     ) {
         SheetListScope().apply(content).emitTo(this, boxTag = tags.sectionBox)
@@ -192,7 +192,7 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
             // As long as its rows, whatever room there is; it isn't there to be scrolled.
             .verticalScroll(rememberScrollState(), enabled = false)
             .navigationBarsPadding()
-            .padding(bottom = PocketIonPopupSpec.pinnedBottom)
+            .padding(top = PocketIonPopupSpec.underHeader / 2, bottom = PocketIonPopupSpec.pinnedBottom)
             .clearAndSetSemantics {
                 contentDescription = spoken
                 testTag = tags.skeleton
@@ -262,6 +262,7 @@ private fun SheetMessage(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .padding(top = PocketIonPopupSpec.underHeader / 2)
             // Half of the sheet may be under the screen: the middle is that of the other half.
             .graphicsLayer { translationY = -place.hiddenHeight / 2 },
         contentAlignment = Alignment.Center,
@@ -292,6 +293,8 @@ internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable ()
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer { translationY = -place.hiddenHeight }
+            .semantics { isTraversalGroup = true }
+            .testTag(tag)
             .drawBehind {
                 val height = fade.toPx()
                 drawRect(
@@ -307,9 +310,7 @@ internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable ()
             .background(containerColor)
             .navigationBarsPadding()
             .padding(horizontal = PocketIonPopupSpec.edge)
-            .padding(top = PocketIonPopupSpec.pinnedTop, bottom = PocketIonPopupSpec.pinnedBottom)
-            .semantics { isTraversalGroup = true }
-            .testTag(tag),
+            .padding(top = PocketIonPopupSpec.pinnedTop, bottom = PocketIonPopupSpec.pinnedBottom),
     ) { content() }
 }
 

@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,6 +57,7 @@ import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.core.ui.theme.wholeLines
 
 /**
  * Position of a row inside an Android 16 Material 3 Expressive segmented group (Boards 005, 027,
@@ -204,7 +206,7 @@ fun PocketIonLeadingIconBox(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val shape = RoundedCornerShape(style.radii.androidIconBox)
-    val resolvedBg = containerColor ?: slot.androidIconBoxFill(colors)
+    val resolvedBg = containerColor ?: if (slot == PocketIonAccentSlot.NEUTRAL) neutralIconBoxColor() else slot.androidIconBoxFill(colors)
 
     Box(
         modifier = modifier
@@ -255,6 +257,15 @@ enum class PocketIonRowRhythm {
     COMPACT_CAPSULE,
 }
 
+/** The box of an icon without a colour of its own. On a sheet the row already has that colour, so there it is a wash. */
+@Composable
+internal fun neutralIconBoxColor(): Color {
+    val colors = LocalPocketIonStyle.current.colors
+    return if (LocalIsOnSheet.current) colors.inkReading.copy(alpha = ICON_BOX_WASH) else colors.androidIconBoxNeutral
+}
+
+private const val ICON_BOX_WASH = 0.07f
+
 /** The dot of a state in a row's second line (`v2-ds-sheets`). */
 private val SubtitleDotSize = 7.dp
 
@@ -301,6 +312,8 @@ fun PocketIonListRow(
     val reducedMotion = style.reducedMotion
     val interactionSource = remember { MutableInteractionSource() }
     val isOnSheet = LocalIsOnSheet.current
+    // The boards draw 24 over 20. A page keeps the closer lines it has.
+    fun lineStyle(text: TextStyle): TextStyle = if (isOnSheet) text.wholeLines() else text
 
     val hasSubtitle = subtitleContent != null || !subtitle.isNullOrBlank()
     // M3 list item: two and three line rows breathe 12dp above and below, with no gap between the lines.
@@ -404,7 +417,7 @@ fun PocketIonListRow(
         ) {
             Text(
                 text = title,
-                style = style.typography.rowTitle.copy(
+                style = lineStyle(style.typography.rowTitle).copy(
                     fontWeight = titleWeight ?: when {
                         rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
                         isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
@@ -427,7 +440,7 @@ fun PocketIonListRow(
                     }
                     Text(
                         text = subtitle.orEmpty(),
-                        style = style.typography.rowSubtitle,
+                        style = lineStyle(style.typography.rowSubtitle),
                         color = colors.inkSecondary,
                         maxLines = subtitleMaxLines,
                         overflow = TextOverflow.Ellipsis,

@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,15 +55,19 @@ class SheetListScope internal constructor() {
     /** Things side by side that scroll to the sheet's sides, chips for example. */
     fun strip(key: String? = null, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
         blocks += SheetBlock.Loose(key) {
-            Row(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = PocketIonPopupSpec.edge),
-                horizontalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s8),
-                verticalAlignment = Alignment.CenterVertically,
-                content = content,
-            )
+            // As high as they are drawn, or they would stand lower than the grey ones before them. A touch still has 48:
+            // Compose takes it around a smaller element too.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                Row(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = PocketIonPopupSpec.edge),
+                    horizontalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s8),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = content,
+                )
+            }
         }
     }
 

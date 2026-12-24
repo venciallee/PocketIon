@@ -4118,10 +4118,8 @@ private fun GlobalSearchModalSheet(
         sheetModifier = Modifier
             // Not higher than this share, and as high while someone searches.
             .then(
-                if (isExpanded) {
-                    Modifier.fillMaxHeight(GLOBAL_SEARCH_MAX_HEIGHT_FRACTION)
-                } else {
-                    Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * GLOBAL_SEARCH_MAX_HEIGHT_FRACTION)
+                (LocalConfiguration.current.screenHeightDp.dp * GLOBAL_SEARCH_MAX_HEIGHT_FRACTION).let { most ->
+                    if (isExpanded) Modifier.height(most) else Modifier.heightIn(max = most)
                 },
             )
             .testTag("global-search-sheet"),
