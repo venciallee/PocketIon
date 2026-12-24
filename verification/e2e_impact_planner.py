@@ -57,6 +57,7 @@ ALL_XCUITESTS: list[str] = [
     "testRefusedSignInOnFilesAndRetryOnLocalNetwork",
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
+    "testCodeInSentencesStaysInsideTheMargins",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):

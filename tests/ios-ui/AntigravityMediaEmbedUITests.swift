@@ -309,6 +309,40 @@ extension AntigravityInteractiveUITests {
         )
     }
 
+    // MARK: Code in a sentence
+
+    /// SwiftUI breaks the lines of a text with a `displayPadding` later than those of any other text, so lines with a grey
+    /// chip ran up to 14 pt into the margin.
+    func testCodeInSentencesStaysInsideTheMargins() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        defer { printRequestsIfFailed(server) }
+        seedChat(server, lastReply: Self.codeReply)
+        let app = launchLiveApp(serverPort: server.port)
+        try openChat(in: app, showing: "Last line")
+
+        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'First line'")).firstMatch
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Last line'")).firstMatch
+        try require(first.exists && last.exists, "The first and the last line of the reply must be on the screen")
+        try require(waitUntilResting(last), "The conversation must come to rest")
+        let rows = Int(first.frame.maxY)...Int(last.frame.minY)
+        try require(rows.count > 200, "The whole reply must fit on the screen (rows \(rows))")
+
+        let margin = 16, width = Int(app.frame.width)
+        var used: ClosedRange<Int>?
+        // The scroll indicator and the edge effects of the screen need a moment to go.
+        let isInside = waitUntilCondition(timeout: 6) {
+            used = ScreenPixels(of: app)?.usedColumns(inRows: rows)
+            guard let used else { return false }
+            return used.lowerBound >= margin - 1 && used.upperBound <= width - margin
+        }
+        let left = (used?.lowerBound ?? 0) - margin, right = width - margin - 1 - (used?.upperBound ?? 0)
+        print("[UITEST-DIAG] code in sentences: \(left) pt to the left margin, \(right) pt to the right margin")
+        attachScreenshot(named: "Code_In_Sentences")
+        XCTAssertTrue(isInside, "Text and chips must stay inside the margins (left \(left) pt, right \(right) pt)")
+        XCTAssertLessThan(right, 14, "Full lines must still reach the right margin (\(right) pt left)")
+    }
+
     // MARK: What the conversation says
 
     /// Taller than a reply may be, so it is cut there. Its middle step is plain red.
@@ -333,6 +367,23 @@ extension AntigravityInteractiveUITests {
           E3 --> F
           style M fill:#ff0000,stroke:#ff0000,color:#ff0000
         ```
+        """
+
+    /// Full lines, a chip at the start of a line, one that breaks, and one alone.
+    private static let codeReply = """
+        First line, without code.
+
+        修复已经合入 `main`，把 `isReadInLinearTime` 放进 `HtmlTagsTest`，然后运行 `gradlew jvmTest` 看结果；另外 `chipPadding` \
+        现在是四点，右边的 `trailingKern` 也算在字宽里，所以 `width` 要小一点。
+
+        `viewportHistoryPageSize` reads `AdaptivePreload` after a `leftover` request, so `measureTime` was off by `400`.
+
+        - 列表里的 `code` 也一样，要在 `margin` 之前换行，不管 `chip` 前后有没有空格，也不管它有多长。
+        - Run `tool -project Demo.xcodeproj -scheme Demo build-for-testing -derivedDataPath .build/DerivedData` twice.
+
+        `swift test`
+
+        Last line, without code.
         """
 
     private static func fileAddress(_ name: String) -> String { "file:///Users/dev/sample_app_ai/\(name)" }
@@ -557,6 +608,20 @@ private struct ScreenPixels {
             for x in Int(area.minX)..<Int(area.maxX) where has(colour, x: x, y: y) { count += 1 }
         }
         return Double(count) / Double(area.width * area.height)
+    }
+
+    /// From the first to the last column that isn't empty in these rows. Empty is what the screen's left edge looks like.
+    func usedColumns(inRows range: ClosedRange<Int>) -> ClosedRange<Int>? {
+        var used: ClosedRange<Int>?
+        for y in range.clamped(to: 0...(rows - 1)) {
+            let row = y * columns * 4
+            for x in 0..<columns {
+                let difference = (0..<3).reduce(0) { $0 + abs(Int(bytes[row + x * 4 + $1]) - Int(bytes[row + $1])) }
+                guard difference > 12 else { continue }
+                used = min(used?.lowerBound ?? x, x)...max(used?.upperBound ?? x, x)
+            }
+        }
+        return used
     }
 
     /// Where this colour is, or nil if there is too little of it.

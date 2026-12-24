@@ -2,6 +2,7 @@ name: TEMP text width probe
 on:
   push:
     branches: ["claude/epic-hypatia-arblwb"]
+    paths: ["tmp-probe/**"]
 permissions: {}
 concurrency:
   group: tmp-text-probe
