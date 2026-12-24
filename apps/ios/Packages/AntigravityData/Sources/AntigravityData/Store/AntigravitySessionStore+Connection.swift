@@ -4491,6 +4491,10 @@ extension AntigravitySessionStore {
             updatedHost.version = handshake.serverVersion
         } else if let reported = handshake.hostCapabilities.reportedVersion, !reported.isEmpty {
             updatedHost.version = reported
+        } else if updatedHost.version.isEmpty,
+                  let known = hosts.first(where: { $0.instanceId == updatedHost.instanceId })?.version {
+            // Until the computer tells its version again, the last known one stays.
+            updatedHost.version = known
         }
         activeHost = updatedHost
         if let existingIdx = hosts.firstIndex(where: { $0.instanceId == updatedHost.instanceId }) {
@@ -5149,6 +5153,9 @@ extension AntigravitySessionStore {
             resolvedName = await client.fetchUserProfile()?.displayName
         }
         // A late answer must not bring back the name after a disconnect.
+        guard hostSwitchGeneration == generation else { return }
+        // The same answer tells the computer's version, which a handshake without a relay does not have.
+        await refreshHostCapabilitiesFromClient()
         guard hostSwitchGeneration == generation else { return }
         if let clean = UserGreetingFormatter.formatGreetingName(resolvedName) {
             userDisplayName = clean
