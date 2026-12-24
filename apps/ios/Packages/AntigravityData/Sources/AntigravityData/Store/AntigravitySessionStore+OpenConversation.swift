@@ -1,0 +1,84 @@
+import Foundation
+
+/// Where the open conversation, or the draft of a new one, runs, and whether that computer can be reached. One rule for
+/// the chat and for every sheet over it.
+extension AntigravitySessionStore {
+    private var openDraft: PendingDraftConversation? {
+        activeCascadeId.isEmpty ? pendingDraftConversation : nil
+    }
+
+    /// The project of the open conversation or draft. Nil when it runs without one.
+    public var openConversationProject: ProjectWorkspace? {
+        if let draft = openDraft {
+            if AntigravityCloudDetector.isNoProjectSlug(draft.projectSlug) {
+                return nil
+            }
+            return projects.first(where: { $0.id == draft.projectSlug })
+                ?? projects.first(where: {
+                    $0.name == draft.projectSlug
+                        && ($0.runtime == .cloud) == draft.isCloud
+                        && (draft.isCloud
+                            || draft.originInstanceUuid == nil
+                            || $0.originInstanceUuid == draft.originInstanceUuid)
+                })
+                ?? projects.first(where: { $0.name == draft.projectSlug && ($0.runtime == .cloud) == draft.isCloud })
+                ?? projects.first(where: { $0.name == draft.projectSlug })
+        }
+        if let summary = activeSummary {
+            let summaryIsCloud = isSummaryCloudRuntime(summary)
+            if AntigravityCloudDetector.isNoProjectSlug(summary.projectSlug)
+                && !summary.projectSlug.lowercased().hasPrefix("host:") {
+                return nil
+            }
+            return projects.first(where: { $0.id == summary.projectSlug })
+                ?? projects.first(where: {
+                    $0.name == summary.projectSlug
+                        && ($0.runtime == .cloud) == summaryIsCloud
+                        && (summaryIsCloud
+                            || summary.originInstanceUuid == nil
+                            || $0.originInstanceUuid == summary.originInstanceUuid)
+                })
+                ?? projects.first(where: { $0.name == summary.projectSlug && ($0.runtime == .cloud) == summaryIsCloud })
+                ?? projects.first(where: { $0.name == summary.projectSlug })
+        }
+        return selectedProject
+    }
+
+    public var isOpenConversationInCloud: Bool {
+        if let draft = openDraft {
+            return draft.isCloud
+        }
+        if let summary = activeSummary {
+            return isSummaryCloudRuntime(summary)
+        }
+        return isActiveSessionCloud
+    }
+
+    public var isOpenConversationHostOnline: Bool {
+        if isOpenConversationInCloud {
+            guard hasPairedBackend else { return true }
+            guard isDeviceNetworkReachable else { return false }
+            if activeHost.channel == .cloudRelay {
+                return isCloudOnline && !isCloudReauthRequired
+            }
+            return isLiveBackendConnected && activeHost.isOnline
+        }
+        if !hasPairedBackend { return true }
+        let targetUuid = openDraft?.originInstanceUuid
+            ?? activeSummary?.originInstanceUuid
+            ?? openConversationProject?.originInstanceUuid
+        let hostTitle = openDraft?.originHostName
+            ?? activeSummary?.originHostName
+            ?? openConversationProject?.hostName
+            ?? activeHost.hostname
+        return isLocalHostOnline(
+            instanceId: targetUuid,
+            hostname: hostTitle
+        )
+    }
+    /// For a sheet with a list: nothing new can come, so it says so.
+    public var isOpenConversationOffline: Bool {
+        guard !isVerificationMode, hasPairedBackend else { return false }
+        return !isDeviceNetworkReachable || !isOpenConversationHostOnline
+    }
+}

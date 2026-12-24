@@ -2007,6 +2007,7 @@ extension AntigravitySessionStore {
             activeArtifacts = []
             activeTurnDiffs = []
             turnDiffLoadFailure = nil
+            artifactsLoadFailure = nil
             planChanges = []
             planComments = []
             composerAttachments = []
@@ -4974,6 +4975,7 @@ extension AntigravitySessionStore {
         lastSwarmBoardError = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
+        artifactsLoadFailure = nil
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil
