@@ -131,7 +131,6 @@ fun AutomationNewScreen(
             submitTestTag = "btn-submit-new-automation",
             canSubmit = prompt.isNotBlank(),
             isSubmitting = isSubmitting,
-            animated = !coordinator.isVerificationMode,
             onSubmit = ::submit,
             onDismiss = onDismiss,
         ) {
@@ -237,7 +236,6 @@ fun AutomationEditScreen(
             submitTestTag = "btn-save-automation",
             canSubmit = original != null && !isStartedByEvents && prompt.isNotBlank(),
             isSubmitting = isSubmitting,
-            animated = !coordinator.isVerificationMode,
             onSubmit = ::submit,
             onDismiss = onDismiss,
         ) {

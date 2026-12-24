@@ -58,7 +58,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -139,6 +138,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -3343,6 +3343,7 @@ fun AgentsHomeScreen(
                     null
                 },
                 onDismiss = { openList = null },
+                questions = { ConversationRowMenuDialogs(coordinator, rowMenu) },
             ) { summary, position, index ->
                 when (section) {
                     HomeList.WAITING -> renderWaiting(summary, position, index, true)
@@ -3351,7 +3352,7 @@ fun AgentsHomeScreen(
                 }
             }
         }
-        ConversationRowMenuDialogs(coordinator, rowMenu)
+        if (openList == null) ConversationRowMenuDialogs(coordinator, rowMenu)
 
         activeHomePastedTextChip?.let { chip ->
             val decoded = chip.decodedPastedText().orEmpty()
@@ -3887,6 +3888,8 @@ private fun HomeSectionSheet(
     count: Int,
     action: (@Composable () -> Unit)?,
     onDismiss: () -> Unit,
+    /** What a row's menu asks. Over the sheet, so composed in it. */
+    questions: @Composable () -> Unit,
     row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -3914,16 +3917,11 @@ private fun HomeSectionSheet(
         HomeList.UNREAD -> "home-unread-sheet"
         HomeList.RUNNING -> "home-running-sheet"
     }
-    val scrimTag = when (section) {
-        HomeList.WAITING -> "home-pending-approvals-scrim"
-        HomeList.UNREAD -> "home-unread-scrim"
-        HomeList.RUNNING -> "home-running-scrim"
-    }
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         sheetModifier = Modifier.testTag(sheetTag),
-        scrimTestTag = scrimTag,
     ) {
+        questions()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4118,16 +4116,13 @@ private fun GlobalSearchModalSheet(
         modifier = modifier,
         containerColor = colors.canvasObsidian,
         sheetModifier = Modifier
-            .fillMaxHeight(GLOBAL_SEARCH_MAX_HEIGHT_FRACTION)
-            .wrapContentHeight(Alignment.Bottom)
-            .animateContentSize(
-                AntigravityMotion.Springs.defaultSpatial(
-                    reducedMotion = style.reducedMotion || coordinator.isVerificationMode,
-                ),
+            // Not higher than this share, and as high while someone searches.
+            .then(
+                (LocalConfiguration.current.screenHeightDp.dp * GLOBAL_SEARCH_MAX_HEIGHT_FRACTION).let { most ->
+                    if (isExpanded) Modifier.height(most) else Modifier.heightIn(max = most)
+                },
             )
             .testTag("global-search-sheet"),
-        scrimTestTag = "global-search-scrim",
-        shadowElevation = 0.dp,
     ) {
         AntigravityMaterialSearchBarPill(
             query = query,

@@ -2,10 +2,9 @@ package dev.antigravity.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.view.View
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +19,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -61,8 +61,6 @@ class AndroidUeV5BehaviorTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private lateinit var rootView: View
-
     private fun open(
         verify: EsddVerifySceneCase? = null,
         showcase: AndroidShowcaseScene? = null,
@@ -70,7 +68,6 @@ class AndroidUeV5BehaviorTest {
         darkTheme: Boolean? = null,
     ): AntigravityCoreCoordinator {
         composeRule.setContent {
-            rootView = LocalView.current
             AntigravityAppRoot(
                 coordinator = coordinator,
                 initialVerifyScene = verify,
@@ -150,8 +147,10 @@ class AndroidUeV5BehaviorTest {
     @Test
     fun `the form has the colours of its board and one fill for all option rows`() {
         open(showcase = AndroidShowcaseScene.AUTOMATION_NEW, darkTheme = true)
-        val screen = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
-        composeRule.runOnIdle { rootView.draw(Canvas(screen)) }
+        // The form is a sheet, so it is in the window on top, not in the page's.
+        val form = composeRule.runOnIdle { WindowInspector.getGlobalWindowViews().last() }
+        val screen = Bitmap.createBitmap(form.width, form.height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnIdle { form.draw(Canvas(screen)) }
         val scale = screen.width / ScreenWidth.value
         fun colorAt(x: Dp, tag: String): Color {
             val row = bounds(tag)
@@ -280,7 +279,7 @@ class AndroidUeV5BehaviorTest {
     fun `tapping above a short search sheet closes it`() {
         open(showcase = AndroidShowcaseScene.GLOBAL_SEARCH, coordinator = coordinatorWithChats(1))
         val above = bounds("global-search-sheet").top - 40.dp
-        composeRule.onNodeWithTag("global-search-scrim").performTouchInput {
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput {
             click(Offset(width / 2f, above.toPx()))
         }
         composeRule.waitForIdle()

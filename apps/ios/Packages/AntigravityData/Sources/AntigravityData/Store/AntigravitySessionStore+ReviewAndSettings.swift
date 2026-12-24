@@ -1373,6 +1373,31 @@ extension AntigravitySessionStore {
         }
     }
 
+    private func showArtifacts(remote: [ArtifactSnapshot], steps: [CascadeStep]) {
+        let artifacts = ArtifactSnapshot.mergeUserVisible(remote: remote, steps: steps)
+        activeArtifacts = artifacts
+        harvestEmbedResources(from: artifacts)
+        if !artifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
+            selectedArtifactPath = artifacts.first?.artifactPath ?? ""
+        }
+    }
+
+    /// A request that failed keeps the artifacts that are there and says why. A computer without this list has none of
+    /// its own: only those of the steps.
+    private func applyArtifacts(_ answer: Result<[ArtifactSnapshot], any Error>, steps: [CascadeStep]) {
+        switch answer {
+        case .success(let snapshots):
+            artifactsLoadFailure = nil
+            showArtifacts(remote: snapshots, steps: steps)
+        case .failure(let error) where SheetListFailure.isCancellation(error):
+            break
+        case .failure(let error):
+            let failure = SheetListFailure.from(error)
+            artifactsLoadFailure = failure
+            showArtifacts(remote: failure == nil ? [] : activeArtifacts, steps: steps)
+        }
+    }
+
     public func loadLiveArtifactsAndDiffs(
         for cascadeId: String? = nil,
         includeArtifacts: Bool = true,
@@ -1384,12 +1409,9 @@ extension AntigravitySessionStore {
         let fallbackSteps = stepsByCascadeId[cid] ?? activeSteps
         guard let client = rpcClient else {
             if includeArtifacts {
-                let synthesizedArtifacts = ArtifactSnapshot.mergeUserVisible(remote: [], steps: fallbackSteps)
-                activeArtifacts = synthesizedArtifacts
-                harvestEmbedResources(from: synthesizedArtifacts)
-                if !synthesizedArtifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
-                    selectedArtifactPath = synthesizedArtifacts.first?.artifactPath ?? ""
-                }
+                // Nothing was asked: what is there stays, with what the steps add, and none isn't "none".
+                if hasPairedBackend { artifactsLoadFailure = SheetListFailure(kind: .noAnswer) }
+                showArtifacts(remote: activeArtifacts, steps: fallbackSteps)
             }
             hydrateLiveTurnDiffsFromStepsIfEmpty(for: cid)
             recordConnectionDiagnostic(code: "Diff.skipped", detail: "noClient files=\(activeTurnDiffs.count)")
@@ -1435,9 +1457,13 @@ extension AntigravitySessionStore {
 
         // Run `GetArtifactSnapshots` and `GetTurnDiff` concurrently so Artifacts + Diff loading
         // never pays a serial 2x RPC waterfall.
-        async let remoteArtifactsTask: [ArtifactSnapshot]? = {
+        async let remoteArtifactsTask: Result<[ArtifactSnapshot], any Error>? = {
             guard includeArtifacts else { return nil }
-            return (try? await client.getArtifactSnapshots(cascadeId: cid)) ?? []
+            do {
+                return .success(try await client.getArtifactSnapshots(cascadeId: cid))
+            } catch {
+                return .failure(error)
+            }
         }()
 
         do {
@@ -1449,16 +1475,9 @@ extension AntigravitySessionStore {
                 stepIndex: cloudLatestTurnStepIndex,
                 isCloudHint: isCloudConversation
             )
-            let remoteSnapshots = await remoteArtifactsTask
+            let artifactsAnswer = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
-            if let remoteSnapshots {
-                let mergedArtifacts = ArtifactSnapshot.mergeUserVisible(remote: remoteSnapshots, steps: fallbackSteps)
-                activeArtifacts = mergedArtifacts
-                harvestEmbedResources(from: mergedArtifacts)
-                if !mergedArtifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
-                    selectedArtifactPath = mergedArtifacts.first?.artifactPath ?? ""
-                }
-            }
+            if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
             outcome = diffs.isEmpty ? "remoteEmpty" : "remote"
             if !diffs.isEmpty {
                 activeTurnDiffs = diffs
@@ -1476,16 +1495,9 @@ extension AntigravitySessionStore {
             _ = await remoteArtifactsTask
             return
         } catch {
-            let remoteSnapshots = await remoteArtifactsTask
+            let artifactsAnswer = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
-            if let remoteSnapshots {
-                let mergedArtifacts = ArtifactSnapshot.mergeUserVisible(remote: remoteSnapshots, steps: fallbackSteps)
-                activeArtifacts = mergedArtifacts
-                harvestEmbedResources(from: mergedArtifacts)
-                if !mergedArtifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
-                    selectedArtifactPath = mergedArtifacts.first?.artifactPath ?? ""
-                }
-            }
+            if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
                 unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff)

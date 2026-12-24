@@ -49,7 +49,9 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
@@ -753,9 +755,17 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("artifacts-filter-strip").assertIsDisplayed()
         composeRule.onNodeWithTag("artifacts-filter-changes").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-overview-open-diff-review").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-close-overview").performClick()
+        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("btn-overview-open-diff-review"))
+        composeRule.onNodeWithTag("btn-overview-open-diff-review").assertIsDisplayed()
+        // Android's sheets have no close button. From full, Back goes to half first.
+        repeat(2) {
+            if (composeRule.onAllNodesWithTag("sheet-conversation-overview").fetchSemanticsNodes().isNotEmpty()) {
+                Espresso.pressBack()
+                composeRule.waitForIdle()
+            }
+        }
         assertEquals(0, composeRule.onAllNodesWithTag("sheet-conversation-overview").fetchSemanticsNodes().size)
     }
 
@@ -6257,7 +6267,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("option-group-by-host").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(DisplayGroupBy.HOST, coordinator.workspaceStore.state.value.displayOptions.groupBy)
-        composeRule.onNodeWithTag("display-options-scrim").performTouchInput { click(Offset(width / 2f, 24f)) }
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(width / 2f, 24f)) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sidebar-drawer").assertIsDisplayed()
 
@@ -6292,7 +6302,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("option-group-by-none").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(DisplayGroupBy.NONE, coordinator.workspaceStore.state.value.displayOptions.groupBy)
-        composeRule.onNodeWithTag("display-options-scrim").performTouchInput { click(Offset(width / 2f, 24f)) }
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(width / 2f, 24f)) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sidebar-drawer").assertIsDisplayed()
 
@@ -6408,7 +6418,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("option-group-by").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(DisplayGroupBy.HOST, coordinator.workspaceStore.state.value.displayOptions.groupBy)
-        composeRule.onNodeWithTag("display-options-scrim").performTouchInput { click(Offset(width / 2f, 24f)) }
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(width / 2f, 24f)) }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sidebar-projects-section-host-$hostAId").assertIsDisplayed()
