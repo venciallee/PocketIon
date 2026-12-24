@@ -1294,10 +1294,14 @@ extension AntigravitySessionStore {
     /// - iPhone no network (`!isDeviceNetworkReachable`): zero requests until `NWPathMonitor` reports recovery.
     /// - Online idle: relies on push stream + lightweight single-RPC heartbeat (`30s–60s` Relay / `15s–30s` LAN).
     /// - Host offline: exponential backoff with jitter (`3s → 6s → 12s → 24s → 45s → 60s`, ×2 in Low Power Mode).
+    ///
+    /// Pass `isFullSyncUnderway` when the caller has just started a full sync itself, so the heartbeat waits
+    /// the usual retry interval instead of sending the same requests again two seconds later.
     @discardableResult
     public func startSummarySubscriptionStream(
         preserveKmpStream: Bool = false,
-        forceRestart: Bool = false
+        forceRestart: Bool = false,
+        isFullSyncUnderway: Bool = false
     ) -> Bool {
         let requestedTargetKey = "\(activeHost.channel.rawValue)|\(selectedHostScope.id)|\(activeHost.instanceId)"
         if !forceRestart,
@@ -1334,7 +1338,7 @@ extension AntigravitySessionStore {
         let pollingToken = summaryPollingToken
         summaryPollingTask = Task { [weak self] in
             var incompleteSyncAttempt = 0
-            var lastFullSyncAttemptAt = Date.distantPast
+            var lastFullSyncAttemptAt = isFullSyncUnderway ? Date() : Date.distantPast
             defer {
                 if let self, self.summaryPollingToken == pollingToken {
                     self.summaryPollingTask = nil

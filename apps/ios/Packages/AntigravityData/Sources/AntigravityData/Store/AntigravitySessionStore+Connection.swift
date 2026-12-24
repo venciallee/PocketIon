@@ -5083,7 +5083,7 @@ extension AntigravitySessionStore {
         }
 
         startKmpConnectionStateSubscriptionIfNeeded()
-        startSummarySubscriptionStream()
+        startSummarySubscriptionStream(isFullSyncUnderway: needsDeferredInitialSync)
         let canSyncActiveChat = hostOnline
             || isSummaryHostOnline(activeSummary)
             || (isActiveSessionCloud && isCloudRelay && cloudOnline && isDeviceNetworkReachable)
