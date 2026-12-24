@@ -971,7 +971,29 @@ public class AntigravityCoreCoordinator(
             field = value
             chatStore.isVerificationMode = value
             settingsStore.persistPreferences = !value
+            if (value) endLaunchDataWait()
         }
+
+    private enum class LaunchData { OFFLINE_CACHE, STORED_COMPUTERS }
+
+    private val missingLaunchData = MutableStateFlow(LaunchData.entries.toSet())
+    private val _isLaunchDataReady = MutableStateFlow(false)
+
+    /**
+     * What is stored on the phone is read: Home can be shown as it will stay. Says nothing about a connection, and never
+     * goes back to false. The launch picture lies over Home until then.
+     */
+    public val isLaunchDataReady: StateFlow<Boolean> = _isLaunchDataReady.asStateFlow()
+
+    /** The two halves end in any order: returning to the app can restore the computers before the cache is read. */
+    private fun onLaunchDataRead(part: LaunchData) {
+        if (missingLaunchData.updateAndGet { it - part }.isEmpty()) _isLaunchDataReady.value = true
+    }
+
+    /** Nothing more is coming, whatever went wrong: the launch picture must not wait for it. */
+    public fun endLaunchDataWait() {
+        _isLaunchDataReady.value = true
+    }
 
     public val isInteractiveDemoMode: Boolean
         get() = connectionStore.state.value.isDemoMode
@@ -2888,7 +2910,11 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun hydrateOfflineCache() {
         withContext(workDispatcher) {
-            hydrateOfflineCacheInternal()
+            try {
+                hydrateOfflineCacheInternal()
+            } finally {
+                onLaunchDataRead(LaunchData.OFFLINE_CACHE)
+            }
         }
     }
 
@@ -3082,6 +3108,7 @@ public class AntigravityCoreCoordinator(
             connectionStore.restoreSavedSessionInternal(
                 strictTargetMatchOverride = null,
                 isBackgroundRecovery = isBackgroundRecovery,
+                onStoredHostsRead = { onLaunchDataRead(LaunchData.STORED_COMPUTERS) },
             ) ?: return null
         } catch (e: CancellationException) {
             throw e
@@ -3091,6 +3118,9 @@ public class AntigravityCoreCoordinator(
                 startForegroundConnectivityLoopIfNeeded()
             }
             throw e
+        } finally {
+            // Without credentials, or when they can't be read, there is nothing more to wait for.
+            onLaunchDataRead(LaunchData.STORED_COMPUTERS)
         }
         onHandshakeSucceeded(handshake, startSummaryStream)
         return handshake

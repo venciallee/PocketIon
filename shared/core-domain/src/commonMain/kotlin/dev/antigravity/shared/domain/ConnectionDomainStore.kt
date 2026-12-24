@@ -1778,9 +1778,11 @@ public class ConnectionDomainStore(
     public suspend fun restoreSavedSession(): BackendHandshakeResult? =
         restoreSavedSessionInternal(strictTargetMatchOverride = null, isBackgroundRecovery = false)
 
+    /** [onStoredHostsRead]: the stored computers are in [state], before the first request goes out. */
     internal suspend fun restoreSavedSessionInternal(
         strictTargetMatchOverride: Boolean? = null,
         isBackgroundRecovery: Boolean = false,
+        onStoredHostsRead: () -> Unit = {},
     ): BackendHandshakeResult? {
         val saved = secretStore.loadCredentials() ?: return null
         if (!isBackgroundRecovery || !_state.value.hasPairedBackend || _state.value.knownHosts.isEmpty()) {
@@ -1800,6 +1802,7 @@ public class ConnectionDomainStore(
                 }
             }
         }
+        onStoredHostsRead()
         return when (saved.channel) {
             RemoteConnectionChannel.DIRECT_HOST -> connectDirectLanInternal(
                 endpointUrlString = saved.endpointUrlString,
