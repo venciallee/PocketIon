@@ -776,8 +776,8 @@ public struct ChatComposerView: View {
                             .padding(.horizontal, ComposerRowsLayout.textStart)
                     }
 
-                    // The row with + and the one button stays at the bottom in both states; opening only moves the
-                    // text up a line and fades the model in. NEVER unmounts the TextField across the states or voice!
+                    // The row with + and the one button stays at the bottom in both states; opening puts the text a
+                    // line up and fades the model in. NEVER unmounts the TextField across the states or voice!
                     ComposerRowsLayout(
                         isExpanded: expanded,
                         topInset: isVoiceActive ? 0 : (hasHeaderStrip ? PocketIonSpacing.s2 : PocketIonSpacing.s6)
@@ -894,9 +894,6 @@ public struct ChatComposerView: View {
                             .opacity(isVoiceActive ? 0.0 : 1.0)
                             .allowsHitTesting(!isVoiceActive)
                             .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
-                            // The new width is there at once: a text view that gets another size on every frame of the
-                            // spring lays out its text, caret and selection each time, while the keyboard comes up.
-                            .animation(nil, value: expanded)
 
                             if isVoiceActive {
                                 voiceLiveTranscriptRow
@@ -921,7 +918,6 @@ public struct ChatComposerView: View {
                                     .accessibilityHidden(true)
                             }
                         }
-                        .offset(expanded ? .zero : ComposerRowsLayout.oneRowTextShift)
                     }
                 }
                 .padding(
@@ -968,10 +964,10 @@ public struct ChatComposerView: View {
                         },
                     including: isVoiceActive ? .all : .subviews
                 )
+                // Opens and closes in one step, and the keyboard carries the box: a spring of its own at the same time
+                // gives the text view another size on every frame while the keyboard comes up, and the text lags behind.
                 .animation(
-                    isVoiceActive
-                        ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion)
-                        : AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
+                    isVoiceActive ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion) : nil,
                     value: expanded
                 )
                 .animation(
@@ -2535,9 +2531,8 @@ private struct ComposerModelChipView: View {
 
 /// The composer's two rows (`v2-ds-composer-model`): first subview the row with + and the one button, second the text.
 ///
-/// The row is at the bottom in both states and never moves. The text always has the place it has when the composer is
-/// open; while it is closed `oneRowTextShift` brings it down beside the +. So opening gives the text field its new
-/// width once and then only moves it, instead of giving it another size on every frame.
+/// The row is at the bottom in both states and never moves. The text is beside the + while the composer is closed, and a
+/// line above it when it is open.
 private struct ComposerRowsLayout: Layout {
     let isExpanded: Bool
     /// Room above the text.
@@ -2553,18 +2548,13 @@ private struct ComposerRowsLayout: Layout {
     /// In one row the text starts as far from the + as the model does when the box is open.
     private static let oneRowTextInset: CGFloat = PocketIonSpec.Composer.button + rowSpacing - textFieldInset
 
-    static let oneRowTextShift = CGSize(
-        width: oneRowTextInset - openTextInset,
-        height: (PocketIonSpec.Composer.button + textLineHeight) / 2 + rowSpacing
-    )
-
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return .zero }
         let row = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
         let width = max(proposal.width ?? row.width, row.width)
-        guard isExpanded else { return CGSize(width: width, height: row.height) }
         let text = subviews[1].sizeThatFits(textProposal(width: width, height: proposal.height, rowHeight: row.height))
-        return CGSize(width: width, height: topInset + text.height + Self.rowSpacing + row.height)
+        let height = isExpanded ? topInset + text.height + Self.rowSpacing + row.height : max(row.height, text.height)
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -2572,12 +2562,19 @@ private struct ComposerRowsLayout: Layout {
         let rowProposal = ProposedViewSize(width: bounds.width, height: nil)
         let rowHeight = subviews[0].sizeThatFits(rowProposal).height
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: rowProposal)
-        let textBottom = CGPoint(x: bounds.minX + Self.openTextInset, y: bounds.maxY - rowHeight - Self.rowSpacing)
-        subviews[1].place(
-            at: textBottom,
-            anchor: .bottomLeading,
-            proposal: textProposal(width: bounds.width, height: isExpanded ? bounds.height : nil, rowHeight: rowHeight)
-        )
+        if isExpanded {
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + Self.openTextInset, y: bounds.maxY - rowHeight - Self.rowSpacing),
+                anchor: .bottomLeading,
+                proposal: textProposal(width: bounds.width, height: bounds.height, rowHeight: rowHeight)
+            )
+        } else {
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + Self.oneRowTextInset, y: bounds.midY),
+                anchor: .leading,
+                proposal: textProposal(width: bounds.width, height: nil, rowHeight: rowHeight)
+            )
+        }
     }
 
     private func textProposal(width: CGFloat, height: CGFloat?, rowHeight: CGFloat) -> ProposedViewSize {
