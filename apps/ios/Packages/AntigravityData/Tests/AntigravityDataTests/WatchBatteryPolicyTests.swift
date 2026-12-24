@@ -149,6 +149,19 @@ import Testing
         #expect(plan.step(for: running(status: .error, at: soon), now: soon) == .now)
     }
 
+    @Test("The green dot goes out on the watch face as soon as the conversation is read")
+    func redrawsWhenRead() {
+        func finished(isUnread: Bool) -> WatchCompanionSnapshot {
+            changed {
+                for idx in $0.sessions.indices where $0.sessions[idx].status == .done { $0.sessions[idx].hasUnread = isUnread }
+            }
+        }
+        let plan = WatchComplicationReloadPlan().showing(finished(isUnread: true), at: now)
+        let soon = now.addingTimeInterval(3)
+        #expect(plan.step(for: finished(isUnread: false), now: soon) == .now)
+        #expect(plan.step(for: finished(isUnread: true), now: soon) == .none)
+    }
+
     @Test("Progress waits for its turn instead of being dropped")
     func delaysProgress() {
         let plan = WatchComplicationReloadPlan().showing(running(step: 1, at: now), at: now)
