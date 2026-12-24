@@ -8,31 +8,55 @@ extension AntigravitySessionStore {
         _ feedback: ActionFeedback,
         onAction: (@MainActor () -> Void)? = nil
     ) {
-        actionFeedbackDismissTask?.cancel()
-        actionFeedbackDismissTask = nil
         currentActionFeedback = feedback
         actionFeedbackActionHandler = onAction
+        restartActionFeedbackTimer()
+    }
 
-        guard actionFeedbackAutoDismissEnabled,
-              let dismissMs = feedback.autoDismissMilliseconds else {
+    /// VoiceOver. While it is on, a toast with a button stays until it is closed.
+    public func setScreenReaderOn(_ isOn: Bool) {
+        guard isScreenReaderOn != isOn else { return }
+        isScreenReaderOn = isOn
+        restartActionFeedbackTimer()
+    }
+
+    /// A sheet covers the toast: it waits, and has its whole time once the sheet is closed.
+    public func setActionFeedbackHeld(_ isHeld: Bool) {
+        guard isActionFeedbackHeld != isHeld else { return }
+        isActionFeedbackHeld = isHeld
+        restartActionFeedbackTimer()
+    }
+
+    private func restartActionFeedbackTimer() {
+        actionFeedbackDismissTask?.cancel()
+        actionFeedbackDismissTask = nil
+        guard let feedback = currentActionFeedback,
+              actionFeedbackAutoDismissEnabled,
+              !isActionFeedbackHeld,
+              let dismissMs = feedback.dismissAfterMilliseconds(isScreenReaderOn: isScreenReaderOn) else {
             return
         }
-        let feedbackId = feedback.id
         actionFeedbackDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: dismissMs * 1_000_000)
             guard !Task.isCancelled else { return }
-            self?.dismissActionFeedback(id: feedbackId)
+            self?.dismissActionFeedback(id: feedback.id)
         }
     }
 
+    internal func noticeFeedbackId(_ revision: UInt64) -> String { "notice-\(revision)" }
+
     public func dismissActionFeedback(id: String? = nil) {
-        if let id, currentActionFeedback?.id != id {
+        let closedId = currentActionFeedback?.id
+        if let id, closedId != id {
             return
         }
         actionFeedbackDismissTask?.cancel()
         actionFeedbackDismissTask = nil
         currentActionFeedback = nil
         actionFeedbackActionHandler = nil
+        if compatibilityNoticeText != nil, closedId == noticeFeedbackId(compatibilityNoticeRevision) {
+            compatibilityNoticeText = nil
+        }
     }
 
     public func invokeCurrentActionFeedbackAction() {

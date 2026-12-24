@@ -329,13 +329,23 @@ extension AntigravitySessionStore {
         )
     }
 
-    private func applyUnreadBatchLocally(targets: [CascadeSummary], isUnread: Bool) {
+    internal func applyUnreadBatchLocally(targets: [CascadeSummary], isUnread: Bool) {
         let targetIds = Set(targets.map(\.cascadeId))
         guard !targetIds.isEmpty else { return }
         let now = Date()
+        for cid in targetIds {
+            recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
+            // It would mark the conversation as read again with the next list.
+            if isUnread { clearPendingMarkRead(cascadeId: cid) }
+        }
+        // A refreshed list can name a cloud conversation by its full id where the tap still had the short one.
+        let bareTargetIds = Set(targetIds.filter { $0.contains("/") }.map(AntigravityCloudDetector.bareCascadeIdentifier))
         for idx in summaries.indices {
             let cid = summaries[idx].cascadeId
-            guard targetIds.contains(cid) else { continue }
+            let isTarget = targetIds.contains(cid) || (cid.contains("/")
+                ? targetIds.contains(AntigravityCloudDetector.bareCascadeIdentifier(cid))
+                : bareTargetIds.contains(cid))
+            guard isTarget else { continue }
             let viewedAt: Date
             if isUnread {
                 let base = summaries[idx].updatedAt.timeIntervalSince1970 > 946_745_000
@@ -360,7 +370,6 @@ extension AntigravitySessionStore {
                     hasRunningSubagents: summaries[idx].hasRunningSubagents
                 )
             }
-            recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
         }
         let snapshot = summaries
         let storeRef = projectionStore

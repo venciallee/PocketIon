@@ -3002,8 +3002,10 @@ extension AntigravitySessionStore {
                     now: now
                 )
                 copy.isArchived = resolveMergedArchiveState(
+                    cascadeId: copy.cascadeId,
                     existingArchived: existing.isArchived,
-                    incoming: remote
+                    incoming: remote,
+                    now: now
                 )
                 copy.permissionPreset = resolveMergedPermissionPreset(
                     existingPreset: existing.permissionPreset,
@@ -4207,14 +4209,32 @@ extension AntigravitySessionStore {
 
     // MARK: - Conversation Context Menu & Swipe Actions (`UE03`)
 
+    private func listedIndex(of cascadeId: String) -> Int? {
+        summaries.firstIndex { AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId) }
+    }
+
+    private func listedConversation(_ cascadeId: String) -> CascadeSummary? {
+        listedIndex(of: cascadeId).map { summaries[$0] }
+    }
+
     public func togglePinCascade(_ cascadeId: String) {
-        guard let idx = summaries.firstIndex(where: { $0.cascadeId == cascadeId }) else { return }
-        let previousPinned = summaries[idx].isPinned
-        summaries[idx].isPinned.toggle()
-        summaries[idx].hasAuthoritativeAnnotations = true
-        let isPinned = summaries[idx].isPinned
+        guard let listed = listedConversation(cascadeId) else { return }
+        setCascadePinned(cascadeId, isPinned: !listed.isPinned, known: listed)
+    }
+
+    /// Undo and Retry set a value, they never toggle: by then a refreshed list can say something else.
+    /// - Parameter known: the conversation as it was at the tap. A refreshed list may have dropped it since.
+    private func setCascadePinned(_ cascadeId: String, isPinned: Bool, known: CascadeSummary) {
+        let existing = listedConversation(cascadeId) ?? known
+        if let idx = listedIndex(of: cascadeId) {
+            summaries[idx].isPinned = isPinned
+            summaries[idx].hasAuthoritativeAnnotations = true
+        }
         recordPendingPinOverride(cascadeId: cascadeId, isPinned: isPinned)
-        let originUuid = summaries[idx].originInstanceUuid
+        let undoAction: (@MainActor () -> Void)? = isPinned
+            ? { @MainActor [weak self] in self?.setCascadePinned(cascadeId, isPinned: false, known: existing) }
+            : nil
+        let originUuid = existing.originInstanceUuid
         let snapshot = summaries
         let storeRef = projectionStore
         let clientRef = rpcClient
@@ -4232,9 +4252,7 @@ extension AntigravitySessionStore {
         Task { [weak self] in
             await storeRef.saveProjectedSummaries(snapshot)
             guard needsHostConfirm else {
-                await MainActor.run { [weak self] in
-                    self?.postActionFeedback(.confirmedPin(isPinned: isPinned))
-                }
+                self?.postActionFeedback(.confirmedPin(isPinned: isPinned), onAction: undoAction)
                 return
             }
             do {
@@ -4252,120 +4270,104 @@ extension AntigravitySessionStore {
                     )
                     await self?.refreshHostCapabilitiesFromClient()
                 } else {
-                    throw NSError(
-                        domain: "AntigravityOffline",
-                        code: -1009,
-                        userInfo: [NSLocalizedDescriptionKey: "Host is offline"]
-                    )
+                    throw Self.hostOfflineError
                 }
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.cancelPendingActionFeedback(operationKey: opKey)
-                    self.postActionFeedback(.confirmedPin(isPinned: isPinned))
-                }
+                guard let self else { return }
+                self.cancelPendingActionFeedback(operationKey: opKey)
+                self.postActionFeedback(.confirmedPin(isPinned: isPinned), onAction: undoAction)
             } catch {
                 guard let self else { return }
-                let rolledBackSnapshot: [CascadeSummary]? = await MainActor.run { [weak self] in
-                    guard let self else { return nil }
-                    self.cancelPendingActionFeedback(operationKey: opKey)
-                    self.clearPendingPinOverride(cascadeId: cascadeId)
-                    var updatedSnapshot: [CascadeSummary]? = nil
-                    if let rIdx = self.summaries.firstIndex(where: { $0.cascadeId == cascadeId }) {
-                        self.summaries[rIdx].isPinned = previousPinned
-                        updatedSnapshot = self.summaries
-                    }
-                    if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
-                        self.markLocalHostOffline(
-                            instanceUuid: self.activeHost.instanceId,
-                            hostname: self.activeHost.hostname,
-                            error: error
-                        )
-                    }
-                    let reason = self.resolveActionFailureReason(error)
-                    self.postActionFeedback(
-                        .failedPin(isPinning: isPinned, reasonEn: reason.en, reasonZh: reason.zh),
-                        onAction: { [weak self] in
-                            self?.togglePinCascade(cascadeId)
-                        }
-                    )
-                    return updatedSnapshot
+                self.cancelPendingActionFeedback(operationKey: opKey)
+                self.clearPendingPinOverride(cascadeId: cascadeId)
+                if let idx = self.listedIndex(of: cascadeId) {
+                    self.summaries[idx].isPinned = !isPinned
                 }
-                if let rolledBackSnapshot {
-                    await storeRef.saveProjectedSummaries(rolledBackSnapshot)
-                }
+                let reason = self.noteFailedConversationWrite(error)
+                self.postActionFeedback(
+                    .failedPin(isPinning: isPinned, reasonEn: reason.en, reasonZh: reason.zh),
+                    onAction: { [weak self] in
+                        self?.setCascadePinned(cascadeId, isPinned: isPinned, known: existing)
+                    }
+                )
+                await storeRef.saveProjectedSummaries(self.summaries)
                 await self.refreshHostCapabilitiesFromClient()
             }
         }
     }
 
-    public func toggleUnreadCascade(_ cascadeId: String) {
-        guard let idx = summaries.firstIndex(where: { $0.cascadeId == cascadeId }) else { return }
-        let previousSummary = summaries[idx]
-        let previousViewedLocal = locallyViewedAtByCascadeId[cascadeId]
-        summaries[idx].isUnread.toggle()
-        let now = Date()
-        let nowUnread = summaries[idx].isUnread
-        let updatedAt = summaries[idx].updatedAt
-        let originUuid = summaries[idx].originInstanceUuid
-        recordPendingUnreadOverride(cascadeId: cascadeId, isUnread: nowUnread)
-        if nowUnread {
-            locallyViewedAtByCascadeId.removeValue(forKey: cascadeId)
-            let shifted = max(946_685_000.0, updatedAt.timeIntervalSince1970 - 60.0)
-            summaries[idx].lastUserViewTime = Date(timeIntervalSince1970: shifted)
-        } else {
-            let viewedAt = max(now, updatedAt)
-            locallyViewedAtByCascadeId[cascadeId] = viewedAt
-            summaries[idx].lastUserViewTime = viewedAt
-        }
-        if hasPairedBackend || isLiveBackendConnected {
-            summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
-                status: summaries[idx].status,
-                stepCount: summaries[idx].stepCount,
-                isUnread: nowUnread
+    private static let hostOfflineError = NSError(
+        domain: "AntigravityOffline",
+        code: -1009,
+        userInfo: [NSLocalizedDescriptionKey: "Host is offline"]
+    )
+
+    /// Marks the computer offline when that is why, and gives the reason for the toast.
+    private func noteFailedConversationWrite(_ error: Error) -> (en: String, zh: String) {
+        if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+            markLocalHostOffline(
+                instanceUuid: activeHost.instanceId,
+                hostname: activeHost.hostname,
+                error: error
             )
         }
-        let snapshot = summaries
-        let storeRef = projectionStore
+        return resolveActionFailureReason(error)
+    }
+
+    public func toggleUnreadCascade(_ cascadeId: String) {
+        guard let listed = listedConversation(cascadeId) else { return }
+        setCascadeUnread(cascadeId, isUnread: !listed.isUnread, known: listed)
+    }
+
+    /// Marking as read says so, with Undo. Marking as unread shows in the row itself.
+    /// - Parameter known: the conversation as it was at the tap. A refreshed list may have dropped it since.
+    private func setCascadeUnread(_ cascadeId: String, isUnread: Bool, known: CascadeSummary) {
+        let existing = listedConversation(cascadeId) ?? known
+        let previousViewedLocal = locallyViewedAtByCascadeId[existing.cascadeId]
+        applyUnreadBatchLocally(targets: [existing], isUnread: isUnread)
+        if !isUnread {
+            postActionFeedback(.markedRead(), onAction: { [weak self] in
+                self?.setCascadeUnread(cascadeId, isUnread: true, known: existing)
+            })
+        }
+        guard !isVerificationMode, !cascadeId.hasPrefix("cas-") else { return }
         let engineRef = kmpEngine
         let clientRef = rpcClient
         let isLive = isLiveBackendActive
-        let isVerify = isVerificationMode
         Task { [weak self] in
-            await storeRef.saveProjectedSummaries(snapshot)
-            guard !isVerify, !cascadeId.hasPrefix("cas-") else { return }
             do {
                 if let engineRef, engineRef.supportsNativePinSync {
                     try await engineRef.setConversationUnread(
                         cascadeId: cascadeId,
-                        isUnread: nowUnread,
-                        instanceUuidOverride: originUuid
+                        isUnread: isUnread,
+                        instanceUuidOverride: existing.originInstanceUuid
                     )
                 } else if let activeClient = self?.rpcClient ?? clientRef {
                     try await activeClient.setCascadeUnread(
                         cascadeId: cascadeId,
-                        isUnread: nowUnread,
-                        updatedAt: updatedAt,
-                        instanceUuidOverride: originUuid
+                        isUnread: isUnread,
+                        updatedAt: existing.updatedAt,
+                        instanceUuidOverride: existing.originInstanceUuid
                     )
                     await self?.refreshHostCapabilitiesFromClient()
                 }
             } catch {
+                // Without a computer there is nothing to tell it, and the phone's own state stands.
                 guard let self, isLive else { return }
+                self.applyUnreadBatchLocally(targets: [existing], isUnread: !isUnread)
                 self.clearPendingUnreadOverride(cascadeId: cascadeId)
-                if let previousViewedLocal {
-                    self.locallyViewedAtByCascadeId[cascadeId] = previousViewedLocal
-                } else {
-                    self.locallyViewedAtByCascadeId.removeValue(forKey: cascadeId)
+                self.locallyViewedAtByCascadeId[existing.cascadeId] = previousViewedLocal
+                if let idx = self.listedIndex(of: cascadeId) {
+                    self.summaries[idx].lastUserViewTime = existing.lastUserViewTime
                 }
-                if let rIdx = self.summaries.firstIndex(where: { $0.cascadeId == cascadeId }) {
-                    self.summaries[rIdx] = previousSummary
-                    await storeRef.saveProjectedSummaries(self.summaries)
-                }
-                await self.handleLiveCapabilityWriteError(
-                    error,
-                    capability: .conversationAnnotations,
-                    fallbackActionLabel: nowUnread ? "Marking conversation unread" : "Marking conversation read"
+                let reason = self.noteFailedConversationWrite(error)
+                self.postActionFeedback(
+                    .failedUnread(isUnread: isUnread, reasonEn: reason.en, reasonZh: reason.zh),
+                    onAction: { [weak self] in
+                        self?.setCascadeUnread(cascadeId, isUnread: isUnread, known: existing)
+                    }
                 )
+                await self.projectionStore.saveProjectedSummaries(self.summaries)
+                await self.refreshHostCapabilitiesFromClient()
             }
         }
     }
@@ -4450,16 +4452,35 @@ extension AntigravitySessionStore {
     }
 
     public func setCascadeArchived(_ cascadeId: String, isArchived: Bool) {
-        guard let idx = summaries.firstIndex(where: { $0.cascadeId == cascadeId }) else { return }
-        let previousArchived = summaries[idx].isArchived
-        let previousPinned = summaries[idx].isPinned
-        summaries[idx].isArchived = isArchived
+        guard let listed = listedConversation(cascadeId) else { return }
+        setCascadeArchived(cascadeId, isArchived: isArchived, listedOrKnown: listed, before: nil)
+    }
+
+    /// - Parameter before: the conversation as it was before it was archived. Undo brings it back like that, pinned or not,
+    ///   also when a refreshed list has left it out.
+    private func setCascadeArchived(
+        _ cascadeId: String,
+        isArchived: Bool,
+        listedOrKnown existing: CascadeSummary,
+        before: CascadeSummary?
+    ) {
+        let original = isArchived ? existing : (before ?? existing)
         if isArchived {
-            summaries[idx].isPinned = false
+            if let idx = listedIndex(of: cascadeId) {
+                summaries[idx].isArchived = true
+                summaries[idx].isPinned = false
+                summaries[idx].hasAuthoritativeAnnotations = true
+            }
             clearPendingPinOverride(cascadeId: cascadeId)
+        } else {
+            var restored = existing
+            restored.isArchived = false
+            restored.isPinned = original.isPinned
+            restored.hasAuthoritativeAnnotations = true
+            putBackInList(restored)
         }
-        summaries[idx].hasAuthoritativeAnnotations = true
-        let originUuid = summaries[idx].originInstanceUuid
+        recordPendingArchiveOverride(cascadeId: cascadeId, isArchived: isArchived)
+        let originUuid = existing.originInstanceUuid
         if isArchived, activeCascadeId == cascadeId, let next = filteredSummaries.first {
             activeCascadeId = next.cascadeId
         }
@@ -4477,12 +4498,16 @@ extension AntigravitySessionStore {
                 feedback: .pendingArchive(isArchiving: isArchived)
             )
         }
-        let undoAction: (@MainActor () -> Void)? = isArchived
-            ? { @MainActor [weak self] in
-                guard let self else { return }
-                self.setCascadeArchived(cascadeId, isArchived: false)
-            }
-            : nil
+        let again: @MainActor (Bool) -> Void = { [weak self] nextArchived in
+            guard let self else { return }
+            self.setCascadeArchived(
+                cascadeId,
+                isArchived: nextArchived,
+                listedOrKnown: self.listedConversation(cascadeId) ?? existing,
+                before: original
+            )
+        }
+        let undoAction: (@MainActor () -> Void)? = isArchived ? { @MainActor in again(false) } : nil
         Task { [weak self] in
             await storeRef.saveProjectedSummaries(snapshot)
             guard needsHostConfirm else {
@@ -4503,11 +4528,7 @@ extension AntigravitySessionStore {
                     try await activeClient.archiveCascade(cascadeId: cascadeId, isArchived: isArchived, instanceUuidOverride: originUuid)
                     await self?.refreshHostCapabilitiesFromClient()
                 } else {
-                    throw NSError(
-                        domain: "AntigravityOffline",
-                        code: -1009,
-                        userInfo: [NSLocalizedDescriptionKey: "Host is offline"]
-                    )
+                    throw Self.hostOfflineError
                 }
                 guard let self else { return }
                 self.cancelPendingActionFeedback(operationKey: opKey)
@@ -4517,37 +4538,32 @@ extension AntigravitySessionStore {
                 )
             } catch {
                 guard let self else { return }
-                let rolledBackSnapshot: [CascadeSummary]? = await MainActor.run { [weak self] in
-                    guard let self else { return nil }
-                    self.cancelPendingActionFeedback(operationKey: opKey)
-                    var updatedSnapshot: [CascadeSummary]? = nil
-                    if let rIdx = self.summaries.firstIndex(where: { $0.cascadeId == cascadeId }) {
-                        self.summaries[rIdx].isArchived = previousArchived
-                        self.summaries[rIdx].isPinned = previousPinned
-                        updatedSnapshot = self.summaries
-                    }
-                    if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
-                        self.markLocalHostOffline(
-                            instanceUuid: self.activeHost.instanceId,
-                            hostname: self.activeHost.hostname,
-                            error: error
-                        )
-                    }
-                    let reason = self.resolveActionFailureReason(error)
-                    self.postActionFeedback(
-                        .failedArchive(isArchiving: isArchived, reasonEn: reason.en, reasonZh: reason.zh),
-                        onAction: { [weak self] in
-                            self?.setCascadeArchived(cascadeId, isArchived: isArchived)
-                        }
-                    )
-                    return updatedSnapshot
+                self.cancelPendingActionFeedback(operationKey: opKey)
+                self.clearPendingArchiveOverride(cascadeId: cascadeId)
+                if let idx = self.listedIndex(of: cascadeId) {
+                    self.summaries[idx].isArchived = !isArchived
+                    self.summaries[idx].isPinned = existing.isPinned
                 }
-                if let rolledBackSnapshot {
-                    await storeRef.saveProjectedSummaries(rolledBackSnapshot)
-                }
+                let reason = self.noteFailedConversationWrite(error)
+                self.postActionFeedback(
+                    .failedArchive(isArchiving: isArchived, reasonEn: reason.en, reasonZh: reason.zh),
+                    onAction: { @MainActor in again(isArchived) }
+                )
+                await storeRef.saveProjectedSummaries(self.summaries)
                 await self.refreshHostCapabilitiesFromClient()
             }
         }
+    }
+
+    /// Takes the row's place, or puts it where its time belongs. A list that was on its way may still leave it out for a while.
+    private func putBackInList(_ summary: CascadeSummary) {
+        recentlyCreatedCascadeExpiryById[summary.cascadeId] = Date().addingTimeInterval(120)
+        if let idx = listedIndex(of: summary.cascadeId) {
+            summaries[idx] = summary
+            return
+        }
+        let place = summaries.firstIndex { $0.updatedAt < summary.updatedAt } ?? summaries.endIndex
+        summaries.insert(summary, at: place)
     }
 
     public func archiveCascade(_ cascadeId: String) {
@@ -4559,6 +4575,7 @@ extension AntigravitySessionStore {
         let removedSummary = summaries.remove(at: removedIdx)
         let removedSteps = stepsByCascadeId.removeValue(forKey: cascadeId)
         clearPendingPinOverride(cascadeId: cascadeId)
+        clearPendingArchiveOverride(cascadeId: cascadeId)
         clearPendingUnreadOverride(cascadeId: cascadeId)
         removeDraft(forCascadeId: cascadeId)
         retryingOutboxByCascadeId.removeValue(forKey: cascadeId)

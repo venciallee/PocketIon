@@ -117,7 +117,13 @@ final class ConversationMenuModelTests: XCTestCase {
         let pinned = ActionFeedback.confirmedPin(id: "1", isPinned: true)
         XCTAssertEqual(pinned.textEn, "Pinned to the top")
         XCTAssertEqual(pinned.textZh, "已置顶")
-        XCTAssertEqual(pinned.autoDismissMilliseconds, 2000)
+        XCTAssertEqual(pinned.action?.labelEn, "Undo")
+        XCTAssertEqual(pinned.autoDismissMilliseconds, 3000)
+
+        let unpinned = ActionFeedback.confirmedPin(id: "1b", isPinned: false)
+        XCTAssertEqual(unpinned.textEn, "Unpinned")
+        XCTAssertNil(unpinned.action)
+        XCTAssertEqual(unpinned.autoDismissMilliseconds, 2000)
 
         let archived = ActionFeedback.confirmedArchive(id: "2", isArchived: true)
         XCTAssertEqual(archived.textEn, "Archived")

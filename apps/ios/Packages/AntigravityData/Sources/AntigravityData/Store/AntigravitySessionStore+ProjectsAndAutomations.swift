@@ -1359,8 +1359,10 @@ extension AntigravitySessionStore {
                         now: now
                     )
                     copy.isArchived = resolveMergedArchiveState(
+                        cascadeId: copy.cascadeId,
                         existingArchived: existing.isArchived,
-                        incoming: remote
+                        incoming: remote,
+                        now: now
                     )
                     copy.permissionPreset = resolveMergedPermissionPreset(
                         existingPreset: existing.permissionPreset,
@@ -3218,6 +3220,7 @@ extension AntigravitySessionStore {
             recentlyCreatedCascadeExpiryById.removeValue(forKey: cid)
             knownCloudCascadeIds.remove(cid)
             clearPendingPinOverride(cascadeId: cid)
+            clearPendingArchiveOverride(cascadeId: cid)
             conversationPermissionPresets.removeValue(forKey: cid)
             clearResolvedFailedSend(for: cid)
             if activeCascadeId == cid {

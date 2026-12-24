@@ -16,6 +16,9 @@ final class ActionFeedbackTests: XCTestCase {
         var pinCallCount = 0
         var archiveCallCount = 0
         var lastArchivedValue: Bool?
+        var lastPinnedValue: Bool?
+        var unreadValues: [Bool] = []
+        var unreadError: Error?
 
         func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { fatalError() }
         func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { fatalError() }
@@ -46,6 +49,7 @@ final class ActionFeedbackTests: XCTestCase {
         func pinConversation(cascadeId: String, isPinned: Bool, instanceUuidOverride: String?) async throws {
             let immediate: Result<Void, Error>? = lock.withLock {
                 pinCallCount += 1
+                lastPinnedValue = isPinned
                 let queued = queuedPinResult
                 queuedPinResult = nil
                 return queued
@@ -67,6 +71,14 @@ final class ActionFeedbackTests: XCTestCase {
                     cont.resume(with: raceResult)
                 }
             }
+        }
+
+        func setConversationUnread(cascadeId: String, isUnread: Bool, instanceUuidOverride: String?) async throws {
+            let error: Error? = lock.withLock {
+                unreadValues.append(isUnread)
+                return unreadError
+            }
+            if let error { throw error }
         }
 
         func setConversationArchived(cascadeId: String, isArchived: Bool, instanceUuidOverride: String?) async throws {
@@ -313,5 +325,330 @@ final class ActionFeedbackTests: XCTestCase {
         store.postActionFeedback(.confirmedPin(isPinned: true))
         XCTAssertNotEqual(store.currentActionFeedback?.id, firstId)
         XCTAssertEqual(store.currentActionFeedback?.textEn, "Pinned to the top")
+    }
+
+    // MARK: Undo after the list has refreshed
+
+    /// The only list in it is this one, from the computer that answers.
+    private func refreshed(_ store: AntigravitySessionStore, with summaries: [CascadeSummary]) async {
+        await store.applyScopedHostRefreshResult(
+            ScopedWorkspaceSyncResult(
+                workspaces: [],
+                summaries: summaries,
+                refreshedLocalHostUuids: ["inst-test"],
+                refreshedLocalHostNames: ["MacBook"]
+            ),
+            for: .localHost(id: "inst-test", name: "MacBook")
+        )
+    }
+
+    private func conversation(
+        isPinned: Bool = false,
+        isArchived: Bool = false,
+        isUnread: Bool = false
+    ) -> CascadeSummary {
+        CascadeSummary(
+            cascadeId: "chat-001",
+            title: "Test conversation",
+            projectSlug: "pocketion",
+            workspaceUri: "file:///Users/dev/pocketion",
+            status: .done,
+            stepCount: 3,
+            updatedAt: Date(timeIntervalSince1970: 1_750_000_000),
+            isPinned: isPinned,
+            isArchived: isArchived,
+            isUnread: isUnread,
+            originInstanceUuid: "inst-test",
+            originHostName: "MacBook",
+            hasAuthoritativeAnnotations: true
+        )
+    }
+
+    private func makeLiveStore(
+        engine: DeferredPinArchiveKmpEngine,
+        with summary: CascadeSummary
+    ) -> AntigravitySessionStore {
+        let store = makeLiveStore(engine: engine)
+        store.summaries = [summary]
+        return store
+    }
+
+    private func toast(_ store: AntigravitySessionStore, says text: String) async throws -> Bool {
+        try await waitUntil { store.currentActionFeedback?.textEn == text }
+    }
+
+    func testPinHasUndoAndUnpinHasNone() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation())
+        store.togglePinCascade("chat-001")
+        engine.resolvePin()
+        let pinned = try await toast(store, says: "Pinned to the top")
+        XCTAssertTrue(pinned)
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Undo")
+
+        engine.resolvePin()
+        store.invokeCurrentActionFeedbackAction()
+        let unpinned = try await toast(store, says: "Unpinned")
+        XCTAssertTrue(unpinned)
+        XCTAssertNil(store.currentActionFeedback?.action)
+        XCTAssertEqual(engine.lastPinnedValue, false)
+    }
+
+    func testUndoOfPinUnpinsAndNeverPinsAgain() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation())
+        store.togglePinCascade("chat-001")
+        engine.resolvePin()
+        let pinned = try await toast(store, says: "Pinned to the top")
+        XCTAssertTrue(pinned)
+
+        // The pin was taken back on the computer meanwhile. Undo sets the value, it doesn't toggle.
+        store.clearPendingPinOverride(cascadeId: "chat-001")
+        await refreshed(store, with: [conversation(isPinned: false)])
+        XCTAssertEqual(store.summaries.first?.isPinned, false)
+        engine.resolvePin()
+        store.invokeCurrentActionFeedbackAction()
+
+        let unpinned = try await toast(store, says: "Unpinned")
+        XCTAssertTrue(unpinned)
+        XCTAssertEqual(store.summaries.first?.isPinned, false)
+        XCTAssertEqual(engine.lastPinnedValue, false)
+    }
+
+    func testUndoOfPinReachesTheComputerWhenTheListHasDroppedTheConversation() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation())
+        store.togglePinCascade("chat-001")
+        engine.resolvePin()
+        let pinned = try await toast(store, says: "Pinned to the top")
+        XCTAssertTrue(pinned)
+
+        await refreshed(store, with: [])
+        XCTAssertTrue(store.summaries.isEmpty)
+        engine.resolvePin()
+        store.invokeCurrentActionFeedbackAction()
+
+        let unpinned = try await toast(store, says: "Unpinned")
+        XCTAssertTrue(unpinned)
+        XCTAssertEqual(engine.pinCallCount, 2)
+        XCTAssertEqual(engine.lastPinnedValue, false)
+    }
+
+    func testMarkAsReadHasUndoThatStillWorksAfterARefreshAndMarkAsUnreadSaysNothing() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation(isUnread: true))
+
+        store.toggleUnreadCascade("chat-001")
+        XCTAssertEqual(store.summaries.first?.isUnread, false)
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Marked as read")
+        XCTAssertEqual(store.currentActionFeedback?.textZh, "已标为已读")
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Undo")
+
+        await refreshed(store, with: [conversation(isUnread: false)])
+        store.invokeCurrentActionFeedbackAction()
+        XCTAssertEqual(store.summaries.first?.isUnread, true)
+        XCTAssertNil(store.currentActionFeedback)
+
+        // A list from before Undo doesn't mark it as read again.
+        await refreshed(store, with: [conversation(isUnread: false)])
+        XCTAssertEqual(store.summaries.first?.isUnread, true)
+        let told = try await waitUntil { engine.unreadValues == [false, true] }
+        XCTAssertTrue(told, "\(engine.unreadValues)")
+    }
+
+    func testFailedMarkAsReadPutsTheDotBackAndOffersRetry() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        engine.unreadError = AntigravityRPCError.unauthorized("Signed out")
+        let store = makeLiveStore(engine: engine, with: conversation(isUnread: true))
+
+        store.toggleUnreadCascade("chat-001")
+        let failed = try await toast(store, says: "Couldn’t mark as read \u{00B7} Try again")
+        XCTAssertTrue(failed)
+        XCTAssertEqual(store.summaries.first?.isUnread, true)
+        XCTAssertEqual(store.currentActionFeedback?.textZh, "无法标为已读 \u{00B7} 请重试")
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Retry")
+        XCTAssertNil(store.compatibilityNoticeText)
+
+        engine.unreadError = nil
+        store.invokeCurrentActionFeedbackAction()
+        XCTAssertEqual(store.summaries.first?.isUnread, false)
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Marked as read")
+    }
+
+    func testUndoOfMarkAllAsReadWorksAfterARefresh() async throws {
+        let store = makeLiveStore(engine: DeferredPinArchiveKmpEngine(), with: conversation(isUnread: true))
+        store.markHomeUnreadAsReadWithUndo(store.summaries)
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Marked 1 as read")
+
+        await refreshed(store, with: [conversation(isUnread: false)])
+        store.invokeCurrentActionFeedbackAction()
+        XCTAssertEqual(store.summaries.first?.isUnread, true)
+        await refreshed(store, with: [conversation(isUnread: false)])
+        XCTAssertEqual(store.summaries.first?.isUnread, true)
+    }
+
+    func testUndoOfArchiveBringsBackAConversationTheRefreshedListLeftOut() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation(isPinned: true))
+        store.setCascadeArchived("chat-001", isArchived: true)
+        engine.resolveArchive()
+        let archived = try await toast(store, says: "Archived")
+        XCTAssertTrue(archived)
+
+        await refreshed(store, with: [])
+        XCTAssertTrue(store.summaries.isEmpty)
+        engine.resolveArchive()
+        store.invokeCurrentActionFeedbackAction()
+
+        XCTAssertEqual(store.summaries.first?.title, "Test conversation")
+        XCTAssertEqual(store.summaries.first?.isArchived, false)
+        XCTAssertEqual(store.summaries.first?.isPinned, true)
+        let movedBack = try await toast(store, says: "Moved back to the list")
+        XCTAssertTrue(movedBack)
+        XCTAssertNil(store.currentActionFeedback?.action)
+        XCTAssertEqual(engine.archiveCallCount, 2, "Undo has to tell the computer")
+        XCTAssertEqual(engine.lastArchivedValue, false)
+
+        // The computer's next list can still be without it.
+        await refreshed(store, with: [])
+        XCTAssertEqual(store.summaries.count, 1)
+    }
+
+    func testAListFromBeforeUndoDoesNotArchiveAgain() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation())
+        store.setCascadeArchived("chat-001", isArchived: true)
+        engine.resolveArchive()
+        let archived = try await toast(store, says: "Archived")
+        XCTAssertTrue(archived)
+        engine.resolveArchive()
+        store.invokeCurrentActionFeedbackAction()
+
+        await refreshed(store, with: [conversation(isArchived: true)])
+        XCTAssertEqual(store.summaries.first?.isArchived, false)
+
+        // Once the computer has said the same, it decides again.
+        await refreshed(store, with: [conversation(isArchived: false)])
+        await refreshed(store, with: [conversation(isArchived: true)])
+        XCTAssertEqual(store.summaries.first?.isArchived, true)
+    }
+
+    func testTheArchiveOverrideEndsAfterItsTime() {
+        let store = makeInMemoryStore()
+        store.recordPendingArchiveOverride(cascadeId: "chat-001", isArchived: false)
+        let late = conversation(isArchived: true)
+        XCTAssertFalse(store.resolveMergedArchiveState(cascadeId: "chat-001", existingArchived: false, incoming: late))
+        XCTAssertTrue(store.resolveMergedArchiveState(
+            cascadeId: "chat-001", existingArchived: false, incoming: late, now: Date().addingTimeInterval(16)
+        ))
+        XCTAssertTrue(store.pendingArchiveOverrideByCascadeId.isEmpty)
+    }
+
+    func testFailedArchiveRestoresTheRowAndItsPin() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation(isPinned: true))
+        store.setCascadeArchived("chat-001", isArchived: true)
+        XCTAssertEqual(store.summaries.first?.isPinned, false)
+        engine.resolveArchive(error: AntigravityRPCError.unauthorized("Signed out"))
+        let failed = try await waitUntil { store.currentActionFeedback?.tone == .error }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(store.summaries.first?.isArchived, false)
+        XCTAssertEqual(store.summaries.first?.isPinned, true)
+        XCTAssertTrue(store.pendingArchiveOverrideByCascadeId.isEmpty)
+    }
+
+    func testRetryOfAFailedUndoKeepsThePin() async throws {
+        let engine = DeferredPinArchiveKmpEngine()
+        let store = makeLiveStore(engine: engine, with: conversation(isPinned: true))
+        store.setCascadeArchived("chat-001", isArchived: true)
+        engine.resolveArchive()
+        let archived = try await toast(store, says: "Archived")
+        XCTAssertTrue(archived)
+
+        engine.resolveArchive(error: AntigravityRPCError.unauthorized("Signed out"))
+        store.invokeCurrentActionFeedbackAction()
+        let failed = try await waitUntil { store.currentActionFeedback?.tone == .error }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(store.summaries.first?.isArchived, true)
+
+        engine.resolveArchive()
+        store.invokeCurrentActionFeedbackAction()
+        XCTAssertEqual(store.summaries.first?.isArchived, false)
+        XCTAssertEqual(store.summaries.first?.isPinned, true)
+    }
+
+    // MARK: How long a toast stays
+
+    private func shortToast(_ id: String, hasButton: Bool) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .general,
+            textEn: id,
+            textZh: id,
+            action: hasButton ? ActionFeedbackAction(id: "undo", labelEn: "Undo", labelZh: "撤销") : nil,
+            autoDismissMilliseconds: 40
+        )
+    }
+
+    func testWithAScreenReaderAToastWithAButtonStays() async throws {
+        let store = makeInMemoryStore()
+        store.setScreenReaderOn(true)
+        store.postActionFeedback(shortToast("read", hasButton: true))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(store.currentActionFeedback?.id, "read")
+
+        // One without a button goes by itself all the same.
+        store.postActionFeedback(shortToast("copy", hasButton: false))
+        let wentByItself = try await waitUntil { store.currentActionFeedback == nil }
+        XCTAssertTrue(wentByItself)
+
+        // Switched off while the toast shows: its time starts now.
+        store.postActionFeedback(shortToast("read", hasButton: true))
+        store.setScreenReaderOn(false)
+        let wentOnceOff = try await waitUntil { store.currentActionFeedback == nil }
+        XCTAssertTrue(wentOnceOff)
+    }
+
+    func testAToastUnderASheetWaitsUntilTheSheetIsClosed() async throws {
+        let store = makeInMemoryStore()
+        store.setActionFeedbackHeld(true)
+        store.postActionFeedback(shortToast("copy", hasButton: false))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(store.currentActionFeedback?.id, "copy")
+
+        store.setActionFeedbackHeld(false)
+        let went = try await waitUntil { store.currentActionFeedback == nil }
+        XCTAssertTrue(went)
+    }
+
+    func testANoticeIsAToastOfSixSecondsAndClosingItClearsTheNotice() {
+        let store = makeLiveStore(engine: DeferredPinArchiveKmpEngine())
+        store.presentCompatibilityNotice("MacBook Pro needs a newer Antigravity to share a page.")
+        let toast = store.currentActionFeedback
+        XCTAssertEqual(toast?.kind, .notice)
+        XCTAssertEqual(toast?.tone, .error)
+        XCTAssertNil(toast?.action)
+        XCTAssertEqual(toast?.autoDismissMilliseconds, 6000)
+        XCTAssertEqual(toast?.textEn, store.compatibilityNoticeText)
+        store.dismissActionFeedback(id: toast?.id)
+        XCTAssertNil(store.compatibilityNoticeText)
+
+        // The other way round, however the text is cleared, and a newer toast is left alone.
+        store.presentCompatibilityNotice("Something else went wrong.")
+        store.dismissCompatibilityNotice()
+        XCTAssertNil(store.currentActionFeedback)
+        store.presentCompatibilityNotice("Something else went wrong.")
+        store.compatibilityNoticeText = nil
+        XCTAssertNil(store.currentActionFeedback)
+        store.presentCompatibilityNotice("Something else went wrong.")
+        store.notifyConversationIdCopied("chat-001")
+        store.dismissCompatibilityNotice()
+        XCTAssertEqual(store.currentActionFeedback?.kind, .copyID)
+    }
+
+    func testNoNoticeToastInVerificationMode() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.presentCompatibilityNotice("Something went wrong.")
+        XCTAssertNil(store.currentActionFeedback)
     }
 }

@@ -2732,8 +2732,10 @@ extension AntigravitySessionStore {
                         now: now
                     )
                     merged.isArchived = resolveMergedArchiveState(
+                        cascadeId: cid,
                         existingArchived: existing.isArchived,
-                        incoming: decoded
+                        incoming: decoded,
+                        now: now
                     )
                     merged.permissionPreset = resolveMergedPermissionPreset(
                         existingPreset: existing.permissionPreset,
