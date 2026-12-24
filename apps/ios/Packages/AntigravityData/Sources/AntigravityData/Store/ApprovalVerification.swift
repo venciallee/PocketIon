@@ -9,6 +9,40 @@ struct PendingApprovalCheck {
     let trajectory: String?
 }
 
+/// Why the last check the user asked for did not settle an unconfirmed approval.
+public enum ApprovalCheckFailure: Sendable, Equatable {
+    case hostUnreachable
+    case signInRequired
+    case timedOut
+    /// The host answered, but not yet with the outcome of this request.
+    case noResult
+    case other
+
+    init(_ error: Error) {
+        if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+            self = .hostUnreachable
+            return
+        }
+        switch error {
+        case AntigravityRPCError.unauthorized: self = .signInRequired
+        case AntigravityRPCError.httpError(let code, _):
+            switch code {
+            case 401, 403: self = .signInRequired
+            case 408, 504: self = .timedOut
+            case 502, 503: self = .hostUnreachable
+            default: self = .other
+            }
+        default: self = .other
+        }
+    }
+}
+
+/// What the "Check status" control of one conversation shows.
+public struct ApprovalCheckProgress: Sendable, Equatable {
+    public var isChecking = false
+    public var failure: ApprovalCheckFailure?
+}
+
 /// Short hold after a 200 approval acknowledgement so in-flight stream frames or step pages
 /// serialized on Desktop *before* the approval landed cannot resurrect the same WAITING card.
 struct AcknowledgedApprovalHold {
@@ -184,30 +218,56 @@ extension AntigravitySessionStore {
         pendingApprovalChecks[cid] = check
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-unknown", detail: "host=\(DrawerRefreshJournal.tag(check.owner ?? "")) step=\(step.stepIndex)")
+        approvalCheckProgressByCascadeId.removeValue(forKey: cid)
+        // Bounded backoff so weak networks settle automatically without a retry storm.
+        scheduleApprovalCheck(cid, check, after: [1.5, 4.5])
+    }
+
+    /// Asks the hosts again what became of the decisions they did not acknowledge. `nil` asks every host.
+    func recheckPendingApprovals(on hostIds: Set<String>? = nil) {
+        for (cid, check) in pendingApprovalChecks where hostIds?.contains(approvalCheckHostId(check)) ?? true {
+            scheduleApprovalCheck(cid, check, after: [0, 1.5, 4.5])
+        }
+    }
+
+    private func approvalCheckHostId(_ check: PendingApprovalCheck) -> String {
+        check.owner ?? (check.cloud ? "cloud" : activeHost.instanceId)
+    }
+
+    private func scheduleApprovalCheck(_ cid: String, _ check: PendingApprovalCheck, after delays: [Double]) {
+        let round = UUID()
+        approvalCheckRounds[check.id] = round
         Task { [weak self] in
-            // Bounded max-2 backoff checks so weak networks settle automatically without a retry storm.
-            for delaySeconds in [1.5, 4.5] {
-                try? await Task.sleep(for: .seconds(delaySeconds))
-                guard !Task.isCancelled,
-                      let self,
-                      !self.isNetworkingSuspended,
-                      self.isDeviceNetworkReachable,
-                      self.pendingApprovalChecks[cid]?.id == check.id else { return }
-                await self.checkPendingApproval(cid)
-                if self.pendingApprovalChecks[cid]?.id != check.id { return }
+            defer {
+                if let self, self.approvalCheckRounds[check.id] == round { self.approvalCheckRounds.removeValue(forKey: check.id) }
+            }
+            for delay in delays {
+                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                // A read that started before the host dropped may still be running. Its failure must not end this round.
+                while !Task.isCancelled, self?.checkingApprovalIDs.contains(check.id) == true {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                // A host that dropped is asked again as soon as it answers. See `applyKmpDisplayStatus`.
+                guard !Task.isCancelled, let self, self.approvalCheckRounds[check.id] == round,
+                      !self.isNetworkingSuspended, self.isDeviceNetworkReachable,
+                      self.pendingApprovalChecks[cid]?.id == check.id,
+                      self.kmpDisplayStatusByHost[self.approvalCheckHostId(check)] != .reconnecting else { return }
+                if await self.runApprovalCheck(cid).failure == .signInRequired { return }
             }
         }
     }
 
-    func recheckPendingApprovals() {
-        guard !pendingApprovalChecks.isEmpty else { return }
-        let ids = Array(pendingApprovalChecks.keys)
-        Task { [weak self] in
-            for cid in ids {
-                guard !Task.isCancelled, self?.isNetworkingSuspended == false else { return }
-                await self?.checkPendingApproval(cid)
-            }
-        }
+    public func approvalCheckProgress(_ cid: String) -> ApprovalCheckProgress {
+        approvalCheckProgressByCascadeId[cid] ?? ApprovalCheckProgress()
+    }
+
+    /// The user's own "Check status". When it does not settle the approval, it says why.
+    public func requestApprovalCheck(_ cid: String) async {
+        guard let check = pendingApprovalChecks[cid] else { return }
+        let isHostLost = !isDeviceNetworkReachable || kmpDisplayStatusByHost[approvalCheckHostId(check)] == .reconnecting
+        let failure = isHostLost ? .hostUnreachable : await runApprovalCheck(cid).failure
+        guard let failure, pendingApprovalChecks[cid]?.id == check.id else { return }
+        approvalCheckProgressByCascadeId[cid] = ApprovalCheckProgress(failure: failure)
     }
 
     func readApprovalStep(_ cid: String, step: CascadeStep, owner: String?, cloud: Bool) async throws -> CascadeStep? {
@@ -341,29 +401,62 @@ extension AntigravitySessionStore {
     /// Returns the error when the result could not be read.
     @discardableResult
     public func checkPendingApproval(_ cid: String, allowWhileSuspended: Bool = false) async -> (any Error)? {
+        guard case .failed(let error) = await runApprovalCheck(cid, allowWhileSuspended: allowWhileSuspended) else { return nil }
+        return error
+    }
+
+    private enum ApprovalCheckOutcome {
+        case settled
+        /// Nothing was asked: no approval is open, the same check already runs, or there is no network.
+        case notAsked
+        /// The host answered, but not yet with the outcome of this request.
+        case noResult
+        case failed(any Error)
+
+        var failure: ApprovalCheckFailure? {
+            switch self {
+            case .settled, .notAsked: nil
+            case .noResult: .noResult
+            case .failed(let error): ApprovalCheckFailure(error)
+            }
+        }
+    }
+
+    private func runApprovalCheck(_ cid: String, allowWhileSuspended: Bool = false) async -> ApprovalCheckOutcome {
         guard allowWhileSuspended || !isNetworkingSuspended, isDeviceNetworkReachable, let check = pendingApprovalChecks[cid],
-              checkingApprovalIDs.insert(check.id).inserted else { return nil }
-        defer { checkingApprovalIDs.remove(check.id) }
+              checkingApprovalIDs.insert(check.id).inserted else { return .notAsked }
+        let lastFailure = approvalCheckProgressByCascadeId[cid]?.failure
+        approvalCheckProgressByCascadeId[cid] = ApprovalCheckProgress(isChecking: true)
+        let outcome = await askForApprovalOutcome(cid, check: check)
+        checkingApprovalIDs.remove(check.id)
+        // An automatic round stays quiet, unless a reason from the user's own check is on screen: that one is kept up to date.
+        let isStillOpen = pendingApprovalChecks[cid]?.id == check.id
+        let shownFailure = isStillOpen && lastFailure != nil ? outcome.failure ?? lastFailure : nil
+        approvalCheckProgressByCascadeId[cid] = shownFailure.map { ApprovalCheckProgress(failure: $0) }
+        return outcome
+    }
+
+    private func askForApprovalOutcome(_ cid: String, check: PendingApprovalCheck) async -> ApprovalCheckOutcome {
         let step = check.step
         let source = step.effectiveApprovalTargetCascadeId
         let index = step.sourceStepIndex ?? step.stepIndex
-        guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return nil }
+        guard (0..<Int(Int32.max)).contains(index), !source.isEmpty else { return .noResult }
         let live: CascadeStep?
         do {
             live = try await readApprovalStep(cid, step: step, owner: check.owner, cloud: check.cloud)
         } catch {
             recordConnectionDiagnostic(code: "approval-check", detail: "step=\(index) error=\(DrawerRefreshJournal.failure(error))")
-            return error
+            return .failed(error)
         }
         guard let live, live.cascadeId == source, live.stepIndex == index,
               live.isWaitingForUser || [.done, .cancelled, .error].contains(live.status),
               check.trajectory == nil || live.sourceTrajectoryId == nil || check.trajectory == live.sourceTrajectoryId,
-              pendingApprovalChecks[cid]?.id == check.id else { return nil }
+              pendingApprovalChecks[cid]?.id == check.id else { return .noResult }
         let sum = summaries.firstIndex { $0.cascadeId == cid }
         if let sum {
-            guard summaries[sum].originInstanceUuid == check.owner else { return nil }
+            guard summaries[sum].originInstanceUuid == check.owner else { return .noResult }
             if !step.isSubagentWaitingStep, let tid = check.trajectory,
-               let current = summaries[sum].trajectoryId, tid != current { return nil }
+               let current = summaries[sum].trajectoryId, tid != current { return .noResult }
         }
         // Never replace the conversation with a one-step page or turn DONE into approval success.
         let hostId = check.owner ?? (check.cloud ? "cloud" : activeHost.instanceId)
@@ -414,8 +507,9 @@ extension AntigravitySessionStore {
             }
         }
         pendingApprovalChecks.removeValue(forKey: cid)
+        approvalCheckRounds.removeValue(forKey: check.id)
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-check", detail: "step=\(index) waiting=\(live.isWaitingForUser)")
-        return nil
+        return .settled
     }
 }

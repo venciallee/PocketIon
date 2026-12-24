@@ -193,6 +193,8 @@ import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.android.ui.ApprovalCheckButton
+import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -594,6 +596,7 @@ fun CascadeChatScreen(
         )
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value })
     val pendingApprovalChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
+    val approvalCheckProgress by coordinator.approvalCheckProgress.collectAsStateWithLifecycle()
     val syncProjects by remember(coordinator) {
         coordinator.syncState.map { it.projects }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
@@ -2281,9 +2284,15 @@ fun CascadeChatScreen(
 
                 // Board 051/054/055: Docked approval card sits cleanly ABOVE the live composer
                 if (hasDockedApprovalCard && activeCascadeId in pendingApprovalChecks) {
-                    TextButton(onClick = { coordinator.requestApprovalCheck(activeCascadeId) }) {
-                        Text(tr("Approval unconfirmed · Check status", "审批结果待核对 · 查询状态"))
-                    }
+                    val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
+                    ApprovalCheckButton(
+                        connectionLostText = activeSummary
+                            ?.let { connectionState.displaySyncState(it, health, coordinator.isVerificationMode) }
+                            ?.connectionLostText(lang, connectionState, health[activeSummary.originInstanceUuid]),
+                        progress = approvalCheckProgress[activeCascadeId],
+                        lang = lang,
+                        onCheck = { coordinator.requestApprovalCheck(activeCascadeId) },
+                    )
                 } else if (hasDockedApprovalCard) {
                     val takeoverStep = waitingForDock!!
                     val takeoverInteraction = dockInteraction!!

@@ -191,7 +191,10 @@ import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.ui.chat.ChatGlyphs
 import dev.antigravity.android.ui.hostStatusSlot
+import dev.antigravity.android.ui.connectionLostText
+import dev.antigravity.android.ui.isSignInNeeded
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.text
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
@@ -355,6 +358,7 @@ fun AgentsHomeScreen(
         }
     }
     val pendingChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
+    val approvalCheckProgress by coordinator.approvalCheckProgress.collectAsStateWithLifecycle()
     val hostScope = connectionState.selectedHostScope
     val approvals = remember(hostScope) { HomeApprovals() }
     val readWave = remember(hostScope) { HomeReadWave() }
@@ -492,7 +496,10 @@ fun AgentsHomeScreen(
 
     val activeTargetSyncState = connectionState.displaySyncState(hostScope, hostSyncHealthMap, coordinator.isVerificationMode)
     val isHostOnline = activeTargetSyncState != HostBusinessSyncState.UNAVAILABLE
-    val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend || connectionState.isHostScopeOnline(hostScope)
+    // A computer that is only reconnecting keeps its name in the header.
+    val showsCloudOnly = isCloudOnlyOnline && activeTargetSyncState != HostBusinessSyncState.RECONNECTING
+    val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend ||
+        (connectionState.isHostScopeOnline(hostScope) && !activeTargetSyncState.isConnectionLost)
 
     var isHomePullRefreshing by remember { mutableStateOf(false) }
     val homePullRefreshState = rememberPullToRefreshState()
@@ -529,19 +536,24 @@ fun AgentsHomeScreen(
         return when (activeTargetSyncState) {
             HostBusinessSyncState.SYNCING -> lang.t("$base · Syncing", "$base · 正在同步")
             HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> lang.t("$base · Sync delayed", "$base · 同步延迟")
-            HostBusinessSyncState.UNAVAILABLE -> lang.t("$base · Offline", "$base · 离线")
+            HostBusinessSyncState.RECONNECTING, HostBusinessSyncState.UNAVAILABLE -> "$base · ${activeTargetSyncState.hostStatusText(lang)}"
             HostBusinessSyncState.FRESH, HostBusinessSyncState.UNKNOWN -> base
         }
     }
 
-    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, activeTargetSyncState, lang, coordinator.isVerificationMode) {
+    val offlineText = if (connectionState.isSignInNeeded(hostSyncHealthMap[(hostScope as? AgentsHostFilterScope.LocalHost)?.id])) {
+        lang.t("Sign in needed", "需要重新登录")
+    } else {
+        lang.t("Offline", "离线")
+    }
+    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, activeTargetSyncState, offlineText, lang, coordinator.isVerificationMode) {
         if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable) {
             return@remember lang.t("No Network", "无网络")
         }
         when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> {
                 if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    lang.t("Cloud · Offline", "云端 · 离线")
+                    lang.t("Cloud", "云端") + " · $offlineText"
                 } else {
                     appendSyncSuffix(lang.t("Cloud", "云端"))
                 }
@@ -549,7 +561,7 @@ fun AgentsHomeScreen(
             is AgentsHostFilterScope.LocalHost -> {
                 val baseName = hostScope.name.ifBlank { lang.t("Desktop", "桌面设备") }
                 if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
-                    lang.t("$baseName · Offline", "$baseName · 离线")
+                    "$baseName · $offlineText"
                 } else {
                     appendSyncSuffix(baseName)
                 }
@@ -558,7 +570,7 @@ fun AgentsHomeScreen(
                 if (coordinator.isVerificationMode) {
                     connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
                 } else if (connectionState.hasPairedBackend) {
-                    if (!isConnectingToHost && isCloudOnlyOnline) {
+                    if (!isConnectingToHost && showsCloudOnly) {
                         lang.t("Cloud Only", "仅云端")
                     } else if (pairedLocalHosts.size > 1) {
                         if (isConnectingToHost) {
@@ -566,7 +578,7 @@ fun AgentsHomeScreen(
                         } else if (isHostOnline) {
                             appendSyncSuffix(lang.t("All Hosts", "全部主机"))
                         } else {
-                            lang.t("All Hosts · Offline", "全部主机 · 离线")
+                            lang.t("All Hosts", "全部主机") + " · $offlineText"
                         }
                     } else {
                         val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
@@ -575,7 +587,7 @@ fun AgentsHomeScreen(
                         } else if (isHostOnline) {
                             appendSyncSuffix(activeName)
                         } else {
-                            lang.t("$activeName · Offline", "$activeName · 离线")
+                            "$activeName · $offlineText"
                         }
                     }
                 } else {
@@ -587,7 +599,7 @@ fun AgentsHomeScreen(
 
     val hostDotColor = activeTargetSyncState.hostStatusSlot(
         cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline),
+            (hostScope == AgentsHostFilterScope.AllHosts && showsCloudOnly),
     ).fillColor(colors)
 
     var openList by remember(hostScope) { mutableStateOf<HomeList?>(null) }
@@ -1107,9 +1119,13 @@ fun AgentsHomeScreen(
             derivedStateOf { approvals.markOf(summary.cascadeId) }
         }
         val failureReason = failedApprovalReasons[summary.cascadeId]
+        val connectionLostText = connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode)
+            .connectionLostText(lang, connectionState, hostSyncHealthMap[summary.originInstanceUuid])
+        val isCheckPending = summary.cascadeId in pendingChecks
+        val checkProgress = approvalCheckProgress[summary.cascadeId]
         val subtitleText = when {
-            summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
-            !isCurrentHostOnline -> tr("Host offline", "主机离线")
+            connectionLostText != null -> connectionLostText
+            isCheckPending -> checkProgress.text(lang)
             failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
             relTime.isNotBlank() -> "$waitingReason · $relTime"
             else -> waitingReason
@@ -1125,11 +1141,12 @@ fun AgentsHomeScreen(
             waitingIcon = waitingIconForSummary(summary),
             motion = homeMotion,
             segmentPosition = pos,
-            isOffline = !isCurrentHostOnline,
-            isRisky = isRisky && summary.cascadeId !in pendingChecks,
+            isOffline = connectionLostText != null,
+            isRisky = isRisky && !isCheckPending,
+            isChecking = isCheckPending && connectionLostText == null && checkProgress?.isChecking == true,
             mark = mark,
             failureReason = failureReason,
-            onCheckClick = if (summary.cascadeId in pendingChecks) {
+            onCheckClick = if (isCheckPending && connectionLostText == null) {
                 { coordinator.requestApprovalCheck(summary.cascadeId) }
             } else null,
             onRetryClick = if (failureReason != null && isCurrentHostOnline) {
@@ -1505,7 +1522,7 @@ fun AgentsHomeScreen(
                                             !connectionState.isDeviceNetworkReachable -> lang.t("No Network", "无网络")
                                         !coordinator.isVerificationMode &&
                                             connectionState.hasPairedBackend &&
-                                            !isHostOnline -> lang.t("Offline", "离线")
+                                            !isHostOnline -> offlineText
                                         else -> activeTargetSyncState.hostStatusText(lang)
                                     }
                                 }
@@ -3607,6 +3624,7 @@ private fun HomeNeedsYouSegmentedRow(
     startedAt: Long? = null,
     isOffline: Boolean = false,
     isRisky: Boolean = false,
+    isChecking: Boolean = false,
     mark: HomeApprovalMark? = null,
     failureReason: String? = null,
     onCheckClick: (() -> Unit)? = null,
@@ -3700,8 +3718,14 @@ private fun HomeNeedsYouSegmentedRow(
         when {
             // The place of the chevron stays: the words beside it do not move.
             mark != null -> Spacer(Modifier.size(style.iconSizes.toolbar))
+            isChecking -> PocketIonBrandRingSpinner(
+                size = HomeRowRingSize,
+                strokeWidth = HomeRowRingStroke,
+                animated = motion != HomeMotion.NONE,
+                modifier = Modifier.testTag("home-check-approval-spinner-$cascadeIdForTags"),
+            )
             onCheckClick != null -> {
-                TextButton(onClick = onCheckClick, enabled = !isOffline) {
+                TextButton(onClick = onCheckClick) {
                     Text(tr("Check status", "核对状态"))
                 }
             }
@@ -5361,7 +5385,8 @@ fun AgentsSidebarDrawerContent(
         HorizontalDivider(color = colors.subtleDivider)
         val drawerState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode)
         val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
-            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline)
+            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline &&
+                drawerState != HostBusinessSyncState.RECONNECTING)
         val drawerHostTitle = when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
             is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { tr("Desktop", "桌面设备") }

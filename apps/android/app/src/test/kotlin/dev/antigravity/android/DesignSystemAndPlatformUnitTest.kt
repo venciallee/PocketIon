@@ -21,17 +21,25 @@ import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import kotlin.math.pow
 import dev.antigravity.android.ui.chat.formatPlanQuotaLabel
+import dev.antigravity.android.ui.connectionLostText
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
+import dev.antigravity.android.ui.text
+import dev.antigravity.shared.domain.ApprovalCheckFailure
+import dev.antigravity.shared.domain.ApprovalCheckProgress
+import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.android.ui.home.hostDeviceMenuGlyphColor
 import dev.antigravity.android.ui.home.hostScopeMenuIconTint
 import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.HostSyncHealth
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SemanticIcon
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -1288,5 +1296,37 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals("Syncing", HostBusinessSyncState.SYNCING.hostStatusText(AppLanguage.ENGLISH))
         assertEquals("Sync delayed", HostBusinessSyncState.DEGRADED.hostStatusText(AppLanguage.ENGLISH))
         assertEquals("Offline", HostBusinessSyncState.UNAVAILABLE.hostStatusText(AppLanguage.ENGLISH))
+    }
+
+    @Test
+    fun droppedTunnelReadsReconnectingInAmberOnTheHeaderAndOnTheApprovalCard() {
+        val lost = HostBusinessSyncState.RECONNECTING
+        assertEquals(PocketIonAccentSlot.AMBER, lost.hostStatusSlot())
+        assertEquals("Reconnecting", lost.hostStatusText(AppLanguage.ENGLISH))
+        val zh = AppLanguage.ZH_HANS
+        val online = ConnectionState(hasPairedBackend = true)
+        assertEquals("正在重连", lost.connectionLostText(zh, online, null))
+
+        val offline = HostBusinessSyncState.UNAVAILABLE
+        assertEquals("主机离线", offline.connectionLostText(zh, online, null))
+        assertEquals("无网络", offline.connectionLostText(zh, online.copy(isDeviceNetworkReachable = false), null))
+        val relayMac = RemoteHostInstance(instanceId = "a", hostname = "Desktop A", channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://example.invalid/r/a", isOnline = true)
+        val expired = online.copy(activeHost = relayMac, requiresCloudSignIn = true)
+        assertEquals("需要重新登录", offline.connectionLostText(zh, expired, null))
+        val directMac = relayMac.copy(channel = RemoteConnectionChannel.DIRECT_HOST)
+        assertEquals("主机离线", offline.connectionLostText(zh, expired.copy(activeHost = directMac), null))
+        assertEquals("需要重新登录", offline.connectionLostText(zh, online, HostSyncHealth("a", authInvalidated = true)))
+        assertNull(HostBusinessSyncState.DEGRADED.connectionLostText(zh, online, null))
+    }
+
+    @Test
+    fun approvalCheckSaysThatItRunsAndWhyItFailed() {
+        val unknown: ApprovalCheckProgress? = null
+        assertEquals("审批结果待核对", unknown.text(AppLanguage.ZH_HANS))
+        assertEquals("正在核对审批结果…", ApprovalCheckProgress(isChecking = true).text(AppLanguage.ZH_HANS))
+        val reasons = ApprovalCheckFailure.entries.map { ApprovalCheckProgress(failure = it).text(AppLanguage.ZH_HANS) }
+        assertEquals(reasons.size, reasons.toSet().size)
+        assertTrue(reasons.all { it.startsWith("核对失败") })
     }
 }

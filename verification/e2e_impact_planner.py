@@ -3,8 +3,9 @@
 
 Evaluates the exact change set (git diff / PR / push / local working tree) and outputs a
 deterministic verification plan:
-  - Normal PRs / commits: runs ONLY the gates, Swift tests, XCUITest cases, Simulator UE screens,
-    and ESDD interactive test cases impacted by the changed files (skipping unaffected cases).
+  - PRs (`--pr-fast`): the Linux checks that the changed files need. No macOS runner, unless a label asks for it.
+  - Batches on `main` after a merge (`batch=True`): the iOS build, Swift tests and UI tests that the
+    merged files need.
   - Releases (发版): ALWAYS enforces 100% FULL E2E across all gates (Gate 0..5, all 6 XCUITests,
     Live App Connect-RPC handshake, all 13 Simulator screens, full 16-case / 13-screen ESDD, and
     full KMP verification).
@@ -12,7 +13,7 @@ deterministic verification plan:
     once before the submission instead (`batch-e2e.yml` mode=release, checked by `ios-appstore-ops.yml`).
   - Central app files (session store, shell, design system): the core UI tests plus what the area adds.
   - Conservative safety fallback: build config, CI runner scripts, or unmapped Swift/iOS source files
-    automatically escalate to FULL verification so regressions never slip through.
+    escalate to FULL verification, in a batch to the core UI tests.
 """
 from __future__ import annotations
 
@@ -34,8 +35,10 @@ ALL_XCUITESTS: list[str] = [
     "testHomeMenuTapsSurviveLiveUpdates",
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
+    "testApprovalSettlesByItselfAfterShortHostDrop",
     "testOfflineHostRecoveryAndSettingsAttribution",
     "testAutomationsCreateWithPromptDraftFlow",
+    "testAutomationNewAndEditPagesSaveToTheHost",
     "testComposeFABStartCascadeAndStreamedReply",
     "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
     "testDisplayOptionsPopoverDismissAndStoreSync",
@@ -72,8 +75,7 @@ SMOKE_XCUITESTS: list[str] = [
     "testOfflineHostRecoveryAndSettingsAttribution",
 ]
 
-# Runs after a merge whenever a batch touches the iPhone app or shared/, on top of the tests its files select.
-# It stands in for the whole suite when a central file changed: home, chat, approvals, queue, hosts, sync.
+# Stands in for the whole suite when a central file or shared/ changed: home, chat, approvals, queue, hosts, sync.
 CORE_XCUITESTS: list[str] = SMOKE_XCUITESTS + [
     "testChatMoreMenuTapsSurviveLiveUpdates",
     "testQueuedMessagesInlineBubblesAndSendNowOrder",
@@ -146,7 +148,7 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
 
 
 def _core_impact(domain: str, reason: str, extra_xcuitests: list[str], screens: list[str]) -> dict[str, Any]:
-    res = _empty_impact(domain, f"{reason} (core tests, the full suite follows within a day)")
+    res = _empty_impact(domain, f"{reason} (core tests, the full suite runs before a submission)")
     res["gate1_swift_data_tests"] = True
     res["gate2_live_rpc"] = True
     res["gate2_v233"] = True
@@ -259,7 +261,6 @@ def classify_file(path: str) -> dict[str, Any]:
         ".github/workflows/batch-e2e.yml",
         ".github/workflows/watchos-e2e.yml",
         ".github/workflows/ios-duo-e2e.yml",
-        ".github/workflows/ios-kmp-cache.yml",
         ".github/workflows/macos-queue.yml",
         ".github/workflows/history-guard.yml",
         ".github/workflows/ios-appstore-ops.yml",
@@ -467,7 +468,7 @@ def classify_file(path: str) -> dict[str, Any]:
             res["gate1_swift_data_tests"] = True
             res["gate2_v233"] = True
             res["gate3_ios_build"] = True
-            res["xcuitests"] = ["testAutomationsCreateWithPromptDraftFlow"]
+            res["xcuitests"] = ["testAutomationsCreateWithPromptDraftFlow", "testAutomationNewAndEditPagesSaveToTheHost"]
             res["esdd_stages"] = [1, 3]
             res["esdd_tcs"] = ["TC-06", "TC-09"]
             return res
@@ -580,6 +581,7 @@ def classify_file(path: str) -> dict[str, Any]:
             res["xcuitests"] = [
                 "testSidebarProjectCollapseAndConversationNavigationBack",
                 "testAutomationsCreateWithPromptDraftFlow",
+                "testAutomationNewAndEditPagesSaveToTheHost",
             ]
             res["simulator_screens"] = ["UE05_CREATE_PROJECT", "UE06_AUTOMATIONS"]
             res["esdd_stages"] = [1, 2, 3, 4]
@@ -721,7 +723,7 @@ def classify_file(path: str) -> dict[str, Any]:
     if norm.startswith("apps/ios/App/ViewControllers/Automations/"):
         res = _empty_impact("ui-automations", "Automations view (UE06) changed")
         res["gate3_ios_build"] = True
-        res["xcuitests"] = ["testAutomationsCreateWithPromptDraftFlow"]
+        res["xcuitests"] = ["testAutomationsCreateWithPromptDraftFlow", "testAutomationNewAndEditPagesSaveToTheHost"]
         res["simulator_screens"] = ["UE06_AUTOMATIONS"]
         res["esdd_stages"] = [1, 3, 4]
         res["esdd_tcs"] = ["TC-06"]
@@ -752,6 +754,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
             "testDemoChatOpensWithApprovalButtonsUncovered",
+            "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
             "testCodeInSentencesStaysInsideTheMargins",
@@ -1100,14 +1103,15 @@ def build_verification_plan(
     title_or_commit: str = "",
     version_bump_detected: bool = False,
     diff_unavailable: bool = False,
-    ios_core: bool = False,
+    batch: bool = False,
     changed_uitests: list[str] | None = None,
 ) -> dict[str, Any]:
     """Computes the complete, auditable E2E verification plan.
 
-    `ios_core` adds the core UI tests whatever the files select (batches after a merge, where shared/
-    reaches the iPhone app too). `changed_uitests` are the tests that changes in tests/ios-ui/ reach;
-    without it, such a change selects all of them.
+    `batch` is a run on main after a merge. The whole suite runs before a submission, so files that
+    would ask for it get the core UI tests here, and so does shared/, which runs inside the iPhone app.
+    `changed_uitests` are the tests that changes in tests/ios-ui/ reach; without it, such a change
+    selects all of them.
     """
     clean_files = sorted({f.strip().replace("\\", "/") for f in changed_files if f and f.strip()})
     fm = (force_mode or "auto").strip().lower()
@@ -1153,6 +1157,8 @@ def build_verification_plan(
     run_watchos_sim = False
     android_unit_and_roborazzi = False
     android_emulator_e2e = False
+    shared_code = False
+    core_needed = False
 
     def _impacts_compat_guardrails(norm_path: str) -> bool:
         data_prefixes = (
@@ -1180,10 +1186,14 @@ def build_verification_plan(
             imp["reason"] = f"XCUITest suite changed ({len(changed_uitests)} XCUITest case(s) reached)"
         file_impacts.append({"file": fpath, "domain": imp["domain"], "reason": imp["reason"], "escalateFull": imp["escalate_full"]})
         domains.add(imp["domain"])
-        if imp["escalate_full"]:
+        if batch and imp["escalate_full"]:
+            core_needed = True
+        elif imp["escalate_full"]:
             escalation_reasons.append(f"{fpath}: {imp['reason']}")
             if mode == "scoped":
                 mode = "full"
+        # The domain also holds kmp-verify.yml, which builds nothing into the apps.
+        shared_code = shared_code or (imp["domain"].startswith("kmp-") and imp["android_unit_and_roborazzi"])
         if _impacts_compat_guardrails(fpath):
             gate0_compat_guardrails = True
         gate1 = gate1 or imp["gate1_swift_data_tests"]
@@ -1201,11 +1211,13 @@ def build_verification_plan(
         android_unit_and_roborazzi = android_unit_and_roborazzi or imp["android_unit_and_roborazzi"]
         android_emulator_e2e = android_emulator_e2e or imp["android_emulator_e2e"]
 
-    if ios_core:
-        gate1 = True
+    if batch and (shared_code or core_needed):
         gate3_ios_build = True
         run_live_app_rpc = True
         xcuitests.update(CORE_XCUITESTS)
+    if batch and (gate1 or gate3_ios_build):
+        # No PR compiled this yet, so whatever touches iOS gets the Swift tests and the app build.
+        gate1 = gate3_ios_build = True
 
     if mode in ("release", "full"):
         gate0_compat_guardrails = True
@@ -1236,20 +1248,18 @@ def build_verification_plan(
         android_unit_and_roborazzi = True
         android_emulator_e2e = True
 
-    run_ios_device_build = gate3_ios_build
+    run_ios_device_build = gate3_ios_build and not (batch and mode == "scoped")
     android_release_and_visual = android_unit_and_roborazzi
     run_kmp_ios_xcframework = is_release or fm == "full"
 
-    # PR Fast Lane: compile + unit/JVM-Compose tests + static guardrails only.
-    # Heavy Simulator XCUITests, KVM Emulator E2E, R8 Release/Roborazzi, WatchOS Sim,
-    # iphoneos secondary build, and Chrome ESDD are consolidated into adaptive Batch E2E
-    # and mandatory Release Full E2E unless explicitly opted in via release/full-e2e markers.
+    # PR Fast Lane: what Linux can check. macOS runners are scarce, so the iOS build, Swift tests and
+    # simulator tests run on `main` after the merge (batch-e2e.yml). The `ui-smoke` label brings the
+    # build and a few UI tests to the PR; release/full-e2e markers bring everything.
     effective_pr_fast = bool(pr_fast and not is_release and fm not in ("full", "release"))
     if effective_pr_fast:
         mode = "pr-fast"
-        if gate3_ios_build or run_watchos_sim:
-            # Ensure every iOS/Watch PR runs both Swift 6 AntigravityData XCTests and pure xcodebuild compile
-            gate1 = True
+        gate1 = False
+        gate3_ios_build = False
         ordered_xcuitests = []
         run_live_app_rpc = False
         ordered_sim_screens = []
@@ -1263,7 +1273,6 @@ def build_verification_plan(
         android_emulator_e2e = False
         run_kmp_ios_xcframework = False
         if ui_smoke:
-            # Opted in: run the XCUITest smoke subset instead of compile-only.
             gate1 = True
             gate3_ios_build = True
             ordered_xcuitests = list(SMOKE_XCUITESTS)
@@ -1274,7 +1283,7 @@ def build_verification_plan(
     if not gate3_ios_build:
         ios_simulator_mode = "skip"
     elif effective_pr_fast:
-        ios_simulator_mode = "scoped" if ordered_xcuitests else "build-only"
+        ios_simulator_mode = "scoped"
     elif mode in ("release", "full"):
         ios_simulator_mode = "full"
     elif not ordered_xcuitests and not run_live_app_rpc and not ordered_sim_screens:
@@ -1312,6 +1321,7 @@ def build_verification_plan(
             "androidUnitAndRoborazzi": android_unit_and_roborazzi,
             "androidReleaseAndVisual": android_release_and_visual,
             "androidEmulatorE2E": android_emulator_e2e,
+            "runKmpIosTests": shared_code or is_release or fm == "full",
             "runKmpIosXcframework": run_kmp_ios_xcframework,
             "runKmpFullRelease": is_release,
         },
@@ -1342,12 +1352,13 @@ def render_markdown_summary(plan: dict[str, Any]) -> str:
     if is_release:
         badge = "🚀 FULL RELEASE E2E (Mandatory 100% Verification)"
     elif mode == "pr-fast":
-        badge = "⚡ PR FAST GATE (Compile + Unit/JVM Tests + Static Guardrails; Heavy E2E Batched)"
+        badge = "⚡ PR CHECKS (Linux only; iOS is built and tested on main after the merge)"
     elif mode == "full":
         badge = "🛡️ FULL E2E (Core/Global Blast Radius Escalation)"
     else:
         badge = "🎯 IMPACT-SCOPED E2E (Unaffected Cases Skipped)"
 
+    ios_later = "On main after the merge" if plan.get("prFast") else ""
     lines = [
         f"## E2E Verification Plan — {badge}",
         "",
@@ -1373,10 +1384,10 @@ def render_markdown_summary(plan: dict[str, Any]) -> str:
             "| :--- | :--- | :--- |",
             f"| `[Gate 0]` Script Syntax & Doc-Sync Self-Test | ✅ RUN | Always runs (~1s on Ubuntu) |",
             f"| `[Gate 0c]` Static Compatibility Guardrails | {'✅ RUN' if gates.get('gate0CompatGuardrails') else '⏭️ SKIP'} | {'Protocol/Models/Store/Bridge impacted or full' if gates.get('gate0CompatGuardrails') else 'Protocol/Models/Store/Bridge untouched'} |",
-            f"| `[Gate 1]` Swift 6 `AntigravityData` XCTests | {'✅ RUN' if gates['gate1SwiftDataTests'] else '⏭️ SKIP'} | {'apps/ios/Packages/AntigravityData impacted or full' if gates['gate1SwiftDataTests'] else 'apps/ios/Packages/AntigravityData untouched'} |",
+            f"| `[Gate 1]` Swift 6 `AntigravityData` XCTests | {'✅ RUN' if gates['gate1SwiftDataTests'] else '⏭️ SKIP'} | {'apps/ios/Packages/AntigravityData impacted or full' if gates['gate1SwiftDataTests'] else (ios_later or 'apps/ios/Packages/AntigravityData untouched')} |",
             f"| `[Gate 2]` Live Connect-RPC + v2.33 Capabilities + Compat Matrix | {'✅ RUN' if (gates['gate2LiveRPC'] or gates['gate2V233Capabilities']) else '⏭️ SKIP'} | LiveRPC/Matrix=`{gates['gate2LiveRPC']}`, v2.33=`{gates['gate2V233Capabilities']}` |",
-            f"| `[Gate 3]` Xcode iOS Build (`PocketIon.app`) | {'✅ RUN' if gates['gate3IOSBuild'] else '⏭️ SKIP'} | Mode=`{gates['iosSimulatorMode']}` |",
-            f"| `[Gate 3d]` iOS Device Build (`iphoneos arm64`) | {'✅ RUN' if gates.get('runIOSDeviceBuild') else '⏭️ SKIP'} | {'Full/Release/Scoped iOS check' if gates.get('runIOSDeviceBuild') else 'Deferred to Adaptive Batch E2E / Release'} |",
+            f"| `[Gate 3]` Xcode iOS Build (`PocketIon.app`) | {'✅ RUN' if gates['gate3IOSBuild'] else '⏭️ SKIP'} | {ios_later if ios_later and not gates['gate3IOSBuild'] else f"Mode=`{gates['iosSimulatorMode']}`"} |",
+            f"| `[Gate 3d]` iOS Device Build (`iphoneos arm64`) | {'✅ RUN' if gates.get('runIOSDeviceBuild') else '⏭️ SKIP'} | {'Full/Release/Scoped iOS check' if gates.get('runIOSDeviceBuild') else 'Release only'} |",
             f"| `[Gate 3c]` Apple Watch Simulator (`PocketIonWatch.app`, W01–W08) | {'✅ RUN' if gates.get('runWatchOSSim') else '⏭️ SKIP'} | {'Watch app/bridge/specs impacted or full' if gates.get('runWatchOSSim') else 'Deferred to Batch E2E / unaffected'} |",
             f"| `[Gate 3b]` Real Simulator XCUITests | {'✅ RUN (' + str(len(plan['xcuitests'])) + '/' + str(len(ALL_XCUITESTS)) + ')' if plan['xcuitests'] else '⏭️ SKIP (0/' + str(len(ALL_XCUITESTS)) + ')'} | {', '.join(f'`{t}`' for t in plan['xcuitests']) or ('Deferred to Adaptive Batch E2E / Release' if plan.get('prFast') else 'None impacted')} |",
             f"| `[Gate 4]` Live Simulator App Connect-RPC Handshake | {'✅ RUN' if gates['runLiveAppRPC'] else '⏭️ SKIP'} | {'Connection/RPC impacted or full' if gates['runLiveAppRPC'] else ('Deferred to Adaptive Batch E2E / Release' if plan.get('prFast') else 'Unaffected')} |",
@@ -1384,7 +1395,7 @@ def render_markdown_summary(plan: dict[str, Any]) -> str:
             f"| `[Android A1]` Debug Build + Lint + JVM Unit & Compose E2E | {'✅ RUN' if gates['androidUnitAndRoborazzi'] else '⏭️ SKIP'} | {'apps/android, specs/android, shared/KMP impacted or release' if gates['androidUnitAndRoborazzi'] else 'Android unaffected'} |",
             f"| `[Android A1b]` R8 Release APK/AAB + 16KB + Roborazzi Visual Compare | {'✅ RUN' if gates.get('androidReleaseAndVisual') else '⏭️ SKIP'} | {'Full/Release/Batch E2E' if gates.get('androidReleaseAndVisual') else 'Deferred to Adaptive Batch E2E / Release'} |",
             f"| `[Android A2]` KVM Emulator Instrumented E2E (`connectedDebugAndroidTest`) | {'✅ RUN' if gates['androidEmulatorE2E'] else '⏭️ SKIP'} | {'Full/Release/Batch E2E' if gates['androidEmulatorE2E'] else 'Deferred to Adaptive Batch E2E / Release'} |",
-            f"| `[KMP iOS]` KMP iOS Simulator Tests + XCFramework | {'✅ RUN' if (gates.get('runKmpIosXcframework') or gates['runKmpFullRelease']) else '⏭️ SKIP'} | {'Release/Full E2E' if (gates.get('runKmpIosXcframework') or gates['runKmpFullRelease']) else 'JVM runs on PR; iOS Simulator tests consolidated in Batch E2E'} |",
+            f"| `[KMP iOS]` KMP iOS Simulator Tests + XCFramework | {'✅ RUN' if (gates.get('runKmpIosXcframework') or gates['runKmpFullRelease']) else '⏭️ SKIP'} | {'Release/Full E2E' if (gates.get('runKmpIosXcframework') or gates['runKmpFullRelease']) else 'JVM runs on the PR, the iOS Simulator tests on main after the merge'} |",
             "",
         ]
     )
@@ -1427,6 +1438,11 @@ def _git_diff_files(repo_root: Path, base_ref: str, head_ref: str) -> list[str] 
             return [line.strip() for line in out.splitlines() if line.strip()]
         except Exception:
             return None
+
+
+def _merge_base(repo_root: Path, first: str, second: str) -> str | None:
+    result = subprocess.run(["git", "merge-base", first, second], cwd=repo_root, capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 def _git_working_tree_files(repo_root: Path) -> list[str]:
@@ -1491,7 +1507,10 @@ def _read_github_context(repo_root: Path) -> dict[str, Any]:
     elif event_name == "workflow_dispatch":
         inputs = payload.get("inputs") or {}
         title_or_commit = f"workflow_dispatch({inputs.get('verification_mode', 'full')})"
-        diff_base = "HEAD~1"
+        # The whole branch, not its last commit. On main itself there is only the last commit to look at.
+        diff_base = _merge_base(repo_root, "origin/main", "HEAD")
+        if diff_base in (None, _merge_base(repo_root, "HEAD", "HEAD")):
+            diff_base = "HEAD~1"
 
     if not title_or_commit:
         try:
@@ -1607,7 +1626,7 @@ def run_self_tests() -> None:
     assert p5["gates"]["gate1SwiftDataTests"] is False
     assert p5["gates"]["gate2LiveRPC"] is False
     assert p5["gates"]["iosSimulatorMode"] == "scoped"
-    assert p5["xcuitests"] == ["testAutomationsCreateWithPromptDraftFlow"]
+    assert p5["xcuitests"] == ["testAutomationsCreateWithPromptDraftFlow", "testAutomationNewAndEditPagesSaveToTheHost"]
     assert p5["simulatorScreens"] == ["UE06_AUTOMATIONS"]
     assert p5["gates"]["runLiveAppRPC"] is False
     assert p5["esdd"]["testCases"] == ["TC-06"]
@@ -1697,6 +1716,7 @@ def run_self_tests() -> None:
     assert p10["mode"] == "scoped"
     assert p10["xcuitests"] == [
         "testAutomationsCreateWithPromptDraftFlow",
+        "testAutomationNewAndEditPagesSaveToTheHost",
     ]
     assert p10["simulatorScreens"] == ["UE05_CREATE_PROJECT", "UE06_AUTOMATIONS"]
 
@@ -1727,10 +1747,28 @@ def run_self_tests() -> None:
     named = [t for _, _, extra in APP_CORE_PATTERNS for t in extra] + [t for _, tests in STORE_EXTRA_XCUITESTS for t in tests]
     assert set(named) <= set(ALL_XCUITESTS), "A core rule names a UI test that doesn't exist"
 
-    # 11c. ios_core: shared/ reaches the iPhone app, so a batch runs the core tests for it
-    p11c = build_verification_plan(changed_files=["shared/core-domain/src/commonMain/kotlin/Store.kt"], ios_core=True)
-    assert p11c["mode"] == "scoped" and set(p11c["xcuitests"]) == set(CORE_XCUITESTS)
-    assert p11c["gates"]["iosSimulatorMode"] == "scoped" and p11c["gates"]["gate1SwiftDataTests"]
+    # 11c. A batch on main: shared/ and the files that ask for the whole suite elsewhere get the core tests
+    shared_file = "shared/core-domain/src/commonMain/kotlin/Store.kt"
+    for path in (shared_file, "project.yml", "apps/ios/App/NewExperimental/FutureFeature.swift"):
+        plan = build_verification_plan(changed_files=[path], batch=True)
+        assert plan["mode"] == "scoped" and set(plan["xcuitests"]) == set(CORE_XCUITESTS), path
+        assert plan["gates"]["gate1SwiftDataTests"] and plan["gates"]["iosSimulatorMode"] == "scoped", path
+        assert plan["gates"]["runIOSDeviceBuild"] is False and plan["gates"]["runWatchOSSim"] is False, path
+        assert plan["gates"]["runKmpIosTests"] is (path == shared_file), path
+    # ... other iOS files their own tests, or only the build ...
+    plan = build_verification_plan(
+        changed_files=["apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift"], batch=True
+    )
+    assert plan["xcuitests"] == [
+        "testAutomationsCreateWithPromptDraftFlow",
+        "testAutomationNewAndEditPagesSaveToTheHost",
+    ] and plan["gates"]["gate1SwiftDataTests"]
+    plan = build_verification_plan(changed_files=["apps/ios/Extensions/Share/ShareViewController.swift"], batch=True)
+    assert plan["xcuitests"] == [] and plan["gates"]["iosSimulatorMode"] == "build-only"
+    # ... and everything else no macOS runner
+    for path in ("apps/android/app/src/main/kotlin/MainActivity.kt", ".github/workflows/kmp-verify.yml"):
+        plan = build_verification_plan(changed_files=[path], batch=True)
+        assert not plan["gates"]["needsMacOS"] and not plan["gates"]["runKmpIosTests"], path
 
     # 11d. A change in the UI test suite selects the tests it reaches: its own test, or every user of a helper
     first, second, third = ALL_XCUITESTS[:3]
@@ -1872,7 +1910,7 @@ def run_self_tests() -> None:
     assert p18["gates"]["runWatchOSSim"] is True
     assert p18["gates"]["iosSimulatorMode"] == "build-only"
 
-    # 19. PR Fast Lane: iOS + Android + shared change -> Swift tests + pure iOS compile (build-only) + Android debug/unit, ZERO simulator/emulator/R8/Chrome
+    # 19. PR Fast Lane: iOS + Android + shared change -> Android debug/unit on Linux, ZERO macOS/emulator/R8/Chrome
     p19 = build_verification_plan(
         changed_files=[
             "apps/ios/App/Navigation/AntigravityShellController.swift",
@@ -1882,10 +1920,10 @@ def run_self_tests() -> None:
         pr_fast=True,
     )
     assert p19["mode"] == "pr-fast" and p19["prFast"] is True and not p19["isRelease"]
-    assert p19["gates"]["needsMacOS"] is True
-    assert p19["gates"]["gate1SwiftDataTests"] is True
-    assert p19["gates"]["gate3IOSBuild"] is True
-    assert p19["gates"]["iosSimulatorMode"] == "build-only"
+    assert p19["gates"]["needsMacOS"] is False
+    assert p19["gates"]["gate1SwiftDataTests"] is False
+    assert p19["gates"]["gate3IOSBuild"] is False
+    assert p19["gates"]["iosSimulatorMode"] == "skip"
     assert p19["gates"]["runIOSDeviceBuild"] is False
     assert p19["gates"]["runWatchOSSim"] is False
     assert p19["gates"]["runLiveAppRPC"] is False
@@ -1920,11 +1958,10 @@ def run_self_tests() -> None:
     assert p21["mode"] == "scoped" and not p21["isRelease"]
     assert p21["gates"]["iosSimulatorMode"] == "scoped"
 
-    # 22. Dedicated iPhone Duo / release / history-guard workflow YAML edits never hijack macOS runner slots
+    # 22. Workflow and helper script edits never take a macOS runner, not on main either
     p22 = build_verification_plan(
         changed_files=[
             ".github/workflows/ios-duo-e2e.yml",
-            ".github/workflows/ios-kmp-cache.yml",
             ".github/workflows/macos-queue.yml",
             ".github/workflows/not-listed-or-deleted.yml",
             ".github/workflows/history-guard.yml",
@@ -1935,25 +1972,23 @@ def run_self_tests() -> None:
             "scripts/xcode_cloud.py",
             "scripts/macos_queue.py",
         ],
-        pr_fast=True,
+        batch=True,
     )
     assert not p22["gates"]["needsMacOS"]
     assert p22["gates"]["iosSimulatorMode"] == "skip"
 
-    # 23. A CI Xcode toolchain switch must prove the app still compiles (PR fast: Swift tests + build-only)
-    p23 = build_verification_plan(changed_files=["scripts/select-xcode.sh"], pr_fast=True)
-    assert p23["gates"]["needsMacOS"]
-    assert p23["gates"]["gate1SwiftDataTests"]
-    assert p23["gates"]["iosSimulatorMode"] == "build-only"
+    # 23. A CI Xcode toolchain switch must prove on main that the app still compiles
+    p23 = build_verification_plan(changed_files=["scripts/select-xcode.sh"], batch=True)
+    assert p23["gates"]["needsMacOS"] and p23["gates"]["gate3IOSBuild"]
 
-    # 24. A PR labelled `ui-smoke` on the fast lane runs the XCUITest smoke subset (scoped), nothing else heavy
+    # 24. The `ui-smoke` label brings the iOS build and the XCUITest smoke subset to the PR, nothing else heavy
     p24 = build_verification_plan(
         changed_files=["apps/ios/App/Views/Chat/ChatView.swift"],
         pr_fast=True,
         ui_smoke=True,
     )
     assert p24["mode"] == "pr-fast" and p24["uiSmoke"] is True
-    assert p24["gates"]["iosSimulatorMode"] == "scoped"
+    assert p24["gates"]["iosSimulatorMode"] == "scoped" and p24["gates"]["gate1SwiftDataTests"]
     assert p24["xcuitests"] == SMOKE_XCUITESTS
     assert set(SMOKE_XCUITESTS) <= set(ALL_XCUITESTS)
     assert p24["gates"]["runIOSDeviceBuild"] is False and p24["gates"]["runLiveAppRPC"] is False
@@ -1968,7 +2003,7 @@ def run_self_tests() -> None:
     }
     p25 = build_verification_plan(**bump, title_or_commit="chore(release): set the app version to 1.2.3")
     assert p25["mode"] == "pr-fast" and not p25["isRelease"]
-    assert p25["gates"]["gate1SwiftDataTests"] and p25["gates"]["iosSimulatorMode"] == "build-only"
+    assert not p25["gates"]["needsMacOS"]
     assert p25["gates"]["needsAndroid"] and not p25["gates"]["androidEmulatorE2E"]
     assert not p25["gates"]["runWatchOSSim"] and not p25["gates"]["runKmpIosXcframework"]
     for marker in (
@@ -1992,7 +2027,7 @@ def main() -> int:
         "--pr-fast",
         action="store_true",
         default=os.environ.get("ANTIGRAVITY_PR_FAST", "").strip().lower() in ("1", "true", "yes"),
-        help="PR Fast Lane: compile + unit/JVM tests + static guardrails only (defers heavy simulators/R8/Chrome E2E unless release/full-e2e triggered)",
+        help="PR Fast Lane: Linux checks only (iOS build, simulators, R8 and Chrome E2E wait for the batch on main unless a release/full-e2e marker asks for them)",
     )
     parser.add_argument(
         "--ui-smoke",

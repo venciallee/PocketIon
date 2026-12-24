@@ -709,7 +709,7 @@ extension AntigravitySessionStore {
                 hostname: summary.originHostName ?? ""
             )?.uuid ?? effectiveHost
             if let kmpState = kmpDisplayStatusByHost[resolvedKey] ?? kmpDisplayStatusByHost[effectiveHost] {
-                return kmpState == .stale || kmpState == .degraded
+                return kmpState == .stale || kmpState == .degraded || kmpState == .reconnecting
             }
             if isSummaryStreamHealthy && now.timeIntervalSince(lastBackendActivityAt) <= 30.0 {
                 return false

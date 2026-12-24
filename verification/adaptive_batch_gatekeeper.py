@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Adaptive Batch E2E Gatekeeper (`verification/adaptive_batch_gatekeeper.py`).
 
-Decides whether scheduled Batch E2E on `main` should execute based on:
-  1. Volume of unverified runtime/code MRs merged since the last green E2E SHA.
-  2. Elapsed time since the oldest unverified code MR (freshness SLA).
-  3. Zero-waste guards: skips when 0 code MRs changed (e.g., idle or pure docs),
-     or when `HEAD` already failed and awaits a fix commit.
-  4. What runs: the UI tests the merged files select plus the core tests. Once a day, when main has
-     changed since the last green full run, the whole suite runs instead (`fullRun`).
-  5. Mandatory full override on releases (`release/**`, tags `v*`/`release-*`,
-     GitHub `release` events, or manual `workflow_dispatch`).
+PRs use no macOS runner, so `main` is where iOS is built and tested. Every merge asks for a batch; while
+one runs, `batch-e2e.yml` keeps only the newest request, so the merges in between share the next run.
+Decides:
+  1. Whether to run: not without a code change since the last green run, and not again after a red run
+     until new code arrives.
+  2. What runs: only the lanes and UI tests that the changes since the last green run need.
+  3. The whole suite: on releases (`release/**`, tags `v*`/`release-*`, GitHub `release` events, or
+     `workflow_dispatch` with mode=release), and when `main` has no green run to compare with.
 
 Emits a standard `e2e_impact_planner`-compatible JSON plan (`--plan-out`), a human-readable
 batch summary Markdown (`--summary-out`), and GitHub Actions outputs (`--github-output`).
@@ -21,7 +20,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -131,15 +129,10 @@ def evaluate_batch_decision(
     last_failed_sha: str,
     baseline_reachable: bool,
     commits: list[BatchCommit],
-    now_epoch: int,
-    event_name: str = "schedule",
+    event_name: str = "push",
     ref: str = "refs/heads/main",
     dispatch_mode: str = "adaptive",
-    burst_mr_threshold: int = 6,
-    medium_mr_threshold: int = 3,
-    medium_age_hours: float = 6.0,
-    low_age_hours: float = 20.0,
-    full_due: bool = False,
+    code_since_failure: bool = True,
     changed_uitests: list[str] | None = None,
 ) -> dict[str, Any]:
     """Pure decision engine for Adaptive Batch E2E & Release Full E2E."""
@@ -162,15 +155,6 @@ def evaluate_batch_decision(
     code_commit_count = len(code_commits)
     total_commit_count = len(commits)
 
-    oldest_code_ts = min((c.timestamp for c in code_commits), default=0)
-    oldest_code_age_hours = (
-        max(0.0, (now_epoch - oldest_code_ts) / 3600.0) if oldest_code_ts > 0 else 0.0
-    )
-
-    should_run = False
-    trigger_tier = "skip"
-    reason = ""
-
     if is_release:
         should_run = True
         trigger_tier = "release"
@@ -179,59 +163,27 @@ def evaluate_batch_decision(
         should_run = True
         trigger_tier = "manual-batch"
         reason = "Manual Batch E2E requested via workflow_dispatch (mode=batch)"
-    elif last_failed_sha and head_sha and last_failed_sha == head_sha:
+    elif baseline_reachable and code_commit_count == 0:
+        should_run = False
+        trigger_tier = "skip-no-code-changes"
+        reason = f"No code change among the {total_commit_count} commit(s) since the last green run ({last_green_sha[:8]})"
+    elif last_failed_sha and (last_failed_sha == head_sha or not code_since_failure):
         should_run = False
         trigger_tier = "skip-awaiting-fix"
-        reason = f"HEAD ({head_sha[:8]}) already failed Batch E2E and is tracked in regression issue; waiting for fix commit"
+        reason = f"{last_failed_sha[:8]} failed, is tracked in the regression issue, and no code changed since"
     elif not baseline_reachable:
         should_run = True
         trigger_tier = "initial-baseline"
         reason = "No reachable prior green Batch E2E baseline on main — running initial full baseline"
-    elif full_due:
-        should_run = True
-        trigger_tier = "daily-full"
-        reason = "main has changed since the last green full E2E, which is missing or about a day old"
-    elif code_commit_count == 0:
-        should_run = False
-        trigger_tier = "skip-no-code-changes"
-        if total_commit_count == 0:
-            reason = f"No new commits on main since last green E2E ({last_green_sha[:8]})"
-        else:
-            reason = f"{total_commit_count} commit(s) since {last_green_sha[:8]} are docs/CI-only (0 runtime code MRs)"
-    elif code_commit_count >= burst_mr_threshold:
-        should_run = True
-        trigger_tier = "burst"
-        reason = (
-            f"High-velocity burst threshold reached ({code_commit_count} >= {burst_mr_threshold} "
-            f"unverified code MRs since {last_green_sha[:8]})"
-        )
-    elif code_commit_count >= medium_mr_threshold and oldest_code_age_hours >= medium_age_hours:
-        should_run = True
-        trigger_tier = "medium"
-        reason = (
-            f"Medium batch threshold reached ({code_commit_count} >= {medium_mr_threshold} code MRs, "
-            f"oldest {oldest_code_age_hours:.1f}h >= {medium_age_hours:.1f}h)"
-        )
-    elif oldest_code_age_hours >= low_age_hours:
-        should_run = True
-        trigger_tier = "daily-sla"
-        reason = (
-            f"Daily freshness SLA reached ({code_commit_count} code MR(s), "
-            f"oldest {oldest_code_age_hours:.1f}h >= {low_age_hours:.1f}h)"
-        )
     else:
-        should_run = False
-        trigger_tier = "defer-batching"
-        reason = (
-            f"Deferring to batch more MRs ({code_commit_count}/{burst_mr_threshold} code MR(s), "
-            f"oldest {oldest_code_age_hours:.1f}h; next trigger at >={burst_mr_threshold} MRs, "
-            f">={medium_mr_threshold} MRs after {medium_age_hours:.0f}h, or {low_age_hours:.0f}h SLA)"
-        )
+        should_run = True
+        trigger_tier = "batch"
+        reason = f"{code_commit_count} code MR(s) since the last green run ({last_green_sha[:8]})"
 
     # Build the concrete multi-platform E2E plan when running.
     full_run = (
         is_release
-        or trigger_tier in ("initial-baseline", "daily-full")
+        or trigger_tier == "initial-baseline"
         or (force_batch and not all_changed_files)
     )
     if full_run:
@@ -247,40 +199,17 @@ def evaluate_batch_decision(
         run_watchos_sim = True
         run_esdd_full = True
     elif should_run:
-        # Union across all MRs in the batch: the lanes of the touched platforms, and on the iPhone the
-        # UI tests the files select plus the core tests. The daily full run catches what this misses.
-        scoped = planner.build_verification_plan(changed_files=all_changed_files, force_mode="auto")
-        touches_shared_or_gradle = any(
-            f.startswith(("shared/", "gradle/"))
-            or f in {"settings.gradle.kts", "build.gradle.kts", "gradle.properties"}
-            for f in all_changed_files
+        # Union across all MRs in the batch, also those of a red run before it.
+        e2e_plan = planner.build_verification_plan(
+            changed_files=all_changed_files,
+            batch=True,
+            changed_uitests=changed_uitests,
         )
-        touches_ios_or_watch = (
-            scoped["gates"]["needsMacOS"]
-            or touches_shared_or_gradle
-            or any(f.startswith(("apps/ios/", "tests/ios-ui/", "tests/watchos-ui/", "specs/watch/")) or f == "project.yml" for f in all_changed_files)
-        )
-        touches_watch = scoped["gates"]["runWatchOSSim"] or any(
-            f.startswith(("apps/ios/Watch/", "apps/ios/WatchWidgets/", "tests/watchos-ui/", "specs/watch/"))
-            for f in all_changed_files
-        )
-        touches_android = scoped["gates"]["needsAndroid"] or touches_shared_or_gradle
-
-        run_ios_e2e = bool(touches_ios_or_watch)
-        run_android_e2e = bool(touches_android)
-        run_kmp_ios_tests = bool(touches_shared_or_gradle)
-        run_watchos_sim = bool(touches_watch)
+        run_ios_e2e = e2e_plan["gates"]["needsMacOS"]
+        run_android_e2e = e2e_plan["gates"]["needsAndroid"]
+        run_kmp_ios_tests = e2e_plan["gates"]["runKmpIosTests"]
+        run_watchos_sim = e2e_plan["gates"]["runWatchOSSim"]
         run_esdd_full = True
-
-        if run_ios_e2e:
-            e2e_plan = planner.build_verification_plan(
-                changed_files=all_changed_files,
-                ios_core=True,
-                changed_uitests=changed_uitests,
-            )
-            e2e_plan["gates"]["runWatchOSSim"] = run_watchos_sim
-        else:
-            e2e_plan = scoped
     else:
         e2e_plan = planner.build_verification_plan(changed_files=[], force_mode="auto")
         run_ios_e2e = False
@@ -300,7 +229,6 @@ def evaluate_batch_decision(
         "lastFailedSha": last_failed_sha,
         "totalCommitCount": total_commit_count,
         "codeCommitCount": code_commit_count,
-        "oldestCodeAgeHours": round(oldest_code_age_hours, 2),
         "lanes": {
             "runIosE2e": run_ios_e2e,
             "runAndroidE2e": run_android_e2e,
@@ -323,19 +251,6 @@ def evaluate_batch_decision(
     }
 
 
-def is_full_run_due(
-    *,
-    last_full_green_epoch: int,
-    code_changed_since_full: bool,
-    now_epoch: int,
-    max_age_hours: float = 20.0,
-) -> bool:
-    """True when the whole suite must run again: never green, or about a day old with new code since."""
-    if last_full_green_epoch <= 0:
-        return True
-    return code_changed_since_full and now_epoch - last_full_green_epoch >= max_age_hours * 3600
-
-
 def render_batch_summary(decision: dict[str, Any]) -> str:
     icon = "🚀" if decision["isRelease"] else ("✅" if decision["shouldRun"] else "⏭️")
     verdict = "RUN" if decision["shouldRun"] else "SKIP / DEFER"
@@ -347,7 +262,7 @@ def render_batch_summary(decision: dict[str, Any]) -> str:
         "",
         f"- **Reason**: {decision['reason']}",
         f"- **HEAD**: `{decision['headSha'][:8]}` | **Last Green E2E**: `{base_label}`",
-        f"- **Unverified Commits Since Last Green**: `{decision['codeCommitCount']}` runtime code MR(s) (`{decision['totalCommitCount']}` total), oldest code MR age `{decision['oldestCodeAgeHours']}h`",
+        f"- **Unverified Commits Since Last Green**: `{decision['codeCommitCount']}` runtime code MR(s) (`{decision['totalCommitCount']}` total)",
         "",
     ]
 
@@ -360,7 +275,7 @@ def render_batch_summary(decision: dict[str, Any]) -> str:
                 "| Lane | Action |",
                 "| :--- | :--- |",
                 f"| Fast Gates + KMP JVM + Full ESDD Headless | ✅ RUN |",
-                f"| iOS Simulator XCUITest ({ui_tests}) + Live RPC + `iphoneos` Build | {'✅ RUN' if lanes['runIosE2e'] else '⏭️ SKIP (iOS untouched)'} |",
+                f"| iOS Simulator XCUITest ({ui_tests}) + Live RPC | {'✅ RUN' if lanes['runIosE2e'] else '⏭️ SKIP (iOS untouched)'} |",
                 f"| KMP iOS Simulator Tests + XCFramework (single macOS runner) | {'✅ RUN' if lanes['runKmpIosTests'] else '⏭️ SKIP (shared/ untouched)'} |",
                 f"| Apple Watch Simulator E2E (W01–W08) | {'✅ RUN' if lanes['runWatchosSim'] else '⏭️ SKIP (Watch untouched)'} |",
                 f"| Android KVM Emulator E2E + R8 Release APK/AAB + 16KB + Roborazzi | {'✅ RUN' if lanes['runAndroidE2e'] else '⏭️ SKIP (Android untouched)'} |",
@@ -409,201 +324,82 @@ def write_github_outputs(path: Path, decision: dict[str, Any]) -> None:
 
 
 def run_self_tests() -> None:
-    now = 1_800_000_000
     base = "a" * 40
     head = "b" * 40
 
-    def mk_commit(idx: int, hours_ago: float, files: list[str], subject: str = "fix: demo") -> BatchCommit:
-        return BatchCommit(
-            sha=f"{idx:040x}",
-            timestamp=int(now - hours_ago * 3600),
-            subject=f"{subject} (#{100 + idx})",
-            files=tuple(files),
+    def mk_commit(idx: int, files: list[str], subject: str = "fix: demo") -> BatchCommit:
+        return BatchCommit(sha=f"{idx:040x}", timestamp=0, subject=f"{subject} (#{100 + idx})", files=tuple(files))
+
+    def batch(*commits: list[str], **kwargs: Any) -> dict[str, Any]:
+        options = {"last_green_sha": base, "last_failed_sha": "", "baseline_reachable": True, **kwargs}
+        return evaluate_batch_decision(
+            head_sha=head, commits=[mk_commit(i, files) for i, files in enumerate(commits, start=1)], **options
         )
 
-    # 1. Zero commits -> skip
-    d1 = evaluate_batch_decision(
-        head_sha=base,
-        last_green_sha=base,
-        last_failed_sha="",
-        baseline_reachable=True,
-        commits=[],
-        now_epoch=now,
-    )
-    assert d1["shouldRun"] is False and d1["triggerTier"] == "skip-no-code-changes"
+    ios = "apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift"
+    android = "apps/android/app/src/main/kotlin/MainActivity.kt"
+    shared = "shared/core-domain/src/commonMain/kotlin/Store.kt"
+    everything = set(planner.ALL_XCUITESTS)
+    core = set(planner.CORE_XCUITESTS)
 
-    # 2. Docs-only commits (even 10 of them!) -> skip
-    docs_commits = [mk_commit(i, 1.0, ["README.md", "AGENTS.md"]) for i in range(1, 11)]
-    d2 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha=base,
-        last_failed_sha="",
-        baseline_reachable=True,
-        commits=docs_commits,
-        now_epoch=now,
-    )
+    # 1-2. Nothing merged, or only docs -> skip
+    assert batch()["triggerTier"] == "skip-no-code-changes" and batch()["shouldRun"] is False
+    d2 = batch(*[["README.md", "AGENTS.md"]] * 10)
     assert d2["shouldRun"] is False and d2["codeCommitCount"] == 0
 
-    # 3. 2 fresh code MRs (2h old) -> defer to accumulate batch
-    d3 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha=base,
-        last_failed_sha="",
-        baseline_reachable=True,
-        commits=[
-            mk_commit(1, 2.0, ["apps/ios/App/Views/Composer/ChatComposerView.swift"]),
-            mk_commit(2, 1.0, ["apps/android/app/src/main/kotlin/MainActivity.kt"]),
-        ],
-        now_epoch=now,
-    )
-    assert d3["shouldRun"] is False and d3["triggerTier"] == "defer-batching"
+    # 3. One merged code change is enough, and it runs only what it needs
+    d3 = batch([ios])
+    assert d3["shouldRun"] and d3["triggerTier"] == "batch" and not d3["fullRun"]
+    assert d3["lanes"]["runIosE2e"] and not d3["lanes"]["runAndroidE2e"]
+    assert not d3["lanes"]["runKmpIosTests"] and not d3["lanes"]["runWatchosSim"]
+    assert d3["e2ePlan"]["xcuitests"] == [
+        "testAutomationsCreateWithPromptDraftFlow",
+        "testAutomationNewAndEditPagesSaveToTheHost",
+    ]
 
-    # 4. Burst: 6 fresh code MRs (only 1h old) -> RUN immediately!
-    d4 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha=base,
-        last_failed_sha="",
-        baseline_reachable=True,
-        commits=[
-            mk_commit(i, 1.0, ["apps/android/app/src/main/kotlin/MainActivity.kt"])
-            for i in range(1, 7)
-        ],
-        now_epoch=now,
-    )
-    assert d4["shouldRun"] is True and d4["triggerTier"] == "burst"
-    assert d4["lanes"]["runAndroidE2e"] is True
-    assert d4["lanes"]["runIosE2e"] is False  # Android-only batch skips macOS!
-    assert d4["lanes"]["runKmpIosTests"] is False
+    # 4. Android only -> no macOS runner
+    d4 = batch([android])
+    assert d4["lanes"]["runAndroidE2e"] and not d4["lanes"]["runIosE2e"] and not d4["lanes"]["runKmpIosTests"]
 
-    # 5. Medium batch: 3 code MRs, oldest 6.5h -> RUN!
-    d5 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha=base,
-        last_failed_sha="",
-        baseline_reachable=True,
-        commits=[
-            mk_commit(1, 6.5, ["shared/core-domain/src/commonMain/kotlin/Store.kt"]),
-            mk_commit(2, 3.0, ["apps/ios/App/Views/Composer/ChatComposerView.swift"]),
-            mk_commit(3, 1.0, ["apps/android/app/src/main/kotlin/MainActivity.kt"]),
-        ],
-        now_epoch=now,
-    )
-    assert d5["shouldRun"] is True and d5["triggerTier"] == "medium"
-    assert d5["lanes"]["runIosE2e"] is True
-    assert d5["lanes"]["runAndroidE2e"] is True
-    assert d5["lanes"]["runKmpIosTests"] is True
-    assert d5["lanes"]["runWatchosSim"] is False
+    # 5. Merges that waited together: the union of what they need; shared/ runs inside the iPhone app
+    d5 = batch([ios], [shared])
+    assert set(d5["e2ePlan"]["xcuitests"]) == core | {
+        "testAutomationsCreateWithPromptDraftFlow",
+        "testAutomationNewAndEditPagesSaveToTheHost",
+    } < everything
+    assert d5["lanes"]["runIosE2e"] and d5["lanes"]["runAndroidE2e"] and d5["lanes"]["runKmpIosTests"]
+    assert batch(["apps/ios/Watch/Views/WatchSessionsListView.swift"])["lanes"]["runWatchosSim"]
 
-    # 6. Low volume (1 code MR) aged 21h -> daily freshness SLA RUN!
-    d6 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha=base,
-        last_failed_sha="",
-        baseline_reachable=True,
-        commits=[mk_commit(1, 21.0, ["apps/ios/App/Views/Composer/ChatComposerView.swift"])],
-        now_epoch=now,
-    )
-    assert d6["shouldRun"] is True and d6["triggerTier"] == "daily-sla"
-    assert d6["lanes"]["runIosE2e"] is True
-    assert d6["lanes"]["runAndroidE2e"] is False
+    # 6. Not even the project file brings the whole suite: that one runs before a submission
+    d6 = batch(["project.yml"])
+    assert set(d6["e2ePlan"]["xcuitests"]) == core and not d6["fullRun"]
 
-    # 7. Already failed on exact same HEAD -> skip scheduled spam until fix arrives
-    d7 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha=base,
-        last_failed_sha=head,
-        baseline_reachable=True,
-        commits=[mk_commit(i, 1.0, ["apps/ios/App/Views/Composer/ChatComposerView.swift"]) for i in range(1, 8)],
-        now_epoch=now,
-    )
-    assert d7["shouldRun"] is False and d7["triggerTier"] == "skip-awaiting-fix"
+    # 7. After a red run -> wait for new code, also when only docs came since
+    assert batch([ios], last_failed_sha=head)["triggerTier"] == "skip-awaiting-fix"
+    assert batch([ios], last_failed_sha="c" * 40, code_since_failure=False)["triggerTier"] == "skip-awaiting-fix"
+    assert batch([ios], last_failed_sha="c" * 40)["shouldRun"]
+    assert batch([ios], last_failed_sha=head, event_name="workflow_dispatch", dispatch_mode="batch")["shouldRun"]
 
-    # 8. Release tag / branch ALWAYS forces 100% full E2E across all platforms even with 0 new commits
+    # 8. A release tag ALWAYS forces 100% full E2E across all platforms, also with 0 new commits
     for release_ref in (
         "refs/tags/v2.5.0",
         "refs/tags/release-2026-12",
         "refs/tags/release-ios-v2.5.0",
         "refs/tags/release-android-v2.5.0",
     ):
-        d8 = evaluate_batch_decision(
-            head_sha=base,
-            last_green_sha=base,
-            last_failed_sha=base,
-            baseline_reachable=True,
-            commits=[],
-            now_epoch=now,
-            event_name="push",
-            ref=release_ref,
-        )
+        d8 = batch(last_failed_sha=head, ref=release_ref)
         assert d8["shouldRun"] is True and d8["isRelease"] is True and d8["triggerTier"] == "release", release_ref
-        assert all(d8["lanes"].values()), release_ref
+        assert all(d8["lanes"].values()) and d8["fullRun"], release_ref
+        assert set(d8["e2ePlan"]["xcuitests"]) == everything, release_ref
 
-    # 9. First-ever baseline (no prior green SHA) -> run full baseline
-    d9 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha="",
-        last_failed_sha="",
-        baseline_reachable=False,
-        commits=[],
-        now_epoch=now,
-    )
+    # 9. No prior green run -> full baseline, but not again over a HEAD that already failed
+    d9 = batch(last_green_sha="", baseline_reachable=False)
     assert d9["shouldRun"] is True and d9["triggerTier"] == "initial-baseline"
-    assert all(d9["lanes"].values())
-
-    # 10. No prior green baseline yet, but HEAD already failed -> skip scheduled spam until fix commit
-    d10 = evaluate_batch_decision(
-        head_sha=head,
-        last_green_sha="",
-        last_failed_sha=head,
-        baseline_reachable=False,
-        commits=[],
-        now_epoch=now,
-    )
+    assert all(d9["lanes"].values()) and d9["fullRun"]
+    d10 = batch(last_green_sha="", baseline_reachable=False, last_failed_sha=head)
     assert d10["shouldRun"] is False and d10["triggerTier"] == "skip-awaiting-fix"
 
-    # 11. A batch runs the UI tests its files select plus the core tests, not the whole suite
-    def batch(files: list[str], **kwargs: Any) -> dict[str, Any]:
-        return evaluate_batch_decision(
-            head_sha=head,
-            last_green_sha=base,
-            last_failed_sha=kwargs.pop("last_failed_sha", ""),
-            baseline_reachable=True,
-            commits=[mk_commit(i, 1.0, files) for i in range(1, 7)] if files else [],
-            now_epoch=now,
-            **kwargs,
-        )
-
-    everything = set(planner.ALL_XCUITESTS)
-    core = set(planner.CORE_XCUITESTS)
-    d11 = batch(["apps/ios/App/ViewControllers/Automations/AutomationsViewController.swift"])
-    tests = set(d11["e2ePlan"]["xcuitests"])
-    assert not d11["fullRun"] and d11["e2ePlan"]["gates"]["iosSimulatorMode"] == "scoped"
-    assert core | {"testAutomationsCreateWithPromptDraftFlow"} == tests < everything
-    assert d11["lanes"]["runWatchosSim"] is False and d11["e2ePlan"]["gates"]["runWatchOSSim"] is False
-    shared = batch(["shared/core-domain/src/commonMain/kotlin/Store.kt"])
-    assert set(shared["e2ePlan"]["xcuitests"]) == core, "shared/ runs inside the iPhone app"
-    assert set(batch(["project.yml"])["e2ePlan"]["xcuitests"]) == everything
-
-    # 12. The daily full run: every lane and test, also without a commit since the last green batch,
-    #     but never over a HEAD that already failed
-    for files in ([], ["apps/android/app/src/main/kotlin/MainActivity.kt"]):
-        d12 = batch(files, full_due=True)
-        assert d12["shouldRun"] and d12["fullRun"] and d12["triggerTier"] == "daily-full"
-        assert all(d12["lanes"].values()) and set(d12["e2ePlan"]["xcuitests"]) == everything
-        assert d12["e2ePlan"]["gates"]["runWatchOSSim"] is True and d12["isRelease"] is False
-    assert batch([], full_due=True, last_failed_sha=head)["shouldRun"] is False
-    assert d8["fullRun"] and d9["fullRun"]
-    assert not batch(["project.yml"])["fullRun"], "the Watch and Android lanes may be skipped, so it proves no release"
-
-    # 13. When the daily full run is due
-    def due(hours_ago: float | None, changed: bool) -> bool:
-        epoch = 0 if hours_ago is None else int(now - hours_ago * 3600)
-        return is_full_run_due(last_full_green_epoch=epoch, code_changed_since_full=changed, now_epoch=now)
-
-    assert due(None, False) and due(21, True)
-    assert not due(21, False) and not due(5, True)
-
-    print("✓ adaptive_batch_gatekeeper self-test PASSED (13/13 adaptive batch & release scenarios verified)")
+    print("✓ adaptive_batch_gatekeeper self-test PASSED (9/9 batch & release scenarios verified)")
 
 
 def main() -> int:
@@ -611,16 +407,10 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Run deterministic self-tests")
     parser.add_argument("--last-green-sha", default="", help="SHA of last successful Batch E2E on main")
     parser.add_argument("--last-failed-sha", default="", help="SHA of last failed Batch E2E on main")
-    parser.add_argument("--last-full-green-sha", default="", help="SHA of the last green full run on main")
-    parser.add_argument("--last-full-green-epoch", default="", help="When that run finished (Unix seconds)")
     parser.add_argument("--head", default="HEAD", help="Git head ref/SHA")
-    parser.add_argument("--event-name", default=os.environ.get("GITHUB_EVENT_NAME", "schedule"))
+    parser.add_argument("--event-name", default=os.environ.get("GITHUB_EVENT_NAME", "push"))
     parser.add_argument("--ref", default=os.environ.get("GITHUB_REF", "refs/heads/main"))
     parser.add_argument("--dispatch-mode", default=os.environ.get("BATCH_DISPATCH_MODE", "adaptive"))
-    parser.add_argument("--burst-mr-threshold", type=int, default=int(os.environ.get("BATCH_BURST_MR_THRESHOLD", "6")))
-    parser.add_argument("--medium-mr-threshold", type=int, default=int(os.environ.get("BATCH_MEDIUM_MR_THRESHOLD", "3")))
-    parser.add_argument("--medium-age-hours", type=float, default=float(os.environ.get("BATCH_MEDIUM_AGE_HOURS", "6")))
-    parser.add_argument("--low-age-hours", type=float, default=float(os.environ.get("BATCH_LOW_AGE_HOURS", "20")))
     parser.add_argument("--plan-out", default=None, help="Path to write e2e-plan.json for runners")
     parser.add_argument("--decision-out", default=None, help="Path to write full decision JSON")
     parser.add_argument("--summary-out", default=None, help="Path to write Markdown summary")
@@ -637,33 +427,19 @@ def main() -> int:
         last_green_sha=args.last_green_sha.strip(),
         head_ref=args.head,
     )
-    now_epoch = int(time.time())
-    _, full_reachable, since_full = collect_commits_since(
-        REPO_ROOT,
-        last_green_sha=args.last_full_green_sha.strip(),
-        head_ref=args.head,
-    )
-    full_due = is_full_run_due(
-        last_full_green_epoch=int(args.last_full_green_epoch.strip() or 0) if full_reachable else 0,
-        code_changed_since_full=any(is_runtime_impacting_file(f) for c in since_full for f in c.files),
-        now_epoch=now_epoch,
-        max_age_hours=args.low_age_hours,
-    )
+    last_failed_sha = args.last_failed_sha.strip()
+    _, failure_reachable, since_failure = collect_commits_since(REPO_ROOT, last_failed_sha, args.head)
     decision = evaluate_batch_decision(
         head_sha=head_sha,
         last_green_sha=args.last_green_sha.strip(),
-        last_failed_sha=args.last_failed_sha.strip(),
+        last_failed_sha=last_failed_sha,
         baseline_reachable=reachable,
         commits=commits,
-        now_epoch=now_epoch,
         event_name=args.event_name,
         ref=args.ref,
         dispatch_mode=args.dispatch_mode,
-        burst_mr_threshold=args.burst_mr_threshold,
-        medium_mr_threshold=args.medium_mr_threshold,
-        medium_age_hours=args.medium_age_hours,
-        low_age_hours=args.low_age_hours,
-        full_due=full_due,
+        code_since_failure=not failure_reachable
+        or any(is_runtime_impacting_file(f) for c in since_failure for f in c.files),
         changed_uitests=planner.changed_uitests_in_git_diff(REPO_ROOT, args.last_green_sha.strip(), head_sha)
         if reachable
         else None,

@@ -90,7 +90,13 @@ public enum class HostBusinessSyncState(public val label: String) {
     FRESH("fresh"),
     STALE("stale"),
     DEGRADED("degraded"),
+    /** Display only: the tunnel dropped and the host is being checked. See [HostSyncHealth.reconnecting]. */
+    RECONNECTING("reconnecting"),
     UNAVAILABLE("unavailable"),
+    ;
+
+    /** Nothing can be sent to the host right now. */
+    public val isConnectionLost: Boolean get() = this == RECONNECTING || this == UNAVAILABLE
 }
 
 /**
@@ -111,6 +117,8 @@ public data class HostSyncHealth(
     public val authInvalidated: Boolean = false,
     public val streamHealthy: Boolean = false,
     public val lastFailureReason: String? = null,
+    /** The tunnel to a host that was reachable dropped. Ends when the host answers or is confirmed offline. */
+    public val reconnecting: Boolean = false,
 )
 
 /**
@@ -132,6 +140,14 @@ public class HostSyncHealthTracker(
     private val _hosts = MutableStateFlow<Map<String, HostSyncHealth>>(emptyMap())
     public val hostsFlow: StateFlow<Map<String, HostSyncHealth>> = _hosts.asStateFlow()
 
+    /** Called once when a reachable host loses its tunnel. The receiver must end it by probing the host. */
+    @kotlin.concurrent.Volatile
+    public var onReconnectStarted: ((hostId: String) -> Unit)? = null
+
+    /** Called when a host that was not known to be reachable gives real evidence that it is. */
+    @kotlin.concurrent.Volatile
+    public var onHostReachable: ((hostId: String) -> Unit)? = null
+
     public fun snapshot(hostId: String): HostSyncHealth {
         val key = normalizeHostKey(hostId)
         return _hosts.value[key] ?: HostSyncHealth(hostId = key)
@@ -149,7 +165,7 @@ public class HostSyncHealthTracker(
     public fun advanceGeneration(hostId: String, markSyncing: Boolean = true): Long {
         val key = normalizeHostKey(hostId)
         var nextGen = 1L
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
             nextGen = current.connectionGeneration + 1L
             val nextSync = when {
@@ -178,9 +194,9 @@ public class HostSyncHealthTracker(
         generation: Long? = null,
     ) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val nextSync = when {
                 current.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
                 transportState == HostTransportState.OFFLINE || transportState == HostTransportState.UNAVAILABLE ->
@@ -201,15 +217,52 @@ public class HostSyncHealthTracker(
     }
 
     /**
+     * Records that a host list or handshake reported [hostId] offline. A tunnel that just dropped looks the
+     * same there, so a host that is being checked stays [HostSyncHealth.reconnecting] until the check ends.
+     */
+    public fun recordHostListOfflineHint(hostId: String) {
+        val key = normalizeHostKey(hostId)
+        updateHosts(key) { prev ->
+            val current = prev[key] ?: HostSyncHealth(hostId = key)
+            if (current.reconnecting) return@updateHosts prev
+            val isDrop = !current.authInvalidated && wasReachable(current)
+            prev + (
+                key to current.copy(
+                    transportState = if (isDrop) HostTransportState.UNAVAILABLE else HostTransportState.OFFLINE,
+                    syncState = HostBusinessSyncState.UNAVAILABLE,
+                    streamHealthy = false,
+                    lastFailureReason = if (isDrop) "host-list-offline" else current.lastFailureReason,
+                    reconnecting = isDrop,
+                )
+            )
+        }
+    }
+
+    /** Ends [HostSyncHealth.reconnecting] as offline. Does nothing when the host answered in the meantime. */
+    public fun confirmOffline(hostId: String) {
+        val key = normalizeHostKey(hostId)
+        updateHosts(key) { prev ->
+            val current = prev[key]?.takeIf { it.reconnecting } ?: return@updateHosts prev
+            prev + (
+                key to current.copy(
+                    transportState = HostTransportState.OFFLINE,
+                    syncState = HostBusinessSyncState.UNAVAILABLE,
+                    streamHealthy = false,
+                )
+            )
+        }
+    }
+
+    /**
      * Records weak list-online evidence (`ListInstances`). Never upgrades [syncState] to FRESH
      * and never updates `lastSummaryVerifiedAt` or `lastApprovalVerifiedAt`.
      */
     public fun recordHostListOnlineHint(hostId: String, generation: Long? = null) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
-            if (current.authInvalidated) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
+            if (current.authInvalidated) return@updateHosts prev
             val nextTransport = if (current.transportState == HostTransportState.OFFLINE ||
                 current.transportState == HostTransportState.UNAVAILABLE
             ) {
@@ -241,9 +294,9 @@ public class HostSyncHealthTracker(
         generation: Long? = null,
     ) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val nextSync = when {
                 current.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
                 current.syncState == HostBusinessSyncState.UNAVAILABLE -> HostBusinessSyncState.STALE
@@ -267,12 +320,12 @@ public class HostSyncHealthTracker(
         nowMs: Long = clockMs(),
     ) {
         val key = normalizeHostKey(context.hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key, connectionGeneration = context.generation)
             if (context.generation > 0L && current.connectionGeneration > 0L &&
                 context.generation < current.connectionGeneration
             ) {
-                return@update prev
+                return@updateHosts prev
             }
             val nextSync = when {
                 current.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
@@ -297,9 +350,9 @@ public class HostSyncHealthTracker(
      */
     public fun recordStreamConnected(hostId: String, generation: Long? = null) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val nextSync = when {
                 current.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
                 current.syncState == HostBusinessSyncState.FRESH -> HostBusinessSyncState.FRESH
@@ -323,9 +376,9 @@ public class HostSyncHealthTracker(
         generation: Long? = null,
     ) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val nextSummaryVerified = if (hasBusinessPayload) {
                 max(current.lastSummaryVerifiedAt ?: 0L, nowMs)
             } else {
@@ -357,9 +410,9 @@ public class HostSyncHealthTracker(
         generation: Long? = null,
     ) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val nextSync = when {
                 current.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
                 current.transportState == HostTransportState.OFFLINE ||
@@ -378,10 +431,10 @@ public class HostSyncHealthTracker(
 
     public fun recordSyncStarted(hostId: String, generation: Long? = null) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
-            if (current.authInvalidated) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
+            if (current.authInvalidated) return@updateHosts prev
             prev + (key to current.copy(syncState = HostBusinessSyncState.SYNCING))
         }
     }
@@ -397,9 +450,9 @@ public class HostSyncHealthTracker(
     ) {
         if (fromCache) return
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val updated = current.copy(
                 transportState = HostTransportState.ONLINE,
                 lastTargetRpcSuccessAt = max(current.lastTargetRpcSuccessAt ?: 0L, nowMs),
@@ -426,9 +479,9 @@ public class HostSyncHealthTracker(
     ) {
         if (fromCache) return
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val nextPending = pendingCatchUpCount ?: current.pendingCatchUpCount
             val nextStale = staleConversationCount ?: current.staleConversationCount
             val updated = current.copy(
@@ -454,9 +507,9 @@ public class HostSyncHealthTracker(
         generation: Long? = null,
     ) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
-            if (isStaleGeneration(current, generation)) return@update prev
+            if (isStaleGeneration(current, generation)) return@updateHosts prev
             val nextFailures = current.consecutiveSyncFailures + 1
             val nextAuthInvalid = current.authInvalidated || isAuthInvalidated
             val nextTransport = when {
@@ -479,6 +532,7 @@ public class HostSyncHealthTracker(
                     authInvalidated = nextAuthInvalid,
                     streamHealthy = if (isTunnelUnavailable || nextAuthInvalid) false else current.streamHealthy,
                     lastFailureReason = reason,
+                    reconnecting = current.reconnecting || (isTunnelUnavailable && wasReachable(current)),
                 )
             )
         }
@@ -486,9 +540,9 @@ public class HostSyncHealthTracker(
 
     public fun clearAuthInvalidated(hostId: String) {
         val key = normalizeHostKey(hostId)
-        _hosts.update { prev ->
-            val current = prev[key] ?: return@update prev
-            if (!current.authInvalidated) return@update prev
+        updateHosts(key) { prev ->
+            val current = prev[key] ?: return@updateHosts prev
+            if (!current.authInvalidated) return@updateHosts prev
             prev + (
                 key to current.copy(
                     authInvalidated = false,
@@ -507,7 +561,7 @@ public class HostSyncHealthTracker(
     ): HostSyncHealth {
         val key = normalizeHostKey(hostId)
         var result = HostSyncHealth(hostId = key)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
             val updated = current.copy(
                 pendingCatchUpCount = pendingCatchUpCount.coerceAtLeast(0),
@@ -526,7 +580,7 @@ public class HostSyncHealthTracker(
     ): HostSyncHealth {
         val key = normalizeHostKey(hostId)
         var result = HostSyncHealth(hostId = key)
-        _hosts.update { prev ->
+        updateHosts(key) { prev ->
             val current = prev[key] ?: HostSyncHealth(hostId = key)
             val computed = computeSyncState(current, nowMs, hasRunningConversations)
             result = if (computed == current.syncState) current else current.copy(syncState = computed)
@@ -605,6 +659,39 @@ public class HostSyncHealthTracker(
             return HostBusinessSyncState.DEGRADED
         }
         return HostBusinessSyncState.FRESH
+    }
+
+    /** Applies [transform], keeps [HostSyncHealth.reconnecting] in line with the transport and reports its changes. */
+    private inline fun updateHosts(
+        key: String,
+        transform: (Map<String, HostSyncHealth>) -> Map<String, HostSyncHealth>,
+    ) {
+        var before: HostSyncHealth? = null
+        var after: HostSyncHealth? = null
+        _hosts.update { prev ->
+            val next = transform(prev)
+            val health = next[key]
+            val isSettled = health != null && health.reconnecting && (
+                health.authInvalidated ||
+                    health.transportState == HostTransportState.ONLINE ||
+                    health.transportState == HostTransportState.OFFLINE
+                )
+            val settled = if (health != null && isSettled) health.copy(reconnecting = false) else health
+            before = prev[key]
+            after = settled
+            if (health != null && settled != null && isSettled) next + (key to settled) else next
+        }
+        if (after?.reconnecting == true && before?.reconnecting != true) onReconnectStarted?.invoke(key)
+        if (after?.transportState == HostTransportState.ONLINE && before?.transportState != HostTransportState.ONLINE) {
+            onHostReachable?.invoke(key)
+        }
+    }
+
+    /** Only a host that has answered before can be reconnecting; any other one is simply unavailable. */
+    private fun wasReachable(health: HostSyncHealth): Boolean = when (health.transportState) {
+        HostTransportState.ONLINE -> true
+        HostTransportState.DEGRADED -> health.lastTargetRpcSuccessAt != null || health.lastStreamFrameAt != null
+        HostTransportState.HALF_OPEN, HostTransportState.OFFLINE, HostTransportState.UNAVAILABLE -> false
     }
 
     private fun isStaleGeneration(current: HostSyncHealth, generation: Long?): Boolean {
