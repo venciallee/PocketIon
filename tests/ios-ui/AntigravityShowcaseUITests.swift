@@ -152,25 +152,25 @@ final class SignInPageUITests: XCTestCase {
 
     private static let scenes = [
         Scene(
-            name: "UE00C_SIGN_IN_OPENING",
+            name: "UE00K_SIGN_IN_OPENING",
             words: "Opening Google, This can take a few seconds.",
             smallPrint: "signin-note"
         ),
         Scene(
-            name: "UE00D_SIGN_IN_SLOW",
+            name: "UE00L_SIGN_IN_SLOW",
             words: "Still opening, Check your network or your VPN.",
             smallPrint: "signin-note"
         ),
-        Scene(name: "UE00E_SIGN_IN_PAGE", words: nil),
-        Scene(name: "UE00J_SIGN_IN_RETURNING", words: "Connecting to MacBook Pro"),
-        Scene(name: "UE00F_SIGN_IN_DONE", words: "Signed in, Connecting to MacBook Pro"),
+        Scene(name: "UE00M_SIGN_IN_PAGE", words: nil),
+        Scene(name: "UE00R_SIGN_IN_RETURNING", words: "Connecting to MacBook Pro"),
+        Scene(name: "UE00N_SIGN_IN_DONE", words: "Signed in, Connecting to MacBook Pro"),
         Scene(
-            name: "UE00G_SIGN_IN_CONTINUE",
+            name: "UE00O_SIGN_IN_CONTINUE",
             words: "Signed in, Connecting to MacBook Pro",
             button: "btn-signin-continue"
         ),
         Scene(
-            name: "UE00H_SIGN_IN_ERROR",
+            name: "UE00P_SIGN_IN_ERROR",
             words: "Google can’t be reached, Check your network or your VPN. It tries again by itself when the network is back.",
             button: "btn-signin-retry",
             smallPrint: "signin-error-code"
@@ -198,7 +198,7 @@ final class SignInPageUITests: XCTestCase {
 
     @MainActor
     func testTheBarAndItsMenu() {
-        let app = launch("UE00E_SIGN_IN_PAGE")
+        let app = launch("UE00M_SIGN_IN_PAGE")
         let taps = element("showcase-signin-taps", in: app)
 
         openMenu(in: app)
@@ -219,7 +219,7 @@ final class SignInPageUITests: XCTestCase {
 
     @MainActor
     func testWelcomeSaysWhichComputerItConnectsTo() {
-        let app = launch("UE00I_WELCOME_CONNECTING")
+        let app = launch("UE00Q_WELCOME_CONNECTING")
         XCTAssertTrue(app.staticTexts["Connecting to MacBook Pro"].waitForExistence(timeout: 10))
         for word in ["Pairing", "Cloud Relay"] {
             XCTAssertEqual(elements(saying: word, in: app).count, 0, "Welcome says \"\(word)\"")

@@ -1150,7 +1150,6 @@ final class KmpEnginePortTests: XCTestCase {
                 currentStepIndex: 5,
                 totalSteps: 5,
                 updatedAt: Date(),
-                relativeTimeLabel: "5m",
                 statusSubtitle: "Done · 5 steps",
                 isCloud: true,
                 originHostName: "Antigravity",
@@ -3761,7 +3760,6 @@ final class KmpEnginePortTests: XCTestCase {
                 currentStepIndex: 12,
                 totalSteps: 12,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isPinned: false,
                 isArchived: false,
@@ -4309,6 +4307,7 @@ final class KmpEnginePortTests: XCTestCase {
                 cascadeId: draftCid,
                 kind: .userMessage,
                 messageText: "Verify offline retry exhaustion",
+                createdAt: Date().addingTimeInterval(-AntigravitySessionStore.staleOutboxTTLSeconds - 1),
                 workspaceUri: "file:///Users/dev/sample-svc",
                 isOptimisticDraft: true,
                 stepIndex: 0
@@ -4321,13 +4320,13 @@ final class KmpEnginePortTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         let failed = try XCTUnwrap(store1.lastFailedSendByCascadeId[draftCid])
-        XCTAssertEqual(failed.attemptCount, 4)
+        XCTAssertEqual(failed.attemptCount, 0, "The host was never reachable, so nothing was attempted")
         XCTAssertEqual(failed.message, "Verify offline retry exhaustion")
         XCTAssertEqual(store1.pendingOutboxCount, 0)
         XCTAssertTrue(store1.hasFailedSend(for: draftCid))
 
         let persistedFailed = await projection1.loadFailedSends()
-        XCTAssertEqual(persistedFailed.first(where: { $0.cascadeId == draftCid })?.attemptCount, 4)
+        XCTAssertEqual(persistedFailed.first(where: { $0.cascadeId == draftCid })?.attemptCount, 0)
 
         // Cold restart with fresh store & same projection directory
         let projection2 = LocalProjectionStore(storageDirectory: tempDir)
@@ -4727,50 +4726,6 @@ final class KmpEnginePortTests: XCTestCase {
             "Concurrent replayPendingOutbox during in-flight KMP send must never double-dispatch"
         )
     }
-}
-
-private actor SlowInFlightSendKmpEngineDouble: AntigravityKmpEnginePort {
-    nonisolated var engineName: String { "SlowInFlightSendKmpEngineDouble" }
-    nonisolated var lastHandshakeDiagnostic: String { "engine=SlowInFlightSendKmpEngineDouble" }
-    var recordedMessages: [String] = []
-    var inFlightCount: Int = 0
-    private var continuations: [CheckedContinuation<Void, Never>] = []
-
-    func releasePendingSends() {
-        let pending = continuations
-        continuations.removeAll()
-        for cont in pending {
-            cont.resume()
-        }
-    }
-
-    func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
-    func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
-    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult { HostReachabilityProbeResult(latencyMs: 10) }
-    func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult { KmpFederatedSyncResult(workspaces: [], summaries: []) }
-    func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
-    func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
-    func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
-        recordedMessages.append(message)
-        inFlightCount += 1
-        defer { inFlightCount -= 1 }
-        await withCheckedContinuation { cont in
-            continuations.append(cont)
-        }
-        return KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
-    }
-    func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload { throw AntigravityRPCError.interactionRejected }
-    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
-    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
-    func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
-    nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
-    nonisolated func onBackground() {}
-    func onForeground() async {}
-    func disconnectAndClearCredentials() async {}
-    func fetchUserDisplayName() async -> String? { nil }
-    func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? { nil }
-    func resolveGitHubPullRequests(_ pullRequests: [GitHubPullRequestInfo], forceRefresh: Bool) async -> [GitHubPullRequestInfo] { [] }
-    nonisolated func markPullRequestOpenedExternally(_ pullRequest: GitHubPullRequestInfo) {}
 
     @MainActor
     func testOptimisticDraftAsyncSendNotHijackedBySwitchingActiveCascadeWhileMigratedDraftUpgrades() async throws {
@@ -5049,6 +5004,50 @@ private actor SlowInFlightSendKmpEngineDouble: AntigravityKmpEnginePort {
     }
 }
 
+private actor SlowInFlightSendKmpEngineDouble: AntigravityKmpEnginePort {
+    nonisolated var engineName: String { "SlowInFlightSendKmpEngineDouble" }
+    nonisolated var lastHandshakeDiagnostic: String { "engine=SlowInFlightSendKmpEngineDouble" }
+    var recordedMessages: [String] = []
+    var inFlightCount: Int = 0
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+
+    func releasePendingSends() {
+        let pending = continuations
+        continuations.removeAll()
+        for cont in pending {
+            cont.resume()
+        }
+    }
+
+    func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
+    func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }
+    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult { HostReachabilityProbeResult(latencyMs: 10) }
+    func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult { KmpFederatedSyncResult(workspaces: [], summaries: []) }
+    func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+    func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
+    func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
+        recordedMessages.append(message)
+        inFlightCount += 1
+        defer { inFlightCount -= 1 }
+        await withCheckedContinuation { cont in
+            continuations.append(cont)
+        }
+        return KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+    }
+    func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload { throw AntigravityRPCError.interactionRejected }
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+    nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+    nonisolated func onBackground() {}
+    func onForeground() async {}
+    func disconnectAndClearCredentials() async {}
+    func fetchUserDisplayName() async -> String? { nil }
+    func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? { nil }
+    func resolveGitHubPullRequests(_ pullRequests: [GitHubPullRequestInfo], forceRefresh: Bool) async -> [GitHubPullRequestInfo] { [] }
+    nonisolated func markPullRequestOpenedExternally(_ pullRequest: GitHubPullRequestInfo) {}
+}
+
 private actor DraftSendCaptureKmpEngineDouble: AntigravityKmpEnginePort {
     struct RecordedSend: Sendable {
         let cascadeId: String
@@ -5234,7 +5233,7 @@ private actor AutomationAndOutboxMigrationKmpEngineDouble: AntigravityKmpEngineP
                 scheduleSummary: "sample-svc · Weekdays 09:00 · Flash",
                 section: .scheduled,
                 nextRunText: "Tomorrow, 09:00",
-                lastRunText: "Succeeded · 1h ago",
+                lastRunText: "Succeeded",
                 originInstanceUuid: "inst-online-2"
             )
         ]

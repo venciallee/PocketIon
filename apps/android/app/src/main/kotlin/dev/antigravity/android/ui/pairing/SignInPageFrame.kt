@@ -82,11 +82,11 @@ import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.TurningBrandRing
 import dev.antigravity.android.core.ui.components.UsualRingUnderStillMark
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
-import dev.antigravity.android.ui.home.withUnscaledMotion
 import dev.antigravity.shared.model.CloudRelaySignInPage
 import dev.antigravity.shared.model.CloudRelaySignInPage.Stage
 import dev.antigravity.shared.model.CloudRelaySignInWords

@@ -1266,6 +1266,154 @@ final class MessageDeliveryConsistencyTests: XCTestCase {
         XCTAssertFalse(store.isLoadingSteps, "Post-steer sync must not flash isLoadingSteps")
         XCTAssertFalse(store.isSyncingLatestSteps, "Post-steer sync must not flash isSyncingLatestSteps")
     }
+
+    @MainActor
+    func testShortPromptOnTailLoadedBackgroundWorkingChatSurvivesPreEchoFullSnapshot() {
+        let store = makeTestStore()
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isVerificationMode = false
+        let cid = "cas-ios-short-prompt-bg"
+        let sixMinutesAgo = Date().addingTimeInterval(-360)
+
+        // Tail-only load (160..199) on a conversation with a background task running and idle main turn.
+        let tailSteps: [CascadeStep] = (160...199).map { idx in
+            if idx == 165 {
+                var s = makeUserStep(cascadeId: cid, stepIndex: idx, text: "Check step 165")
+                s.createdAt = sixMinutesAgo
+                return s
+            }
+            var s = makeAssistantStep(cascadeId: cid, stepIndex: idx, text: "Reply \(idx)")
+            s.createdAt = sixMinutesAgo
+            return s
+        }
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Long Chat With Background Task",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .done,
+                stepCount: 200,
+                notFullyIdle: true,
+                backgroundTaskCount: 1
+            )
+        ]
+        store.confirmedServerStepsByCascadeId[cid] = tailSteps
+        store.stepsByCascadeId[cid] = tailSteps
+        store.activeCascadeId = cid
+
+        // User sends single-character prompt "好".
+        store.composerDraftText = "好"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true, clientMessageIdOverride: "msg-ios-hao-1"))
+        XCTAssertEqual(store.activeSteps.last?.userInput, "好")
+        XCTAssertTrue(store.isCascadeStreaming)
+
+        // Full 0..199 snapshot arrives before step 200 ("好") is echoed, containing earlier turns
+        // with both substring ("好的，继续") and exact ("好") matches, plus IDLE runStatus.
+        let preEchoFullSnapshot: [CascadeStep] = (0...199).map { idx in
+            let s: CascadeStep
+            switch idx {
+            case 12:
+                s = makeUserStep(cascadeId: cid, stepIndex: idx, text: "好的，继续排查")
+            case 45:
+                s = makeUserStep(cascadeId: cid, stepIndex: idx, text: "好")
+            case 90:
+                s = makeUserStep(cascadeId: cid, stepIndex: idx, text: "帮我修好问题")
+            case 165:
+                s = makeUserStep(cascadeId: cid, stepIndex: idx, text: "Check step 165")
+            default:
+                s = makeAssistantStep(cascadeId: cid, stepIndex: idx, text: "Reply \(idx)")
+            }
+            var dated = s
+            dated.createdAt = sixMinutesAgo
+            return dated
+        }
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: preEchoFullSnapshot,
+                totalLength: 200,
+                runStatus: "CASCADE_RUN_STATUS_IDLE",
+                isSnapshotComplete: true
+            )
+        )
+
+        // The optimistic "好" bubble and active running state MUST survive until the real echo arrives.
+        XCTAssertEqual(store.activeSteps.last?.userInput, "好", "Pre-echo full snapshot must not drop optimistic short prompt")
+        XCTAssertEqual(store.activeSteps.last?.clientMessageId, "msg-ios-hao-1")
+        XCTAssertTrue(store.activeSteps.last?.isOptimisticLocal == true)
+        XCTAssertTrue(store.hasPendingOptimisticUserTurn(for: cid))
+        XCTAssertEqual(store.activeSummary?.status, .inProgress, "Optimistic running status must not flip back to idle")
+        XCTAssertTrue(store.isCascadeStreaming)
+
+        // Server echoes step 200 ("好") -> reconciles in place with stable displayId.
+        var echoedStep = makeUserStep(cascadeId: cid, stepIndex: 200, text: "好")
+        echoedStep.createdAt = Date()
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: preEchoFullSnapshot + [echoedStep],
+                totalLength: 201,
+                runStatus: "CASCADE_RUN_STATUS_RUNNING",
+                isSnapshotComplete: false
+            )
+        )
+        XCTAssertEqual(store.activeSteps.last?.stepIndex, 200)
+        XCTAssertEqual(store.activeSteps.last?.userInput, "好")
+        XCTAssertEqual(store.activeSteps.last?.displayId, "msg-ios-hao-1")
+        XCTAssertFalse(store.activeSteps.last?.isOptimisticLocal == true)
+        XCTAssertFalse(store.hasPendingOptimisticUserTurn(for: cid))
+    }
+
+    // The baseline is a guess here, so only the last user steps of the host may be the echo of a pending message.
+    func testAFailedMessageBeforeItDoesNotLetASentMessageTakeAnOlderStepWithTheSameText() {
+        let cid = "cas-ios-failed-before-sent"
+        func pending(_ id: String, _ text: String, sequence: Int64, state: SendDeliveryState) -> PendingMessageRecord {
+            let step = makeUserStep(cascadeId: cid, stepIndex: 200, text: text, clientMessageId: id)
+            return PendingMessageRecord(
+                identity: MessageIdentity(clientMessageId: id, cascadeId: cid, createdAtMs: 1_000, sendSequence: sequence, localDisplayId: id),
+                baselineMaxStepIndex: 199,
+                preExistingUserStepIndices: [],
+                normalizedPrompt: text,
+                attachmentSignature: AttachmentMatchSignature.fromStep(step),
+                isBrandNewSession: false,
+                deliveryState: state,
+                step: step,
+                expiresAt: Date().addingTimeInterval(90)
+            )
+        }
+
+        let result = MessageEchoReconciler.reconcile(
+            cascadeId: cid,
+            confirmedServerSteps: [
+                makeUserStep(cascadeId: cid, stepIndex: 190, text: "ok"),
+                makeAssistantStep(cascadeId: cid, stepIndex: 191, text: "Done"),
+                makeUserStep(cascadeId: cid, stepIndex: 198, text: "ok")
+            ],
+            pendingMessages: [
+                pending("msg-failed", "Fix the sign-in page", sequence: 1, state: .failed),
+                pending("msg-sent", "ok", sequence: 2, state: .sending)
+            ],
+            confirmedMappings: [:],
+            source: .streamDelta
+        )
+
+        XCTAssertEqual(result.confirmedMappings["msg-sent"]?.serverStepIndex, 198)
+        XCTAssertEqual(result.remainingPending.map(\.clientMessageId), ["msg-failed"])
+    }
+
+    func testPromptCompatibleRejectsShortMidWordSubstringsWhileAllowingExactAndStandaloneTokens() {
+        XCTAssertTrue(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "好", remoteInput: "好"))
+        XCTAssertTrue(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "好", remoteInput: "@App.swift 好"))
+        XCTAssertFalse(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "好", remoteInput: "好的，继续"))
+        XCTAssertFalse(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "好", remoteInput: "帮我修好这个"))
+        XCTAssertTrue(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "ok", remoteInput: "ok"))
+        XCTAssertTrue(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "ok", remoteInput: "@App.swift ok"))
+        XCTAssertFalse(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "ok", remoteInput: "look at token"))
+        XCTAssertTrue(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "explain reconciler", remoteInput: "@App.swift explain reconciler please"))
+    }
 }
 
 private struct SeededRandom {

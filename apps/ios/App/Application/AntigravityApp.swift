@@ -19,6 +19,9 @@ public struct AntigravityApp: App {
         let showcaseCase = DebugSceneFactory.launchShowcaseCase()
         let isSettingsVerify = DebugSceneFactory.isVerifySettingsLaunch()
         let appearanceOverride = DebugSceneFactory.launchAppearanceOverride()
+        if launchCase != nil || showcaseCase != nil || isSettingsVerify {
+            PageNow.standsAt = AntigravitySessionStore.verificationNow
+        }
         let initialStore: AntigravitySessionStore
         if let launchCase {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
@@ -37,14 +40,26 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            case .tableGroups:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .groups)
+            case .tableWide:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
+            case .tableNames:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                initialStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
             initialStore.isInitialSessionCheckComplete = true
             showcaseCase.prepare(initialStore)
-            if showcaseCase == .conversationOverview || showcaseCase == .liveActivityLive {
+            if showcaseCase == .liveActivityLive || showcaseCase.isSheet {
                 initialStore.configureForVerifyScene(.chatAndComposer)
             }
+            showcaseCase.setUpArtifacts(in: initialStore)
         } else if isSettingsVerify {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             initialStore.selectedTab = .agents
@@ -79,6 +94,9 @@ public struct AntigravityApp: App {
         }
         if let appearanceOverride {
             initialStore.appearancePreferences.appearanceMode = appearanceOverride
+        }
+        if launchCase != nil || showcaseCase != nil, let language = DebugSceneFactory.launchLanguageOverride() {
+            initialStore.appearancePreferences.language = language
         }
         self._store = State(initialValue: initialStore)
         self._activeVerifyCase = State(initialValue: launchCase)
@@ -156,6 +174,9 @@ public struct AntigravityApp: App {
                 }
                 .modifier(WatchCompanionSyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
                 .modifier(WatchHostConnectivitySyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
+                .onChange(of: store.hasPairedBackend) { _, isPaired in
+                    if isPaired { takePendingShares() }
+                }
                 .onChange(of: scenePhase) { oldPhase, newPhase in
                     handleScenePhaseChange(from: oldPhase, to: newPhase)
                 }
@@ -198,6 +219,9 @@ public struct AntigravityApp: App {
             store.isInitialSessionCheckComplete = true
         }
         let env = ProcessInfo.processInfo.environment
+        #if DEBUG
+        await DebugSceneFactory.leaveSharedFiles(environment: env)
+        #endif
         let hasEnvEndpoint = !(env["ANTIGRAVITY_RELAY_URL"] ?? "").isEmpty
             || !(env["ANTIGRAVITY_BACKEND_URL"] ?? "").isEmpty
         // Prioritize KMP bring-up at `.userInitiated` only when restoring a paired host or env target;
@@ -261,6 +285,7 @@ public struct AntigravityApp: App {
             )
             await store.consumePendingLiveActivityActions()
         } else if let saved = await store.hydrateSavedSessionFromDisk(deferStepWarmup: true) {
+            takePendingShares()
             let launchCacheState = (!store.summaries.isEmpty || !store.hosts.isEmpty) ? "hit" : "miss"
             _ = store.launchResumeTimeline.beginSession(
                 trigger: .coldLaunch,
@@ -341,6 +366,8 @@ public struct AntigravityApp: App {
             store.isAppInForeground = true
             LiveActivityCoordinator.shared.setAppForeground(true, store: store)
             applyUIKitWindowInterfaceStyle(resolvedColorScheme)
+            // The share sheet cannot open the app itself, so what it left is picked up here.
+            if store.isInitialSessionCheckComplete { takePendingShares() }
             if case .cascadeChat(let cid) = store.activeRoute, !cid.isEmpty {
                 if store.isUnsentLocalNewConversation(cid) {
                     store.isLoadingSteps = false
@@ -404,10 +431,17 @@ public struct AntigravityApp: App {
     }
 
     @MainActor
+    private func takePendingShares() {
+        let activeStore = store
+        Task { await activeStore.consumePendingShares() }
+    }
+
+    @MainActor
     private func handleOpenURL(_ url: URL) {
         if let sceneCase = DebugSceneFactory.resolveDeepLink(url) {
             let deepLinkAppearance = DebugSceneFactory.resolveDeepLinkAppearance(url)
             if !store.isVerificationMode {
+                PageNow.standsAt = AntigravitySessionStore.verificationNow
                 let verifyStore = AntigravitySessionStore.makeESDDVerificationStore()
                 verifyStore.configureForVerifyScene(sceneCase)
                 if let deepLinkAppearance {
@@ -427,6 +461,7 @@ public struct AntigravityApp: App {
         }
         if let showcaseCase = DebugSceneFactory.resolveShowcaseDeepLink(url) {
             let deepLinkAppearance = DebugSceneFactory.resolveDeepLinkAppearance(url)
+            PageNow.standsAt = AntigravitySessionStore.verificationNow
             let showcaseStore: AntigravitySessionStore
             switch showcaseCase {
             case .richMediaStress:
@@ -441,6 +476,17 @@ public struct AntigravityApp: App {
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            case .tableGroups:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .groups)
+            case .tableWide:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
+            case .tableNames:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                showcaseStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
@@ -460,10 +506,7 @@ public struct AntigravityApp: App {
             let pathId = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             switch host {
             case "share":
-                let activeStore = store
-                Task {
-                    _ = await activeStore.consumePendingSharePayload(id: pathId.isEmpty ? nil : pathId)
-                }
+                takePendingShares()
                 return
             case "cascade", "c":
                 ShortBackgroundGraceCoordinator.shared.cancel(store: store)

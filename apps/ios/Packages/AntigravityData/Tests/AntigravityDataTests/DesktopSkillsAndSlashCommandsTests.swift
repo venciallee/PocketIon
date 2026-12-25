@@ -569,22 +569,6 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
                     ]
                 ], for: request)
             }
-            if path.hasSuffix("/GetAllSkills") {
-                return try self.jsonResponse([
-                    "skills": [
-                        [
-                            "name": "gemini-app",
-                            "description": "From GetAllSkills with path",
-                            "path": "/Users/dev/.gemini/config/skills/gemini-app/SKILL.md"
-                        ],
-                        [
-                            "name": "codex-computer-use",
-                            "description": "Desktop computer use",
-                            "path": "/Users/dev/.gemini/config/skills/codex-computer-use/SKILL.md"
-                        ]
-                    ]
-                ], for: request)
-            }
             if path.hasSuffix("/GetAllWorkflows") {
                 return try self.jsonResponse([
                     "workflows": [
@@ -614,12 +598,77 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         let merged = try await client.fetchSlashCommands(workspaceUris: ["file:///Users/dev/repo"])
         XCTAssertEqual(
             merged?.map(\.command),
-            ["/plan", "/gemini-app", "/codex-computer-use", "/release-check", "/summarize"]
+            ["/plan", "/gemini-app", "/release-check", "/summarize"]
         )
-        // Priority preserved (`GetSlashCommands` summary) while backfilling missing `definitionPath` from `GetAllSkills`
-        let gemini = merged?.first(where: { $0.command == "/gemini-app" })
-        XCTAssertEqual(gemini?.summary, "From GetSlashCommands without path")
-        XCTAssertEqual(gemini?.definitionPath, "/Users/dev/.gemini/config/skills/gemini-app/SKILL.md")
+    }
+
+    func testMergeKeepsTheLightDescriptionAndFillsInTheMissingPath() {
+        func item(_ summary: String, path: String?) -> SlashCommandItem {
+            SlashCommandItem(
+                command: "/gemini-app",
+                title: "Gemini App",
+                summary: summary,
+                icon: .commandCustomSkill,
+                category: .customSkill,
+                definitionPath: path
+            )
+        }
+        let merged = AntigravityRPCClient.mergeLiveSlashCommands(
+            slashCommands: [item("Light", path: nil)],
+            skills: [item("Full", path: "/Users/dev/.gemini/config/skills/gemini-app/SKILL.md")],
+            workflows: [],
+            mcpPrompts: []
+        )
+        XCTAssertEqual(merged.map(\.summary), ["Light"])
+        XCTAssertEqual(merged.first?.definitionPath, "/Users/dev/.gemini/config/skills/gemini-app/SKILL.md")
+    }
+
+    /// `GetAllSkills` sends the full text of every skill, so `/` asks for it only when the computer has no light list.
+    func testOpeningTheSlashListAsksForTheFullSkillListOnlyWhenTheComputerHasNoLightOne() async throws {
+        let cases: [(name: String, status: Int, light: String, full: Int, plugins: Int)] = [
+            ("light list", 200, #"{"commands":[{"info":{"name":"shared","type":"SLASH_COMMAND_TYPE_SKILL"}}]}"#, 0, 0),
+            ("light list without skills", 200, #"{"commands":[]}"#, 1, 0),
+            ("refused", 500, #"{"code":"unknown","message":"plan model not specified"}"#, 1, 0),
+            ("not implemented", 501, #"{"code":"unimplemented"}"#, 1, 0),
+            ("timeout", 504, "timeout", 0, 0),
+            ("unavailable", 503, "unavailable", 0, 0),
+            ("refused through the relay", 500, #"[2,"Unknown Error."]"#, 1, 0),
+            ("deadline", 500, #"[4,"context deadline exceeded"]"#, 0, 0),
+            ("reset", 500, #"{"code":"unknown","message":"read tcp: connection reset by peer"}"#, 0, 0),
+            ("cut off", 500, #"{"code":"unknown","message":"unexpected EOF"}"#, 0, 0),
+            ("not registered", 400, #"{"error":"INSTANCE_NOT_REGISTERED"}"#, 0, 0)
+        ]
+        for example in cases {
+            let lock = NSLock()
+            nonisolated(unsafe) var calls: [String: Int] = [:]
+            DesktopSkillsMockURLProtocol.setHandler { request in
+                let method = request.url?.lastPathComponent ?? ""
+                lock.withLock { calls[method, default: 0] += 1 }
+                if method == "GetSlashCommands" {
+                    let response = HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: example.status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!
+                    return (response, Data(example.light.utf8))
+                }
+                if method == "GetAllSkills" {
+                    return try self.jsonResponse(["skills": [["name": "full", "description": "Full"]]], for: request)
+                }
+                return try self.jsonResponse([:], for: request)
+            }
+
+            let result = try await makeDirectClient().fetchSlashCommandsDetailed(
+                workspaceUris: ["file:///Users/dev/repo"],
+                userInitiated: true
+            )
+
+            let counted = lock.withLock { calls }
+            XCTAssertEqual(counted["GetAllSkills", default: 0], example.full, example.name)
+            XCTAssertEqual(counted["GetAllPlugins", default: 0], example.plugins, example.name)
+            XCTAssertEqual(result.hasPartialPrimaryFailure, example.status != 200, example.name)
+        }
     }
 
     // MARK: - 5. Structured SlashCommandScopeItem Wire Encoding
@@ -893,7 +942,7 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         store.liveSlashCommands = nil
         store.cachedSlashCommandsByHostId.removeAll()
 
-        // 1. Apply verified live connection -> automatically hydrates slash commands for host-a and caches under cachedSlashCommandsByHostId["host-a"]
+        // 1. Connecting asks for no skills. Opening `/` does, and caches them for host-a.
         let handshake = BackendHandshakeResult(
             latencyMs: 12,
             workspaces: [WorkspaceInfo(workspaceUri: "file:///Users/dev/repo", displayName: "repo")],
@@ -907,18 +956,15 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         )
         store.applyVerifiedLiveConnection(host: hostA, client: client, handshake: handshake)
 
-        // Wait briefly for the post-connect background task group to finish the slash command fetch
-        // (`liveSlashCommands` already shows partial results before that).
-        for _ in 0..<40 {
-            if store.cachedSlashCommandsByHostId["host-a"] != nil { break }
-            try await Task.sleep(nanoseconds: 25_000_000)
-        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(fetchCountLock.withLock { getAllSkillsCalls }, 0)
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo"], userInitiated: true)
 
         XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/gemini-app"])
         XCTAssertEqual(store.cachedSlashCommandsByHostId["host-a"]?.map(\.command), ["/gemini-app"])
 
         // 2. Attach KMP double and switch to host-b (cache miss) -> clears host-a's liveSlashCommands immediately,
-        //    then hydrates host-b in background and persists into cachedSlashCommandsByHostId["host-b"].
+        //    and loads host-b only when `/` is opened there.
         let hostBSkill = SlashCommandItem(
             command: "/codex-computer-use",
             title: "Codex Computer Use",
@@ -934,10 +980,10 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
 
         store.selectHostScope(.localHost(id: "host-b", name: "DevMac-B"))
         XCTAssertNil(store.liveSlashCommands)
-        for _ in 0..<40 {
-            if store.cachedSlashCommandsByHostId["host-b"] != nil { break }
-            try await Task.sleep(nanoseconds: 25_000_000)
-        }
+        try await Task.sleep(nanoseconds: 80_000_000)
+        let fetchedHostsAfterSwitch = await kmpDouble.recordedFetchHostIds()
+        XCTAssertEqual(fetchedHostsAfterSwitch, [])
+        await store.refreshSlashCommands(instanceUuidOverride: "host-b", userInitiated: true)
 
         XCTAssertEqual(store.cachedSlashCommandsByHostId["host-b"]?.map(\.command), ["/codex-computer-use"])
         XCTAssertEqual(store.liveSlashCommands?.map(\.command), ["/codex-computer-use"])
@@ -1021,7 +1067,7 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         store.cachedSlashCommandsByHostId.removeAll()
 
         // 2. Store refresh on failed primary must NOT cache [] or lock out needsSlashCommandsRefresh.
-        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo-a"], force: false, userInitiated: false)
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo-a"], force: false, userInitiated: true)
         XCTAssertNil(store.liveSlashCommands)
         XCTAssertNil(store.cachedSlashCommandsByHostId["host-retry"])
         XCTAssertTrue(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo-a"]))
@@ -1220,8 +1266,8 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         XCTAssertTrue(detailed.hasPartialPrimaryFailure)
         XCTAssertTrue(detailed.commands?.contains(where: { $0.command == "/mobile-use" }) == true)
 
-        // 2. Store partial failure keeps `needsSlashCommandsRefresh == true`, and interactive retry bypasses
-        //    background failure cooldown immediately without needing `force: true`.
+        // 2. Store partial failure keeps `needsSlashCommandsRefresh == true`, and Retry does not wait for the
+        //    failure cooldown.
         let store = AntigravitySessionStore.makeESDDVerificationStore()
         store.isVerificationMode = false
         store.hasPairedBackend = true
@@ -1237,13 +1283,17 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         store.liveSlashCommands = nil
         store.cachedSlashCommandsByHostId.removeAll()
 
-        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo"], force: false, userInitiated: false)
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo"], force: false, userInitiated: true)
+        // Without a model the computer answers every request with "plan model not specified".
+        let storeSlashBody = lock.withLock { capturedSlashBody ?? "" }
+        XCTAssertTrue(storeSlashBody.contains("requestedModel"), storeSlashBody)
+        XCTAssertTrue(storeSlashBody.contains(store.selectedModelConfig.modelId), storeSlashBody)
         XCTAssertTrue(store.lastSlashCommandsIncomplete)
         XCTAssertTrue(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo"]))
         XCTAssertFalse(store.isRefreshingSlashCommands)
 
         lock.withLock { failSkills = false }
-        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo"], force: false, userInitiated: true)
+        await store.refreshSlashCommands(workspaceUris: ["file:///Users/dev/repo"], force: true, userInitiated: true)
         XCTAssertFalse(store.lastSlashCommandsIncomplete)
         XCTAssertFalse(store.needsSlashCommandsRefresh(workspaceUris: ["file:///Users/dev/repo"]))
         XCTAssertTrue(store.liveSlashCommands?.contains(where: { $0.command == "/mobile-use" }) == true)

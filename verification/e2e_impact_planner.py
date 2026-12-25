@@ -33,6 +33,8 @@ ALL_XCUITESTS: list[str] = [
     "testSidebarProjectCollapseAndConversationNavigationBack",
     "testChatMoreMenuTapsSurviveLiveUpdates",
     "testHomeMenuTapsSurviveLiveUpdates",
+    "testConversationRowShowsATimeOnlyWhenItIsKnown",
+    "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testApprovalSettlesByItselfAfterShortHostDrop",
@@ -41,10 +43,20 @@ ALL_XCUITESTS: list[str] = [
     "testAutomationsCreateWithPromptDraftFlow",
     "testAutomationNewAndEditPagesSaveToTheHost",
     "testNewAutomationThatCannotBeTurnedOnSaysSo",
+    "testSharedPictureReachesTheComputerAndABrokenOneIsNamed",
     "testComposeFABStartCascadeAndStreamedReply",
     "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
     "testDisplayOptionsPopoverDismissAndStoreSync",
     "testComposerSlashAndMentionEndToEndOnHomeAndChat",
+    "testPairingScannerSaysWhereTheCodeIs",
+    "testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink",
+    "testPairingWithoutACameraShowsWhatIsWrongWithAPicture",
+    "testPairingNoticeAboutALinkOutlivesItsFieldButNotItsText",
+    "testPairingFinderLineFollowsReduceMotion",
+    "testPairingWithoutANetworkKeepsTheCodeAndOffersRetry",
+    "testPairingRetryConnectsOnceTheNetworkIsBack",
+    "testExpiredLinkIsSaidOnWelcome",
+    "testWelcomeSaysWhereTheCodeIsInChinese",
     "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
     "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
     "testLiveAddContextWebParityEndToEnd",
@@ -68,10 +80,28 @@ ALL_XCUITESTS: list[str] = [
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
     "testCodeInSentencesStaysInsideTheMargins",
+    "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
+    "testWideTableMovesAsOneWithItsNames",
+    "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
     "testSettingsSubpagesKeepTheGapBetweenSections",
     "testSettingsRowsGrowWithLargeText",
+    # AntigravityBrandUITests.swift, another one
+    "testWelcomeDrawsTheMarkInItsColours",
+    "testSidebarDrawsTheMarkInItsColours",
+    "testHomeDrawsTheMarkInItsColours",
+    "testAboutShowsTheMarkInItsColours",
+    # PocketIonSheetUITests.swift, an extension of the same class
+    "testSheetsHaveTheSameMarginsAndHeights",
+    "testSheetMarginIsOneNumber",
+    "testSheetGoesFullForItsFieldAndForWhatOpensInside",
+    "testFormKeepsWhatWasTypedUntilCancel",
+    "testFormKeepsWhatWasTypedBelowAnotherPage",
+    "testListKeepsItsHeightWhenItsRowsCome",
+    "testRowThatCannotBePickedDoesNotTakeTheTap",
+    "testSmallControlsInArtifactsAreBigEnoughToTouch",
+    "testArtifactsSayWhyTheyDidNotLoad",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -140,7 +170,12 @@ APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
         "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
         "testTopHostSwitcherMenuHorizontalStability",
     ]),
-    ("apps/ios/SharedUI/Brand/*", "Shared Brand primitives affect the app, its extensions and the Watch", []),
+    ("apps/ios/SharedUI/Brand/*", "Shared Brand primitives affect the app, its extensions and the Watch", [
+        "testWelcomeDrawsTheMarkInItsColours",
+        "testSidebarDrawsTheMarkInItsColours",
+        "testHomeDrawsTheMarkInItsColours",
+        "testAboutShowsTheMarkInItsColours",
+    ]),
 ]
 
 # What a Store/ file adds to the core tests, by its name.
@@ -152,6 +187,7 @@ STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
     ("Host", ["testTopHostSwitcherMenuHorizontalStability", "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar"]),
     ("Device", ["testTopHostSwitcherMenuHorizontalStability"]),
     ("Drawer", ["testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse"]),
+    ("SharedFile", ["testSharedPictureReachesTheComputerAndABrokenOneIsNamed"]),
 ]
 
 
@@ -694,6 +730,8 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
             "testMissingConversationListIsShownUntilItArrives",
+            "testConversationRowShowsATimeOnlyWhenItIsKnown",
+            "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
         ]
         res["simulator_screens"] = ["UE01_AGENTS_HOME"]
         res["esdd_stages"] = [1, 3, 4]
@@ -783,9 +821,13 @@ def classify_file(path: str) -> dict[str, Any]:
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
+            "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
             "testCodeInSentencesStaysInsideTheMargins",
+            "testTableWithOneNameForSeveralRowsNeedsNoSwipe",
+            "testWideTableMovesAsOneWithItsNames",
+            "testNameOfSeveralRowsHoldsStillWhileItsTableMoves",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -863,6 +905,15 @@ def classify_file(path: str) -> dict[str, Any]:
             "testNewerHostStaysCompatibleOnlineAndOffline",
             "testOfflineHostRecoveryAndSettingsAttribution",
             "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
+            "testPairingScannerSaysWhereTheCodeIs",
+            "testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink",
+            "testPairingWithoutACameraShowsWhatIsWrongWithAPicture",
+            "testPairingNoticeAboutALinkOutlivesItsFieldButNotItsText",
+            "testPairingFinderLineFollowsReduceMotion",
+            "testPairingWithoutANetworkKeepsTheCodeAndOffersRetry",
+            "testPairingRetryConnectsOnceTheNetworkIsBack",
+            "testExpiredLinkIsSaidOnWelcome",
+            "testWelcomeSaysWhereTheCodeIsInChinese",
             "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
         ]
         res["run_live_app_rpc"] = True
@@ -1057,6 +1108,8 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
+    "tests/ios-ui/AntigravityBrandUITests.swift",
+    "tests/ios-ui/PocketIonSheetUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"
@@ -1781,6 +1834,7 @@ def run_self_tests() -> None:
     for path, extra in (
         ("apps/ios/SharedUI/DesignSystem/AntigravityTheme.swift", "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat"),
         ("apps/ios/App/Navigation/AntigravityShellController.swift", "testHomeMenuTapsSurviveLiveUpdates"),
+        ("apps/ios/SharedUI/Brand/AntigravityBrandMark.swift", "testSidebarDrawsTheMarkInItsColours"),
         (store + "AntigravitySessionStore.swift", None),
         (store + "MessageEchoReconciler.swift", "testLongPasteBecomesComposerCardEditRemoveAndSend"),
         (store + "FutureChatPolicy.swift", "testLongTextMessageCardOpenCopyAndPreserveScroll"),
@@ -1886,7 +1940,7 @@ def run_self_tests() -> None:
         assert pr["esdd"]["testCases"] == ALL_ESDD_TCS
         assert pr["esdd"]["screens"] == ALL_UE_STATES
 
-    # 14. Verify ALL_XCUITESTS matches the class's method names 1:1, its extension included
+    # 14. Verify ALL_XCUITESTS matches the class's method names 1:1, its extensions included
     uitest_files = [repo_root / path for path in UITEST_SUITE_FILES]
     if all(f.exists() for f in uitest_files):
         swift_methods = [
@@ -1927,6 +1981,15 @@ def run_self_tests() -> None:
         "testNewerHostStaysCompatibleOnlineAndOffline",
         "testOfflineHostRecoveryAndSettingsAttribution",
         "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
+        "testPairingScannerSaysWhereTheCodeIs",
+        "testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink",
+        "testPairingWithoutACameraShowsWhatIsWrongWithAPicture",
+        "testPairingNoticeAboutALinkOutlivesItsFieldButNotItsText",
+        "testPairingFinderLineFollowsReduceMotion",
+        "testPairingWithoutANetworkKeepsTheCodeAndOffersRetry",
+        "testPairingRetryConnectsOnceTheNetworkIsBack",
+        "testExpiredLinkIsSaidOnWelcome",
+        "testWelcomeSaysWhereTheCodeIsInChinese",
         "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
     ]
 

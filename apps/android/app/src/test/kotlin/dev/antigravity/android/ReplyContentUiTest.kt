@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -130,11 +131,13 @@ class ReplyContentUiTest {
     fun wideTableSaysWhereItIsAfterASwipe() {
         show(WIDE_TABLE, language = AppLanguage.ZH_HANS)
         composeRule.onNodeWithText("展开").assertIsDisplayed()
-        repeat(4) { composeRule.onNodeWithTag("markdown-table-row-1").performTouchInput { swipeLeft() } }
+        repeat(4) { composeRule.onNodeWithTag("markdown-table-track").performTouchInput { swipeLeft() } }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("markdown-table-range").assertTextEquals("第 6–8 列，共 8 列")
-        // The names hold still.
-        composeRule.onNodeWithTag("markdown-table-cell-1-0").assertIsDisplayed()
+        composeRule.onNodeWithTag("markdown-table-range").assertTextEquals("第 5–8 列，共 8 列")
+        // The table moves as one, its names too.
+        composeRule.onNodeWithTag("markdown-table-cell-1-0").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("markdown-table-header-cell-0").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("markdown-table-cell-1-7").assertIsDisplayed()
     }
 
     @Test

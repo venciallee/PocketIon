@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.protocol.SkillInventory
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +114,9 @@ public interface ProjectionStoragePort {
     public suspend fun removeSteps(cascadeId: String) {}
     public suspend fun loadPendingOutbox(): List<DurableOutboxEntry>
     public suspend fun enqueueOutbox(entry: DurableOutboxEntry)
+
+    /** Puts a retried message ahead of the messages that waited for it. */
+    public suspend fun enqueueOutboxFirst(entry: DurableOutboxEntry)
     public suspend fun updateOutbox(entry: DurableOutboxEntry) {
         removeOutbox(entry.id)
         enqueueOutbox(entry)
@@ -121,6 +125,10 @@ public interface ProjectionStoragePort {
     public suspend fun loadFailedSends(): List<FailedSendRequest> = emptyList()
     public suspend fun saveFailedSend(request: FailedSendRequest) {}
     public suspend fun removeFailedSend(cascadeId: String) {}
+
+    /** The short skill lists behind `/` and the plugins page, so that they are there at the next app start. */
+    public suspend fun loadSkillInventories(): List<SkillInventory> = emptyList()
+    public suspend fun saveSkillInventories(inventories: List<SkillInventory>) {}
     public suspend fun clearAll()
 
     /**
@@ -148,6 +156,13 @@ public class InMemoryProjectionStorage : ProjectionStoragePort {
     private var stepsReadSnapshot: Map<String, List<CascadeStep>> = emptyMap()
     private val outbox = mutableListOf<DurableOutboxEntry>()
     private val failedSendsByCascade = linkedMapOf<String, FailedSendRequest>()
+    private var skillInventories: List<SkillInventory> = emptyList()
+
+    override suspend fun loadSkillInventories(): List<SkillInventory> = mutex.withLock { skillInventories }
+
+    override suspend fun saveSkillInventories(inventories: List<SkillInventory>) {
+        mutex.withLock { skillInventories = inventories }
+    }
 
     override suspend fun loadAllHostShards(): List<HostProjectionShard> = mutex.withLock {
         shards.values.sortedWith(compareByDescending<HostProjectionShard> { it.updatedAtEpochMs }.thenBy { it.hostKey })
@@ -209,6 +224,13 @@ public class InMemoryProjectionStorage : ProjectionStoragePort {
         }
     }
 
+    override suspend fun enqueueOutboxFirst(entry: DurableOutboxEntry) {
+        mutex.withLock {
+            outbox.removeAll { it.id == entry.id }
+            outbox.add(0, entry)
+        }
+    }
+
     override suspend fun updateOutbox(entry: DurableOutboxEntry) {
         mutex.withLock {
             val idx = outbox.indexOfFirst { it.id == entry.id }
@@ -250,6 +272,7 @@ public class InMemoryProjectionStorage : ProjectionStoragePort {
             stepsReadSnapshot = emptyMap()
             outbox.clear()
             failedSendsByCascade.clear()
+            skillInventories = emptyList()
         }
     }
 }
@@ -404,11 +427,15 @@ public class FileBackedProjectionStorage(
         return "steps_$safe.json"
     }
 
+    private fun keepDamagedCopy(fileName: String, raw: String) {
+        runCatching { blobStore.writeTextSync(StoredOutbox.damagedCopyName(fileName), raw) }
+    }
+
     private fun ensureOutboxLoadedLocked() {
         if (outboxLoaded) return
         outboxLoaded = true
         val raw = runCatching { blobStore.readTextSync(FILE_PENDING_OUTBOX) }.getOrNull() ?: return
-        val decoded = runCatching { json.decodeFromString<List<DurableOutboxEntry>>(raw) }.getOrNull().orEmpty()
+        val decoded = StoredOutbox.readMessages(raw) { keepDamagedCopy(FILE_PENDING_OUTBOX, it) }
         outbox.clear()
         outbox.addAll(decoded)
     }
@@ -425,7 +452,7 @@ public class FileBackedProjectionStorage(
         if (failedLoaded) return
         failedLoaded = true
         val raw = runCatching { blobStore.readTextSync(FILE_FAILED_SENDS) }.getOrNull() ?: return
-        val decoded = runCatching { json.decodeFromString<List<FailedSendRequest>>(raw) }.getOrNull().orEmpty()
+        val decoded = StoredOutbox.readFailedSends(raw) { keepDamagedCopy(FILE_FAILED_SENDS, it) }
         failedSendsByCascade.clear()
         for (req in decoded) {
             if (req.cascadeId.isNotBlank()) {
@@ -552,6 +579,17 @@ public class FileBackedProjectionStorage(
         }
     }
 
+    override suspend fun enqueueOutboxFirst(entry: DurableOutboxEntry) {
+        withContext(ioDispatcher) {
+            mutex.withLock {
+                ensureOutboxLoadedLocked()
+                outbox.removeAll { it.id == entry.id }
+                outbox.add(0, entry)
+                persistOutboxLocked()
+            }
+        }
+    }
+
     override suspend fun updateOutbox(entry: DurableOutboxEntry) {
         withContext(ioDispatcher) {
             mutex.withLock {
@@ -608,6 +646,20 @@ public class FileBackedProjectionStorage(
         }
     }
 
+    override suspend fun loadSkillInventories(): List<SkillInventory> = withContext(ioDispatcher) {
+        StoredSkillLists.read(blobStore.readTextSync(FILE_SKILL_LISTS))
+    }
+
+    override suspend fun saveSkillInventories(inventories: List<SkillInventory>) {
+        withContext(ioDispatcher) {
+            if (inventories.isEmpty()) {
+                blobStore.deleteSync(FILE_SKILL_LISTS)
+            } else {
+                blobStore.writeTextSync(FILE_SKILL_LISTS, StoredSkillLists.write(inventories))
+            }
+        }
+    }
+
     override suspend fun clearAll() {
         withContext(ioDispatcher) {
             mutex.withLock {
@@ -628,6 +680,7 @@ public class FileBackedProjectionStorage(
     public companion object {
         private const val FILE_PENDING_OUTBOX = "kmp_pending_outbox.json"
         private const val FILE_FAILED_SENDS = "kmp_failed_sends.json"
+        private const val FILE_SKILL_LISTS = "kmp_skill_lists.json"
         private const val FILE_STEP_CACHE_INDEX = "kmp_step_index.json"
         public const val DEFAULT_MAX_IN_MEMORY_STEP_CASCADES: Int = 48
         public const val DEFAULT_MAX_PERSISTED_STEP_FILES: Int = 80

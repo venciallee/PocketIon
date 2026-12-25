@@ -28,13 +28,17 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.UeSpec
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
 
-/** Sizes of Home's greeting in dp (`v2-and-home`, `v2-and-home-running`, `v2-ds-home-greeting`). */
+/**
+ * Sizes of Home's greeting in dp. The tile's are `UeSpec.Tile`, the same as on the iPhone: its boards here still have the
+ * older 48. The rest is from `v2-and-home`, `v2-and-home-running` and `v2-ds-home-greeting`.
+ */
 internal object HomeGreetingMetrics {
     val Edge = 16.dp
     val LargeIcon = UeSpec.Tile.HOME.dp
