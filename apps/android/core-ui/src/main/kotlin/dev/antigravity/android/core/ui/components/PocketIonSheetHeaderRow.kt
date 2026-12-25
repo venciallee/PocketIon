@@ -29,15 +29,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.shared.model.UeWords
 
-/** Android's largest text before the settings for accessibility. From here a title gets a second line instead of being cut. */
-private const val LARGE_TEXT_FROM = 1.3f
-
+/** From here a title gets a second line instead of being cut. */
 @Composable
-internal fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT_FROM
+internal fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LocalPocketIonStyle.current.typography.largeTextFrom
 
 /**
  * The first line of a sheet, with the room above it and half of the room under it. The other half is the list's, so that
@@ -180,7 +179,7 @@ private fun SheetSearchField(
         if (header.query.isNotEmpty()) {
             PocketIonTopBarIconButton(
                 icon = LineGlyphs.Close,
-                contentDescription = tr("Clear search", "清除搜索内容"),
+                contentDescription = UeWords.clearSearch(LocalAppLanguage.current),
                 onClick = { header.onQueryChange("") },
                 tint = colors.inkSecondary,
                 iconSize = style.iconSizes.androidBar,

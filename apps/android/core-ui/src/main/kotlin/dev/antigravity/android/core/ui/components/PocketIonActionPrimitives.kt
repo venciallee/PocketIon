@@ -230,13 +230,10 @@ fun PocketIonInkButton(
         modifier = modifier,
         size = size,
         enabled = enabled,
-        containerColor = style.colors.inkReading.copy(alpha = if (style.colors.isDark) INK_WASH_DARK else INK_WASH_LIGHT),
+        containerColor = style.colors.buttonOnSheet,
         horizontalPadding = if (size == PocketIonButtonSize.SMALL_40) style.spacing.s16 else style.spacing.s24,
     )
 }
-
-private const val INK_WASH_DARK = 0.12f
-private const val INK_WASH_LIGHT = 0.08f
 
 @Composable
 private fun PocketIonCapsuleButtonCore(

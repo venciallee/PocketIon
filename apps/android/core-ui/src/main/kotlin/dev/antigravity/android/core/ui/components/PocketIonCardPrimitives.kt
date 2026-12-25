@@ -58,6 +58,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.shared.model.UeSpec
 
 /**
  * Position of a row inside an Android 16 Material 3 Expressive segmented group (Boards 005, 027,
@@ -261,13 +262,8 @@ enum class PocketIonRowRhythm {
 @Composable
 internal fun neutralIconBoxColor(): Color {
     val colors = LocalPocketIonStyle.current.colors
-    return if (LocalIsOnSheet.current) colors.inkReading.copy(alpha = ICON_BOX_WASH) else colors.androidIconBoxNeutral
+    return if (LocalIsOnSheet.current) colors.iconBoxOnSheet else colors.androidIconBoxNeutral
 }
-
-private const val ICON_BOX_WASH = 0.07f
-
-/** The dot of a state in a row's second line (`v2-ds-sheets`). */
-private val SubtitleDotSize = 7.dp
 
 /**
  * Unified PocketIon v2 list row enforcing Board 005 vertical text-edge alignment and exact M3 heights:
@@ -436,7 +432,7 @@ fun PocketIonListRow(
                     horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
                     if (subtitleDot != null) {
-                        Box(Modifier.size(SubtitleDotSize).background(subtitleDot, CircleShape))
+                        Box(Modifier.size(UeSpec.Row.DOT.dp).background(subtitleDot, CircleShape))
                     }
                     Text(
                         text = subtitle.orEmpty(),

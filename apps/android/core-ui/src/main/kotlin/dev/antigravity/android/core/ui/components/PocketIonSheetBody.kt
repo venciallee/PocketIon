@@ -223,7 +223,7 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                 contentAlignment = Alignment.CenterStart,
             ) {
                 PocketIonSkeletonBox(
-                    modifier = Modifier.size(width = SkeletonTitleWidth, height = spacing.s12),
+                    modifier = Modifier.size(width = PocketIonPopupSpec.greyTitle, height = spacing.s12),
                     cornerRadius = spacing.s10 / 2,
                     baseColor = boneColor(),
                 )
@@ -315,7 +315,6 @@ internal fun SheetPinned(place: SheetPlace, tag: String, content: @Composable ()
 }
 
 private const val SKELETON_TABS = 3
-private val SkeletonTitleWidth = 92.dp
 private val NoGap = 0.dp
 
 @Composable

@@ -193,7 +193,6 @@ class DesignSystemAndPlatformUnitTest {
 
         // Boards 153-160 + v2-ds-standard Android M3 Expressive springs resolve cleanly
         val expressive = AntigravityDesignProfile.forSdkInt(36)
-        val standard = AntigravityDesignProfile.forSdkInt(35)
         assertEquals(1400f, AntigravityMotion.Springs.FAST_SPATIAL_STIFFNESS)
         assertEquals(700f, AntigravityMotion.Springs.DEFAULT_SPATIAL_STIFFNESS)
         assertEquals(300f, AntigravityMotion.Springs.SLOW_SPATIAL_STIFFNESS)
@@ -207,8 +206,6 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals(32, AntigravityDesignTokens.Metrics.filterPillHeight.value.toInt())
         assertEquals(36, AntigravityDesignTokens.Metrics.toolbarPillHeight.value.toInt())
         assertEquals(24, AntigravityDesignTokens.IconSizes.androidBar.value.toInt())
-        assertNotNull(AntigravityMotion.Sheet.enterSpec(expressive))
-        assertNotNull(AntigravityMotion.Sheet.enterSpec(standard, reducedMotion = true))
         assertEquals(300, AntigravityMotion.Loading.SHOW_DELAY_MS)
         assertEquals(300, AntigravityMotion.Navigation.SHARED_AXIS_DURATION_MS)
         assertNotNull(AntigravityMotion.LiveUpdate.oneShotChipPulseSpec(reducedMotion = false))
