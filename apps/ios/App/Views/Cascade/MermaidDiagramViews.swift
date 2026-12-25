@@ -828,6 +828,9 @@ internal struct MarkdownMermaidCardView: View {
     @State private var cachedDiagramState: CachedDiagramState?
     @State private var fullScreen: FullScreen?
     @State private var allowColdMountForKey: String?
+    @Namespace private var mermaidZoomNamespace
+
+    private static let mermaidZoomSourceID = "mermaid-diagram-card"
 
     private struct CachedDiagramState {
         let key: String
@@ -995,11 +998,11 @@ internal struct MarkdownMermaidCardView: View {
                 InlineEmbedHeightCache.setHeight(newHeight, for: heightSourceKey)
             }
         }
-
         if parentOpenMermaidFullScreen != nil {
             cardBody
         } else {
             cardBody
+                .pocketIonZoomTransitionSource(id: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
                 .fullScreenCover(item: $fullScreen) { shown in
                     MermaidFullScreenModalView(
                         source: source,
@@ -1008,6 +1011,7 @@ internal struct MarkdownMermaidCardView: View {
                         runtimeUserScript: runtimeUserScript,
                         showsSource: shown == .source
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
                 }
         }
     }
@@ -1115,13 +1119,17 @@ internal struct MermaidFullScreenModalView: View {
     }
 
     var body: some View {
-        MarkdownFullScreenFrame(
+        PocketIonDocumentViewerFrame(
             title: lang.t("Diagram", "图表"),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
-            closeIdentifier: "mermaid-fullscreen-done",
-            shareIdentifier: "mermaid-fullscreen-share",
-            onShare: drawnDiagram.map { diagram in { share(diagram) } },
-            extra: { buttons },
+            titleTruncationMode: .middle,
+            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityIdentifier: "mermaid-fullscreen-done",
+            shareAction: drawnDiagram.map { diagram in .action { share(diagram) } } ?? .none,
+            shareAccessibilityLabel: lang.t("Share", "分享"),
+            shareAccessibilityIdentifier: "mermaid-fullscreen-share",
+            topBarPlacement: .dockedAboveContent,
+            trailingExtra: { buttons },
             content: {
                 if showCode || renderError != nil {
                     sourceText

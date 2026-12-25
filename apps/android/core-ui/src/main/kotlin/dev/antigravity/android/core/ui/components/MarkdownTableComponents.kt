@@ -829,28 +829,35 @@ internal fun ReplyTableFullScreen(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.canvasObsidian)
-                .testTag("markdown-table-full-screen"),
-        ) {
-            ReplyFullScreenBar(
+        PocketIonFullScreenZoomContainer(
+            transitionKey = "$title|$columns|$rows",
+            onDismiss = onDismiss,
+        ) { dismissWithTransition ->
+            PocketIonDocumentViewerFrame(
                 title = title,
                 subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
-                onClose = onDismiss,
-                closeTag = "markdown-table-close",
-            ) {
-                val chooser = tr("Share table", "分享表格")
-                ReplyBarButton(
-                    icon = ReplyGlyphs.Share,
-                    label = tr("Share", "分享"),
-                    onClick = { shareText(context, model.plainText(), chooser) },
-                    modifier = Modifier.testTag("markdown-table-share"),
-                )
-            }
-            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
-                WideTable(model, maxWidth, onLinkClick)
+                onDismiss = dismissWithTransition,
+                containerColor = colors.canvasObsidian,
+                containerTestTag = "markdown-table-full-screen",
+                closeTestTag = "markdown-table-close",
+                topBarActions = {
+                    val chooser = tr("Share table", "分享表格")
+                    ReplyBarButton(
+                        icon = ReplyGlyphs.Share,
+                        label = tr("Share", "分享"),
+                        onClick = { shareText(context, model.plainText(), chooser) },
+                        modifier = Modifier.testTag("markdown-table-share"),
+                    )
+                },
+            ) { innerPadding ->
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(top = style.spacing.s12),
+                ) {
+                    WideTable(model, maxWidth, onLinkClick)
+                }
             }
         }
     }

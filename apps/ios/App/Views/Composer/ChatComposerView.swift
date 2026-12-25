@@ -90,6 +90,7 @@ public struct ChatComposerView: View {
     @State private var mediaErrorMessage: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var viewingPastedTextChip: ComposerAttachmentChip? = nil
+    @Namespace private var pastedTextZoomNamespace
     @State private var lastPastedCard: (text: String, at: Date)? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
@@ -1118,6 +1119,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #else
             Color.clear
@@ -1146,6 +1148,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #endif
         }
@@ -1575,6 +1578,7 @@ public struct ChatComposerView: View {
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
             .accessibilityLabel(lang.t("\(chip.label). \(subtitle).", "\(chip.label)。\(subtitle)。"))
             .accessibilityIdentifier("composer-pasted-text-card-\(chip.id)")
+            .pocketIonZoomTransitionSource(id: chip.id, in: pastedTextZoomNamespace)
 
             Button {
                 withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
