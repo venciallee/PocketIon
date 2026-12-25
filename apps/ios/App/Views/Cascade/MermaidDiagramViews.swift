@@ -47,16 +47,22 @@ internal enum RenderedMermaidSVGCache {
 }
 
 #if canImport(WebKit) && canImport(UIKit)
-/// Asynchronously loads bundled `mermaid.min.js` off the main thread once per app session so
-/// Frame 0 startup and scroll rendering never block on disk I/O.
+/// Asynchronously loads bundled `mermaid.min.js` off the main thread once per app session and
+/// caches a single reusable `WKUserScript` so WebViews never repeat 2.5 MB UTF-16 copies on the
+/// main thread.
 @MainActor
 private enum MermaidRuntimeLoader {
     private static var cachedSource: String?
+    private static var cachedUserScript: WKUserScript?
     private static var didAttemptLoad = false
     private static var inFlightTask: Task<String?, Never>?
 
     static func loadedSourceIfReady() -> String? {
         cachedSource
+    }
+
+    static func loadedUserScriptIfReady() -> WKUserScript? {
+        cachedUserScript
     }
 
     static func loadSource() async -> String? {
@@ -73,9 +79,22 @@ private enum MermaidRuntimeLoader {
         inFlightTask = task
         let result = await task.value
         cachedSource = result
+        if let result, cachedUserScript == nil {
+            cachedUserScript = WKUserScript(
+                source: result,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        }
         didAttemptLoad = true
         inFlightTask = nil
         return result
+    }
+
+    static func loadUserScript() async -> WKUserScript? {
+        if let cachedUserScript { return cachedUserScript }
+        _ = await loadSource()
+        return cachedUserScript
     }
 }
 
@@ -90,9 +109,11 @@ private final class WeakMermaidScriptMessageHandler: NSObject, WKScriptMessageHa
     }
 }
 
-/// Dedicated warm `WKWebView` pool for offline Mermaid diagrams.
-/// Injects bundled `mermaid.min.js` once per pooled WebView via `WKUserScript(.atDocumentStart)`
-/// so each diagram only loads a tiny ~4 KB HTML payload with zero `file://` CORS friction.
+/// Dedicated two-tier warm `WKWebView` pool for offline Mermaid diagrams sharing a single
+/// `WKProcessPool` and `WKWebsiteDataStore`:
+/// - `idleDisplayPool` (zero `mermaid.min.js` injection): renders cached SVGs with zero 2.5 MB JS parse.
+/// - `idleRenderPool` (single shared `WKUserScript`): cold-renders uncached diagrams.
+/// Preserves rendered DOM & `IOSurface` across scroll recycling (evicting only on overflow or memory warning).
 @MainActor
 private final class MermaidWKWebViewPool {
     static let shared = MermaidWKWebViewPool()
@@ -101,12 +122,26 @@ private final class MermaidWKWebViewPool {
         let webView: WKWebView
         let messageProxy: WeakMermaidScriptMessageHandler
         let hasRuntimeScript: Bool
+        var lastSignature: MermaidInteractiveWebView.ContentSignature?
     }
 
+    private final class IdlePooledMermaidGuardDelegate: NSObject, WKNavigationDelegate {
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction
+        ) async -> WKNavigationActionPolicy {
+            navigationAction.request.url?.absoluteString == "about:blank" ? .allow : .cancel
+        }
+    }
+
+    private let sharedProcessPool = WKProcessPool()
     private let sharedDataStore: WKWebsiteDataStore = .nonPersistent()
-    private var idlePool: [PooledEntry] = []
+    private let idleGuardDelegate = IdlePooledMermaidGuardDelegate()
+    private var idleDisplayPool: [PooledEntry] = []
+    private var idleRenderPool: [PooledEntry] = []
     private var activeProxies: [ObjectIdentifier: WeakMermaidScriptMessageHandler] = [:]
-    private let maxIdle = 3
+    private let maxDisplayIdle = 4
+    private let maxRenderIdle = 2
     private var memoryWarningObserver: NSObjectProtocol?
 
     private init() {
@@ -121,67 +156,170 @@ private final class MermaidWKWebViewPool {
         }
     }
 
-    func acquire(
-        runtimeScriptSource: String?,
-        coordinator: MermaidInteractiveWebView.Coordinator
-    ) -> (webView: WKWebView, hasRuntimeScript: Bool) {
-        let entry: PooledEntry
-        if let idx = idlePool.lastIndex(where: { runtimeScriptSource == nil || $0.hasRuntimeScript }) {
-            entry = idlePool.remove(at: idx)
-        } else {
-            entry = makeEntry(runtimeScriptSource: runtimeScriptSource)
+    var hasIdleRenderWebView: Bool {
+        !idleRenderPool.isEmpty
+    }
+
+    func prewarmIdleWebViewsIfNeeded(runtimeUserScript: WKUserScript?) {
+        if let runtimeUserScript, idleRenderPool.isEmpty {
+            idleRenderPool.append(makeEntry(runtimeUserScript: runtimeUserScript))
         }
+        if idleDisplayPool.isEmpty {
+            idleDisplayPool.append(makeEntry(runtimeUserScript: nil))
+        }
+    }
+
+    func acquire(
+        needsRuntimeScript: Bool,
+        runtimeUserScript: WKUserScript?,
+        preferredSignature: MermaidInteractiveWebView.ContentSignature?,
+        coordinator: MermaidInteractiveWebView.Coordinator
+    ) -> (webView: WKWebView, hasRuntimeScript: Bool, matchedWarmSignature: Bool) {
+        let entry: PooledEntry
+        var matchedWarmSignature = false
+
+        if let sig = preferredSignature {
+            if let idx = idleDisplayPool.lastIndex(where: { $0.lastSignature == sig }) {
+                entry = idleDisplayPool.remove(at: idx)
+                matchedWarmSignature = true
+            } else if let idx = idleRenderPool.lastIndex(where: { $0.lastSignature == sig }) {
+                entry = idleRenderPool.remove(at: idx)
+                matchedWarmSignature = true
+            } else if needsRuntimeScript {
+                entry = idleRenderPool.isEmpty
+                    ? makeEntry(runtimeUserScript: runtimeUserScript)
+                    : idleRenderPool.removeFirst()
+            } else {
+                entry = idleDisplayPool.isEmpty
+                    ? makeEntry(runtimeUserScript: nil)
+                    : idleDisplayPool.removeFirst()
+            }
+        } else if needsRuntimeScript {
+            entry = idleRenderPool.isEmpty
+                ? makeEntry(runtimeUserScript: runtimeUserScript)
+                : idleRenderPool.removeFirst()
+        } else {
+            entry = idleDisplayPool.isEmpty
+                ? makeEntry(runtimeUserScript: nil)
+                : idleDisplayPool.removeFirst()
+        }
+
         entry.messageProxy.target = coordinator
         activeProxies[ObjectIdentifier(entry.webView)] = entry.messageProxy
         entry.webView.navigationDelegate = coordinator
-        return (entry.webView, entry.hasRuntimeScript)
+        return (entry.webView, entry.hasRuntimeScript, matchedWarmSignature)
     }
 
-    func release(_ webView: WKWebView, hadRuntimeScript: Bool) {
+    func release(
+        _ webView: WKWebView,
+        hadRuntimeScript: Bool,
+        loadedSignature: MermaidInteractiveWebView.ContentSignature?
+    ) {
         let id = ObjectIdentifier(webView)
         let proxy = activeProxies.removeValue(forKey: id)
         proxy?.target = nil
-        webView.stopLoading()
-        webView.navigationDelegate = nil
+        webView.navigationDelegate = idleGuardDelegate
 
-        if let proxy, idlePool.count < maxIdle {
-            webView.loadHTMLString("", baseURL: nil)
-            idlePool.append(
-                PooledEntry(
-                    webView: webView,
-                    messageProxy: proxy,
-                    hasRuntimeScript: hadRuntimeScript
-                )
-            )
+        guard let proxy else {
+            webView.stopLoading()
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermaidBridge")
             return
         }
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermaidBridge")
+
+        let entry = PooledEntry(
+            webView: webView,
+            messageProxy: proxy,
+            hasRuntimeScript: hadRuntimeScript,
+            lastSignature: loadedSignature
+        )
+        if hadRuntimeScript {
+            if idleRenderPool.count >= maxRenderIdle {
+                let evicted = idleRenderPool.removeFirst()
+                tearDown(evicted)
+            }
+            idleRenderPool.append(entry)
+        } else {
+            if idleDisplayPool.count >= maxDisplayIdle {
+                let evicted = idleDisplayPool.removeFirst()
+                tearDown(evicted)
+            }
+            idleDisplayPool.append(entry)
+        }
     }
 
     func drainIdlePool() {
-        for entry in idlePool {
-            entry.messageProxy.target = nil
-            entry.webView.stopLoading()
-            entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermaidBridge")
+        for entry in idleDisplayPool {
+            tearDown(entry)
         }
-        idlePool.removeAll()
+        idleDisplayPool.removeAll()
+        for entry in idleRenderPool {
+            tearDown(entry)
+        }
+        idleRenderPool.removeAll()
     }
 
-    private func makeEntry(runtimeScriptSource: String?) -> PooledEntry {
+    private func tearDown(_ entry: PooledEntry) {
+        entry.messageProxy.target = nil
+        entry.webView.stopLoading()
+        entry.webView.navigationDelegate = nil
+        entry.webView.loadHTMLString("", baseURL: nil)
+        entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermaidBridge")
+    }
+
+    private func makeEntry(runtimeUserScript: WKUserScript?) -> PooledEntry {
         let config = WKWebViewConfiguration()
+        config.processPool = sharedProcessPool
         config.websiteDataStore = sharedDataStore
         let proxy = WeakMermaidScriptMessageHandler()
         config.userContentController.add(proxy, name: "mermaidBridge")
-        if let runtimeScriptSource {
-            let userScript = WKUserScript(
-                source: runtimeScriptSource,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true
-            )
-            config.userContentController.addUserScript(userScript)
+        if let runtimeUserScript {
+            config.userContentController.addUserScript(runtimeUserScript)
         }
         let webView = WKWebView(frame: .zero, configuration: config)
-        return PooledEntry(webView: webView, messageProxy: proxy, hasRuntimeScript: runtimeScriptSource != nil)
+        webView.navigationDelegate = idleGuardDelegate
+        return PooledEntry(
+            webView: webView,
+            messageProxy: proxy,
+            hasRuntimeScript: runtimeUserScript != nil,
+            lastSignature: nil
+        )
+    }
+}
+
+/// Warms bundled `mermaid.min.js` off the main thread and pre-creates pooled Mermaid `WKWebView`s
+/// while the UI is idle so WebKit helper processes never cold-spawn mid-scroll when the first
+/// Mermaid diagram enters the viewport.
+@MainActor
+internal enum MermaidWebViewPrewarmer {
+    private static var hasPrewarmed = false
+    private static var inFlightTask: Task<Void, Never>?
+
+    static func prewarmIfNeeded(
+        initialDelayMs: Int = 350,
+        isBusy: @escaping @MainActor () -> Bool
+    ) async {
+        guard !hasPrewarmed else { return }
+        if let inFlightTask {
+            await inFlightTask.value
+            return
+        }
+        let task = Task { @MainActor in
+            defer { inFlightTask = nil }
+            let script = await MermaidRuntimeLoader.loadUserScript()
+            guard !Task.isCancelled else { return }
+            repeat {
+                do {
+                    try await Task.sleep(for: .milliseconds(initialDelayMs))
+                } catch {
+                    return
+                }
+            } while isBusy()
+            guard !Task.isCancelled, !hasPrewarmed else { return }
+            hasPrewarmed = true
+            MermaidWKWebViewPool.shared.prewarmIdleWebViewsIfNeeded(runtimeUserScript: script)
+        }
+        inFlightTask = task
+        await task.value
     }
 }
 
@@ -355,13 +493,18 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
     let isDarkMode: Bool
     let mode: MermaidRenderMode
     let cachedDiagram: CachedMermaidDiagram?
-    let runtimeScriptSource: String?
+    let runtimeUserScript: WKUserScript?
+    var isScrollingActive: (@MainActor () -> Bool)? = nil
     var zoomCommand: MermaidZoomCommand? = nil
     var onReady: @MainActor (CachedMermaidDiagram) -> Void
     var onScrollEdgeChange: @MainActor (Bool, Bool) -> Void
     var onZoomChange: @MainActor (Double) -> Void = { _ in }
     var onRequestFullscreen: @MainActor () -> Void = {}
     var onError: @MainActor (String) -> Void
+
+    private var currentSignature: ContentSignature {
+        ContentSignature(source: source, isDarkMode: isDarkMode, mode: mode)
+    }
 
     /// The document's own background (`MermaidDocumentBuilder`) is the same colour.
     private var canvasUIColor: UIColor {
@@ -372,7 +515,7 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
-            hadRuntimeScript: runtimeScriptSource != nil,
+            hadRuntimeScript: cachedDiagram == nil && runtimeUserScript != nil,
             onReady: onReady,
             onScrollEdgeChange: onScrollEdgeChange,
             onZoomChange: onZoomChange,
@@ -382,13 +525,30 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
+        let sig = currentSignature
+        let needsRuntime = cachedDiagram == nil
         let acquired = MermaidWKWebViewPool.shared.acquire(
-            runtimeScriptSource: runtimeScriptSource,
+            needsRuntimeScript: needsRuntime,
+            runtimeUserScript: needsRuntime ? runtimeUserScript : nil,
+            preferredSignature: sig,
             coordinator: context.coordinator
         )
         context.coordinator.hadRuntimeScript = acquired.hasRuntimeScript
         configureScrollBehavior(acquired.webView)
-        loadIfNeeded(into: acquired.webView, coordinator: context.coordinator)
+        if acquired.matchedWarmSignature {
+            context.coordinator.lastLoadedSignature = sig
+            context.coordinator.expectedSignature = sig
+            context.coordinator.hasCommittedActiveNavigation = true
+            acquired.webView.alpha = 1
+            if let cachedDiagram {
+                let notifyReady = onReady
+                Task { @MainActor in
+                    notifyReady(cachedDiagram)
+                }
+            }
+        } else {
+            loadIfNeeded(into: acquired.webView, coordinator: context.coordinator)
+        }
         return acquired.webView
     }
 
@@ -415,8 +575,19 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.pendingLoadTask?.cancel()
+        coordinator.pendingLoadTask = nil
+        let loadedSig = coordinator.hasCommittedActiveNavigation ? coordinator.lastLoadedSignature : nil
         coordinator.lastLoadedSignature = nil
-        MermaidWKWebViewPool.shared.release(uiView, hadRuntimeScript: coordinator.hadRuntimeScript)
+        coordinator.expectedSignature = nil
+        coordinator.activeNavigation = nil
+        coordinator.hasCommittedActiveNavigation = false
+        uiView.alpha = 1
+        MermaidWKWebViewPool.shared.release(
+            uiView,
+            hadRuntimeScript: coordinator.hadRuntimeScript,
+            loadedSignature: loadedSig
+        )
     }
 
     private func configureScrollBehavior(_ webView: WKWebView) {
@@ -445,22 +616,57 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
     }
 
     private func loadIfNeeded(into webView: WKWebView, coordinator: Coordinator) {
-        let signature = ContentSignature(
-            source: source,
-            isDarkMode: isDarkMode,
-            mode: mode
-        )
+        let signature = currentSignature
         guard coordinator.lastLoadedSignature != signature else { return }
-        coordinator.lastLoadedSignature = signature
-        let html = MermaidDocumentBuilder.buildHtmlDocument(
-            source: source,
-            isDarkMode: isDarkMode,
-            mode: mode,
-            cachedSvg: cachedDiagram?.svg,
-            cachedNaturalWidth: cachedDiagram?.naturalWidth ?? 0,
-            cachedNaturalHeight: cachedDiagram?.naturalHeight ?? 0
-        )
-        webView.loadHTMLString(html, baseURL: nil)
+        coordinator.pendingLoadTask?.cancel()
+        coordinator.pendingLoadTask = nil
+        coordinator.expectedSignature = signature
+
+        let cachedSvg = cachedDiagram?.svg
+        let cachedNatW = cachedDiagram?.naturalWidth ?? 0
+        let cachedNatH = cachedDiagram?.naturalHeight ?? 0
+
+        if cachedSvg == nil {
+            // Hide any previous diagram pixels on a recycled WebView until the new diagram renders.
+            webView.alpha = 0
+            if !coordinator.hadRuntimeScript, let runtimeUserScript {
+                webView.configuration.userContentController.addUserScript(runtimeUserScript)
+                coordinator.hadRuntimeScript = true
+            }
+        } else {
+            webView.alpha = 1
+        }
+
+        let performLoad: @MainActor () -> Void = {
+            guard coordinator.expectedSignature == signature else { return }
+            coordinator.lastLoadedSignature = signature
+            coordinator.hasCommittedActiveNavigation = false
+            webView.stopLoading()
+            let html = MermaidDocumentBuilder.buildHtmlDocument(
+                source: signature.source,
+                isDarkMode: signature.isDarkMode,
+                mode: signature.mode,
+                cachedSvg: cachedSvg,
+                cachedNaturalWidth: cachedNatW,
+                cachedNaturalHeight: cachedNatH
+            )
+            coordinator.activeNavigation = webView.loadHTMLString(html, baseURL: nil)
+        }
+
+        // Defer cold JS Mermaid loads while flinging so rapid scrolling never stalls mid-gesture.
+        if mode == .inlineReadablePan, cachedSvg == nil, let isScrollingActive, isScrollingActive() {
+            coordinator.pendingLoadTask = Task { @MainActor [weak webView] in
+                for _ in 0..<8 {
+                    try? await Task.sleep(nanoseconds: 90_000_000)
+                    guard !Task.isCancelled, webView != nil else { return }
+                    if !isScrollingActive() { break }
+                }
+                guard !Task.isCancelled, webView != nil else { return }
+                performLoad()
+            }
+            return
+        }
+        performLoad()
     }
 
     @MainActor
@@ -472,7 +678,11 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
         var onRequestFullscreen: @MainActor () -> Void
         var onError: @MainActor (String) -> Void
         fileprivate var lastLoadedSignature: ContentSignature?
+        fileprivate var expectedSignature: ContentSignature?
+        fileprivate var activeNavigation: WKNavigation?
+        fileprivate var hasCommittedActiveNavigation: Bool = false
         fileprivate var lastZoomCommandID: UUID?
+        fileprivate var pendingLoadTask: Task<Void, Never>?
 
         init(
             hadRuntimeScript: Bool,
@@ -496,9 +706,16 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
                   let type = dict["type"] as? String else {
                 return
             }
+            // Drop stale messages arriving from a previously recycled diagram before the new load commits.
+            guard hasCommittedActiveNavigation,
+                  expectedSignature != nil,
+                  lastLoadedSignature == expectedSignature else {
+                return
+            }
 
             switch type {
             case "ready":
+                message.webView?.alpha = 1
                 let natW = (dict["naturalWidth"] as? NSNumber)?.doubleValue ?? 0
                 let natH = (dict["naturalHeight"] as? NSNumber)?.doubleValue ?? 0
                 let containerH = CGFloat((dict["containerHeight"] as? NSNumber)?.doubleValue ?? 220)
@@ -532,11 +749,18 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
                 onRequestFullscreen()
 
             case "error":
+                message.webView?.alpha = 1
                 let msg = (dict["message"] as? String) ?? "Mermaid render failed"
                 onError(msg)
 
             default:
                 break
+            }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if activeNavigation == nil || navigation === activeNavigation {
+                hasCommittedActiveNavigation = true
             }
         }
 
@@ -592,14 +816,26 @@ internal struct MarkdownMermaidCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.antigravityOpenMermaidFullScreen) private var parentOpenMermaidFullScreen
+    @Environment(\.antigravityIsScrollingActive) private var isScrollingActive
     @State private var diagramHeight: CGFloat
+    @State private var heightSourceKey: String
     @State private var canScrollHorizontally = false
     @State private var atRightEdge = true
-    @State private var isRendering = true
-    @State private var didFail = false
-    @State private var runtimeScriptSource: String?
-    @State private var cachedDiagram: CachedMermaidDiagram?
+    @State private var renderedCacheKey: String?
+    @State private var failedCacheKey: String?
+    @State private var runtimeUserScript: WKUserScript?
+    @State private var cachedDiagramState: CachedDiagramState?
     @State private var fullScreen: FullScreen?
+    @State private var allowColdMountForKey: String?
+    @Namespace private var mermaidZoomNamespace
+
+    private static let mermaidZoomSourceID = "mermaid-diagram-card"
+
+    private struct CachedDiagramState {
+        let key: String
+        let diagram: CachedMermaidDiagram
+    }
 
     private enum FullScreen: String, Identifiable {
         case diagram
@@ -612,10 +848,12 @@ internal struct MarkdownMermaidCardView: View {
 
     init(source: String) {
         self.source = source
+        let key = Self.heightCacheKey(source)
+        self._heightSourceKey = State(initialValue: key)
         self._diagramHeight = State(
-            initialValue: InlineEmbedHeightCache.height(for: Self.heightCacheKey(source)) ?? 220
+            initialValue: InlineEmbedHeightCache.height(for: key) ?? 220
         )
-        self._runtimeScriptSource = State(initialValue: MermaidRuntimeLoader.loadedSourceIfReady())
+        self._runtimeUserScript = State(initialValue: MermaidRuntimeLoader.loadedUserScriptIfReady())
     }
 
     private static func heightCacheKey(_ source: String) -> String {
@@ -626,8 +864,19 @@ internal struct MarkdownMermaidCardView: View {
         colorScheme == .dark
     }
 
+    private var currentCacheKey: String {
+        "\(source.count)|\(source.hashValue)|\(isDarkMode)"
+    }
+
     private var shownHeight: CGFloat {
-        min(384, max(148, diagramHeight))
+        let key = Self.heightCacheKey(source)
+        let activeHeight: CGFloat
+        if heightSourceKey == key {
+            activeHeight = diagramHeight
+        } else {
+            activeHeight = InlineEmbedHeightCache.height(for: key) ?? 220
+        }
+        return min(384, max(148, activeHeight))
     }
 
     /// Wider than the reply, or drawn smaller than it is.
@@ -635,19 +884,33 @@ internal struct MarkdownMermaidCardView: View {
         diagram.canScrollX || diagram.naturalHeight + 24 > Double(diagram.containerHeight) + 1
     }
 
+    private func openFullScreen(_ target: FullScreen) {
+        if let parentOpenMermaidFullScreen {
+            parentOpenMermaidFullScreen(
+                MermaidFullScreenPresentation(source: source, showsSource: target == .source)
+            )
+        } else {
+            fullScreen = target
+        }
+    }
+
     var body: some View {
-        let diagram = cachedDiagram ?? RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode)
-        Group {
-            if didFail {
+        let cacheKey = currentCacheKey
+        let stateCached = (cachedDiagramState?.key == cacheKey) ? cachedDiagramState?.diagram : nil
+        let diagram = stateCached ?? RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode)
+        let isWaitingForRender = (renderedCacheKey != cacheKey) && (diagram == nil)
+        let didFailCurrent = (failedCacheKey == cacheKey)
+        let cardBody = Group {
+            if didFailCurrent {
                 VStack(alignment: .leading, spacing: 0) {
                     MarkdownCodeBlockCardView(language: "mermaid", code: source)
                     MarkdownCaption(text: lang.t("This diagram couldn't be drawn", "这张图表无法绘制"))
                 }
             } else {
-                canvas(diagram)
+                canvas(diagram, cacheKey: cacheKey)
                     .frame(height: shownHeight)
                     .overlay(alignment: .trailing) {
-                        if canScrollHorizontally && !atRightEdge && !isRendering {
+                        if canScrollHorizontally && !atRightEdge && !isWaitingForRender {
                             LinearGradient(
                                 colors: [AntigravityTheme.surfaceCard.opacity(0), AntigravityTheme.surfaceCard],
                                 startPoint: .leading,
@@ -658,7 +921,7 @@ internal struct MarkdownMermaidCardView: View {
                         }
                     }
                     .overlay {
-                        if isRendering && diagram == nil {
+                        if isWaitingForRender {
                             MarkdownLoadingSurface(name: lang.t("Diagram", "图表"), height: shownHeight)
                         }
                     }
@@ -667,7 +930,7 @@ internal struct MarkdownMermaidCardView: View {
                             MarkdownExpandCapsule(
                                 accessibilityLabel: lang.t("Expand the diagram", "展开图表"),
                                 accessibilityIdentifier: "mermaid-expand-fullscreen-pill",
-                                action: { fullScreen = .diagram }
+                                action: { openFullScreen(.diagram) }
                             )
                             // Lines of the diagram don't show through the button.
                             .background(AntigravityTheme.surfaceCard, in: Capsule())
@@ -677,7 +940,7 @@ internal struct MarkdownMermaidCardView: View {
                     .markdownSurface()
                     .contextMenu {
                         Button {
-                            fullScreen = .source
+                            openFullScreen(.source)
                         } label: {
                             Label(lang.t("View source", "查看源码"), systemImage: "chevron.left.forwardslash.chevron.right")
                         }
@@ -689,78 +952,113 @@ internal struct MarkdownMermaidCardView: View {
                     }
             }
         }
-        .task(id: "\(source.hashValue)|\(isDarkMode)") {
+        .task(id: cacheKey) {
+            let hKey = Self.heightCacheKey(source)
+            heightSourceKey = hKey
             if let existing = RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) {
-                cachedDiagram = existing
+                cachedDiagramState = CachedDiagramState(key: cacheKey, diagram: existing)
                 diagramHeight = existing.containerHeight
                 canScrollHorizontally = existing.canScrollX
                 atRightEdge = !existing.canScrollX
-                isRendering = false
-                didFail = false
+                renderedCacheKey = cacheKey
+                failedCacheKey = nil
                 return
             }
-            cachedDiagram = nil
-            didFail = false
-            isRendering = true
-            if runtimeScriptSource == nil {
-                if let loaded = await MermaidRuntimeLoader.loadSource() {
-                    runtimeScriptSource = loaded
+            if cachedDiagramState?.key != cacheKey {
+                cachedDiagramState = nil
+            }
+            diagramHeight = InlineEmbedHeightCache.height(for: hKey) ?? 220
+            canScrollHorizontally = false
+            atRightEdge = true
+            if runtimeUserScript == nil {
+                if let loaded = await MermaidRuntimeLoader.loadUserScript() {
+                    runtimeUserScript = loaded
                 } else {
-                    didFail = true
-                    isRendering = false
+                    failedCacheKey = cacheKey
+                    renderedCacheKey = cacheKey
+                    return
                 }
             }
-        }
-        .onChange(of: source) { _, newSource in
-            didFail = false
-            diagramHeight = InlineEmbedHeightCache.height(for: Self.heightCacheKey(newSource)) ?? 220
+            // Never cold-spawn a brand-new WKWebView mid-fling; wait until scrolling settles.
+            if !MermaidWKWebViewPool.shared.hasIdleRenderWebView,
+               let isScrollingActive, isScrollingActive() {
+                for _ in 0..<8 {
+                    try? await Task.sleep(for: .milliseconds(90))
+                    guard !Task.isCancelled else { return }
+                    if !isScrollingActive() || MermaidWKWebViewPool.shared.hasIdleRenderWebView {
+                        break
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            allowColdMountForKey = cacheKey
         }
         .onChange(of: diagramHeight) { _, newHeight in
-            InlineEmbedHeightCache.setHeight(newHeight, for: Self.heightCacheKey(source))
+            if heightSourceKey == Self.heightCacheKey(source) {
+                InlineEmbedHeightCache.setHeight(newHeight, for: heightSourceKey)
+            }
         }
-        .fullScreenCover(item: $fullScreen) { shown in
-            MermaidFullScreenModalView(
-                source: source,
-                metadata: MermaidDocumentBuilder.inspect(source),
-                cachedDiagram: RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) ?? cachedDiagram,
-                runtimeScriptSource: runtimeScriptSource,
-                showsSource: shown == .source
-            )
+        if parentOpenMermaidFullScreen != nil {
+            cardBody
+        } else {
+            cardBody
+                .pocketIonZoomTransitionSource(id: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
+                .fullScreenCover(item: $fullScreen) { shown in
+                    MermaidFullScreenModalView(
+                        source: source,
+                        metadata: MermaidDocumentBuilder.inspect(source),
+                        cachedDiagram: RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) ?? stateCached,
+                        runtimeUserScript: runtimeUserScript,
+                        showsSource: shown == .source
+                    )
+                    .pocketIonZoomTransitionDestination(sourceID: Self.mermaidZoomSourceID, in: mermaidZoomNamespace)
+                }
         }
     }
 
     @ViewBuilder
-    private func canvas(_ diagram: CachedMermaidDiagram?) -> some View {
-        if diagram != nil || runtimeScriptSource != nil {
+    private func canvas(_ diagram: CachedMermaidDiagram?, cacheKey: String) -> some View {
+        let canMountCold = diagram != nil
+            || allowColdMountForKey == cacheKey
+            || MermaidWKWebViewPool.shared.hasIdleRenderWebView
+            || (isScrollingActive?() != true)
+        if canMountCold && (diagram != nil || runtimeUserScript != nil) {
             MermaidInteractiveWebView(
                 source: source,
                 isDarkMode: isDarkMode,
                 mode: .inlineReadablePan,
                 cachedDiagram: diagram,
-                runtimeScriptSource: runtimeScriptSource,
+                runtimeUserScript: runtimeUserScript,
+                isScrollingActive: isScrollingActive,
                 onReady: { rendered in
+                    guard currentCacheKey == cacheKey else { return }
                     if !rendered.svg.isEmpty {
                         RenderedMermaidSVGCache.store(rendered, for: source, isDarkMode: isDarkMode)
-                        cachedDiagram = rendered
+                        cachedDiagramState = CachedDiagramState(key: cacheKey, diagram: rendered)
                     }
+                    let hKey = Self.heightCacheKey(source)
+                    heightSourceKey = hKey
                     if abs(diagramHeight - rendered.containerHeight) > 2 {
                         diagramHeight = rendered.containerHeight
                     }
+                    InlineEmbedHeightCache.setHeight(rendered.containerHeight, for: hKey)
                     canScrollHorizontally = rendered.canScrollX
                     atRightEdge = !rendered.canScrollX
-                    isRendering = false
-                    didFail = false
+                    renderedCacheKey = cacheKey
+                    failedCacheKey = nil
                 },
                 onScrollEdgeChange: { canScroll, rightEdge in
+                    guard currentCacheKey == cacheKey else { return }
                     canScrollHorizontally = canScroll
                     atRightEdge = rightEdge
                 },
                 onRequestFullscreen: {
-                    fullScreen = .diagram
+                    openFullScreen(.diagram)
                 },
                 onError: { _ in
-                    didFail = true
-                    isRendering = false
+                    guard currentCacheKey == cacheKey else { return }
+                    failedCacheKey = cacheKey
+                    renderedCacheKey = cacheKey
                 }
             )
         } else {
@@ -775,7 +1073,6 @@ internal struct MermaidFullScreenModalView: View {
     let source: String
     let metadata: MermaidDiagramMetadata
     let cachedDiagram: CachedMermaidDiagram?
-    let runtimeScriptSource: String?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
@@ -785,6 +1082,7 @@ internal struct MermaidFullScreenModalView: View {
     @State private var currentZoom: Double = 1.0
     @State private var zoomCommand: MermaidZoomCommand? = nil
     @State private var activeCached: CachedMermaidDiagram?
+    @State private var runtimeUserScript: WKUserScript?
     @State private var renderError: String? = nil
     @State private var isPreparingShare = false
     @State private var shared: SharedPicture?
@@ -801,15 +1099,17 @@ internal struct MermaidFullScreenModalView: View {
         source: String,
         metadata: MermaidDiagramMetadata,
         cachedDiagram: CachedMermaidDiagram?,
-        runtimeScriptSource: String?,
+        runtimeUserScript: WKUserScript? = nil,
         showsSource: Bool = false
     ) {
         self._showCode = State(initialValue: showsSource)
         self.source = source
         self.metadata = metadata
         self.cachedDiagram = cachedDiagram
-        self.runtimeScriptSource = runtimeScriptSource
         self._activeCached = State(initialValue: cachedDiagram)
+        self._runtimeUserScript = State(
+            initialValue: runtimeUserScript ?? MermaidRuntimeLoader.loadedUserScriptIfReady()
+        )
     }
 
     private var isDarkMode: Bool { colorScheme == .dark }
@@ -819,13 +1119,17 @@ internal struct MermaidFullScreenModalView: View {
     }
 
     var body: some View {
-        MarkdownFullScreenFrame(
+        PocketIonDocumentViewerFrame(
             title: lang.t("Diagram", "图表"),
             subtitle: metadata.compactBadge(isChinese: lang == .zhHans),
-            closeIdentifier: "mermaid-fullscreen-done",
-            shareIdentifier: "mermaid-fullscreen-share",
-            onShare: drawnDiagram.map { diagram in { share(diagram) } },
-            extra: { buttons },
+            titleTruncationMode: .middle,
+            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityIdentifier: "mermaid-fullscreen-done",
+            shareAction: drawnDiagram.map { diagram in .action { share(diagram) } } ?? .none,
+            shareAccessibilityLabel: lang.t("Share", "分享"),
+            shareAccessibilityIdentifier: "mermaid-fullscreen-share",
+            topBarPlacement: .dockedAboveContent,
+            trailingExtra: { buttons },
             content: {
                 if showCode || renderError != nil {
                     sourceText
@@ -936,27 +1240,48 @@ internal struct MermaidFullScreenModalView: View {
     }
 
     private var canvas: some View {
-        MermaidInteractiveWebView(
-            source: source,
-            isDarkMode: isDarkMode,
-            mode: .fullscreenInteractive,
-            cachedDiagram: activeCached,
-            runtimeScriptSource: runtimeScriptSource,
-            zoomCommand: zoomCommand,
-            onReady: { rendered in
-                if !rendered.svg.isEmpty {
-                    RenderedMermaidSVGCache.store(rendered, for: source, isDarkMode: isDarkMode)
-                    activeCached = rendered
-                }
-            },
-            onScrollEdgeChange: { _, _ in },
-            onZoomChange: { zoom in
-                currentZoom = zoom
-            },
-            onError: { message in
-                renderError = message
+        Group {
+            if activeCached != nil || runtimeUserScript != nil {
+                MermaidInteractiveWebView(
+                    source: source,
+                    isDarkMode: isDarkMode,
+                    mode: .fullscreenInteractive,
+                    cachedDiagram: activeCached,
+                    runtimeUserScript: runtimeUserScript,
+                    zoomCommand: zoomCommand,
+                    onReady: { rendered in
+                        if !rendered.svg.isEmpty {
+                            RenderedMermaidSVGCache.store(rendered, for: source, isDarkMode: isDarkMode)
+                            activeCached = rendered
+                        }
+                    },
+                    onScrollEdgeChange: { _, _ in },
+                    onZoomChange: { zoom in
+                        currentZoom = zoom
+                    },
+                    onError: { message in
+                        renderError = message
+                    }
+                )
+            } else {
+                PocketIonRingSpinner(
+                    size: PocketIonSpec.Ring.alone,
+                    tint: AntigravityTheme.inkSecondary,
+                    label: PocketIonWords.loading(lang.t("the diagram", "图表"), lang)
+                )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        )
+        }
+        .task(id: "\(source.hashValue)|\(isDarkMode)") {
+            if activeCached == nil,
+               let hit = RenderedMermaidSVGCache.entry(for: source, isDarkMode: isDarkMode) {
+                activeCached = hit
+                return
+            }
+            if activeCached == nil && runtimeUserScript == nil {
+                runtimeUserScript = await MermaidRuntimeLoader.loadUserScript()
+            }
+        }
         .overlay { MermaidDotGridOverlay(isDarkMode: isDarkMode) }
         .ignoresSafeArea(edges: .bottom)
         .overlay(alignment: .bottom) { zoomPill }

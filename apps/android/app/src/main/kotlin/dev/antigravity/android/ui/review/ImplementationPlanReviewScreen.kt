@@ -8,8 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,10 +42,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
-import dev.antigravity.android.core.ui.components.MarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyList
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
@@ -477,39 +480,76 @@ fun ImplementationPlanReviewScreen(
             return@Scaffold
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .graphicsLayer { alpha = loading.contentAlpha }
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s20, vertical = spacing.s12),
-            verticalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            approvalError?.let { errorText ->
-                PocketIonStatusBanner(
-                    title = errorText,
-                    tone = PocketIonBannerTone.ERROR,
-                )
-            }
+        if (pageContent == PageContent.CONTENT) {
+            PocketIonMarkdownDocumentLazyList(
+                markdown = effectiveMarkdown,
+                contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .graphicsLayer { alpha = loading.contentAlpha },
+                header = {
+                    approvalError?.let { errorText ->
+                        item(key = "plan-approval-error") {
+                            PocketIonStatusBanner(
+                                title = errorText,
+                                tone = PocketIonBannerTone.ERROR,
+                            )
+                            Spacer(modifier = Modifier.height(spacing.s10))
+                        }
+                    }
 
-            copiedNotice?.let { notice ->
-                PocketIonStatusBanner(
-                    title = notice,
-                    tone = PocketIonBannerTone.INFO,
-                )
-            }
+                    copiedNotice?.let { notice ->
+                        item(key = "plan-copied-notice") {
+                            PocketIonStatusBanner(
+                                title = notice,
+                                tone = PocketIonBannerTone.INFO,
+                            )
+                            Spacer(modifier = Modifier.height(spacing.s10))
+                        }
+                    }
 
-            Text(
-                text = metaCaption,
-                style = style.typography.bodySmall,
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(bottom = spacing.s4),
+                    item(key = "plan-meta-caption") {
+                        Text(
+                            text = metaCaption,
+                            style = style.typography.bodySmall,
+                            color = colors.inkSecondary,
+                            modifier = Modifier.padding(bottom = spacing.s14),
+                        )
+                    }
+                },
             )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .graphicsLayer { alpha = loading.contentAlpha }
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = spacing.s20, vertical = spacing.s12),
+                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+            ) {
+                approvalError?.let { errorText ->
+                    PocketIonStatusBanner(
+                        title = errorText,
+                        tone = PocketIonBannerTone.ERROR,
+                    )
+                }
 
-            if (pageContent == PageContent.CONTENT) {
-                MarkdownContentView(markdown = effectiveMarkdown)
-            } else {
+                copiedNotice?.let { notice ->
+                    PocketIonStatusBanner(
+                        title = notice,
+                        tone = PocketIonBannerTone.INFO,
+                    )
+                }
+
+                Text(
+                    text = metaCaption,
+                    style = style.typography.bodySmall,
+                    color = colors.inkSecondary,
+                    modifier = Modifier.padding(bottom = spacing.s4),
+                )
+
                 PlanNothing(
                     content = pageContent,
                     computerName = computer.name,

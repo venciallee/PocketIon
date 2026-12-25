@@ -35,18 +35,18 @@ def evaluate_version_compat(version):
         return "verify_both_sides"
     if parsed < parse_semver(CORE["minSupportedDesktopVersion"]):
         return "require_desktop_upgrade"
-    if parsed > parse_semver(CORE["maxVerifiedDesktopVersion"]):
-        return "recommend_mobile_upgrade"
     return "compatible"
 
 
 def check_plan():
     catalog = json.loads((SPECS / "upstream-rpc-catalog.json").read_text())
     methods = CORE["methods"]
-    low, high = (parse_semver(CORE[k]) for k in ("minSupportedDesktopVersion", "maxVerifiedDesktopVersion"))
+    low = parse_semver(CORE["minSupportedDesktopVersion"])
+    last_smoke = CORE.get("lastSmokeTestedDesktopVersion")
+    parsed_smoke = parse_semver(last_smoke) if last_smoke is not None else low
     allowed_methods = set(catalog["services"][CORE["service"]]) | set((catalog.get("deprecatedUpstreamMethods") or {}).keys())
-    if not low or not high or low > high or not set(methods) <= allowed_methods:
-        raise ValueError("Invalid Desktop window or catalog")
+    if not low or not parsed_smoke or low > parsed_smoke or not set(methods) <= allowed_methods:
+        raise ValueError("Invalid Desktop floor or catalog")
     if not set((*READS, STEPS, *WRITES)) <= methods.keys() or {
         k for k, v in methods.items() if v["required"]
     } != set((*READS, STEPS)) - {"RetrieveUserQuotaSummary"}:
@@ -238,7 +238,11 @@ def main():
     for flag in ("insecure", "json", "dry-run", "include-write-smoke"):
         parser.add_argument("--" + flag, action="store_true")
     args = parser.parse_args()
-    report = {key: CORE[key] for key in ("minSupportedDesktopVersion", "maxVerifiedDesktopVersion")}
+    report = {
+        key: CORE[key]
+        for key in ("minSupportedDesktopVersion", "lastSmokeTestedDesktopVersion")
+        if key in CORE
+    }
     report["probes"] = [*READS, STEPS] + (list(WRITES) if args.include_write_smoke else [])
     try:
         check_plan()

@@ -573,7 +573,7 @@ enum class PocketIonBannerTone {
 
 /**
  * Centralized inline status / offline / syncing / stale / fallback / error banner (Boards 065 & 116):
- * - `16dp` corner radius, single-source padding, leading brand ring spinner or semantic icon
+ * - `radii.card` corners, single-source padding, leading brand ring spinner or semantic icon
  * - Primary message + optional subtitle, optional trailing `"Retry"` pill CTA (`S 40` / compact).
  */
 @Composable
@@ -611,7 +611,7 @@ fun PocketIonStatusBanner(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = bgColor,
         border = BorderStroke(style.metrics.dividerThickness, borderColor),
     ) {

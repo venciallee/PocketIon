@@ -125,7 +125,7 @@ struct DiffLinesLoadingRows: View {
 
 // MARK: - 2. Syncing Card (Board 109 — SYNCING)
 
-/// Solid `r=18pt` card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
+/// Solid card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
 struct DiffSyncStrip: View {
     let computer: String
     let lang: AppLanguage

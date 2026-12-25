@@ -74,6 +74,7 @@ public struct AboutPocketIonView: View {
     public var onBack: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isShowingFeaturesLocal: Bool = false
@@ -223,7 +224,7 @@ public struct AboutPocketIonView: View {
 
     private var brandHeroSection: some View {
         VStack(spacing: PocketIonSpacing.s10) {
-            AntigravityBrandAppIconView(size: 72, cornerRadius: 16)
+            AntigravityBrandAppIconView(size: PocketIonSpec.Tile.about, cornerRadius: 16)
 
             PocketIonWordmarkView(fontSize: 22, weight: .bold)
 
@@ -532,14 +533,14 @@ public struct AboutPocketIonView: View {
 
     private func showToast(_ message: String) {
         feedbackToastTask?.cancel()
-        withAnimation(.easeOut(duration: 0.18)) {
+        withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
             feedbackToast = message
         }
         feedbackToastTask = Task {
             try? await Task.sleep(nanoseconds: 2_400_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                withAnimation(.easeIn(duration: 0.18)) {
+                withAnimation(AntigravityMotion.contentCrossfade(reduceMotion: reduceMotion)) {
                     feedbackToast = nil
                 }
             }
@@ -567,7 +568,7 @@ public struct AboutFeaturesView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 ForEach(PocketIonFeatureCatalog.latestReleases) { release in
                     PocketIonGroupedCard {
                         VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
@@ -600,17 +601,17 @@ public struct AboutFeaturesView: View {
                     }
                 }
 
-                PocketIonSectionEyebrow(lang.t("Key capabilities", "核心能力"))
-
-                PocketIonGroupedCard {
-                    ForEach(Array(PocketIonFeatureCatalog.coreCapabilities.enumerated()), id: \.element.id) { index, item in
-                        PocketIonListRow(
-                            leading: .badge(systemName: item.sfSymbol, slot: .neutral),
-                            title: item.localizedTitle(for: lang),
-                            subtitle: item.localizedDescription(for: lang)
-                        )
-                        if index < PocketIonFeatureCatalog.coreCapabilities.count - 1 {
-                            PocketIonInsetDivider()
+                PocketIonPageSection(lang.t("Key capabilities", "核心能力")) {
+                    PocketIonGroupedCard {
+                        ForEach(Array(PocketIonFeatureCatalog.coreCapabilities.enumerated()), id: \.element.id) { index, item in
+                            PocketIonListRow(
+                                leading: .badge(systemName: item.sfSymbol, slot: .neutral),
+                                title: item.localizedTitle(for: lang),
+                                subtitle: item.localizedDescription(for: lang)
+                            )
+                            if index < PocketIonFeatureCatalog.coreCapabilities.count - 1 {
+                                PocketIonInsetDivider()
+                            }
                         }
                     }
                 }
@@ -698,7 +699,7 @@ public struct OpenSourceLicensesView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 Text(lang.t(
                     "PocketIon is built with the open-source projects below. Tap any item to view its copyright notice and full license text.",
                     "PocketIon 基于以下开源项目构建。点击任意条目可查看版权声明与完整许可证文本。"

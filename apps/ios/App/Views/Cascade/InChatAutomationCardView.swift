@@ -104,10 +104,10 @@ struct InChatAutomationCardView: View {
         .padding(.bottom, 12)
         .background(AntigravityTheme.surfaceCard)
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .onChange(of: item.isRunningNow) { _, running in
             if running {
                 isStartingLocally = false

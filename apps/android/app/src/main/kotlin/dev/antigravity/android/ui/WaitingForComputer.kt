@@ -269,7 +269,7 @@ internal fun LoadFailedLine(
     val spacing = style.spacing
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.slotAmber.copy(alpha = 0.10f),
         border = BorderStroke(style.metrics.dividerThickness, colors.slotAmber.copy(alpha = 0.24f)),
     ) {

@@ -56,7 +56,7 @@ fun PocketIonStateCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.segmentedRow),
+        shape = RoundedCornerShape(style.radii.card),
         color = if (isOnPage) style.colors.surfaceElevated else Color.Transparent,
     ) {
         Column(

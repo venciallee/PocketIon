@@ -76,6 +76,19 @@ public object UeSpec {
         public const val ALONE: Int = 22
     }
 
+    public object Tile {
+        /** The mark on its tile: Home, one list or none */
+        public const val HOME: Int = 52
+        /** Home, beside the counts */
+        public const val HOME_SMALL: Int = 40
+        /** The top of the sidebar */
+        public const val SIDEBAR: Int = 30
+        /** Welcome */
+        public const val WELCOME: Int = 88
+        /** About */
+        public const val ABOUT: Int = 72
+    }
+
     public object Composer {
         /** One line */
         public const val HEIGHT: Int = 56

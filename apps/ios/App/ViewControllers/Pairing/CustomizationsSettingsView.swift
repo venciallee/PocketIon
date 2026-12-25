@@ -168,7 +168,7 @@ public struct CustomizationsSettingsView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: isGlobalMode ? PocketIonSpacing.s20 : PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 if isGlobalMode {
                     globalCustomizationsBody
                 } else {

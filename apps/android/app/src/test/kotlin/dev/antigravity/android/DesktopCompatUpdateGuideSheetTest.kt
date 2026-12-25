@@ -29,7 +29,6 @@ class DesktopCompatUpdateGuideSheetTest {
 
     private val range = DesktopCompatibilityRange(
         minSupportedDesktopVersion = "2.34.0",
-        maxVerifiedDesktopVersion = "2.42.0",
     )
 
     @Test
@@ -109,16 +108,17 @@ class DesktopCompatUpdateGuideSheetTest {
     }
 
     @Test
-    fun updateAppStateShowsMobileUpdateGuidanceWithoutDesktopSteps() {
+    fun updateAppStateShowsMobileUpdateGuidanceWhenProtocolErrorAndUpdateExist() {
         val assessment = DesktopCompatibilityAssessment(
             action = DesktopCompatibilityAction.RecommendMobileUpgrade(
                 serverVersion = "2.45.0",
-                maxVerifiedVersion = "2.42.0",
-                triggerError = null,
+                latestAppVersion = "0.2.0",
+                triggerError = "unknown field in response",
             ),
             serverVersion = "2.45.0",
             range = range,
-            dismissKey = "app-2.45.0",
+            dismissKey = "mobile-upgrade:2.45.0:0.2.0",
+            activeProtocolError = "unknown field in response",
         )
 
         composeRule.setContent {
@@ -135,8 +135,41 @@ class DesktopCompatUpdateGuideSheetTest {
         }
 
         composeRule.onNodeWithText("Update PocketIon").assertIsDisplayed()
+        composeRule.onNodeWithText("PocketIon 0.2.0 is available", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Google Play", substring = true).assertIsDisplayed()
         composeRule.onAllNodesWithText("Check for Updates", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun protocolErrorOnLatestAppBuildShowsDiagnosticsWithoutFakeStoreUpdate() {
+        val assessment = DesktopCompatibilityAssessment(
+            action = DesktopCompatibilityAction.VerifyBothSides(
+                serverVersion = "2.45.0",
+                errorSummary = "UNIMPLEMENTED",
+            ),
+            serverVersion = "2.45.0",
+            range = range,
+            dismissKey = "verify-both:2.45.0",
+            activeProtocolError = "UNIMPLEMENTED",
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                DesktopCompatUpdateGuideSheet(
+                    assessment = assessment,
+                    hostName = "demo-mac",
+                    appVersion = "0.1.0",
+                    lang = AppLanguage.ENGLISH,
+                    onRetryCheck = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Version compatibility").assertIsDisplayed()
+        composeRule.onNodeWithText("latest PocketIon build", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2.34.0+").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Google Play", substring = true).assertCountEquals(0)
     }
 }

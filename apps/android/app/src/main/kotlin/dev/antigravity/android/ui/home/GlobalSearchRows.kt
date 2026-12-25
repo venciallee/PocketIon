@@ -42,7 +42,8 @@ internal fun SearchSectionTitle(text: String, isFirst: Boolean, modifier: Modifi
         color = style.colors.inkSecondary,
         maxLines = 1,
         modifier = modifier.padding(
-            top = if (isFirst) 0.dp else style.spacing.s16,
+            // The list puts its row gap above the title too
+            top = if (isFirst) 0.dp else style.spacing.sectionGap - style.spacing.androidSegmentedRowGap,
             bottom = style.spacing.s6,
         ),
     )

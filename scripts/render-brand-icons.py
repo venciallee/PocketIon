@@ -7,23 +7,26 @@ Edit ONLY the master files in `assets/brand/`:
   - `assets/brand/icon-spec.json`          (palette, gradients, bloom, splash hex)
   - `assets/brand/app-icon.svg`            (1024x1024 color vector master; or drop `app-icon.png`)
   - `assets/brand/app-icon-monochrome.svg` (1024x1024 monochrome silhouette master)
+  - `assets/brand/launch-wordmark.svg`     (200x80 name and line at the bottom of the launch screen)
 
 Then run:
   python3 scripts/render-brand-icons.py
 
 This single command synchronizes EVERY brand icon surface across:
   - iOS AppIcon (Default, Dark, Tinted 1024x1024 opaque sRGB)
-  - iOS LaunchScreen assets (`LaunchIcon.imageset` 96pt @2x/@3x + `LaunchBackground.colorset` Any/Dark)
+  - iOS LaunchScreen assets (`LaunchIcon.imageset` 96pt and `LaunchWordmark.imageset` 200x80pt @2x/@3x + `LaunchBackground.colorset` Any/Dark)
   - iOS in-app preview badge (`AntigravityAppIconPreview@{2x,3x}.png`)
   - Shared Apple SwiftUI vector brand mark (`apps/ios/SharedUI/Brand/AntigravityBrandMark.swift`)
     compiled into iOS App, Live Activity / Dynamic Island, Share Extension, Watch & WatchWidgets
   - Apple Watch AppIcon (1024x1024 opaque sRGB)
   - Android Adaptive Icon (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`)
-  - Android core-splashscreen foreground & day/night colors (`ic_splash_foreground.xml`, `values{,-night}/colors.xml`)
+  - Android core-splashscreen foreground, wordmark & day/night colors (`drawable{,-night}/ic_splash_foreground.xml`,
+    `launch_wordmark.xml`, `values{,-night}/colors.xml`)
   - Android 24dp status-bar / Live Update notification icon (`core-platform/.../ic_stat_brand.xml`)
-  - Android legacy mipmaps (`mipmap-{mdpi..xxxhdpi}/ic_launcher{,_round}.png`), in-app badge & Google Play 512x512 icon
+  - Android legacy mipmaps (`mipmap-{mdpi..xxxhdpi}/ic_launcher{,_round}.png`) & Google Play 512x512 icon
 
-Use `--check` in CI to verify deterministic generated files have zero drift from `assets/brand/`.
+Use `--check` in CI to verify deterministic generated files have zero drift from `assets/brand/`. It also reads what is
+kept by hand and has to agree with them: `LaunchScreen.storyboard` and the ring's colours on the website.
 """
 from __future__ import annotations
 
@@ -837,7 +840,6 @@ def generate_apple_swift_brand_mark(mono_svg_path: Path, spec: dict[str, Any]) -
     f_span = max(1.0, max(fx1 - fx0, fy1 - fy0))
     f_ox = (fx0 + fx1) / 2.0 - f_span / 2.0
     f_oy = (fy0 + fy1) / 2.0 - f_span / 2.0
-    full_layers = _emit_swift_path_statements(shapes, f_ox, f_oy, f_span, min_line_width=1.25)
 
     # Core-only mark (elements tagged data-role="core", fallback to full shapes if untagged)
     core_shapes = [s for s in shapes if s.role == "core"] or shapes
@@ -849,7 +851,7 @@ def generate_apple_swift_brand_mark(mono_svg_path: Path, spec: dict[str, Any]) -
 
     # Optional status dot inside the top-right ring opening (Board 003 Complication / conversation badge)
     mark_cfg = spec.get("mark", {})
-    dot_cfg = mark_cfg.get("statusDot", {"cx": 17.05, "cy": 5.54, "r": 2.1})
+    dot_cfg = mark_cfg.get("statusDot", {"cx": 17.05, "cy": 5.54, "r": 1.9})
     vb = float(mark_cfg.get("viewBox", 24.0))
     ios_scale = float(mark_cfg.get("iosMarkScale", 0.5625))
     canvas_dim = max(vw, vh)
@@ -861,6 +863,25 @@ def generate_apple_swift_brand_mark(mono_svg_path: Path, spec: dict[str, Any]) -
     dot_nx = (dot_cx_1024 - f_ox) / f_span
     dot_ny = (dot_cy_1024 - f_oy) / f_span
     dot_nd = dot_d_1024 / f_span
+
+    # The ring in its colors: the same path, its gradient given in points of the square the mark is drawn in
+    ring_cfg = mark_cfg["ring"]
+    ring_width = next(s for s in shapes if s.role == "ring").stroke_width / f_span
+    ring_radius = 8.2 / vb * mark_px / f_span
+    ring_cx, ring_cy = ((mark_off + 12.0 / vb * mark_px - o) / f_span for o in (f_ox, f_oy))
+    core_layers_full = _emit_swift_path_statements(core_shapes, f_ox, f_oy, f_span, min_line_width=1.25)
+
+    def unit_point(x: float, y: float) -> str:
+        nx = (mark_off + x / vb * mark_px - f_ox) / f_span
+        ny = (mark_off + y / vb * mark_px - f_oy) / f_span
+        return f"UnitPoint(x: {nx:.5f}, y: {ny:.5f})"
+
+    def swift_stops(appearance: str) -> str:
+        rows = []
+        for off, color in zip(ring_cfg["offsets"], ring_cfg[appearance]):
+            r, g, b = hex_to_rgb_floats(color)
+            rows.append(f"        .init(color: Color(red: {r:.4f}, green: {g:.4f}, blue: {b:.4f}), location: {float(off):g}),")
+        return chr(10).join(rows)
 
     # Ratio of tight mark bbox to full icon tile (Board 003: 54px SVG in 96px tile -> 0.43594)
     tile_mark_ratio = f_span / canvas_dim
@@ -891,8 +912,9 @@ import UIKit
 /// Pure-vector monochrome PocketIon brand mark derived directly from `assets/brand/app-icon-monochrome.svg`.
 /// Safe for all Apple targets (iOS App, WidgetKit Live Activity, Share Extension, watchOS App & Complications)
 /// with zero raster memory overhead and zero `UIApplication.shared` usage.
-/// Pass an optional `statusDotColor` (e.g. Amber `#F2B866` for Needs You) to place the Board 003
-/// indicator dot cleanly inside the open ring's top-right gap.
+/// Only where the system gives the color (tinted and clear icons, Lock Screen widgets, watch faces with one color) and
+/// for "not connected". Everywhere else the mark has its colors: `AntigravityBrandMark`.
+/// Pass an optional `statusDotColor` to place the status dot in the ring's gap.
 public struct AntigravityBrandMonochromeMark: View {{
     public let tint: Color
     public let size: CGFloat
@@ -906,7 +928,9 @@ public struct AntigravityBrandMonochromeMark: View {{
 
     public var body: some View {{
         ZStack {{
-{chr(10).join(full_layers)}
+            AntigravityBrandRing()
+                .stroke(tint, style: AntigravityBrandRing.style(size: size))
+{chr(10).join(core_layers_full)}
             if let statusDotColor {{
                 Circle()
                     .fill(statusDotColor)
@@ -915,6 +939,97 @@ public struct AntigravityBrandMonochromeMark: View {{
             }}
         }}
         .frame(width: size, height: size)
+    }}
+}}
+
+/// The open ring of the mark. The status dot fits in its gap, so nothing has to be cut out round the dot
+/// and it works on any background.
+public struct AntigravityBrandRing: Shape {{
+    public init() {{}}
+
+    public static func style(size: CGFloat) -> StrokeStyle {{
+        StrokeStyle(lineWidth: max(1.25, size * {ring_width:.5f}), lineCap: .round, lineJoin: .round)
+    }}
+
+    public func path(in rect: CGRect) -> Path {{
+        let size = min(rect.width, rect.height)
+        return Path {{ path in
+            path.addArc(
+                center: CGPoint(x: rect.minX + size * {ring_cx:.5f}, y: rect.minY + size * {ring_cy:.5f}),
+                radius: size * {ring_radius:.5f},
+                startAngle: .degrees(-25),
+                endAngle: .degrees(280),
+                clockwise: false
+            )
+        }}
+    }}
+}}
+
+/// The mark in its colors: the ring blue, and gold on both sides of its gap; the prompt in ink.
+/// The ring never changes its color for a state. What is going on is said by `statusDotColor` alone: amber needs you,
+/// emerald unread, coral failed. None while it runs and once it is read.
+/// `appearance` is for surfaces that are always dark (Live Activity, widgets). `ringRotation` turns the ring and its
+/// gradient, never the prompt.
+public struct AntigravityBrandMark: View {{
+    @Environment(\\.colorScheme) private var colorScheme
+
+    public let size: CGFloat
+    public let statusDotColor: Color?
+    public let ringRotation: Angle
+    public let appearance: ColorScheme?
+
+    public static let ringStart = {unit_point(*ring_cfg["from"])}
+    public static let ringEnd = {unit_point(*ring_cfg["to"])}
+    public static let ringStopsLight: [Gradient.Stop] = [
+{swift_stops("light")}
+    ]
+    public static let ringStopsDark: [Gradient.Stop] = [
+{swift_stops("dark")}
+    ]
+
+    private static let darkGlyph = Color(red: {dark_glyph[0]:.4f}, green: {dark_glyph[1]:.4f}, blue: {dark_glyph[2]:.4f})
+    private static let lightGlyph = Color(red: {light_glyph[0]:.4f}, green: {light_glyph[1]:.4f}, blue: {light_glyph[2]:.4f})
+
+    public init(
+        size: CGFloat,
+        statusDotColor: Color? = nil,
+        ringRotation: Angle = .zero,
+        appearance: ColorScheme? = nil
+    ) {{
+        self.size = size
+        self.statusDotColor = statusDotColor
+        self.ringRotation = ringRotation
+        self.appearance = appearance
+    }}
+
+    public var body: some View {{
+        let isDark = (appearance ?? colorScheme) == .dark
+        ZStack {{
+            LinearGradient(
+                stops: isDark ? Self.ringStopsDark : Self.ringStopsLight,
+                startPoint: Self.ringStart,
+                endPoint: Self.ringEnd
+            )
+            .mask(
+                AntigravityBrandRing()
+                    .stroke(Color.black, style: AntigravityBrandRing.style(size: size))
+            )
+            .rotationEffect(ringRotation, anchor: {unit_point(12, 12)})
+            prompt(tint: isDark ? Self.darkGlyph : Self.lightGlyph)
+            if let statusDotColor {{
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: size * {dot_nd:.5f}, height: size * {dot_nd:.5f})
+                    .position(x: size * {dot_nx:.5f}, y: size * {dot_ny:.5f})
+            }}
+        }}
+        .frame(width: size, height: size)
+    }}
+
+    private func prompt(tint: Color) -> some View {{
+        ZStack {{
+{chr(10).join(core_layers_full)}
+        }}
     }}
 }}
 
@@ -945,17 +1060,17 @@ public struct AntigravityBrandVectorBadge: View {{
 
     public let size: CGFloat
     public let cornerRadius: CGFloat
+    public let ringRotation: Angle
 
     private static let darkBgTop = Color(red: {dark_top[0]:.4f}, green: {dark_top[1]:.4f}, blue: {dark_top[2]:.4f})
     private static let darkBgBottom = Color(red: {dark_bot[0]:.4f}, green: {dark_bot[1]:.4f}, blue: {dark_bot[2]:.4f})
-    private static let darkGlyph = Color(red: {dark_glyph[0]:.4f}, green: {dark_glyph[1]:.4f}, blue: {dark_glyph[2]:.4f})
     private static let lightBg = Color(red: {light_bg[0]:.4f}, green: {light_bg[1]:.4f}, blue: {light_bg[2]:.4f})
-    private static let lightGlyph = Color(red: {light_glyph[0]:.4f}, green: {light_glyph[1]:.4f}, blue: {light_glyph[2]:.4f})
     private static let lightBorder = Color(red: {light_border[0]:.4f}, green: {light_border[1]:.4f}, blue: {light_border[2]:.4f})
 
-    public init(size: CGFloat, cornerRadius: CGFloat? = nil) {{
+    public init(size: CGFloat, cornerRadius: CGFloat? = nil, ringRotation: Angle = .zero) {{
         self.size = size
         self.cornerRadius = cornerRadius ?? (size * 0.2237)
+        self.ringRotation = ringRotation
     }}
 
     public var body: some View {{
@@ -971,10 +1086,7 @@ public struct AntigravityBrandVectorBadge: View {{
             }} else {{
                 Self.lightBg
             }}
-            AntigravityBrandMonochromeMark(
-                tint: isDark ? Self.darkGlyph : Self.lightGlyph,
-                size: size * {tile_mark_ratio:.5f}
-            )
+            AntigravityBrandMark(size: size * {tile_mark_ratio:.5f}, ringRotation: ringRotation)
         }}
         .frame(width: size, height: size)
         .overlay(alignment: .top) {{
@@ -997,7 +1109,7 @@ public struct AntigravityBrandVectorBadge: View {{
     }}
 }}
 
-/// Unified in-app PocketIon icon badge (Welcome hero, Settings About card, Drawer header, etc.).
+/// The app icon as a picture, for About. Its ring can't turn: Home, the sidebar and Welcome have `AntigravityBrandVectorBadge`.
 /// Loads the appearance-matched `AntigravityAppIconPreview` asset when present in the main app bundle,
 /// and falls back cleanly to `AntigravityBrandVectorBadge` in extensions or previews.
 public struct AntigravityBrandAppIconView: View {{
@@ -1031,6 +1143,7 @@ public struct AntigravityBrandAppIconView: View {{
                         lineWidth: max(0.75, size * 0.0104)
                     )
                 )
+                .accessibilityHidden(true)
         }} else {{
             AntigravityBrandVectorBadge(size: size, cornerRadius: cornerRadius)
         }}
@@ -1042,52 +1155,111 @@ public struct AntigravityBrandAppIconView: View {{
 """
 
 
-def generate_android_splash_foreground_xml(
-    color_svg_path: Path,
-    spec: dict[str, Any],
-) -> str:
-    """Generates a single appearance-adaptive splash foreground vector referencing @color/launch_icon_mark."""
-    root = ET.fromstring(color_svg_path.read_text(encoding="utf-8"))
-    vx, vy, vw, vh = parse_viewbox(root)
-    shapes = collect_shapes(root)
-
-    safe_scale = float(spec["canvas"].get("androidAdaptiveSafeScale", 0.7373))
-    target_box = 102.4 * safe_scale
-    scale = target_box / max(vw, vh)
-    tx = 54.0 - (vx + vw / 2.0) * scale
-    ty = 54.0 - (vy + vh / 2.0) * scale
-
-    blocks: list[str] = []
-    for sh in shapes:
-        d_and = transform_path_for_android(sh.d, scale, tx, ty)
-        attrs: list[str] = []
-        if sh.fill and sh.fill != "none":
-            attrs.append('android:fillColor="@color/launch_icon_mark"')
-        else:
-            attrs.append('android:fillColor="#00000000"')
-        attrs.append(f'android:pathData="{d_and}"')
-        if sh.stroke and sh.stroke != "none" and sh.stroke_width > 0:
-            attrs.append('android:strokeColor="@color/launch_icon_mark"')
-            if sh.stroke_linecap in ("butt", "round", "square"):
-                attrs.append(f'android:strokeLineCap="{sh.stroke_linecap}"')
-            if sh.stroke_linejoin in ("miter", "round", "bevel") and sh.stroke_linejoin != "miter":
-                attrs.append(f'android:strokeLineJoin="{sh.stroke_linejoin}"')
-            attrs.append(f'android:strokeWidth="{sh.stroke_width * scale:.2f}"')
-        attr_str = "\n".join(f"        {a}" for a in attrs)
-        blocks.append(f"    <path\n{attr_str} />")
-
-    src_name = color_svg_path.name
+def generate_android_launch_wordmark_xml(wordmark_svg_path: Path) -> str:
+    """200x80dp branding image of the splash screen; its two colors follow the appearance."""
+    root = ET.fromstring(wordmark_svg_path.read_text(encoding="utf-8"))
+    _, _, vw, vh = parse_viewbox(root)
+    blocks = [
+        f"    <path\n"
+        f'        android:fillColor="@color/launch_wordmark_{sh.role}"\n'
+        f'        android:pathData="{transform_path_for_android(sh.d, 1.0, 0.0, 0.0)}" />'
+        for sh in collect_shapes(root)
+    ]
     return f"""<?xml version="1.0" encoding="utf-8"?>
-<!-- Auto-generated from assets/brand/{src_name} by scripts/render-brand-icons.py. Do not edit manually. -->
+<!-- Auto-generated from assets/brand/{wordmark_svg_path.name} by scripts/render-brand-icons.py. Do not edit manually. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:width="{vw:g}dp"
+    android:height="{vh:g}dp"
+    android:viewportWidth="{vw:g}"
+    android:viewportHeight="{vh:g}">
 
 {chr(10).join(blocks)}
 </vector>
 """
+
+
+def recolored_wordmark_svg(wordmark_svg_path: Path, spec: dict[str, Any], appearance: str) -> str:
+    """The wordmark master with the fills of one appearance ("light" | "dark")."""
+    svg = wordmark_svg_path.read_text(encoding="utf-8")
+    for role, color in spec["canvas"]["launchWordmark"][appearance].items():
+        svg, count = re.subn(rf'(data-role="{role}" fill=")#[0-9A-Fa-f]{{6}}(")', rf"\g<1>{color}\g<2>", svg)
+        if count != 1:
+            raise RuntimeError(f'Expected one path with data-role="{role}" in {wordmark_svg_path}')
+    return svg
+
+
+def verify_ring_matches_masters(brand_dir: Path, spec: dict[str, Any]) -> None:
+    """The ring's stops live in icon-spec.json (code) and in the color SVGs (pictures). They have to be the same."""
+    ring, sources = spec["mark"]["ring"], spec["sources"]
+    for source, appearance in (("colorSvg", "light"), ("darkSvgOverride", "dark"), ("watchSvgOverride", "light")):
+        path = brand_dir / sources[source]
+        grad = parse_gradients(ET.fromstring(path.read_text(encoding="utf-8"))).get("ring")
+        stops = [(off, color.upper()) for off, color, _ in grad.stops] if grad else []
+        if stops != [(float(off), color.upper()) for off, color in zip(ring["offsets"], ring[appearance])]:
+            raise RuntimeError(f"{path.name}: gradient 'ring' differs from mark.ring.{appearance} in icon-spec.json")
+
+
+def website_ring_problems(repo_root: Path, spec: dict[str, Any]) -> list[str]:
+    """The website has the ring's stops in its stylesheet, its logo and its tab icon. They are written by hand."""
+    web, ring = repo_root / "apps" / "web", spec["mark"]["ring"]
+    offsets = [float(off) for off in ring["offsets"]]
+    css = (web / "src" / "index.css").read_text(encoding="utf-8")
+    logo = (web / "src" / "components" / "BrandMark.tsx").read_text(encoding="utf-8")
+    tab_icon = (web / "public" / "favicon.svg").read_text(encoding="utf-8")
+
+    def stops(pattern: str, text: str) -> list[tuple[int, str]]:
+        return [(int(index), color.upper()) for index, color in re.findall(pattern, text)]
+
+    light, dark = (list(enumerate(color.upper() for color in ring[name])) for name in ("light", "dark"))
+    problems: list[str] = []
+    # The site is dark first, the tab icon light first.
+    if stops(r"--ring-(\d+):\s*(#[0-9A-Fa-f]{6});", css) != dark + light:
+        problems.append("apps/web/src/index.css: `--ring-n` differs from mark.ring in icon-spec.json")
+    if stops(r"\.r(\d+) \{ stop-color: (#[0-9A-Fa-f]{6}); \}", tab_icon) != light + dark:
+        problems.append("apps/web/public/favicon.svg: `.r0` to `.r4` differ from mark.ring in icon-spec.json")
+    if [off for off, _, _ in parse_gradients(ET.fromstring(tab_icon))["ring"].stops] != offsets:
+        problems.append("apps/web/public/favicon.svg: the offsets differ from mark.ring.offsets in icon-spec.json")
+    typed = re.search(r"RING_OFFSETS = \[([^\]]+)\]", logo)
+    if not typed or [float(off) for off in typed[1].split(",")] != offsets:
+        problems.append("apps/web/src/components/BrandMark.tsx: RING_OFFSETS differs from mark.ring.offsets in icon-spec.json")
+    return problems
+
+
+# The launch screen in points. The pictures bring their own room: the mark in LaunchIcon is 56 wide.
+IOS_LAUNCH_LAYOUT = {
+    ("LaunchIcon", "width", 96.0),
+    ("LaunchIcon", "height", 96.0),
+    ("LaunchIcon", "centerX", "page", "centerX", 0.0),
+    ("LaunchIcon", "centerY", "page", "centerY", 0.0),
+    ("LaunchWordmark", "width", 200.0),
+    ("LaunchWordmark", "height", 80.0),
+    ("LaunchWordmark", "centerX", "page", "centerX", 0.0),
+    ("safeArea", "bottom", "LaunchWordmark", "bottom", 5.0),
+}
+
+
+def ios_launch_screen_problems(repo_root: Path) -> list[str]:
+    """iOS draws the launch screen from the storyboard before any code runs, so no UI test can hold on to it."""
+    path = repo_root / "apps" / "ios" / "App" / "Resources" / "LaunchScreen.storyboard"
+    root = ET.fromstring(path.read_text(encoding="utf-8"))
+    page = root.find(".//viewController/view")
+    if page is None:
+        return [f"{path.name}: has no page"]
+    names = {page.get("id"): "page"}
+    names.update({guide.get("id"): "safeArea" for guide in page.iter("viewLayoutGuide")})
+    names.update({view.get("id"): view.get("image", "") for view in page.iter("imageView")})
+    layout = set()
+    for owner in page.iter():
+        for rule in owner.findall("constraints/constraint"):
+            first = names.get(rule.get("firstItem", owner.get("id")), "?")
+            other = (names.get(rule.get("secondItem"), "?"), rule.get("secondAttribute")) if rule.get("secondItem") else ()
+            layout.add((first, rule.get("firstAttribute"), *other, float(rule.get("constant", "0"))))
+    problems = [f"{path.name}: missing {rule}" for rule in sorted(IOS_LAUNCH_LAYOUT - layout, key=str)]
+    problems += [f"{path.name}: unexpected {rule}" for rule in sorted(layout - IOS_LAUNCH_LAYOUT, key=str)]
+    color = page.find("color[@key='backgroundColor']")
+    if color is None or color.get("name") != "LaunchBackground":
+        problems.append(f"{path.name}: the background is not LaunchBackground")
+    return problems
 
 
 def generate_ios_launch_background_colorset(spec: dict[str, Any]) -> str:
@@ -1137,16 +1309,16 @@ def generate_ios_launch_background_colorset(spec: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2, separators=(",", " : ")) + "\n"
 
 
-def generate_ios_launch_icon_imageset() -> str:
+def generate_ios_launch_imageset(stem: str) -> str:
     payload = {
         "images": [
             {
-                "filename": "LaunchIcon@2x.png",
+                "filename": f"{stem}@2x.png",
                 "idiom": "universal",
                 "scale": "2x",
             },
             {
-                "filename": "LaunchIcon@3x.png",
+                "filename": f"{stem}@3x.png",
                 "idiom": "universal",
                 "scale": "3x",
             },
@@ -1157,7 +1329,7 @@ def generate_ios_launch_icon_imageset() -> str:
                         "value": "dark",
                     }
                 ],
-                "filename": "LaunchIcon-Dark@2x.png",
+                "filename": f"{stem}-Dark@2x.png",
                 "idiom": "universal",
                 "scale": "2x",
             },
@@ -1168,7 +1340,7 @@ def generate_ios_launch_icon_imageset() -> str:
                         "value": "dark",
                     }
                 ],
-                "filename": "LaunchIcon-Dark@3x.png",
+                "filename": f"{stem}-Dark@3x.png",
                 "idiom": "universal",
                 "scale": "3x",
             },
@@ -1181,34 +1353,16 @@ def generate_ios_launch_icon_imageset() -> str:
     return json.dumps(payload, indent=2, separators=(",", " : ")) + "\n"
 
 
-def update_android_splash_colors(
-    colors_path: Path,
-    canvas_bg_hex: str,
-    icon_bg_hex: str,
-    mark_hex: str,
-) -> str:
-    content = colors_path.read_text(encoding="utf-8")
-    updated, canvas_count = re.subn(
-        r'(<color\s+name="launch_background">)#[0-9A-Fa-f]{6,8}(</color>)',
-        rf"\g<1>{canvas_bg_hex.upper()}\g<2>",
-        content,
-    )
-    if canvas_count == 0:
-        raise RuntimeError(f"Could not locate launch_background in {colors_path}")
-    updated, bg_count = re.subn(
-        r'(<color\s+name="launch_icon_background">)#[0-9A-Fa-f]{6,8}(</color>)',
-        rf"\g<1>{icon_bg_hex.upper()}\g<2>",
-        updated,
-    )
-    if bg_count == 0:
-        raise RuntimeError(f"Could not locate launch_icon_background in {colors_path}")
-    updated, mark_count = re.subn(
-        r'(<color\s+name="launch_icon_mark">)#[0-9A-Fa-f]{6,8}(</color>)',
-        rf"\g<1>{mark_hex.upper()}\g<2>",
-        updated,
-    )
-    if mark_count == 0:
-        raise RuntimeError(f"Could not locate launch_icon_mark in {colors_path}")
+def update_android_splash_colors(colors_path: Path, colors: dict[str, str]) -> str:
+    updated = colors_path.read_text(encoding="utf-8")
+    for name, value in colors.items():
+        updated, count = re.subn(
+            rf'(<color\s+name="{name}">)#[0-9A-Fa-f]{{6,8}}(</color>)',
+            rf"\g<1>{value.upper()}\g<2>",
+            updated,
+        )
+        if count == 0:
+            raise RuntimeError(f"Could not locate {name} in {colors_path}")
     return updated
 
 
@@ -1291,14 +1445,18 @@ func gaussianBlur(_ image: CGImage, radius: CGFloat) -> CGImage {
 }
 
 func rasterizeVectorOrRaster(_ path: String, size: Int = 1024) -> CGImage {
+    rasterize(path, width: size, height: size)
+}
+
+func rasterize(_ path: String, width: Int, height: Int) -> CGImage {
     guard let nsImg = NSImage(contentsOfFile: path) else {
         fatalError("Unable to load icon source: \(path)")
     }
-    let ctx = makeContext(width: size, height: size, opaque: false)
+    let ctx = makeContext(width: width, height: height, opaque: false)
     NSGraphicsContext.saveGraphicsState()
     let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
     NSGraphicsContext.current = nsCtx
-    nsImg.draw(in: NSRect(x: 0, y: 0, width: size, height: size), from: .zero, operation: .sourceOver, fraction: 1.0)
+    nsImg.draw(in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .sourceOver, fraction: 1.0)
     NSGraphicsContext.restoreGraphicsState()
     return ctx.makeImage()!
 }
@@ -1435,15 +1593,6 @@ func resizeOpaque(_ image: CGImage, size: Int) -> CGImage {
     return ctx.makeImage()!
 }
 
-func renderLaunchIcon(_ mark: CGImage, size: Int, color: String) -> CGImage {
-    let ctx = makeContext(width: size, height: size, opaque: false)
-    let rect = CGRect(x: 0, y: 0, width: size, height: size)
-    ctx.clip(to: rect, mask: mark)
-    ctx.setFillColor(RGB(color).cgColor())
-    ctx.fill(rect)
-    return ctx.makeImage()!
-}
-
 func savePNG(_ image: CGImage, to path: String, opaque: Bool) {
     let url = URL(fileURLWithPath: path)
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1506,21 +1655,20 @@ savePNG(resizeOpaque(defaultImg, size: 192), to: "\(iosPreview)/AntigravityAppIc
 savePNG(resizeOpaque(darkImg, size: 128), to: "\(iosPreview)/AntigravityAppIconPreview-Dark@2x.png", opaque: true)
 savePNG(resizeOpaque(darkImg, size: 192), to: "\(iosPreview)/AntigravityAppIconPreview-Dark@3x.png", opaque: true)
 
-let launchDir = "\(root)/apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset"
-let lightColor = (canvas["default"] as! [String: Any])["glyphColor"] as! String
-let darkColor = (canvas["dark"] as! [String: Any])["glyphColor"] as! String
-for (suffix, px) in [("@2x", 192), ("@3x", 288)] {
-    let mark = rasterizeVectorOrRaster(job["monoSvg"] as! String, size: px)
-    savePNG(
-        renderLaunchIcon(mark, size: px, color: lightColor),
-        to: "\(launchDir)/LaunchIcon\(suffix).png",
-        opaque: false
-    )
-    savePNG(
-        renderLaunchIcon(mark, size: px, color: darkColor),
-        to: "\(launchDir)/LaunchIcon-Dark\(suffix).png",
-        opaque: false
-    )
+let iosAssets = "\(root)/apps/ios/App/Resources/Assets.xcassets"
+for (suffix, scale) in [("@2x", 2), ("@3x", 3)] {
+    for (name, icon, wordmark) in [("", "launchIconLight", "wordmarkLight"), ("-Dark", "launchIconDark", "wordmarkDark")] {
+        savePNG(
+            rasterize(job[icon] as! String, width: 96 * scale, height: 96 * scale),
+            to: "\(iosAssets)/LaunchIcon.imageset/LaunchIcon\(name)\(suffix).png",
+            opaque: false
+        )
+        savePNG(
+            rasterize(job[wordmark] as! String, width: 200 * scale, height: 80 * scale),
+            to: "\(iosAssets)/LaunchWordmark.imageset/LaunchWordmark\(name)\(suffix).png",
+            opaque: false
+        )
+    }
 }
 
 let watchIcon = "\(root)/apps/ios/Watch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -1532,9 +1680,8 @@ for (folder, px) in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 
     savePNG(resized, to: "\(androidRes)/\(folder)/ic_launcher.png", opaque: true)
     savePNG(resized, to: "\(androidRes)/\(folder)/ic_launcher_round.png", opaque: true)
 }
-savePNG(resizeOpaque(darkImg, size: 192), to: "\(androidRes)/drawable-nodpi/ic_brand_badge.png", opaque: true)
 savePNG(resizeOpaque(androidImg, size: 512), to: "\(root)/docs/store/google-play/ic_play_store_512.png", opaque: true)
-print("[OK] macOS native Swift renderer exported all 24 raster PNG targets")
+print("[OK] macOS native Swift renderer exported all 27 raster PNG targets")
 """
 
 
@@ -1569,6 +1716,12 @@ def render_rasters_macos(repo_root: Path, brand_dir: Path, spec: dict[str, Any])
         swift_file = tmp / "render.swift"
         job_file = tmp / "job.json"
         swift_file.write_text(MACOS_SWIFT_RENDERER, encoding="utf-8")
+        wordmarks = {}
+        for appearance in ("light", "dark"):
+            wordmarks[appearance] = tmp / f"wordmark-{appearance}.svg"
+            wordmarks[appearance].write_text(
+                recolored_wordmark_svg(brand_dir / sources["launchWordmarkSvg"], spec, appearance), encoding="utf-8"
+            )
         job_file.write_text(
             json.dumps(
                 {
@@ -1581,6 +1734,10 @@ def render_rasters_macos(repo_root: Path, brand_dir: Path, spec: dict[str, Any])
                     "watchSource": watch_source,
                     "watchIsPng": watch_is_png,
                     "monoSvg": str(mono_svg),
+                    "launchIconLight": str(color_svg),
+                    "launchIconDark": str(dark_svg),
+                    "wordmarkLight": str(wordmarks["light"]),
+                    "wordmarkDark": str(wordmarks["dark"]),
                 }
             ),
             encoding="utf-8",
@@ -1609,7 +1766,8 @@ def render_rasters_chromium(repo_root: Path, brand_dir: Path, spec: dict[str, An
     if not chromium_bin:
         raise RuntimeError("No supported raster backend found (requires macOS Swift or Linux Headless Chromium + Pillow)")
 
-    def capture(html: str, size: int = 1024) -> Any:
+    def capture(html: str, size: int = 1024, height: int | None = None, transparent: bool = False) -> Any:
+        height = height or size
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -1679,12 +1837,14 @@ def render_rasters_chromium(repo_root: Path, brand_dir: Path, spec: dict[str, An
                     ws.receive_data(sock.recv(65536))
 
             cdp("Page.enable")
-            cdp("Emulation.setDeviceMetricsOverride", {"width": size, "height": size, "deviceScaleFactor": 1, "mobile": False})
+            cdp("Emulation.setDeviceMetricsOverride", {"width": size, "height": height, "deviceScaleFactor": 1, "mobile": False})
+            if transparent:
+                cdp("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
             frame_id = cdp("Page.getFrameTree")["frameTree"]["frame"]["id"]
             cdp("Page.setDocumentContent", {"frameId": frame_id, "html": html})
             time.sleep(0.15)
-            shot = cdp("Page.captureScreenshot", {"format": "png", "clip": {"x": 0, "y": 0, "width": size, "height": size, "scale": 1}})
-            return Image.open(io.BytesIO(base64.b64decode(shot["data"]))).convert("RGB")
+            shot = cdp("Page.captureScreenshot", {"format": "png", "clip": {"x": 0, "y": 0, "width": size, "height": height, "scale": 1}})
+            return Image.open(io.BytesIO(base64.b64decode(shot["data"]))).convert("RGBA" if transparent else "RGB")
         finally:
             if sock:
                 try:
@@ -1775,22 +1935,28 @@ svg {{ width: 1024px; height: 1024px; display: block; }}
     dark_img.resize((128, 128), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@2x.png", format="PNG", optimize=True)
     dark_img.resize((192, 192), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@3x.png", format="PNG", optimize=True)
 
-    launch_dir = repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchIcon.imageset"
-    launch_dir.mkdir(parents=True, exist_ok=True)
-    # The tinted master is the white monochrome mark on black.
-    mask = tinted_img.convert("L")
-    for appearance, stem in (("default", "LaunchIcon"), ("dark", "LaunchIcon-Dark")):
-        for suffix, size in (("@2x", 192), ("@3x", 288)):
-            out = Image.new("RGBA", (size, size), spec["canvas"][appearance]["glyphColor"])
-            out.putalpha(mask.resize((size, size), Image.Resampling.LANCZOS))
-            out.save(launch_dir / f"{stem}{suffix}.png", format="PNG", optimize=True)
+    # Launch pictures are drawn at their final size on a transparent background.
+    assets_dir = repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets"
+    for stem, width, height, pictures in (
+        ("LaunchIcon", 96, 96, {"": color_svg, "-Dark": dark_svg}),
+        ("LaunchWordmark", 200, 80, {
+            "": recolored_wordmark_svg(brand_dir / sources["launchWordmarkSvg"], spec, "light"),
+            "-Dark": recolored_wordmark_svg(brand_dir / sources["launchWordmarkSvg"], spec, "dark"),
+        }),
+    ):
+        target_dir = assets_dir / f"{stem}.imageset"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for suffix, svg in pictures.items():
+            for scale in (2, 3):
+                w, h = width * scale, height * scale
+                html = f'<!DOCTYPE html><html><body style="margin:0"><style>svg{{display:block;width:{w}px;height:{h}px}}</style>{svg}</body></html>'
+                capture(html, w, h, transparent=True).save(target_dir / f"{stem}{suffix}@{scale}x.png", format="PNG", optimize=True)
 
     android_res = repo_root / "apps" / "android" / "app" / "src" / "main" / "res"
     for folder, size in (("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):
         r = android_img.resize((size, size), Image.Resampling.LANCZOS)
         r.save(android_res / folder / "ic_launcher.png", format="PNG", optimize=True)
         r.save(android_res / folder / "ic_launcher_round.png", format="PNG", optimize=True)
-    dark_img.resize((192, 192), Image.Resampling.LANCZOS).save(android_res / "drawable-nodpi" / "ic_brand_badge.png", format="PNG", optimize=True)
     android_img.resize((512, 512), Image.Resampling.LANCZOS).save(repo_root / "docs" / "store" / "google-play" / "ic_play_store_512.png", format="PNG", optimize=True)
     print("[OK] Headless Chromium backend exported raster PNG targets")
 
@@ -1811,6 +1977,10 @@ EXPECTED_RASTER_OUTPUTS = [
     "apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset/LaunchIcon@3x.png",
     "apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset/LaunchIcon-Dark@2x.png",
     "apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset/LaunchIcon-Dark@3x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchWordmark.imageset/LaunchWordmark@2x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchWordmark.imageset/LaunchWordmark@3x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchWordmark.imageset/LaunchWordmark-Dark@2x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchWordmark.imageset/LaunchWordmark-Dark@3x.png",
     "apps/ios/Watch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
     "apps/android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
     "apps/android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
@@ -1822,15 +1992,17 @@ EXPECTED_RASTER_OUTPUTS = [
     "apps/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
     "apps/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
     "apps/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
-    "apps/android/app/src/main/res/drawable-nodpi/ic_brand_badge.png",
     "docs/store/google-play/ic_play_store_512.png",
 ]
 
 
 def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[str, Any]) -> dict[Path, str]:
+    verify_ring_matches_masters(brand_dir, spec)
     sources = spec["sources"]
     color_svg = brand_dir / sources["colorSvg"]
     dark_svg = brand_dir / sources.get("darkSvgOverride", "app-icon-dark.svg")
+    wordmark_svg = brand_dir / sources["launchWordmarkSvg"]
+    wordmark = spec["canvas"]["launchWordmark"]
     android_fg_svg = dark_svg if (spec["canvas"].get("androidAdaptive") and dark_svg.is_file()) else color_svg
     mono_svg = brand_dir / sources["monochromeSvg"]
     safe_scale = float(spec["canvas"].get("androidAdaptiveSafeScale", 0.6771))
@@ -1847,7 +2019,10 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
             generate_ios_launch_background_colorset(spec)
         ),
         repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchIcon.imageset" / "Contents.json": (
-            generate_ios_launch_icon_imageset()
+            generate_ios_launch_imageset("LaunchIcon")
+        ),
+        repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchWordmark.imageset" / "Contents.json": (
+            generate_ios_launch_imageset("LaunchWordmark")
         ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_background.xml": (
             generate_android_background_xml(spec)
@@ -1856,7 +2031,13 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
             generate_android_foreground_xml(android_fg_svg, mono_svg, spec)
         ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_splash_foreground.xml": (
-            generate_android_splash_foreground_xml(color_svg, spec)
+            generate_android_foreground_xml(color_svg, mono_svg, spec)
+        ),
+        repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable-night" / "ic_splash_foreground.xml": (
+            generate_android_foreground_xml(dark_svg, mono_svg, spec)
+        ),
+        repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "launch_wordmark.xml": (
+            generate_android_launch_wordmark_xml(wordmark_svg)
         ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_monochrome.xml": (
             generate_android_monochrome_xml(
@@ -1878,15 +2059,21 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
         ),
         colors_light: update_android_splash_colors(
             colors_light,
-            launch_bg_light,
-            spec["canvas"]["default"]["gradientTop"],
-            spec["canvas"]["default"]["glyphColor"],
+            {
+                "launch_background": launch_bg_light,
+                "launch_icon_background": spec["canvas"]["default"]["gradientTop"],
+                "launch_wordmark_name": wordmark["light"]["name"],
+                "launch_wordmark_line": wordmark["light"]["line"],
+            },
         ),
         colors_night: update_android_splash_colors(
             colors_night,
-            launch_bg_dark,
-            spec["canvas"]["androidSplashIconBackground"],
-            spec["canvas"]["dark"]["glyphColor"],
+            {
+                "launch_background": launch_bg_dark,
+                "launch_icon_background": spec["canvas"]["androidSplashIconBackground"],
+                "launch_wordmark_name": wordmark["dark"]["name"],
+                "launch_wordmark_line": wordmark["dark"]["line"],
+            },
         ),
         repo_root / "apps" / "ios" / "SharedUI" / "Brand" / "AntigravityBrandMark.swift": (
             generate_apple_swift_brand_mark(mono_svg, spec)
@@ -1926,7 +2113,12 @@ def main() -> int:
         missing_rasters = [
             rel for rel in EXPECTED_RASTER_OUTPUTS if not (repo_root / rel).is_file()
         ]
-        if drifted or missing_rasters:
+        differing = website_ring_problems(repo_root, spec) + ios_launch_screen_problems(repo_root)
+        if drifted or missing_rasters or differing:
+            if differing:
+                print("[DIFFERENT] Kept by hand, correct them there:", file=sys.stderr)
+                for problem in differing:
+                    print(f"  - {problem}", file=sys.stderr)
             if drifted:
                 print("[DRIFT] Out-of-sync generated brand assets (run `python3 scripts/render-brand-icons.py`):", file=sys.stderr)
                 for p in drifted:

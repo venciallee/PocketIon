@@ -77,6 +77,19 @@ public enum PocketIonSpec {
         public static let alone: CGFloat = 22
     }
 
+    public enum Tile {
+        /// The mark on its tile: Home, one list or none
+        public static let home: CGFloat = 52
+        /// Home, beside the counts
+        public static let homeSmall: CGFloat = 40
+        /// The top of the sidebar
+        public static let sidebar: CGFloat = 30
+        /// Welcome
+        public static let welcome: CGFloat = 88
+        /// About
+        public static let about: CGFloat = 72
+    }
+
     public enum Composer {
         /// One line
         public static let height: CGFloat = 50

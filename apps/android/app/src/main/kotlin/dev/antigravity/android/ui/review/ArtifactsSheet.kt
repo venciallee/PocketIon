@@ -426,7 +426,7 @@ fun ArtifactsSheet(
                                     top = spacing.s4,
                                     bottom = spacing.s24,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                             ) {
                                 if (loadFailure != null) {
                                     item(key = "load-failed") {

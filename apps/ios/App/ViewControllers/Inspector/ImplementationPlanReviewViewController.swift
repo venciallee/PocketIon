@@ -209,18 +209,20 @@ public struct ImplementationPlanReviewViewController: View {
     @ViewBuilder
     private var mainContent: some View {
         if store.isVerificationMode {
-            ScrollView {
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                    Text(lang.t("v2 · 3 min ago", "v2 · 3 分钟前"))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    AntigravityMarkdownView(markdown: Self.verificationPlanMarkdown, variant: .assistant)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, PocketIonSpacing.s20)
-                .padding(.top, 70)
-                .padding(.bottom, 140)
+            let meta = lang.t("v2 · 3 min ago", "v2 · 3 分钟前")
+            AntigravityMarkdownDocumentView(
+                markdown: Self.verificationPlanMarkdown,
+                variant: .assistant,
+                store: store,
+                horizontalPadding: PocketIonSpacing.s20,
+                topInset: 70,
+                bottomInset: 140,
+                headerFooterFingerprint: meta.hashValue
+            ) {
+                Text(meta)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.bottom, PocketIonSpacing.s14)
             }
         } else {
             let content = pageContent
@@ -249,50 +251,65 @@ public struct ImplementationPlanReviewViewController: View {
     }
 
     private func planDocument(_ livePlan: ArtifactSnapshot) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
-                Text("v\(max(1, livePlan.version)) · \(Self.relativeTimeString(from: livePlan.updatedAt, lang: lang))")
+        let meta = "v\(max(1, livePlan.version)) · \(Self.relativeTimeString(from: livePlan.updatedAt, lang: lang))"
+        let hasComments = !store.planComments.isEmpty
+        let fingerprint = meta.hashValue ^ (store.planComments.count &* 31) ^ (store.planComments.last?.id.hashValue ?? 0)
+        return AntigravityMarkdownDocumentView(
+            markdown: planMarkdown,
+            variant: .assistant,
+            store: store,
+            horizontalPadding: PocketIonSpacing.s20,
+            topInset: 70,
+            bottomInset: isAwaitingLiveReview ? 140 : PocketIonSpacing.s32,
+            showsHeader: true,
+            showsFooter: hasComments,
+            headerFooterFingerprint: fingerprint,
+            header: {
+                Text(meta)
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.bottom, PocketIonSpacing.s14)
+            },
+            footer: {
+                if hasComments {
+                    planCommentsSection
+                        .padding(.top, PocketIonSpacing.s14)
+                }
+            }
+        )
+    }
 
-                AntigravityMarkdownView(markdown: planMarkdown, variant: .assistant)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    private var planCommentsSection: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            PocketIonSectionEyebrow(
+                lang.t("Comments · \(store.planComments.count)", "评论 · \(store.planComments.count)")
+            )
+            .padding(.top, PocketIonSpacing.s8)
 
-                if !store.planComments.isEmpty {
-                    PocketIonSectionEyebrow(
-                        lang.t("Comments · \(store.planComments.count)", "评论 · \(store.planComments.count)")
-                    )
-                    .padding(.top, PocketIonSpacing.s8)
-
-                    PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                        ForEach(Array(store.planComments.enumerated()), id: \.element.id) { idx, comment in
-                            VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                                HStack {
-                                    Text("\(comment.authorName) · \(comment.statusLabel)")
-                                        .pocketIonFont(.caption1, maxPointSize: 14)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                                    Spacer()
-                                    Text(FilePatchDiff.cleanDisplayFilePath(comment.targetFilePath))
-                                        .pocketIonFont(.monoSmall, maxPointSize: 13)
-                                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                                }
-                                Text(comment.body)
-                                    .pocketIonFont(.subhead, maxPointSize: 16)
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                            }
-                            .padding(PocketIonSpacing.s12)
-
-                            if idx < store.planComments.count - 1 {
-                                PocketIonInsetDivider(leadingInset: PocketIonSpacing.s12)
-                            }
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                ForEach(Array(store.planComments.enumerated()), id: \.element.id) { idx, comment in
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
+                        HStack {
+                            Text("\(comment.authorName) · \(comment.statusLabel)")
+                                .pocketIonFont(.caption1, maxPointSize: 14)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                            Spacer()
+                            Text(FilePatchDiff.cleanDisplayFilePath(comment.targetFilePath))
+                                .pocketIonFont(.monoSmall, maxPointSize: 13)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
+                        Text(comment.body)
+                            .pocketIonFont(.subhead, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    }
+                    .padding(PocketIonSpacing.s12)
+
+                    if idx < store.planComments.count - 1 {
+                        PocketIonInsetDivider(leadingInset: PocketIonSpacing.s12)
                     }
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s20)
-            .padding(.top, 70)
-            .padding(.bottom, isAwaitingLiveReview ? 140 : PocketIonSpacing.s32)
         }
     }
 
