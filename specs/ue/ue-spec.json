@@ -154,6 +154,7 @@
         "go": ["The ring comes off, if the stored data is there", 300, "ms"],
         "latest": ["It comes off in any case", 800, "ms"],
         "round": ["One more round while it waits", 900, "ms"],
+        "ringAfter": ["iPhone: the ring starts to move, while the system’s own picture fades out over it", 80, "ms"],
         "turnAfter": ["The first round ends this much after go", 60, "ms"],
         "press": ["The mark is pressed", 240, "ms"],
         "pressScale": ["to", 0.9, "x"],

@@ -275,6 +275,8 @@ public enum PocketIonSpec {
             public static let latest: Double = 0.8
             /// One more round while it waits
             public static let round: Double = 0.9
+            /// iPhone: the ring starts to move, while the system’s own picture fades out over it
+            public static let ringAfter: Double = 0.08
             /// The first round ends this much after go
             public static let turnAfter: Double = 0.06
             /// The mark is pressed

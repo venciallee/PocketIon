@@ -386,6 +386,7 @@ That is iPhone. Android has the ripple.
 | The ring comes off, if the stored data is there | 300 ms | `Motion.Launch.go` |
 | It comes off in any case | 800 ms | `Motion.Launch.latest` |
 | One more round while it waits | 900 ms | `Motion.Launch.round` |
+| iPhone: the ring starts to move, while the system’s own picture fades out over it | 80 ms | `Motion.Launch.ringAfter` |
 | The first round ends this much after go | 60 ms | `Motion.Launch.turnAfter` |
 | The mark is pressed | 240 ms | `Motion.Launch.press` |
 | to | 90 % | `Motion.Launch.pressScale` |

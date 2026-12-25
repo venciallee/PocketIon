@@ -265,6 +265,8 @@ public object UeSpec {
             public const val LATEST: Int = 800
             /** One more round while it waits */
             public const val ROUND: Int = 900
+            /** iPhone: the ring starts to move, while the system’s own picture fades out over it */
+            public const val RING_AFTER: Int = 80
             /** The first round ends this much after go */
             public const val TURN_AFTER: Int = 60
             /** The mark is pressed */
