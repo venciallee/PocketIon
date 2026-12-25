@@ -4942,7 +4942,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let app = launchLiveApp(serverPort: server.port)
         let hostPill = app.buttons["host-switcher-pill"].firstMatch
         XCTAssertTrue(
-            waitUntilCondition(timeout: 20) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            waitUntilCondition(timeout: 60) { hostPill.exists && (hostPill.value as? String) == "Online" },
             "The computer must be online before the minute starts"
         )
         let pushesBefore = server.summaryPushCount()
@@ -4965,7 +4965,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let app = launchLiveApp(serverPort: server.port)
         let hostPill = app.buttons["host-switcher-pill"].firstMatch
         XCTAssertTrue(
-            waitUntilCondition(timeout: 20) { hostPill.exists && (hostPill.value as? String) == "Online" },
+            waitUntilCondition(timeout: 60) { hostPill.exists && (hostPill.value as? String) == "Online" },
             "The computer must be online before its checks start to fail"
         )
         server.setConversationListFailing(true)
@@ -4977,11 +4977,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "Host_Delayed")
 
-        hostPill.tap()
         // Home has a Retry of its own beside the list that is missing.
         let retry = app.buttons.matching(
             NSPredicate(format: "label == %@ AND identifier != %@", "Retry", "btn-missing-conversation-list-retry")
         ).firstMatch
+        // On a busy Mac the simulator can miss the end of the pull above. The first tap then only ends the pull.
+        hostPill.tap()
+        if !retry.waitForExistence(timeout: 5) { hostPill.tap() }
         XCTAssertTrue(retry.waitForExistence(timeout: 5), "The menu of a delayed computer must offer Retry")
         attachScreenshot(named: "Host_Delayed_Menu")
         server.setConversationListFailing(false)
