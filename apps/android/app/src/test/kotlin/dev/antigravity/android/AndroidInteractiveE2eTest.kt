@@ -1244,6 +1244,7 @@ class AndroidInteractiveE2eTest {
         // Open About PocketIon subpage (Help & support, Privacy policy, Features, Check for Updates)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+        composeRule.onNodeWithTag("brand-tile").assertIsDisplayed()
         composeRule.onNodeWithText("PocketIon").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-privacy-policy").assertIsDisplayed()
         composeRule.onNodeWithTag("row-about-support").assertIsDisplayed()
