@@ -619,7 +619,11 @@ public struct ChatComposerView: View {
 
             composerBox(expanded: expanded, isVoiceActive: isVoiceActive)
         }
-        .animation(AntigravityMotion.composerQueuePill(reduceMotion: reduceMotion), value: activeQueuedMessages.count)
+        // Only where the pill is shown. Elsewhere this spring would hold the box back while the keyboard goes after sending.
+        .animation(
+            AntigravityMotion.composerQueuePill(reduceMotion: reduceMotion),
+            value: showsQueuedMessagesPill ? activeQueuedMessages.count : 0
+        )
         .onAppear {
             let isLiveSurface = !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
             if isHomeComposer {
@@ -978,7 +982,7 @@ public struct ChatComposerView: View {
 
     private func composerBox(expanded: Bool, isVoiceActive: Bool) -> some View {
         let isActive = isInputFocused || isVoiceActive
-        let rowIdentifier = isVoiceActive ? "composer-voice-recording-bar" : (expanded ? "composer-idle-toolbar" : "")
+        let rowIdentifier = isVoiceActive ? "composer-voice-recording-bar" : "composer-idle-toolbar"
         let tapEmptySpace: (() -> Void)? = isActive ? nil : { focusComposerInput() }
 
         return PocketIonComposerChromeContainer(
