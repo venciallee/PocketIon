@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
@@ -78,7 +77,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
-import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -818,43 +816,38 @@ internal fun ReplyTableFullScreen(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .fadeInUnderReducedMotion(style.reducedMotion)
-                .background(colors.canvasObsidian)
-                .testTag("markdown-table-full-screen"),
-        ) {
-            ReplyFullScreenBar(
+        PocketIonFullScreenZoomContainer(
+            transitionKey = "$title|$columns|$rows",
+            onDismiss = onDismiss,
+        ) { dismissWithTransition ->
+            PocketIonDocumentViewerFrame(
                 title = title,
                 subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
-                onClose = onDismiss,
-                closeTag = "markdown-table-close",
-            ) {
-                val chooser = tr("Share table", "分享表格")
-                ReplyBarButton(
-                    icon = ReplyGlyphs.Share,
-                    label = tr("Share", "分享"),
-                    onClick = { shareText(context, model.plainText(), chooser) },
-                    modifier = Modifier.testTag("markdown-table-share"),
-                )
-            }
-            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
-                WideTable(model, maxWidth, onLinkClick)
+                onDismiss = dismissWithTransition,
+                containerColor = colors.canvasObsidian,
+                containerTestTag = "markdown-table-full-screen",
+                closeTestTag = "markdown-table-close",
+                topBarActions = {
+                    val chooser = tr("Share table", "分享表格")
+                    ReplyBarButton(
+                        icon = ReplyGlyphs.Share,
+                        label = tr("Share", "分享"),
+                        onClick = { shareText(context, model.plainText(), chooser) },
+                        modifier = Modifier.testTag("markdown-table-share"),
+                    )
+                },
+            ) { innerPadding ->
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(top = style.spacing.s12),
+                ) {
+                    WideTable(model, maxWidth, onLinkClick)
+                }
             }
         }
     }
-}
-
-/** With animations off the window comes without its own: the page fades in instead. */
-@Composable
-private fun Modifier.fadeInUnderReducedMotion(isReduced: Boolean): Modifier {
-    if (!isReduced) return this
-    val alpha = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        withUnscaledMotion { alpha.animateTo(1f, tween(UeSpec.Motion.Base.FADE)) }
-    }
-    return graphicsLayer { this.alpha = alpha.value }
 }
 
 internal fun shareText(context: Context, text: String, chooserTitle: String) {

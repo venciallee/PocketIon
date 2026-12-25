@@ -275,8 +275,12 @@ internal struct MarkdownTableCardView: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = MarkdownTableLayoutCache.lastWidth
     @State private var showsWholeTable = false
+    @Namespace private var tableZoomNamespace
+
+    private static let tableZoomSourceID = "markdown-table-card"
 
     init(
         headers: [[MarkdownInline]],
@@ -322,8 +326,14 @@ internal struct MarkdownTableCardView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("markdown-table-card")
-            .markdownFullScreenCover(isPresented: $showsWholeTable) {
+            .pocketIonZoomTransitionSource(id: Self.tableZoomSourceID, in: tableZoomNamespace)
+            .fullScreenCover(isPresented: $showsWholeTable) {
                 MarkdownTableFullScreenView(written: table, shown: layout.shown, title: title ?? lang.t("Table", "表格"))
+                    .pocketIonZoomTransitionDestination(sourceID: Self.tableZoomSourceID, in: tableZoomNamespace)
+            }
+            .transaction(value: showsWholeTable) { transaction in
+                // Before iOS 27 a cover only slides. Under Reduce Motion it comes without that, and what is on it fades in.
+                if reduceMotion, #unavailable(iOS 27.0) { transaction.disablesAnimations = true }
             }
         }
     }
@@ -775,16 +785,19 @@ internal struct MarkdownTableFullScreenView: View {
     }
 
     var body: some View {
-        MarkdownFullScreenFrame(
+        PocketIonDocumentViewerFrame(
             title: title,
             subtitle: lang.t(
                 "\(table.columnCount) columns, \(table.rows.count) rows",
                 "\(table.columnCount) 列，\(table.rows.count) 行"
             ),
-            closeIdentifier: "markdown-table-close",
-            shareIdentifier: "markdown-table-share",
-            onShare: { sharedText = written.plainText },
-            extra: {},
+            titleTruncationMode: .middle,
+            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityIdentifier: "markdown-table-close",
+            shareAction: .action { sharedText = written.plainText },
+            shareAccessibilityLabel: lang.t("Share", "分享"),
+            shareAccessibilityIdentifier: "markdown-table-share",
+            topBarPlacement: .dockedAboveContent,
             content: {
                 ZStack {
                     Color.clear
