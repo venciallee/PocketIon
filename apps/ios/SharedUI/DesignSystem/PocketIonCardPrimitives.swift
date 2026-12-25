@@ -84,6 +84,8 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var horizontalPadding: CGFloat
     private let trailing: Trailing
 
+    @Environment(\.pocketIonLargestText) private var largestText
+
     public init(
         _ title: String,
         horizontalPadding: CGFloat = 0,
@@ -97,9 +99,13 @@ public struct PocketIonSectionEyebrow<Trailing: View>: View {
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s8) {
             Text(title)
-                .pocketIonFont(.eyebrow, maxPointSize: 16)
+                .pocketIonFont(
+                    .eyebrow,
+                    maxPointSize: PocketIonTypography.Style.eyebrow.largestPointSize(largestText, otherwise: 16)
+                )
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
+                .lineLimit(largestText == nil ? 1 : 3)
+                .fixedSize(horizontal: false, vertical: largestText != nil)
 
             Spacer(minLength: PocketIonSpacing.s8)
 
@@ -144,6 +150,8 @@ public enum PocketIonRowLeading {
 public struct PocketIonListRow<Trailing: View>: View {
     public var leading: PocketIonRowLeading?
     public var title: String
+    /// More than one where large text must not be cut off.
+    public var titleLineLimit: Int
     public var titleColor: Color
     public var subtitle: String?
     public var subtitleColor: Color
@@ -156,9 +164,12 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var trailingInset: CGFloat
     private let trailing: Trailing
 
+    @Environment(\.pocketIonLargestText) private var largestText
+
     public init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleLineLimit: Int = 1,
         titleColor: Color = AntigravityTheme.inkReading,
         subtitle: String? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
@@ -173,6 +184,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     ) {
         self.leading = leading
         self.title = title
+        self.titleLineLimit = titleLineLimit
         self.titleColor = titleColor
         self.subtitle = subtitle
         self.subtitleColor = subtitleColor
@@ -207,14 +219,22 @@ public struct PocketIonListRow<Trailing: View>: View {
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 Text(title)
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                    .pocketIonFont(
+                        .calloutSemibold,
+                        maxPointSize: PocketIonTypography.Style.calloutSemibold.largestPointSize(largestText, otherwise: 20)
+                    )
                     .foregroundStyle(titleColor)
-                    .lineLimit(1)
+                    .lineLimit(titleLineLimit)
+                    .multilineTextAlignment(.leading)
                     .truncationMode(.tail)
 
                 if let subtitle, !subtitle.isEmpty {
+                    let subtitleStyle: PocketIonTypography.Style = subtitleIsMonospaced ? .monoSmall : .footnote
                     Text(subtitle)
-                        .pocketIonFont(subtitleIsMonospaced ? .monoSmall : .footnote, maxPointSize: 16)
+                        .pocketIonFont(
+                            subtitleStyle,
+                            maxPointSize: subtitleStyle.largestPointSize(largestText, otherwise: 16)
+                        )
                         .foregroundStyle(subtitleColor)
                         .lineSpacing(PocketIonSpacing.s2)
                         .lineLimit(subtitleLineLimit)
@@ -289,6 +309,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
     init(
         leading: PocketIonRowLeading? = nil,
         title: String,
+        titleLineLimit: Int = 1,
         titleColor: Color = AntigravityTheme.inkReading,
         subtitle: String? = nil,
         subtitleColor: Color = AntigravityTheme.inkSecondary,
@@ -303,6 +324,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
         self.init(
             leading: leading,
             title: title,
+            titleLineLimit: titleLineLimit,
             titleColor: titleColor,
             subtitle: subtitle,
             subtitleColor: subtitleColor,

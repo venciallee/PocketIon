@@ -2064,7 +2064,7 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
             if (scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity") && (hostLower == "verify" || hostLower == "share") {
                 return nil
             }
-            if let nested = unwrapRedirectQueryParameter(from: comps, depth: depth) {
+            if let nested = unwrapRedirectQueryParameter(from: comps, depth: depth, acceptsBareNames: true) {
                 return nested
             }
             let parts = comps.path.split(separator: "/").map(String.init)
@@ -2101,7 +2101,9 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
         let parts = comps.path.split(separator: "/").map(String.init)
 
         // 5a. Unwrap Google AccountChooser / ServiceLogin / Redirector URLs (`?continue=...`, `?q=...`, `?link=...`)
-        if var nested = unwrapRedirectQueryParameter(from: comps, depth: depth) {
+        //     `?q=menu` on somebody else's page is a word, not the name of a computer.
+        let isAntigravity = isAntigravityRelayHost(host)
+        if var nested = unwrapRedirectQueryParameter(from: comps, depth: depth, acceptsBareNames: isAntigravity) {
             if nested.authUser == nil {
                 let outerMeta = extractMetadata(parts: parts, queryItems: comps.queryItems, fragment: comps.fragment)
                 nested.authUser = outerMeta.authUser
@@ -2135,7 +2137,6 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
         }
 
         // 5c. Antigravity Relay hosts vs local mock loopback servers
-        let isAntigravity = isAntigravityRelayHost(host)
         let isLoopback = isLoopbackHost(host)
         if isLoopback {
             let lowerParts = parts.map { $0.lowercased() }
@@ -2171,8 +2172,14 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
 
     private static func unwrapRedirectQueryParameter(
         from comps: URLComponents,
-        depth: Int
+        depth: Int,
+        acceptsBareNames: Bool
     ) -> ParsedRemoteControlTarget? {
+        func parse(_ value: String) -> ParsedRemoteControlTarget? {
+            guard let target = parseRemoteControlTargetInternal(value, depth: depth + 1),
+                  acceptsBareNames || target.originalURLString != nil else { return nil }
+            return target
+        }
         let redirectKeys: Set<String> = [
             "continue", "url", "q", "redirect_uri", "redirect",
             "target", "link", "deep_link_id", "dest", "destination",
@@ -2189,12 +2196,12 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
                   !rawValue.isEmpty else {
                 continue
             }
-            if let direct = parseRemoteControlTargetInternal(rawValue, depth: depth + 1) {
+            if let direct = parse(rawValue) {
                 return direct
             }
             if let onceDecoded = rawValue.removingPercentEncoding,
                onceDecoded != rawValue,
-               let decoded = parseRemoteControlTargetInternal(onceDecoded, depth: depth + 1) {
+               let decoded = parse(onceDecoded) {
                 return decoded
             }
         }

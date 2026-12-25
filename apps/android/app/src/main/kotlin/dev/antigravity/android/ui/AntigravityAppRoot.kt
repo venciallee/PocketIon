@@ -2212,7 +2212,10 @@ fun AntigravityAppRoot(
                 }
 
                 if (showRemoteLinkDialog) {
+                    // After signing out nothing watches the network any more, and the scanner has to know.
+                    LaunchedEffect(Unit) { coordinator.startNetworkMonitoring() }
                     RemoteControlQrScannerDialog(
+                        isNetworkReachable = connectionState.isDeviceNetworkReachable,
                         onSubmitLink = { rawLink ->
                             showRemoteLinkDialog = false
                             val trimmed = rawLink.trim()

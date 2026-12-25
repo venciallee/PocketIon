@@ -106,13 +106,18 @@ public extension PocketIonPageSection where Trailing == EmptyView {
 public struct PocketIonPageNote: View {
     private let text: String
 
+    @Environment(\.pocketIonLargestText) private var largestText
+
     public init(_ text: String) {
         self.text = text
     }
 
     public var body: some View {
         Text(text)
-            .pocketIonFont(.footnote, maxPointSize: 16)
+            .pocketIonFont(
+                .footnote,
+                maxPointSize: PocketIonTypography.Style.footnote.largestPointSize(largestText, otherwise: 16)
+            )
             .lineSpacing(PocketIonSpacing.s2)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)

@@ -999,6 +999,15 @@ public class AntigravityCoreCoordinator(
         disconnectAndClearCredentials()
     }
 
+    /**
+     * Before anything is paired, for the scanner: signing out and leaving the demo stop the monitor.
+     * Twin of Swift's `startNetworkPathMonitoringIfNeeded`.
+     */
+    public fun startNetworkMonitoring() {
+        if (isVerificationMode || connectionStore.state.value.isNetworkingSuspended) return
+        connectionStore.startNetworkMonitoring()
+    }
+
     private fun clearInteractiveDemoStateBeforeLiveConnect() {
         if (!isVerificationMode && !connectionStore.state.value.isDemoMode) return
         isVerificationMode = false

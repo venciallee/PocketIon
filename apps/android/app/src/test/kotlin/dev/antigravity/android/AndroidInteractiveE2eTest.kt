@@ -5598,27 +5598,28 @@ class AndroidInteractiveE2eTest {
 
     @Test
     fun atc_settingsScanNewQrOpensScannerDialogAndOpticsHelpers() {
-        // Pure QR validation & zoom formatting helpers
+        // Pure QR validation & zoom helpers
+        val camera = dev.antigravity.shared.model.PairingScan.Source.CAMERA
         assertTrue(
-            dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload(
+            dev.antigravity.shared.model.PairingScan.isAntigravityCode(
                 "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555",
+                camera,
             ),
         )
         assertTrue(
-            dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload(
+            dev.antigravity.shared.model.PairingScan.isAntigravityCode(
                 "pocketion://pair?endpoint=https%3A%2F%2F192.168.1.42%3A42100&csrf=abc",
+                camera,
             ),
         )
         assertFalse(
-            dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload(
+            dev.antigravity.shared.model.PairingScan.isAntigravityCode(
                 "https://example.com/unrelated",
+                camera,
             ),
         )
-        assertFalse(dev.antigravity.android.ui.pairing.isRecognizedAntigravityQrPayload("   "))
+        assertFalse(dev.antigravity.shared.model.PairingScan.isAntigravityCode("   ", camera))
 
-        assertEquals(2f, dev.antigravity.android.ui.pairing.nextQuickZoomRatio(1.0f, 4.0f), 0.01f)
-        assertEquals(1.6f, dev.antigravity.android.ui.pairing.nextQuickZoomRatio(1.0f, 1.6f), 0.01f)
-        assertEquals(1f, dev.antigravity.android.ui.pairing.nextQuickZoomRatio(2.0f, 4.0f), 0.01f)
         assertEquals(
             1.8f,
             dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(1.8f, 1.0f, 1.0f, 4.0f)!!,
@@ -5630,11 +5631,8 @@ class AndroidInteractiveE2eTest {
             0.01f,
         )
         assertNull(dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(1.05f, 1.0f, 1.0f, 4.0f))
-        assertEquals("1x", dev.antigravity.android.ui.pairing.formatQrZoomLabel(1.0f))
-        assertEquals("1.5x", dev.antigravity.android.ui.pairing.formatQrZoomLabel(1.5f))
-        assertEquals("2x", dev.antigravity.android.ui.pairing.formatQrZoomLabel(2.0f))
 
-        // Settings "Scan New QR" directly opens the in-app QR scanner dialog with viewfinder + Photos + Paste + Manual fallback
+        // Settings "Scan New QR" opens the scanner. There is no camera here: the rows come first, then the link and Photos.
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {
             AntigravityAppRoot(
@@ -5645,7 +5643,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("dialog-remote-control-link").assertIsDisplayed()
-        composeRule.onNodeWithTag("qr-camera-viewfinder").assertIsDisplayed()
+        composeRule.onNodeWithTag("qr-camera-viewfinder").assertDoesNotExist()
+        composeRule.onNodeWithTag("qr-step-1").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-qr-pick-photo").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn-paste-remote-link").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("input-remote-control-link").assertIsDisplayed()

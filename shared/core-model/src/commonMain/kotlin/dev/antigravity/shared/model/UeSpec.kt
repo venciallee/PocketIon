@@ -89,6 +89,19 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Scanner {
+        /** What the camera sees, how high */
+        public const val PICTURE: Int = 300
+        /** The same with text at 200 % */
+        public const val PICTURE_LEAST: Int = 200
+        /** The finder in it */
+        public const val FINDER: Int = 200
+        /** The finder’s line */
+        public const val FINDER_LINE: Int = 4
+        /** A row that says where the code is */
+        public const val STEP: Int = 48
+    }
+
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 

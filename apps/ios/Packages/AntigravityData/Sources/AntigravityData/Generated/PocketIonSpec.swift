@@ -90,6 +90,19 @@ public enum PocketIonSpec {
         public static let inset: CGFloat = 7
     }
 
+    public enum Scanner {
+        /// What the camera sees, how high
+        public static let picture: CGFloat = 300
+        /// The same with text at 200 %
+        public static let pictureLeast: CGFloat = 200
+        /// The finder in it
+        public static let finder: CGFloat = 200
+        /// The finder’s line
+        public static let finderLine: CGFloat = 4
+        /// A row that says where the code is
+        public static let step: CGFloat = 44
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
