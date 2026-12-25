@@ -67,6 +67,10 @@ ALL_XCUITESTS: list[str] = [
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
     "testCodeInSentencesStaysInsideTheMargins",
+    # ComposerRowUITests.swift, an extension of the same class
+    "testComposerRowNeverMovesOnHome",
+    "testComposerRowNeverMovesInAConversation",
+    "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -824,6 +828,9 @@ def classify_file(path: str) -> dict[str, Any]:
             "testExpandedComposerModelChipShowsFullNameWithoutClipping",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
+            "testComposerRowNeverMovesOnHome",
+            "testComposerRowNeverMovesInAConversation",
+            "testComposerRowKeepsItsPlaceWithAFileAndAtTheLargestText",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
@@ -1050,6 +1057,7 @@ def detect_version_bump_in_git_diff(
 UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
+    "tests/ios-ui/ComposerRowUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"

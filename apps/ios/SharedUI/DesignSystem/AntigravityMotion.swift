@@ -90,7 +90,6 @@ public enum PocketIonMotionSpec {
     public static let composerModelChipWidthSpringDamping: Double = 0.82
     public static let composerActionMorphDuration: Double = 0.16
     public static let composerActionInitialScale: CGFloat = 0.70
-    public static let composerStopMorphDuration: Double = 0.18
     public static let composerChipSpringResponse: Double = 0.30
     public static let composerChipSpringDamping: Double = 0.80
     public static let composerSendSpringResponse: Double = 0.35
@@ -99,14 +98,10 @@ public enum PocketIonMotionSpec {
     public static let composerQueueSpringDamping: Double = 0.90
 
     // MARK: Motion 07 — Voice Input (Board 159)
-    public static let voiceStartSpringResponse: Double = 0.30
-    public static let voiceStartSpringDamping: Double = 0.85
     public static let voiceWaveformFPS: Double = 30.0
     public static let voiceWaveformBarWidthPt: CGFloat = 3.0
     public static let voiceWaveformFadeTailCount: Int = 7
     public static let voiceWordFadeDuration: Double = 0.12
-    public static let voiceStopSpringResponse: Double = 0.25
-    public static let voiceStopSpringDamping: Double = 1.00
     public static let voiceCancelFadeDuration: Double = 0.15
 
     // MARK: Motion 08 — Model Switch (Board 160)
@@ -413,10 +408,10 @@ public enum AntigravityMotion {
 
     // MARK: - Motion 06: Composer (Board 158)
 
-    /// Composer height growth per line (`spring 0.25 / 1.0`).
-    public static func composerHeight(reduceMotion: Bool = false) -> Animation {
+    /// The composer grows (`spring 0.25 / 1.0`). Under Reduce Motion it is as high as it has to be at once.
+    public static func composerHeight(reduceMotion: Bool = false) -> Animation? {
         reduceMotion
-            ? .linear(duration: 0.12)
+            ? nil
             : .spring(
                 response: PocketIonMotionSpec.composerHeightSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerHeightSpringDamping
@@ -441,14 +436,14 @@ public enum AntigravityMotion {
             )
     }
 
-    /// Trailing action slot morph (`mic → send`: `160ms ease-out`, scale `0.7 → 1`).
+    /// One glyph of the composer gives way to the next (`160ms`, from `70 %` to its size; Reduce Motion: a fade of `200ms`).
     public static func composerActionMorph(reduceMotion: Bool = false) -> Animation {
-        .easeOut(duration: reduceMotion ? 0.12 : PocketIonMotionSpec.composerActionMorphDuration)
+        .easeOut(duration: reduceMotion ? PocketIonSpec.Motion.Base.fade : PocketIonMotionSpec.composerActionMorphDuration)
     }
 
-    /// Trailing action shape morph (`send → stop`: `180ms ease-in-out`).
-    public static func composerStopMorph(reduceMotion: Bool = false) -> Animation {
-        .easeInOut(duration: reduceMotion ? 0.12 : PocketIonMotionSpec.composerStopMorphDuration)
+    /// How a glyph of the composer comes and goes, together with `composerActionMorph`.
+    public static func composerGlyphTransition(reduceMotion: Bool = false) -> AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: PocketIonMotionSpec.composerActionInitialScale).combined(with: .opacity)
     }
 
     /// Attachment chip scaling out of `+` into the chip row (`spring 0.30 / 0.80`).
@@ -483,29 +478,9 @@ public enum AntigravityMotion {
 
     // MARK: - Motion 07: Voice Input (Board 159)
 
-    /// Voice dictation bar morph (`mic → 38pt stop`, grows to 2 rows: `spring 0.30 / 0.85`).
-    public static func voiceStartMorph(reduceMotion: Bool = false) -> Animation {
-        reduceMotion
-            ? .easeOut(duration: 0.15)
-            : .spring(
-                response: PocketIonMotionSpec.voiceStartSpringResponse,
-                dampingFraction: PocketIonMotionSpec.voiceStartSpringDamping
-            )
-    }
-
     /// Streaming transcript word fade-in (`120ms ease-out`).
     public static func voiceWordFade(reduceMotion: Bool = false) -> Animation {
         .easeOut(duration: PocketIonMotionSpec.voiceWordFadeDuration)
-    }
-
-    /// Voice stop returning to editable typing state (`spring 0.25 / 1.0`).
-    public static func voiceStopMorph(reduceMotion: Bool = false) -> Animation {
-        reduceMotion
-            ? .easeOut(duration: 0.15)
-            : .spring(
-                response: PocketIonMotionSpec.voiceStopSpringResponse,
-                dampingFraction: PocketIonMotionSpec.voiceStopSpringDamping
-            )
     }
 
     /// Voice cancel (`×` or swipe left) fading out (`150ms ease-in`).

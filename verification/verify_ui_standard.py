@@ -102,7 +102,7 @@ def _ios_glyph(size: float) -> str:
         return "IconSize.badge (15)"
     if size <= 19:
         return "IconSize.row (18)"
-    return "IconSize.toolbar (20)" if size <= 21 else "IconSize.composer (22)" if size <= 24 else "a named size"
+    return "IconSize.toolbar (20)" if size <= 24 else "a named size"
 
 
 def _android_text(size: float) -> str:

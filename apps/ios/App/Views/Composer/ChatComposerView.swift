@@ -6,14 +6,11 @@ import AntigravityData
 import UIKit
 #endif
 
-/// PocketIon v2 3-Part Floating Liquid Glass Composer (`+ │ text │ one action`) pinned at the bottom of
-/// Home (`UE01`) and Chat (`002`, `034`, `035`, `041`, `044`, `045`, `049`, `158`, `159`).
-/// - Collapsed single-line: `50pt` floating Liquid Glass pill (`r=25pt`).
-/// - Expanded multi-line / with attachments: concentric `r=29pt` glass container (`spring 0.25/1.0`).
-/// - Single morphing trailing action slot: `mic` (empty & idle) → monochrome `↑` send (draft/attachments)
-///   → neutral circle + coral `■` stop (running & empty).
-/// - Voice dictation morphs inline into the 2-row `r=30pt` dictation bar (`× | waveform | 0:07 | ■`) and
-///   never auto-sends.
+/// The composer at the bottom of Home and of a conversation: one row that never moves, `+ │ text │ one button`
+/// (`v2-ds-composer-model`, sizes in `PocketIonMetrics.Composer`).
+/// - Focused or holding something to send, the text goes up a line and the model's capsule takes its place.
+/// - The one button: microphone (empty) → `↑` (something to send) → `■` (running and empty) → `✓` (editing a queued message).
+/// - Speaking is the same row: `✕ │ wave and time │ ■`. It never sends by itself.
 /// - Model & Permissions live inside the `+` Add Context sheet (`091`) and `/model` · `/permissions`.
 public struct ChatComposerView: View {
     private enum PendingPostSheetAction: Equatable {
@@ -99,6 +96,7 @@ public struct ChatComposerView: View {
     @State private var voiceEditHandoffHighlight: Bool = false
     @State private var voiceEditHandoffTask: Task<Void, Never>? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
 
     public init(
@@ -435,9 +433,8 @@ public struct ChatComposerView: View {
         isRemoteSessionOverride ?? store.isActiveSessionCloud
     }
 
-    /// Two-state floating Liquid Glass composer (`v2-ds-composer-model`):
-    /// - Collapsed (`50pt` `r=25` single row): empty draft, not focused, no attachments/workflow, voice inactive, not editing queued message.
-    /// - Expanded (concentric `r=29` two rows): focused, holding a draft, holding attachments/workflow, voice active, or editing a queued message.
+    /// Whether the text stands above the row (`v2-ds-composer-model`): focused, holding a draft, attachments or a workflow,
+    /// speaking, or editing a queued message. Otherwise it is the placeholder in the row.
     private var isComposerExpanded: Bool {
         if isEditingQueuedMessage {
             return true
@@ -528,12 +525,6 @@ public struct ChatComposerView: View {
     public var body: some View {
         let isVoiceActive = voiceManager.isVoiceSessionUIActive
         let expanded = isComposerExpanded
-        let expandedTextInput = expanded && !isVoiceActive
-        let isBorderElevated = isInputFocused || isVoiceActive
-        let shellCornerRadius: CGFloat = isVoiceActive
-            ? PocketIonRadii.floatingTabBar
-            : (expanded ? PocketIonMetrics.Composer.expandedConcentricCornerRadius : PocketIonMetrics.Composer.pillCornerRadius)
-        let shellShape = RoundedRectangle(cornerRadius: shellCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             // Contextual Slash Command Popup (fallback when embedded standalone without a parent floating host)
@@ -632,347 +623,7 @@ public struct ChatComposerView: View {
                     .accessibilityIdentifier("composer-voice-hint")
             }
 
-            // 3-Part Floating Liquid Glass Composer (`+ │ text │ one action`, Board 002 & Board 158)
-            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s6) {
-                VStack(alignment: .leading, spacing: expanded ? PocketIonSpacing.s8 : 0) {
-                    // In-Place Queued Message Edit Header Strip (`v2-ios-queued-edit`)
-                    if isEditingQueuedMessage && !isVoiceActive {
-                        PocketIonComposerQueuedEditBar(
-                            title: lang.t("Editing queued message", "正在编辑排队消息"),
-                            cancelAccessibilityLabel: lang.t("Cancel editing", "取消编辑")
-                        ) {
-                            cancelQueuedMessageEdit()
-                        }
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .move(edge: .top).combined(with: .opacity)
-                        )
-                    }
-
-                    // Context, Image & Pasted-Text Cards Strip (Board 002, 041 & v2-ios-longtext-composer)
-                    if (!store.composerAttachments.isEmpty || !attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
-                        let legacyLabels = attachedChipLabels.filter { label in
-                            !store.composerAttachments.contains(where: { $0.label == label })
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: PocketIonSpacing.s8) {
-                                ForEach(store.composerAttachments) { chip in
-                                    attachmentChipView(for: chip)
-                                        .transition(
-                                            reduceMotion
-                                                ? .opacity
-                                                : .scale(scale: chip.isPastedText ? 0.92 : 0.86).combined(with: .opacity)
-                                        )
-                                }
-                                ForEach(legacyLabels, id: \.self) { label in
-                                    attachmentChipView(for: label)
-                                        .transition(
-                                            reduceMotion
-                                                ? .opacity
-                                                : .scale(scale: 0.86).combined(with: .opacity)
-                                        )
-                                }
-                                if isImportingMedia {
-                                    HStack(spacing: PocketIonSpacing.s6) {
-                                        PocketIonRingSpinner(size: 13)
-                                        Text(lang.t("Adding photo…", "正在添加图片…"))
-                                            .pocketIonFont(.footnote, maxPointSize: 15)
-                                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    }
-                                    .padding(.horizontal, PocketIonSpacing.s12)
-                                    .frame(height: PocketIonMetrics.AttachmentChip.height)
-                                    .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
-                                }
-                            }
-                            .padding(.horizontal, PocketIonSpacing.s2)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            focusComposerInput()
-                        }
-                        .animation(
-                            reduceMotion
-                                ? .easeInOut(duration: 0.2)
-                                : .spring(response: 0.35, dampingFraction: 0.86),
-                            value: store.composerAttachments.map(\.id)
-                        )
-                        .animation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion), value: attachedChipLabels)
-                    }
-
-                    // Workflow Command Pill (e.g. `/automation` or `/browser`)
-                    if !isVoiceActive,
-                       let rawWorkflow = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !rawWorkflow.isEmpty {
-                        let workflowName = rawWorkflow.hasPrefix("/") ? String(rawWorkflow.dropFirst()) : rawWorkflow
-                        let workflowDisplay = "/\(workflowName)"
-                        let workflowIcon: String = {
-                            switch workflowName.lowercased() {
-                            case "automation": return "clock.fill"
-                            case "browser": return "globe"
-                            default: return "sparkles"
-                            }
-                        }()
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            Button {
-                                withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
-                                    store.composerWorkflowCommand = nil
-                                }
-                            } label: {
-                                HStack(spacing: PocketIonSpacing.s6) {
-                                    Image(systemName: workflowIcon)
-                                        .font(.system(size: PocketIonMetrics.IconSize.inline - 0.5, weight: .semibold))
-                                        .foregroundStyle(PromptCapsuleColors.slashForeground)
-                                    Text(workflowDisplay)
-                                        .pocketIonFont(.monoSmall, maxPointSize: 15)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(PromptCapsuleColors.slashForeground)
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: PocketIonMetrics.AttachmentChip.removeGlyphSize, weight: .bold))
-                                        .foregroundStyle(PromptCapsuleColors.slashForeground.opacity(0.75))
-                                }
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .frame(height: PocketIonMetrics.AttachmentChip.height)
-                                .background(PromptCapsuleColors.slashFill, in: Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(PromptCapsuleColors.slashBorder, lineWidth: 1)
-                                )
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(lang.t("Workflow \(workflowName). Tap to remove.", "工作流 \(workflowName)，点击移除"))
-                            .accessibilityIdentifier("composer-workflow-chip")
-
-                            Spacer(minLength: 0)
-                        }
-                    }
-
-                    if let voiceErr = voiceManager.errorMessage {
-                        Text(voiceErr)
-                            .pocketIonFont(.caption1, maxPointSize: 14)
-                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .padding(.horizontal, PocketIonSpacing.s4)
-                            .accessibilityIdentifier("composer-voice-error")
-                            .onTapGesture {
-                                voiceManager.clearError()
-                            }
-                    }
-
-                    if let mediaErr = mediaErrorMessage {
-                        Text(mediaErr)
-                            .pocketIonFont(.caption1, maxPointSize: 14)
-                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .padding(.horizontal, PocketIonSpacing.s4)
-                    }
-
-                    // Single Persistent Input Row (NEVER unmounts TextField across collapsed/expanded/voice!)
-                    HStack(alignment: .center, spacing: expanded ? 0 : PocketIonSpacing.s2) {
-                        if !expanded {
-                            composerPlusButton(isExpanded: false)
-                        }
-
-                        ZStack(alignment: expanded ? .topLeading : .leading) {
-                            TextField(
-                                resolvedPlaceholder,
-                                text: Binding(
-                                    get: { currentDraftText },
-                                    set: { newValue in
-                                        if MentionAutocompleteEngine.isAutocompleteReturnInsertion(
-                                            previous: currentDraftText,
-                                            updated: newValue
-                                        ), trySelectHighlightedAutocomplete() {
-                                            return
-                                        }
-                                        if !voiceManager.isVoiceSessionUIActive,
-                                           let extraction = LongText.extractLongPaste(
-                                               previous: currentDraftText,
-                                               updated: newValue,
-                                               columns: LongText.defaultColumns,
-                                               limit: LongTextDeviceThreshold.lineLimit
-                                           ) {
-                                            addPastedTextCard(extraction.card.text)
-                                            let targetRemaining = extraction.remainingText
-                                            if targetRemaining == currentDraftText {
-                                                setCurrentDraftText(targetRemaining + "\u{200B}")
-                                                Task { @MainActor in
-                                                    if currentDraftText == targetRemaining + "\u{200B}" {
-                                                        setCurrentDraftText(targetRemaining)
-                                                    }
-                                                }
-                                            } else {
-                                                setCurrentDraftText(targetRemaining)
-                                            }
-                                            return
-                                        }
-                                        setCurrentDraftText(newValue)
-                                    }
-                                ),
-                                prompt: Text(resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
-                                axis: .vertical
-                            )
-                            .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
-                            .font(.system(size: 16))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .focused($isInputFocused)
-                            .onChange(of: currentDraftText) { _, newValue in
-                                voiceManager.handleDraftTextChanged(newValue)
-                                guard externalDraftText == nil else { return }
-                                if isHomeComposer {
-                                    if store.homeDraftText != newValue {
-                                        store.homeDraftText = newValue
-                                    }
-                                } else if store.composerDraftText != newValue {
-                                    store.composerDraftText = newValue
-                                }
-                            }
-                            .onSubmit {
-                                if trySelectHighlightedAutocomplete() {
-                                    return
-                                }
-                                if isEditingQueuedMessage {
-                                    confirmQueuedMessageEdit()
-                                } else {
-                                    submitMessage()
-                                }
-                            }
-                            .padding(.horizontal, expanded ? PocketIonSpacing.s6 : PocketIonSpacing.s4)
-                            .padding(.vertical, expandedTextInput ? 3 : (expanded ? 2 : PocketIonSpacing.s8))
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(AntigravityTheme.inkReading.opacity(voiceEditHandoffHighlight ? 0.10 : 0.0))
-                                    .allowsHitTesting(false)
-                            )
-                            .opacity(isVoiceActive ? 0.0 : 1.0)
-                            .allowsHitTesting(!isVoiceActive)
-                            .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
-
-                            if isVoiceActive {
-                                voiceLiveTranscriptRow
-                                    .padding(.horizontal, PocketIonSpacing.s10)
-                                    .padding(.top, PocketIonSpacing.s2)
-                                    .padding(.bottom, PocketIonSpacing.s2)
-                                    .transition(.opacity)
-                            }
-                        }
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: expandedTextInput ? 28 : (expanded ? 28 : 40),
-                            alignment: expanded ? .topLeading : .leading
-                        )
-                        .background {
-                            if !isVoiceActive {
-                                Color.clear
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        focusComposerInput()
-                                    }
-                                    .accessibilityHidden(true)
-                            }
-                        }
-
-                        if !expanded {
-                            composerTrailingActionSlot(isExpanded: false)
-                        }
-                    }
-                    .frame(minHeight: expandedTextInput ? 28 : (expanded ? 28 : 42))
-
-                    // Expanded Bottom Row: Voice Bar (`× | waveform | 0:07 | ■`) OR Expanded Toolbar (`+ · ModelChip · Spacer · action`)
-                    if isVoiceActive {
-                        inlineVoiceControlRow
-                            .transition(.opacity)
-                    } else if expanded {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            composerPlusButton(isExpanded: true)
-                                .layoutPriority(2)
-                            ComposerModelChipView(
-                                store: store,
-                                conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
-                                lang: lang,
-                                reduceMotion: reduceMotion
-                            ) {
-                                openComposerSheet(.modelAndMode)
-                            }
-                            .layoutPriority(1)
-                            Color.clear
-                                .frame(minWidth: 0, maxWidth: .infinity)
-                                .frame(height: PocketIonMetrics.Composer.actionSlotSize)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    focusComposerInput()
-                                }
-                                .accessibilityHidden(true)
-                            composerTrailingActionSlot(isExpanded: true)
-                                .layoutPriority(2)
-                        }
-                        .transition(.opacity)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("composer-idle-toolbar")
-                    }
-                }
-                .padding(
-                    isVoiceActive
-                        ? EdgeInsets(top: PocketIonSpacing.s10, leading: PocketIonSpacing.s10, bottom: PocketIonSpacing.s10, trailing: PocketIonSpacing.s10)
-                        : (expanded
-                            ? EdgeInsets(
-                                top: PocketIonSpacing.s10,
-                                leading: PocketIonMetrics.Composer.expandedInnerPadding,
-                                bottom: PocketIonSpacing.s8,
-                                trailing: PocketIonMetrics.Composer.expandedInnerPadding
-                            )
-                            : EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 5))
-                )
-                .frame(minHeight: PocketIonMetrics.Composer.pillHeight)
-                .background {
-                    if !isVoiceActive {
-                        Color.clear
-                            .contentShape(shellShape)
-                            .allowsHitTesting(!isInputFocused)
-                            .onTapGesture {
-                                focusComposerInput()
-                            }
-                            .accessibilityHidden(true)
-                    }
-                }
-                .antigravityLiquidGlass(in: shellShape, isInteractive: false)
-                .overlay {
-                    if isBorderElevated {
-                        shellShape
-                            .strokeBorder(AntigravityTheme.specularRimFocusTop, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .contentShape(shellShape)
-                .gesture(
-                    DragGesture(minimumDistance: 36, coordinateSpace: .local)
-                        .onEnded { value in
-                            // Board 159: swipe left on the voice bar cancels dictation & restores draft
-                            if voiceManager.isVoiceSessionUIActive,
-                               value.translation.width < -52,
-                               abs(value.translation.height) < 48 {
-                                triggerVoiceHaptic(.soft)
-                                voiceManager.cancelRecordingAndRestoreDraft()
-                            }
-                        },
-                    including: isVoiceActive ? .all : .subviews
-                )
-                .animation(
-                    isVoiceActive
-                        ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion)
-                        : AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
-                    value: expanded
-                )
-                .animation(
-                    isVoiceActive
-                        ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion)
-                        : AntigravityMotion.voiceStopMorph(reduceMotion: reduceMotion),
-                    value: isVoiceActive
-                )
-                .animation(
-                    AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
-                    value: isEditingQueuedMessage
-                )
-            }
+            composerBox(expanded: expanded, isVoiceActive: isVoiceActive)
         }
         .animation(AntigravityMotion.composerQueuePill(reduceMotion: reduceMotion), value: activeQueuedMessages.count)
         .onAppear {
@@ -1292,6 +943,362 @@ public struct ChatComposerView: View {
                 .pocketIonModalSheetPresentation(preset: .largeOnly)
             }
         }
+    }
+
+    // MARK: - The Box (`v2-ds-composer-model`)
+
+    /// Everything that can make the box higher or lower, so that all of it grows the same way.
+    private struct BoxContents: Equatable {
+        let isVoiceActive: Bool
+        let isEditingQueuedMessage: Bool
+        let attachmentCount: Int
+        let workflow: String?
+        let errors: [String]
+        let draft: String
+    }
+
+    private var errorLines: [String] {
+        [voiceManager.errorMessage, mediaErrorMessage].compactMap { $0 }
+    }
+
+    /// At the accessibility sizes a model's name doesn't fit between two buttons.
+    private var isModelOnItsOwnLine: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    private func boxContents(isVoiceActive: Bool) -> BoxContents {
+        BoxContents(
+            isVoiceActive: isVoiceActive,
+            isEditingQueuedMessage: isEditingQueuedMessage,
+            attachmentCount: max(store.composerAttachments.count, attachedChipLabels.count),
+            workflow: store.composerWorkflowCommand,
+            errors: errorLines,
+            draft: currentDraftText
+        )
+    }
+
+    private func composerBox(expanded: Bool, isVoiceActive: Bool) -> some View {
+        let isActive = isInputFocused || isVoiceActive
+        let rowIdentifier = isVoiceActive ? "composer-voice-recording-bar" : (expanded ? "composer-idle-toolbar" : "")
+        let tapEmptySpace: (() -> Void)? = isActive ? nil : { focusComposerInput() }
+
+        return PocketIonComposerChromeContainer(
+            isExpanded: expanded,
+            isFocused: isActive,
+            rowAccessibilityIdentifier: rowIdentifier,
+            onTapEmptySpace: tapEmptySpace,
+            content: { composerText(expanded: expanded, isVoiceActive: isVoiceActive) },
+            leading: { composerLeadingButton(isVoiceActive: isVoiceActive) },
+            middle: { composerMiddle(isVoiceActive: isVoiceActive) },
+            trailing: { composerTrailingActionSlot }
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(PocketIonAccessibilityID.Composer.box)
+        .gesture(swipeToCancelVoice, including: isVoiceActive ? .all : .subviews)
+        .animation(
+            AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
+            value: boxContents(isVoiceActive: isVoiceActive)
+        )
+    }
+
+    /// Swiping left while speaking cancels and brings the draft back.
+    private var swipeToCancelVoice: some Gesture {
+        DragGesture(minimumDistance: 36, coordinateSpace: .local)
+            .onEnded { value in
+                if voiceManager.isVoiceSessionUIActive,
+                   value.translation.width < -52,
+                   abs(value.translation.height) < 48 {
+                    triggerVoiceHaptic(.soft)
+                    voiceManager.cancelRecordingAndRestoreDraft()
+                }
+            }
+    }
+
+    /// The text with everything that stands above it. It starts at 16, only the placeholder stands beside the `+`.
+    private func composerText(expanded: Bool, isVoiceActive: Bool) -> some View {
+        VStack(alignment: .leading, spacing: expanded ? PocketIonSpacing.s8 : 0) {
+            Group {
+                if isEditingQueuedMessage && !isVoiceActive {
+                    PocketIonComposerQueuedEditBar(
+                        title: lang.t("Editing queued message", "正在编辑排队消息"),
+                        cancelAccessibilityLabel: lang.t("Cancel editing", "取消编辑"),
+                        onCancel: cancelQueuedMessageEdit
+                    )
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
+                if (!store.composerAttachments.isEmpty || !attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
+                    attachmentStrip
+                }
+                if !isVoiceActive,
+                   let rawWorkflow = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawWorkflow.isEmpty {
+                    workflowPill(rawWorkflow)
+                }
+                composerErrors
+                    .padding(.top, expanded ? 0 : PocketIonMetrics.Composer.topPadding)
+            }
+            .padding(.horizontal, PocketIonMetrics.Composer.textInset)
+
+            composerInputLine(expanded: expanded, isVoiceActive: isVoiceActive)
+
+            if expanded && !isVoiceActive && isModelOnItsOwnLine {
+                modelCapsule
+                    .padding(.horizontal, PocketIonMetrics.Composer.textInset)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var attachmentStrip: some View {
+        let legacyLabels = attachedChipLabels.filter { label in
+            !store.composerAttachments.contains(where: { $0.label == label })
+        }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                ForEach(store.composerAttachments) { chip in
+                    attachmentChipView(for: chip)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: chip.isPastedText ? 0.92 : 0.86).combined(with: .opacity)
+                        )
+                }
+                ForEach(legacyLabels, id: \.self) { label in
+                    attachmentChipView(for: label)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.86).combined(with: .opacity)
+                        )
+                }
+                if isImportingMedia {
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        PocketIonRingSpinner(size: 13)
+                        Text(lang.t("Adding photo…", "正在添加图片…"))
+                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .frame(height: PocketIonMetrics.AttachmentChip.height)
+                    .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            focusComposerInput()
+        }
+        .animation(
+            reduceMotion
+                ? .easeInOut(duration: 0.2)
+                : .spring(response: 0.35, dampingFraction: 0.86),
+            value: store.composerAttachments.map(\.id)
+        )
+        .animation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion), value: attachedChipLabels)
+    }
+
+    private func workflowPill(_ rawWorkflow: String) -> some View {
+        let workflowName = rawWorkflow.hasPrefix("/") ? String(rawWorkflow.dropFirst()) : rawWorkflow
+        let workflowDisplay = "/\(workflowName)"
+        let workflowIcon: String = {
+            switch workflowName.lowercased() {
+            case "automation": return "clock.fill"
+            case "browser": return "globe"
+            default: return "sparkles"
+            }
+        }()
+        return HStack(spacing: PocketIonSpacing.s6) {
+            Button {
+                withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
+                    store.composerWorkflowCommand = nil
+                }
+            } label: {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    Image(systemName: workflowIcon)
+                        .font(.system(size: PocketIonMetrics.IconSize.inline - 0.5, weight: .semibold))
+                        .foregroundStyle(PromptCapsuleColors.slashForeground)
+                    Text(workflowDisplay)
+                        .pocketIonFont(.monoSmall, maxPointSize: 15)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(PromptCapsuleColors.slashForeground)
+                    Image(systemName: "xmark")
+                        .font(.system(size: PocketIonMetrics.AttachmentChip.removeGlyphSize, weight: .bold))
+                        .foregroundStyle(PromptCapsuleColors.slashForeground.opacity(0.75))
+                }
+                .padding(.horizontal, PocketIonSpacing.s10)
+                .frame(height: PocketIonMetrics.AttachmentChip.height)
+                .background(PromptCapsuleColors.slashFill, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(PromptCapsuleColors.slashBorder, lineWidth: 1)
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Workflow \(workflowName). Tap to remove.", "工作流 \(workflowName)，点击移除"))
+            .accessibilityIdentifier("composer-workflow-chip")
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var composerErrors: some View {
+        if let voiceErr = voiceManager.errorMessage {
+            composerErrorLine(voiceErr)
+                .accessibilityIdentifier("composer-voice-error")
+                .onTapGesture {
+                    voiceManager.clearError()
+                }
+        }
+        if let mediaErr = mediaErrorMessage {
+            composerErrorLine(mediaErr)
+        }
+    }
+
+    private func composerErrorLine(_ message: String) -> some View {
+        Text(message)
+            .pocketIonFont(.caption1, maxPointSize: 14)
+            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+    }
+
+    /// The one text field, in every state: it keeps the keyboard, so it must never leave the view tree.
+    private func composerInputLine(expanded: Bool, isVoiceActive: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            composerTextField
+                .padding(.vertical, PocketIonSpacing.s4)
+                .background(
+                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                        .fill(AntigravityTheme.inkReading.opacity(voiceEditHandoffHighlight ? 0.10 : 0.0))
+                        .padding(.horizontal, -PocketIonSpacing.s6)
+                        .allowsHitTesting(false)
+                )
+                .opacity(isVoiceActive ? 0.0 : 1.0)
+                .allowsHitTesting(!isVoiceActive)
+                .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
+
+            if isVoiceActive {
+                voiceLiveTranscriptRow
+                    .transition(.opacity)
+            }
+        }
+        .frame(
+            maxWidth: .infinity,
+            minHeight: expanded ? PocketIonSpacing.s28 : PocketIonMetrics.Composer.pillHeight,
+            alignment: .leading
+        )
+        .padding(.horizontal, expanded ? PocketIonMetrics.Composer.textInset : PocketIonMetrics.Composer.besideButton)
+        .background {
+            if !isVoiceActive {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        focusComposerInput()
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var composerTextField: some View {
+        TextField(
+            resolvedPlaceholder,
+            text: Binding(
+                get: { currentDraftText },
+                set: { newValue in
+                    if MentionAutocompleteEngine.isAutocompleteReturnInsertion(
+                        previous: currentDraftText,
+                        updated: newValue
+                    ), trySelectHighlightedAutocomplete() {
+                        return
+                    }
+                    if !voiceManager.isVoiceSessionUIActive,
+                       let extraction = LongText.extractLongPaste(
+                           previous: currentDraftText,
+                           updated: newValue,
+                           columns: LongText.defaultColumns,
+                           limit: LongTextDeviceThreshold.lineLimit
+                       ) {
+                        addPastedTextCard(extraction.card.text)
+                        let targetRemaining = extraction.remainingText
+                        if targetRemaining == currentDraftText {
+                            setCurrentDraftText(targetRemaining + "\u{200B}")
+                            Task { @MainActor in
+                                if currentDraftText == targetRemaining + "\u{200B}" {
+                                    setCurrentDraftText(targetRemaining)
+                                }
+                            }
+                        } else {
+                            setCurrentDraftText(targetRemaining)
+                        }
+                        return
+                    }
+                    setCurrentDraftText(newValue)
+                }
+            ),
+            prompt: Text(resolvedPlaceholder).foregroundStyle(AntigravityTheme.inkMuted),
+            axis: .vertical
+        )
+        .lineLimit(1...PocketIonMetrics.Composer.maxVisibleLines)
+        .pocketIonFont(.callout)
+        .foregroundStyle(AntigravityTheme.inkReading)
+        .focused($isInputFocused)
+        .onChange(of: currentDraftText) { _, newValue in
+            voiceManager.handleDraftTextChanged(newValue)
+            guard externalDraftText == nil else { return }
+            if isHomeComposer {
+                if store.homeDraftText != newValue {
+                    store.homeDraftText = newValue
+                }
+            } else if store.composerDraftText != newValue {
+                store.composerDraftText = newValue
+            }
+        }
+        .onSubmit {
+            if trySelectHighlightedAutocomplete() {
+                return
+            }
+            if isEditingQueuedMessage {
+                confirmQueuedMessageEdit()
+            } else {
+                submitMessage()
+            }
+        }
+    }
+
+    private var modelCapsule: some View {
+        ComposerModelChipView(
+            store: store,
+            conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
+            lang: lang,
+            reduceMotion: reduceMotion
+        ) {
+            openComposerSheet(.modelAndMode)
+        }
+    }
+
+    /// Between the two buttons once the text stands above them: the model's capsule, or wave and time while speaking.
+    private func composerMiddle(isVoiceActive: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            if isVoiceActive {
+                voiceWaveAndTime
+                    .transition(.opacity)
+            } else {
+                HStack(spacing: PocketIonMetrics.Composer.gap) {
+                    if !isModelOnItsOwnLine {
+                        modelCapsule
+                            .layoutPriority(1)
+                    }
+                    Color.clear
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            focusComposerInput()
+                        }
+                        .accessibilityHidden(true)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion), value: isVoiceActive)
     }
 
     // MARK: - Floating Liquid Glass "Queued · N" Pill (Board 045 & Board 158)
@@ -1708,38 +1715,49 @@ public struct ChatComposerView: View {
         )
     }
 
-    // MARK: - 3-Part Floating Liquid Glass Composer Controls (Board 002, 041, 044, 158, 159)
+    // MARK: - The Two Buttons of the Row
 
-    private func composerPlusButton(isExpanded: Bool) -> some View {
+    /// `+`, and `✕` in its place while speaking.
+    private func composerLeadingButton(isVoiceActive: Bool) -> some View {
         PocketIonComposerPlusButton(
-            isExpanded: isExpanded,
-            accessibilityLabel: lang.t("Add context and permissions", "添加上下文与权限"),
-            accessibilityIdentifier: PocketIonAccessibilityID.Composer.addContext
+            mode: isVoiceActive ? .cancelVoice : .add,
+            accessibilityLabel: isVoiceActive
+                ? lang.t("Cancel dictation", "取消语音输入")
+                : lang.t("Add context and permissions", "添加上下文与权限"),
+            accessibilityIdentifier: isVoiceActive
+                ? PocketIonAccessibilityID.Composer.voiceCancel
+                : PocketIonAccessibilityID.Composer.addContext
         ) {
-            openComposerSheet(.addContext)
+            if voiceManager.isVoiceSessionUIActive {
+                triggerVoiceHaptic(.soft)
+                voiceManager.cancelRecordingAndRestoreDraft()
+            } else {
+                openComposerSheet(.addContext)
+            }
         }
         .overlay(alignment: .topTrailing) {
-            ComposerCollapsedTurboDot(
-                store: store,
-                isHomeComposer: isHomeComposer,
-                isRemoteSession: resolvedIsRemoteSession
-            )
-            .padding(.top, isExpanded ? 5 : 7)
-            .padding(.trailing, isExpanded ? 5 : 7)
+            if !isVoiceActive {
+                ComposerCollapsedTurboDot(
+                    store: store,
+                    isHomeComposer: isHomeComposer,
+                    isRemoteSession: resolvedIsRemoteSession
+                )
+                .padding(PocketIonSpacing.s4)
+            }
         }
     }
 
     @ViewBuilder
-    private func composerTrailingActionSlot(isExpanded: Bool) -> some View {
+    private var composerTrailingActionSlot: some View {
         let mode = trailingActionMode
         let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let isFeedbackDraft = !hasWorkflow && SlashCommandItem.isFeedbackCommand(currentDraftText)
         let isActionDisabled = (mode == .send && effectiveIsSendBlocked && !isFeedbackDraft)
+            || (mode == .voiceStop && voiceManager.isFinishingForSend)
         let isMidTurn = (mode == .send && isMidTurnStreaming && !isFeedbackDraft)
 
         PocketIonComposerActionButton(
             mode: mode,
-            isExpanded: isExpanded,
             isDisabled: isActionDisabled,
             accessibilityLabel: trailingActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn),
             accessibilityIdentifier: trailingActionAccessibilityId(for: mode)
@@ -1796,7 +1814,7 @@ public struct ChatComposerView: View {
                     ? lang.t("Starting microphone…", "正在启动麦克风…")
                     : lang.t("Listening…", "正在聆听…")
             )
-            .font(.system(size: 16, weight: .regular))
+            .pocketIonFont(.callout)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1806,7 +1824,7 @@ public struct ChatComposerView: View {
             let tentative = Text(split.tentative).foregroundStyle(AntigravityTheme.inkSecondary)
             let caret = Text(verbatim: "|").foregroundStyle(AntigravityTheme.inkReading)
             Text("\(confirmed)\(tentative)\(caret)")
-                .font(.system(size: 16, weight: .regular))
+                .pocketIonFont(.callout)
                 .accessibilityLabel(trimmed)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1828,23 +1846,9 @@ public struct ChatComposerView: View {
         return (fullDraft, "")
     }
 
-    /// 2nd row of the inline Liquid Glass voice dictation bar (Board 044 & 159):
-    /// `40×40 ×` cancel | `36pt` live scrolling waveform | isolated `0:07` timer | `40×40` inverted `■` stop-to-edit.
-    /// Voice NEVER auto-sends: stopping hands off editable text + keyboard focus back to the composer.
-    private var inlineVoiceControlRow: some View {
-        HStack(spacing: PocketIonSpacing.s10) {
-            PocketIonSheetNestedIconButton(
-                systemImage: "xmark",
-                diameter: 40,
-                iconSize: 15,
-                iconWeight: .bold,
-                accessibilityLabel: lang.t("Cancel dictation", "取消语音输入"),
-                accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceCancel
-            ) {
-                triggerVoiceHaptic(.soft)
-                voiceManager.cancelRecordingAndRestoreDraft()
-            }
-
+    /// Between `✕` and `■` while speaking. It never sends by itself: `■` leaves the text and the keyboard in the composer.
+    private var voiceWaveAndTime: some View {
+        HStack(spacing: PocketIonMetrics.Composer.gap) {
             VoiceWaveformStripView(
                 feed: voiceManager.waveformFeed,
                 isStarting: voiceManager.isStarting,
@@ -1853,7 +1857,7 @@ public struct ChatComposerView: View {
                 revealProgress: 1.0
             )
             .frame(maxWidth: .infinity)
-            .frame(height: 36)
+            .frame(height: PocketIonMetrics.Composer.button)
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
@@ -1866,21 +1870,7 @@ public struct ChatComposerView: View {
             .accessibilityIdentifier("composer-voice-waveform")
 
             VoiceElapsedTimerLabel(startedAt: voiceRecordingStartedAt)
-
-            PocketIonComposerActionButton(
-                mode: .voiceStop,
-                isExpanded: false,
-                isDisabled: voiceManager.isFinishingForSend,
-                accessibilityLabel: lang.t("Stop dictation and edit", "停止收音并编辑"),
-                accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceStop
-            ) {
-                triggerVoiceHaptic(.light)
-                voiceManager.stopRecordingAndKeepDraft()
-                triggerVoiceEditHandoffHighlight()
-            }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("composer-voice-recording-bar")
     }
 
     // MARK: - Post-Sheet Action Handoff (PhotosPicker, FileImporter, Mentions, Actions, Drive Setup)
@@ -2475,7 +2465,7 @@ private struct ComposerModelChipView: View {
         } label: {
             HStack(spacing: 5) {
                 Text(parts.modelName)
-                    .font(.system(size: 15, weight: .semibold))
+                    .pocketIonFont(.subheadSemibold)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -2484,7 +2474,8 @@ private struct ComposerModelChipView: View {
 
                 if let effort = parts.effortLabel, !effort.isEmpty {
                     Text("· \(effort)")
-                        .font(.system(size: 15, weight: .medium))
+                        .pocketIonFont(.subhead)
+                        .fontWeight(.medium)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -2500,7 +2491,7 @@ private struct ComposerModelChipView: View {
             }
             .padding(.leading, 13)
             .padding(.trailing, 10)
-            .frame(height: 36)
+            .frame(minHeight: PocketIonMetrics.Composer.button)
             .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
             .contentShape(Capsule())
         }

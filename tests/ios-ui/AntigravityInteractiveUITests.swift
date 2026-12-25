@@ -1293,8 +1293,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         print("=== [UITEST-HIERARCHY-END] ===")
     }
 
-    func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
+    func launchLiveApp(
+        serverPort: UInt16,
+        hostName: String = "MacBook-Pro-Live",
+        environment: [String: String] = [:]
+    ) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launchEnvironment["ANTIGRAVITY_BACKEND_URL"] = "http://127.0.0.1:\(serverPort)"
         app.launchEnvironment["ANTIGRAVITY_CSRF_TOKEN"] = "uitest-csrf-token"
         app.launchEnvironment["ANTIGRAVITY_HOST_NAME"] = hostName
