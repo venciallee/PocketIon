@@ -501,7 +501,6 @@ public struct PocketIonSkeletonRow: View {
         static let titleCorner: CGFloat = 6
         static let subtitle: CGFloat = 10
         static let subtitleCorner: CGFloat = 5
-        static let gap: CGFloat = 9
     }
 
     public init(
@@ -533,19 +532,22 @@ public struct PocketIonSkeletonRow: View {
         HStack(spacing: PocketIonSpec.Distance.iconGap) {
             if showsIcon { icon }
 
-            VStack(alignment: .leading, spacing: SheetBar.gap) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 ShareOfWidth(share: title) {
                     PocketIonSkeletonBar(height: SheetBar.title, cornerRadius: SheetBar.titleCorner)
                 }
+                .pocketIonStandsForText(.calloutSemibold)
                 if let subtitle {
                     ShareOfWidth(share: subtitle) {
                         PocketIonSkeletonBar(height: SheetBar.subtitle, cornerRadius: SheetBar.subtitleCorner)
                     }
+                    .pocketIonStandsForText(.footnote)
                 }
             }
         }
         .padding(.horizontal, PocketIonSpec.Distance.inset)
-        .frame(height: subtitle == nil ? PocketIonSpec.Row.one : PocketIonSpec.Row.two)
+        .padding(.vertical, PocketIonSpacing.s10)
+        .frame(minHeight: subtitle == nil ? PocketIonSpec.Row.one : PocketIonSpec.Row.two)
         .accessibilityHidden(true)
     }
 
@@ -577,6 +579,17 @@ public struct PocketIonSkeletonRow: View {
                 : PocketIonSpacing.listRowHeightSingle
         )
         .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Gives a grey bar the height of the line it stands for, at every text size, so that nothing jumps when the text comes.
+    func pocketIonStandsForText(_ style: PocketIonTypography.Style, maxPointSize: CGFloat? = nil) -> some View {
+        Text(verbatim: " ")
+            .pocketIonFont(style, maxPointSize: maxPointSize)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay(alignment: .leading) { self }
     }
 }
 

@@ -34,7 +34,8 @@ public enum PocketIonPopupSpec {
 
     /// Above what stays at the bottom.
     public static let pinnedTop = PocketIonSpec.Sheet.pinnedTop
-    /// Under what stays at the bottom, above the home indicator.
+    /// Under what stays at the bottom, to the sheet's edge. The home indicator is in it, except in a full sheet: there it
+    /// takes more than this, and what is pinned stays clear of it.
     public static let pinnedBottom = PocketIonSpec.Sheet.pinnedBottom
     /// The list fades out above it over this much.
     public static let pinnedFade = PocketIonSpec.Sheet.pinnedFade

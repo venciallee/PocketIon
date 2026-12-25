@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 // The inner layer of a sheet: the header, what scrolls and what stays at the bottom, and the one place that sets how
@@ -8,7 +9,7 @@ struct PocketIonSheetMeasures: Equatable {
     var header: CGFloat = 0
     var rows: CGFloat = 0
     var skeleton: CGFloat = 0
-    /// What is pinned, with its margins.
+    /// What is pinned, with the margin above it.
     var pinned: CGFloat = 0
 }
 
@@ -16,6 +17,9 @@ struct PocketIonSheetMeasures: Equatable {
 struct PocketIonSheetFrame<Header: View, Middle: View, Pinned: View>: View {
     let isPage: Bool
     let isNativeSheet: Bool
+    /// What is pinned to the sheet's edge. nil: it stays above the home indicator, as every sheet does that is still to be
+    /// moved to `PocketIonModalSheet`.
+    var underPinned: CGFloat?
     @Binding var measured: PocketIonSheetMeasures
     @ViewBuilder let header: Header
     @ViewBuilder let content: Middle
@@ -31,7 +35,10 @@ struct PocketIonSheetFrame<Header: View, Middle: View, Pinned: View>: View {
 
             VStack(spacing: 0) { pinned }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured.pinned = $0 }
+                .padding(.bottom, underPinned ?? 0)
+                .animation(.easeOut(duration: PocketIonPopupSpec.contentFade), value: underPinned)
         }
+        .ignoresSafeArea(.container, edges: underPinned == nil ? [] : .bottom)
         .modifier(PocketIonSheetSurface(isPage: isPage, isNativeSheet: isNativeSheet))
     }
 }
@@ -75,102 +82,124 @@ struct PocketIonSheetScroll<Content: View>: View {
 
 // MARK: - How high the sheet is
 
-enum PocketIonSheetFit: Equatable {
-    case half
-    /// Header, rows and what is pinned, together.
-    case content(CGFloat)
-    /// Empty and failed: the sheet stays as high as it was.
-    case keep
-}
-
 /// How high a sheet is right now. One per sheet: a frame that stands alone has its own, the pages of a
 /// `PocketIonSheetStack` share the stack's.
 @MainActor
 @Observable
 final class PocketIonSheetHeight {
-    var kind: PocketIonSheetKind
     /// Where the sheet stands. The grabber writes it too.
     var selection: PresentationDetent
-    /// The system adds the home indicator's strip to a sheet's height.
-    var homeIndicatorInset: CGFloat = 0
-    /// Known once the sheet is in its window.
-    var fullHeight: CGFloat?
+    var isKeyboardUp = false
 
-    private var fit: PocketIonSheetFit = .half
-    private var dirtyPages: Set<UUID> = []
-    /// Something opened inside a sheet that doesn't grow by itself.
-    private var isOpenedUp = false
+    /// Where it stands before anything made it go full.
+    private var rest: PocketIonSheetRest
+    private var dirtyPages: Set<PocketIonSheetPage> = []
 
     init(kind: PocketIonSheetKind = .list) {
-        self.kind = kind
+        self.rest = PocketIonSheetRest(kind: kind)
         self.selection = kind == .form ? .large : .medium
     }
 
-    var isDirty: Bool { !dirtyPages.isEmpty }
+    var kind: PocketIonSheetKind {
+        get { rest.kind }
+        set { rest.kind = newValue }
+    }
+
+    var homeIndicatorInset: CGFloat {
+        get { rest.homeIndicatorInset }
+        set { rest.homeIndicatorInset = newValue }
+    }
+
+    /// Known once the sheet is in its window.
+    var room: CGFloat? {
+        get { rest.room }
+        set { rest.room = newValue }
+    }
+
+    var resting: PresentationDetent { rest.height.detent }
 
     var isFull: Bool { kind == .form || selection == .large }
 
-    func setDirty(_ isDirty: Bool, page: UUID) {
-        guard isDirty != dirtyPages.contains(page) else { return }
-        if isDirty { dirtyPages.insert(page) } else { dirtyPages.remove(page) }
+    /// From what is pinned down to the sheet's edge, or to the keyboard.
+    var underPinned: CGFloat {
+        guard isFull, !isKeyboardUp else { return PocketIonPopupSpec.pinnedBottom }
+        return max(PocketIonPopupSpec.pinnedBottom, homeIndicatorInset)
     }
 
-    func fit(to fit: PocketIonSheetFit) {
-        guard fit != .keep, fit != self.fit else { return }
-        self.fit = fit
+    func fit(to fit: PocketIonSheetRest.Fit) {
+        rest.fit(to: fit)
     }
 
     func openFully() {
         guard selection != .large else { return }
-        if kind == .list { selection = .large } else { isOpenedUp = true }
+        if kind == .list { selection = .large } else { rest.openUp() }
     }
 
-    /// Where the sheet stands before anything made it go full.
-    func resting(_ kind: PocketIonSheetKind) -> PresentationDetent {
-        switch (kind, fit) {
-        case (.form, _):
-            .large
-        case (.short, _) where isOpenedUp:
-            .large
-        case (.list, .content(let height)) where height < PocketIonPopupSpec.fittedMax:
-            .height(height.rounded(.up))
-        case (.short, .content(let height)):
-            PocketIonFittedSheetPresentation.detent(
-                contentHeight: height,
-                homeIndicatorInset: homeIndicatorInset,
-                fullHeight: fullHeight
-            )
-        default:
-            .medium
+    // MARK: Something typed
+
+    var isDirty: Bool { !dirtyPages.isEmpty }
+
+    /// Counts until the page says otherwise or is gone. A page that another one covers is still there.
+    func setDirty(_ isDirty: Bool, page: PocketIonSheetPage) {
+        guard isDirty != dirtyPages.contains(page) else { return }
+        if isDirty { dirtyPages.insert(page) } else { dirtyPages.remove(page) }
+    }
+
+    /// What was typed on a page is dropped when the page goes.
+    func keepPages(_ open: [AnyHashable]) {
+        let left = dirtyPages.filter { page in
+            switch page {
+            case .first: true
+            case .deeper(let route): open.contains(route)
+            }
+        }
+        if left != dirtyPages { dirtyPages = left }
+    }
+}
+
+extension PocketIonSheetRest.Height {
+    var detent: PresentationDetent {
+        switch self {
+        case .half: .medium
+        case .full: .large
+        case .points(let points): .height(points)
         }
     }
+}
+
+/// A page of a sheet, for as long as it is open.
+enum PocketIonSheetPage: Hashable {
+    case first
+    case deeper(AnyHashable)
 }
 
 /// Where a frame stands: alone in its sheet, or as a page of a stack.
 enum PocketIonSheetPlace {
     case alone
     case first(PocketIonSheetHeight, isNativeSheet: Bool)
-    case deeper(PocketIonSheetHeight, isNativeSheet: Bool)
+    case deeper(PocketIonSheetHeight, route: AnyHashable, isNativeSheet: Bool)
 
     var height: PocketIonSheetHeight? {
         switch self {
         case .alone: nil
-        case .first(let height, _), .deeper(let height, _): height
+        case .first(let height, _), .deeper(let height, _, _): height
         }
     }
 
     var isNativeSheet: Bool? {
         switch self {
         case .alone: nil
-        case .first(_, let isNativeSheet), .deeper(_, let isNativeSheet): isNativeSheet
+        case .first(_, let isNativeSheet), .deeper(_, _, let isNativeSheet): isNativeSheet
         }
     }
 
-    /// Only the first page decides how high the sheet opens. A page deeper inside finds it full.
-    var isFirstPage: Bool {
-        if case .deeper = self { return false }
-        return true
+    var page: PocketIonSheetPage {
+        if case .deeper(_, let route, _) = self { return .deeper(route) }
+        return .first
     }
+
+    /// Only the first page decides how high the sheet opens. A page deeper inside finds it full.
+    var isFirstPage: Bool { page == .first }
 }
 
 extension EnvironmentValues {
@@ -180,30 +209,30 @@ extension EnvironmentValues {
 /// The one place that sets a sheet's height, grabber, background and corner.
 struct PocketIonSheetPresentation: ViewModifier {
     @Bindable var height: PocketIonSheetHeight
-    let kind: PocketIonSheetKind
 
     func body(content: Content) -> some View {
-        let resting = height.resting(kind)
+        let resting = height.resting
+        let isList = height.kind == .list
         content
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
-                // A keyboard counts as an inset too; only the home indicator's strip belongs here.
-                guard inset <= PocketIonSpacing.s40 else { return }
-                height.homeIndicatorInset = inset
+                // A keyboard counts as an inset too. The home indicator's strip is never this tall.
+                height.isKeyboardUp = inset > PocketIonSpacing.s40
+                if !height.isKeyboardUp { height.homeIndicatorInset = inset }
             }
             .background {
-                PocketIonSheetRoomReader { height.fullHeight = $0 }
+                PocketIonSheetRoomReader { height.room = $0 }
                     .accessibilityHidden(true)
             }
             .modifier(
                 AntigravityLiquidGlassSheetPresentationModifier(
-                    detents: kind == .list ? [resting, .large] : [resting],
+                    detents: isList ? [resting, .large] : [resting],
                     selection: $height.selection,
-                    dragIndicator: kind == .list ? .visible : .hidden
+                    dragIndicator: isList ? .visible : .hidden
                 )
             )
             .onChange(of: resting, initial: true) { _, resting in
                 // Keep the selection inside the set when the height that fits changes.
-                if kind != .list || height.selection != .large { height.selection = resting }
+                if !isList || height.selection != .large { height.selection = resting }
             }
             .interactiveDismissDisabled(height.isDirty)
     }
