@@ -11,8 +11,9 @@ import UIKit
 /// Pure-vector monochrome PocketIon brand mark derived directly from `assets/brand/app-icon-monochrome.svg`.
 /// Safe for all Apple targets (iOS App, WidgetKit Live Activity, Share Extension, watchOS App & Complications)
 /// with zero raster memory overhead and zero `UIApplication.shared` usage.
-/// Pass an optional `statusDotColor` (e.g. Amber `#F2B866` for Needs You) to place the Board 003
-/// indicator dot cleanly inside the open ring's top-right gap.
+/// Only where the system gives the color (tinted and clear icons, Lock Screen widgets, watch faces with one color) and
+/// for "not connected". Everywhere else the mark has its colors: `AntigravityBrandMark`.
+/// Pass an optional `statusDotColor` to place the status dot in the ring's gap.
 public struct AntigravityBrandMonochromeMark: View {
     public let tint: Color
     public let size: CGFloat
@@ -26,37 +27,8 @@ public struct AntigravityBrandMonochromeMark: View {
 
     public var body: some View {
         ZStack {
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.89957, y: size * 0.31369))
-                path.addCurve(
-                    to: CGPoint(x: size * 0.77601, y: size * 0.84382),
-                    control1: CGPoint(x: size * 0.98542, y: size * 0.49777),
-                    control2: CGPoint(x: size * 0.93440, y: size * 0.71667)
-                )
-                path.addCurve(
-                    to: CGPoint(x: size * 0.23171, y: size * 0.84983),
-                    control1: CGPoint(x: size * 0.61762, y: size * 0.97096),
-                    control2: CGPoint(x: size * 0.39287, y: size * 0.97345)
-                )
-                path.addCurve(
-                    to: CGPoint(x: size * 0.09646, y: size * 0.32257),
-                    control1: CGPoint(x: size * 0.07055, y: size * 0.72621),
-                    control2: CGPoint(x: size * 0.01471, y: size * 0.50849)
-                )
-                path.addCurve(
-                    to: CGPoint(x: size * 0.57646, y: size * 0.06584),
-                    control1: CGPoint(x: size * 0.17822, y: size * 0.13664),
-                    control2: CGPoint(x: size * 0.37642, y: size * 0.03063)
-                )
-            }
-            .stroke(
-                tint,
-                style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.11828),
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
+            AntigravityBrandRing()
+                .stroke(tint, style: AntigravityBrandRing.style(size: size))
             Path { path in
                 path.move(to: CGPoint(x: size * 0.32269, y: size * 0.36584))
                 path.addLine(to: CGPoint(x: size * 0.45710, y: size * 0.50025))
@@ -85,11 +57,134 @@ public struct AntigravityBrandMonochromeMark: View {
             if let statusDotColor {
                 Circle()
                     .fill(statusDotColor)
-                    .frame(width: size * 0.22581, height: size * 0.22581)
+                    .frame(width: size * 0.20430, height: size * 0.20430)
                     .position(x: size * 0.77162, y: size * 0.15294)
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// The open ring of the mark. The status dot fits in its gap, so nothing has to be cut out round the dot
+/// and it works on any background.
+public struct AntigravityBrandRing: Shape {
+    public init() {}
+
+    public static func style(size: CGFloat) -> StrokeStyle {
+        StrokeStyle(lineWidth: max(1.25, size * 0.11828), lineCap: .round, lineJoin: .round)
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        let size = min(rect.width, rect.height)
+        return Path { path in
+            path.addArc(
+                center: CGPoint(x: rect.minX + size * 0.50011, y: rect.minY + size * 0.50025),
+                radius: size * 0.44086,
+                startAngle: .degrees(-25),
+                endAngle: .degrees(280),
+                clockwise: false
+            )
+        }
+    }
+}
+
+/// The mark in its colors: the ring blue, and gold on both sides of its gap; the prompt in ink.
+/// The ring never changes its color for a state. What is going on is said by `statusDotColor` alone: amber needs you,
+/// emerald unread, coral failed. None while it runs and once it is read.
+/// `appearance` is for surfaces that are always dark (Live Activity, widgets). `ringRotation` turns the ring and its
+/// gradient, never the prompt.
+public struct AntigravityBrandMark: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    public let size: CGFloat
+    public let statusDotColor: Color?
+    public let ringRotation: Angle
+    public let appearance: ColorScheme?
+
+    public static let ringStart = UnitPoint(x: 0.18828, y: 0.81208)
+    public static let ringEnd = UnitPoint(x: 0.81194, y: 0.18842)
+    public static let ringStopsLight: [Gradient.Stop] = [
+        .init(color: Color(red: 0.0902, green: 0.2745, blue: 0.7686), location: 0),
+        .init(color: Color(red: 0.1451, green: 0.3608, blue: 0.9020), location: 0.35),
+        .init(color: Color(red: 0.4157, green: 0.6157, blue: 1.0000), location: 0.66),
+        .init(color: Color(red: 0.9647, green: 0.8118, blue: 0.4510), location: 0.76),
+        .init(color: Color(red: 0.9098, green: 0.6588, blue: 0.1176), location: 1),
+    ]
+    public static let ringStopsDark: [Gradient.Stop] = [
+        .init(color: Color(red: 0.2471, green: 0.4353, blue: 0.9608), location: 0),
+        .init(color: Color(red: 0.4353, green: 0.6157, blue: 1.0000), location: 0.35),
+        .init(color: Color(red: 0.7647, green: 0.8392, blue: 1.0000), location: 0.66),
+        .init(color: Color(red: 0.9843, green: 0.9059, blue: 0.7059), location: 0.76),
+        .init(color: Color(red: 0.9686, green: 0.7804, blue: 0.3137), location: 1),
+    ]
+
+    private static let darkGlyph = Color(red: 0.9569, green: 0.9608, blue: 0.9647)
+    private static let lightGlyph = Color(red: 0.0471, green: 0.0510, blue: 0.0627)
+
+    public init(
+        size: CGFloat,
+        statusDotColor: Color? = nil,
+        ringRotation: Angle = .zero,
+        appearance: ColorScheme? = nil
+    ) {
+        self.size = size
+        self.statusDotColor = statusDotColor
+        self.ringRotation = ringRotation
+        self.appearance = appearance
+    }
+
+    public var body: some View {
+        let isDark = (appearance ?? colorScheme) == .dark
+        ZStack {
+            LinearGradient(
+                stops: isDark ? Self.ringStopsDark : Self.ringStopsLight,
+                startPoint: Self.ringStart,
+                endPoint: Self.ringEnd
+            )
+            .mask(
+                AntigravityBrandRing()
+                    .stroke(Color.black, style: AntigravityBrandRing.style(size: size))
+            )
+            .rotationEffect(ringRotation, anchor: UnitPoint(x: 0.50011, y: 0.50025))
+            prompt(tint: isDark ? Self.darkGlyph : Self.lightGlyph)
+            if let statusDotColor {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: size * 0.20430, height: size * 0.20430)
+                    .position(x: size * 0.77162, y: size * 0.15294)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private func prompt(tint: Color) -> some View {
+        ZStack {
+            Path { path in
+                path.move(to: CGPoint(x: size * 0.32269, y: size * 0.36584))
+                path.addLine(to: CGPoint(x: size * 0.45710, y: size * 0.50025))
+                path.addLine(to: CGPoint(x: size * 0.32269, y: size * 0.63466))
+            }
+            .stroke(
+                tint,
+                style: StrokeStyle(
+                    lineWidth: max(1.25, size * 0.11828),
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            Path { path in
+                path.move(to: CGPoint(x: size * 0.53237, y: size * 0.64541))
+                path.addLine(to: CGPoint(x: size * 0.69366, y: size * 0.64541))
+            }
+            .stroke(
+                tint,
+                style: StrokeStyle(
+                    lineWidth: max(1.25, size * 0.11828),
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+        }
     }
 }
 
@@ -144,17 +239,17 @@ public struct AntigravityBrandVectorBadge: View {
 
     public let size: CGFloat
     public let cornerRadius: CGFloat
+    public let ringRotation: Angle
 
     private static let darkBgTop = Color(red: 0.1020, green: 0.1059, blue: 0.1137)
     private static let darkBgBottom = Color(red: 0.0549, green: 0.0588, blue: 0.0667)
-    private static let darkGlyph = Color(red: 0.9569, green: 0.9608, blue: 0.9647)
     private static let lightBg = Color(red: 1.0000, green: 1.0000, blue: 1.0000)
-    private static let lightGlyph = Color(red: 0.0471, green: 0.0510, blue: 0.0627)
     private static let lightBorder = Color(red: 0.0471, green: 0.0510, blue: 0.0627)
 
-    public init(size: CGFloat, cornerRadius: CGFloat? = nil) {
+    public init(size: CGFloat, cornerRadius: CGFloat? = nil, ringRotation: Angle = .zero) {
         self.size = size
         self.cornerRadius = cornerRadius ?? (size * 0.2237)
+        self.ringRotation = ringRotation
     }
 
     public var body: some View {
@@ -170,10 +265,7 @@ public struct AntigravityBrandVectorBadge: View {
             } else {
                 Self.lightBg
             }
-            AntigravityBrandMonochromeMark(
-                tint: isDark ? Self.darkGlyph : Self.lightGlyph,
-                size: size * 0.58125
-            )
+            AntigravityBrandMark(size: size * 0.58125, ringRotation: ringRotation)
         }
         .frame(width: size, height: size)
         .overlay(alignment: .top) {
@@ -196,7 +288,7 @@ public struct AntigravityBrandVectorBadge: View {
     }
 }
 
-/// Unified in-app PocketIon icon badge (Welcome hero, Settings About card, Drawer header, etc.).
+/// The app icon as a picture, for About. Its ring can't turn: Home, the sidebar and Welcome have `AntigravityBrandVectorBadge`.
 /// Loads the appearance-matched `AntigravityAppIconPreview` asset when present in the main app bundle,
 /// and falls back cleanly to `AntigravityBrandVectorBadge` in extensions or previews.
 public struct AntigravityBrandAppIconView: View {
@@ -230,6 +322,7 @@ public struct AntigravityBrandAppIconView: View {
                         lineWidth: max(0.75, size * 0.0104)
                     )
                 )
+                .accessibilityHidden(true)
         } else {
             AntigravityBrandVectorBadge(size: size, cornerRadius: cornerRadius)
         }

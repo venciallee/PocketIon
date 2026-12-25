@@ -126,7 +126,7 @@ fun InChatAutomationCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("card-inchat-automation-${item.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(LocalPocketIonStyle.current.radii.card),
         color = colors.surfaceElevated,
         border = BorderStroke(1.dp, colors.cardBorder),
     ) {

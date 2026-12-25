@@ -26,6 +26,8 @@ public data class PendingMessageRecord(
     public val deliveryState: SendDeliveryState = SendDeliveryState.SENDING,
     public val step: CascadeStep,
     public val expiresAtEpochMs: Long,
+    public val baselineMinLoadedStepIndex: Int? = null,
+    public val baselineFromConfirmedSteps: Boolean = false,
 ) {
     public val clientMessageId: String get() = identity.clientMessageId
     public val sendSequence: Long get() = identity.sendSequence
@@ -332,7 +334,7 @@ public object MessageEchoReconciler {
         val remainingPending = mutableListOf<PendingMessageRecord>()
         var duplicateCandidates = 0
 
-        for (turn in validPending) {
+        for ((turnIndex, turn) in validPending.withIndex()) {
             // Check if already confirmed via permanent mapping (prevents re-entering pending).
             val existingMapping = updatedMappings[turn.clientMessageId]
             if (existingMapping != null) {
@@ -361,6 +363,8 @@ public object MessageEchoReconciler {
                 serverUserSteps = serverUserSteps,
                 allServerSteps = cleanServer,
                 claimedServerIndices = claimedServerIndices,
+                source = source,
+                remainingPendingCount = validPending.size - turnIndex,
             )
 
             if (match != null) {
@@ -548,14 +552,21 @@ public object MessageEchoReconciler {
         val reason: String,
     )
 
+    private const val MIN_WALL_CLOCK_EPOCH_MS: Long = 1_000_000_000_000L
+    private const val MAX_BASELINE_DRIFT_CLOCK_SKEW_MS: Long = 60_000L
+    private const val MIN_SUBSTRING_PROMPT_MATCH_LENGTH: Int = 6
+
     private fun findBestServerMatch(
         turn: PendingMessageRecord,
         serverUserSteps: List<CascadeStep>,
         allServerSteps: List<CascadeStep>,
         claimedServerIndices: Set<Int>,
+        source: StepMergeSource,
+        remainingPendingCount: Int,
     ): MatchOutcome? {
         val unclaimedUsers = serverUserSteps.filter { it.stepIndex !in claimedServerIndices }
         val isSteer = turn.step.deliveryStrategy.isSteer
+        val isHistoricalOrCacheSource = source == StepMergeSource.HISTORY_PAGE || source == StepMergeSource.DISK_CACHE
 
         // P0: Exact clientMessageId echo from server.
         unclaimedUsers.firstOrNull { remote ->
@@ -601,14 +612,26 @@ public object MessageEchoReconciler {
             }
         }
 
-        // P3B: Baseline-drift recovery (fixes T23 / stale summary count > actual server user stepIndex!).
-        // Matches ONLY newly appeared server USER_INPUT steps NOT in `preExistingUserStepIndices`
-        // that satisfy strong content + attachment compatibility.
-        if (turn.baselineMaxStepIndex >= 0) {
+        // P3B: Baseline-drift recovery (only when baseline came from an unverified summary stepCount while
+        // confirmedSteps was empty — never when baselineMaxStepIndex came from confirmed server steps, never
+        // on HISTORY_PAGE/DISK_CACHE, never below loaded bounds/pre-existing turns, and never against old
+        // historical turns from before this send).
+        val canAttemptBaselineDriftRecovery = turn.baselineMaxStepIndex >= 0 &&
+            !turn.baselineFromConfirmedSteps &&
+            !isHistoricalOrCacheSource
+        if (canAttemptBaselineDriftRecovery) {
+            val highestPreExistingUserIndex = turn.preExistingUserStepIndices.maxOrNull() ?: -1
+            val minLoadedStepIndex = turn.baselineMinLoadedStepIndex ?: -1
+            val tailWindowCount = remainingPendingCount.coerceAtLeast(1)
+            val tailAllowedIndices = serverUserSteps.takeLast(tailWindowCount).mapTo(HashSet()) { it.stepIndex }
             val newlyAppearedDriftCandidates = unclaimedUsers.filter { remote ->
                 remote.stepIndex <= turn.baselineMaxStepIndex &&
                     remote.stepIndex !in turn.preExistingUserStepIndices &&
-                    isContentOrAttachmentCompatible(turn, remote) &&
+                    remote.stepIndex > highestPreExistingUserIndex &&
+                    remote.stepIndex >= minLoadedStepIndex &&
+                    remote.stepIndex in tailAllowedIndices &&
+                    !isStaleHistoricalStepForPendingTurn(turn, remote, allServerSteps) &&
+                    isBaselineDriftContentCompatible(turn, remote) &&
                     !hasConflictingExplicitAttachments(turn, remote)
             }
             if (newlyAppearedDriftCandidates.isNotEmpty()) {
@@ -620,7 +643,7 @@ public object MessageEchoReconciler {
         }
 
         // P3C: Truncated tail slice strictly past baseline with server renderable/error progress (non-steer only).
-        if (!isSteer && turn.baselineMaxStepIndex >= 0 && allServerSteps.isNotEmpty()) {
+        if (!isSteer && !isHistoricalOrCacheSource && turn.baselineMaxStepIndex >= 0 && allServerSteps.isNotEmpty()) {
             val remoteStartsAfterBaseline = allServerSteps.first().stepIndex > turn.baselineMaxStepIndex + 1
             if (remoteStartsAfterBaseline &&
                 allServerSteps.any { it.stepIndex > turn.baselineMaxStepIndex && (it.hasRenderableChatContent || it.isErrorMessageStep) }
@@ -632,15 +655,65 @@ public object MessageEchoReconciler {
         return null
     }
 
+    private fun isStaleHistoricalStepForPendingTurn(
+        turn: PendingMessageRecord,
+        remote: CascadeStep,
+        allServerSteps: List<CascadeStep>,
+    ): Boolean {
+        val sentAtMs = turn.identity.createdAtMs
+        if (sentAtMs < MIN_WALL_CLOCK_EPOCH_MS) return false
+        val earliestPlausibleEchoMs = sentAtMs - MAX_BASELINE_DRIFT_CLOCK_SKEW_MS
+        if (remote.createdAtEpochMs >= MIN_WALL_CLOCK_EPOCH_MS && remote.createdAtEpochMs < earliestPlausibleEchoMs) {
+            return true
+        }
+        // When USER_INPUT itself lacks a timestamp, inspect subsequent steps in the same turn.
+        for (step in allServerSteps) {
+            if (step.stepIndex <= remote.stepIndex) continue
+            if (step.type == CortexStepType.USER_INPUT) break
+            if (step.createdAtEpochMs >= MIN_WALL_CLOCK_EPOCH_MS && step.createdAtEpochMs < earliestPlausibleEchoMs) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isBaselineDriftContentCompatible(turn: PendingMessageRecord, remote: CascadeStep): Boolean {
+        val remoteNorm = normalizePrompt(remote.userInput)
+        if (turn.normalizedPrompt.isNotEmpty() && turn.normalizedPrompt.length < MIN_SUBSTRING_PROMPT_MATCH_LENGTH) {
+            if (remoteNorm == turn.normalizedPrompt) return true
+            return remoteNorm.isNotEmpty() && containsStandaloneToken(remoteNorm, turn.normalizedPrompt)
+        }
+        return isContentOrAttachmentCompatible(turn, remote)
+    }
+
     public fun promptCompatible(normalizedOptimistic: String, remoteInput: String?): Boolean {
         val remoteNorm = normalizePrompt(remoteInput)
         if (normalizedOptimistic.isEmpty() && remoteNorm.isEmpty()) return true
         if (remoteNorm.isEmpty() && isSyntheticAttachmentPrompt(normalizedOptimistic)) return true
         if (normalizedOptimistic.isEmpty()) return remoteNorm.isNotEmpty()
         if (remoteNorm.isEmpty()) return false
-        return remoteNorm == normalizedOptimistic ||
-            remoteNorm.contains(normalizedOptimistic) ||
-            normalizedOptimistic.contains(remoteNorm)
+        if (remoteNorm == normalizedOptimistic) return true
+        val shorter = if (normalizedOptimistic.length <= remoteNorm.length) normalizedOptimistic else remoteNorm
+        val longer = if (normalizedOptimistic.length <= remoteNorm.length) remoteNorm else normalizedOptimistic
+        if (shorter.length >= MIN_SUBSTRING_PROMPT_MATCH_LENGTH) {
+            return longer.contains(shorter)
+        }
+        return containsStandaloneToken(longer, shorter)
+    }
+
+    private fun containsStandaloneToken(haystack: String, needle: String): Boolean {
+        if (needle.isEmpty() || needle.length > haystack.length) return false
+        var start = 0
+        while (start <= haystack.length - needle.length) {
+            val found = haystack.indexOf(needle, startIndex = start)
+            if (found < 0) return false
+            val end = found + needle.length
+            val leadingOk = found == 0 || haystack[found - 1].isWhitespace()
+            val trailingOk = end == haystack.length || haystack[end].isWhitespace()
+            if (leadingOk && trailingOk) return true
+            start = found + 1
+        }
+        return false
     }
 
     private fun isStrongContentAndAttachmentMatch(turn: PendingMessageRecord, remote: CascadeStep): Boolean {

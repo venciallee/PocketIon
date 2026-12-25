@@ -289,7 +289,7 @@ fun AntigravityScrollToBottomButton(
             AnimatedVisibility(
                 visible = isExpandedBadge,
                 enter = if (reducedMotion) {
-                    fadeIn(animationSpec = tween(durationMillis = 120))
+                    fadeIn(animationSpec = tween(durationMillis = AntigravityMotion.Navigation.REDUCED_MOTION_FADE_MS))
                 } else {
                     fadeIn(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = false)) +
                         expandHorizontally(
@@ -298,7 +298,7 @@ fun AntigravityScrollToBottomButton(
                         )
                 },
                 exit = if (reducedMotion) {
-                    fadeOut(animationSpec = tween(durationMillis = 120))
+                    fadeOut(animationSpec = tween(durationMillis = AntigravityMotion.Navigation.REDUCED_MOTION_FADE_MS))
                 } else {
                     fadeOut(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = false)) +
                         shrinkHorizontally(

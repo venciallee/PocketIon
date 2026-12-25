@@ -48,11 +48,10 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
     // MARK: - Bidirectional Version Compatibility Matrix
 
     private let range = DesktopCompatibilityRange(
-        minSupportedDesktopVersion: "2.34.0",
-        maxVerifiedDesktopVersion: "2.42.0"
+        minSupportedDesktopVersion: "2.34.0"
     )
 
-    func testCompatibleWhenWithinVerifiedWindowAndNoMissingCapabilities() {
+    func testCompatibleWhenAtOrAboveMinimumFloorAndNoMissingCapabilities() {
         let result = DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion: "v2.42.0",
             isHostOffline: false,
@@ -82,9 +81,9 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
             DesktopVersionCompatibilityEvaluator.evaluate(serverVersion: version, isHostOffline: true, range: range)
         }
 
-        let newer = offline("2.43.0-v2")
-        XCTAssertEqual(newer.serverVersion, "2.43.0")
-        XCTAssertEqual(newer.settingsStatus, .updateApp)
+        let newer = offline("2.43.1-v2")
+        XCTAssertEqual(newer.serverVersion, "2.43.1")
+        XCTAssertEqual(newer.settingsStatus, .compatible)
         XCTAssertEqual(offline("2.20.0").settingsStatus, .updatePC)
         XCTAssertEqual(offline("2.42.0").settingsStatus, .compatible)
         XCTAssertEqual(offline(nil).settingsStatus, .checkVersions)
@@ -157,44 +156,62 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
         }
     }
 
-    func testRecommendMobileUpgradeSilentInChatWhenWorkingAndSurfacedInSettings() {
+    func testNewerDesktopReleasesAreCompatibleWithoutFalseUpdateAppWarning() {
         let result = DesktopVersionCompatibilityEvaluator.evaluate(
-            serverVersion: "2.45.0",
+            serverVersion: "2.50.0",
             isHostOffline: false,
             capabilityProfile: nil,
             recentProtocolError: nil,
+            hasAppUpdateAvailable: false,
             range: range
         )
-        XCTAssertEqual(
-            result.action,
-            .recommendMobileUpgrade(
-                serverVersion: "2.45.0",
-                maxVerifiedVersion: "2.42.0",
-                triggerError: nil
-            )
-        )
+        XCTAssertEqual(result.action, .compatible)
         XCTAssertFalse(result.isBlocking)
-        XCTAssertEqual(result.settingsStatus, .updateApp)
+        XCTAssertEqual(result.settingsStatus, .compatible)
         XCTAssertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: []))
     }
 
-    func testRecommendMobileUpgradeSurfacesNonBlockingErrorWhenDecodeFails() {
+    func testRuntimeProtocolErrorWithoutAppUpdateSurfacesDiagnosticsNotFakeAppUpdate() {
         let result = DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion: "2.46.0",
             isHostOffline: false,
             capabilityProfile: nil,
             recentProtocolError: "unknown field automationCard in response",
+            hasAppUpdateAvailable: false,
+            range: range
+        )
+        XCTAssertEqual(
+            result.action,
+            .verifyBothSides(
+                serverVersion: "2.46.0",
+                errorSummary: "unknown field automationCard in response"
+            )
+        )
+        XCTAssertEqual(result.settingsStatus, .checkVersions)
+        XCTAssertFalse(result.isBlocking, "Never hard-lock the client even when decode fails")
+        XCTAssertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: []))
+    }
+
+    func testRuntimeProtocolErrorWithConfirmedAppUpdateRecommendsMobileUpgrade() {
+        let result = DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion: "2.46.0",
+            isHostOffline: false,
+            capabilityProfile: nil,
+            recentProtocolError: "unknown field automationCard in response",
+            hasAppUpdateAvailable: true,
+            latestAppVersion: "0.2.0",
             range: range
         )
         XCTAssertEqual(
             result.action,
             .recommendMobileUpgrade(
                 serverVersion: "2.46.0",
-                maxVerifiedVersion: "2.42.0",
+                latestAppVersion: "0.2.0",
                 triggerError: "unknown field automationCard in response"
             )
         )
-        XCTAssertFalse(result.isBlocking, "Never hard-lock the client even when decode fails")
+        XCTAssertEqual(result.settingsStatus, .updateApp)
+        XCTAssertFalse(result.isBlocking)
         XCTAssertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: []))
     }
 

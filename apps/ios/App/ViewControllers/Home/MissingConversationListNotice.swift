@@ -33,9 +33,9 @@ struct MissingConversationListNotice: View {
         .padding(.vertical, PocketIonSpacing.s4)
         .frame(minHeight: 44)
         .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .strokeBorder(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
         )
         .accessibilityElement(children: .contain)

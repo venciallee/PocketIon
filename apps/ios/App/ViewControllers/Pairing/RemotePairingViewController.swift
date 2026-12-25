@@ -258,7 +258,7 @@ public struct RemotePairingViewController: View {
             : lang.t("Queue", "排队等待")
 
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 // Conditional 1-line safe recovery strip only when disconnected / auth expired
                 if conn.isGoogleAuthExpired || conn.isOfflinePaired || conn.isNoInternet || conn.isUnpaired {
                     settingsConnectionRecoveryStrip(conn: conn)
@@ -776,7 +776,7 @@ public struct RemotePairingViewController: View {
         }()
 
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: subpage == .hosts ? PocketIonSpacing.s12 : PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: subpage == .hosts ? PocketIonSpacing.s8 : PocketIonSpacing.s14) {
                 switch subpage {
                 case .hosts:
                     hostsAndDiagnosticsContent
@@ -861,6 +861,8 @@ public struct RemotePairingViewController: View {
 
     @ViewBuilder
     private var hostsAndDiagnosticsContent: some View {
+        // The page keeps a title 8 from its box; between two sections this comes on top.
+        let untilNextSection = PocketIonSpacing.sectionGap - PocketIonSpacing.s8
         let conn = currentConnectionSnapshot
         let isDemoMode = conn.isDemoMode
         let isOfflinePaired = conn.isOfflinePaired
@@ -875,6 +877,7 @@ public struct RemotePairingViewController: View {
         // Conditional connecting / reauth / demo banner when not in steady online state
         if store.isConnectingToBackend || store.isSwitchingHost || isDemoMode || isGoogleAuthExpired || (store.connectionErrorText?.isEmpty == false) {
             hostsTransientStatusBanner(conn: conn)
+                .padding(.bottom, untilNextSection)
         }
 
         // 1. Hosts Section Eyebrow
@@ -1141,6 +1144,7 @@ public struct RemotePairingViewController: View {
                 .transition(.opacity)
             }
         }
+        .padding(.top, untilNextSection)
 
         // 4. Sign Out & Disconnect Full-Width Destructive Capsule CTA (Board 124)
         if store.hasPairedBackend || store.isLiveBackendConnected || store.isVerificationMode {
@@ -1162,7 +1166,7 @@ public struct RemotePairingViewController: View {
                     }
                 }
             }
-            .padding(.top, PocketIonSpacing.s2)
+            .padding(.top, untilNextSection)
         }
     }
 
@@ -1678,7 +1682,7 @@ public struct RemotePairingViewController: View {
     private var notificationsSubpageContent: some View {
         let alertsEnabled = store.appearancePreferences.notificationsEnabled
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
             // 1. Alerts Card
             PocketIonGroupedCard {
                 PocketIonListRow(
@@ -1720,74 +1724,74 @@ public struct RemotePairingViewController: View {
             .accessibilityIdentifier("card-notifications-preferences")
 
             // 2. Live Progress Card (Shared App Group UserDefaults synced with PocketIonLiveActivity)
-            PocketIonSectionEyebrow(lang.t("Live progress", "实时进度"))
+            PocketIonPageSection(lang.t("Live progress", "实时进度")) {
+                PocketIonGroupedCard {
+                    PocketIonListRow(
+                        leading: .custom(
+                            AnyView(
+                                AntigravityIconBadge(slot: .neutral) {
+                                    AntigravityBrandMonochromeMark(
+                                        tint: PocketIonAccentSlot.neutral.glyphColor,
+                                        size: 13
+                                    )
+                                }
+                            )
+                        ),
+                        title: lang.t("Live Activities", "实时活动"),
+                        subtitle: lang.t("Lock Screen & Dynamic Island", "锁屏与灵动岛实时进度")
+                    ) {
+                        Toggle(
+                            "",
+                            isOn: Binding(
+                                get: { liveActivitiesEnabled },
+                                set: { next in
+                                    liveActivitiesEnabled = next
+                                    LiveActivitySettingsStorage.setLiveActivitiesEnabled(next)
+                                    store.appearancePreferences.liveUpdatesEnabled = next
+                                    store.saveAppearancePreferences()
+                                }
+                            )
+                        )
+                        .labelsHidden()
+                        .tint(AntigravityTheme.switchOn)
+                        .accessibilityLabel(lang.t("Live Activities", "实时活动"))
+                        .accessibilityIdentifier("toggle-live-activities-enabled")
+                    }
 
-            PocketIonGroupedCard {
-                PocketIonListRow(
-                    leading: .custom(
-                        AnyView(
-                            AntigravityIconBadge(slot: .neutral) {
-                                AntigravityBrandMonochromeMark(
-                                    tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 13
-                                )
-                            }
+                    PocketIonInsetDivider()
+
+                    PocketIonListRow(
+                        leading: .custom(
+                            AnyView(
+                                AntigravityIconBadge(slot: .neutral) {
+                                    AntigravityBrandMonochromeMark(
+                                        tint: PocketIonAccentSlot.neutral.glyphColor,
+                                        size: 13
+                                    )
+                                }
+                            )
+                        ),
+                        title: lang.t("Show commands", "灵动岛显示命令"),
+                        subtitle: lang.t("Dynamic Island only, never Lock Screen", "仅在灵动岛显示，锁屏始终隐藏")
+                    ) {
+                        Toggle(
+                            "",
+                            isOn: Binding(
+                                get: { showCommandInDynamicIsland },
+                                set: { next in
+                                    showCommandInDynamicIsland = next
+                                    LiveActivitySettingsStorage.setShowCommandInIslandEnabled(next)
+                                }
+                            )
                         )
-                    ),
-                    title: lang.t("Live Activities", "实时活动"),
-                    subtitle: lang.t("Lock Screen & Dynamic Island", "锁屏与灵动岛实时进度")
-                ) {
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { liveActivitiesEnabled },
-                            set: { next in
-                                liveActivitiesEnabled = next
-                                LiveActivitySettingsStorage.setLiveActivitiesEnabled(next)
-                                store.appearancePreferences.liveUpdatesEnabled = next
-                                store.saveAppearancePreferences()
-                            }
-                        )
-                    )
-                    .labelsHidden()
-                    .tint(AntigravityTheme.switchOn)
-                    .accessibilityLabel(lang.t("Live Activities", "实时活动"))
-                    .accessibilityIdentifier("toggle-live-activities-enabled")
+                        .labelsHidden()
+                        .tint(AntigravityTheme.switchOn)
+                        .disabled(!liveActivitiesEnabled)
+                        .accessibilityLabel(lang.t("Show commands in Dynamic Island", "在灵动岛显示命令"))
+                        .accessibilityIdentifier("toggle-live-activities-show-commands")
+                    }
+                    .opacity(liveActivitiesEnabled ? 1.0 : 0.45)
                 }
-
-                PocketIonInsetDivider()
-
-                PocketIonListRow(
-                    leading: .custom(
-                        AnyView(
-                            AntigravityIconBadge(slot: .neutral) {
-                                AntigravityBrandMonochromeMark(
-                                    tint: PocketIonAccentSlot.neutral.glyphColor,
-                                    size: 13
-                                )
-                            }
-                        )
-                    ),
-                    title: lang.t("Show commands", "灵动岛显示命令"),
-                    subtitle: lang.t("Dynamic Island only, never Lock Screen", "仅在灵动岛显示，锁屏始终隐藏")
-                ) {
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { showCommandInDynamicIsland },
-                            set: { next in
-                                showCommandInDynamicIsland = next
-                                LiveActivitySettingsStorage.setShowCommandInIslandEnabled(next)
-                            }
-                        )
-                    )
-                    .labelsHidden()
-                    .tint(AntigravityTheme.switchOn)
-                    .disabled(!liveActivitiesEnabled)
-                    .accessibilityLabel(lang.t("Show commands in Dynamic Island", "在灵动岛显示命令"))
-                    .accessibilityIdentifier("toggle-live-activities-show-commands")
-                }
-                .opacity(liveActivitiesEnabled ? 1.0 : 0.45)
             }
         }
     }

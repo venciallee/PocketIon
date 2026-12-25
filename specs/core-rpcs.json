@@ -2,7 +2,7 @@
   "description": "Desktop smoke policy subset of upstream-rpc-catalog.json. Minimum versions are PocketIon policy floors, not upstream introduction dates. Required applies to read smoke.",
   "service": "exa.language_server_pb.LanguageServerService",
   "minSupportedDesktopVersion": "2.34.0",
-  "maxVerifiedDesktopVersion": "2.42.0",
+  "lastSmokeTestedDesktopVersion": "2.42.0",
   "methods": {
     "GetStatus": {"chain": "handshake", "required": true, "minDesktopVersion": "2.34.0", "fallback": "stop"},
     "GetUserStatus": {"chain": "account", "required": true, "minDesktopVersion": "2.34.0", "fallback": "stop"},

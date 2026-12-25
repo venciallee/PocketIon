@@ -127,26 +127,30 @@ public extension PocketIonComposerChromeContainer where Attachments == EmptyView
 /// Leading `+` button inside the 3-stage composer (`42×42pt` collapsed / `38×38pt` expanded, `22pt` glyph).
 public struct PocketIonComposerPlusButton: View {
     public var isExpanded: Bool
+    /// One size for both states; without it the size follows `isExpanded`.
+    public var slotSize: CGFloat?
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String
     public var action: () -> Void
 
     public init(
         isExpanded: Bool = false,
+        slotSize: CGFloat? = nil,
         accessibilityLabel: String = "Add context and permissions",
         accessibilityIdentifier: String = "btn-composer-plus",
         action: @escaping () -> Void
     ) {
         self.isExpanded = isExpanded
+        self.slotSize = slotSize
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     public var body: some View {
-        let slotSize: CGFloat = isExpanded
+        let slotSize: CGFloat = slotSize ?? (isExpanded
             ? PocketIonMetrics.Composer.actionSlotSize
-            : PocketIonMetrics.Composer.plusSlotWidth
+            : PocketIonMetrics.Composer.plusSlotWidth)
 
         Button {
             AntigravityHaptics.selection()
@@ -175,6 +179,8 @@ public struct PocketIonComposerActionButton: View {
 
     public var mode: PocketIonComposerActionMode
     public var isExpanded: Bool
+    /// One size for both states; without it the size follows `isExpanded`.
+    public var slotSize: CGFloat?
     public var isDisabled: Bool
     public var showsLongPressHalo: Bool
     public var accessibilityLabel: String?
@@ -184,6 +190,7 @@ public struct PocketIonComposerActionButton: View {
     public init(
         mode: PocketIonComposerActionMode,
         isExpanded: Bool = false,
+        slotSize: CGFloat? = nil,
         isDisabled: Bool = false,
         showsLongPressHalo: Bool = false,
         accessibilityLabel: String? = nil,
@@ -192,6 +199,7 @@ public struct PocketIonComposerActionButton: View {
     ) {
         self.mode = mode
         self.isExpanded = isExpanded
+        self.slotSize = slotSize
         self.isDisabled = isDisabled
         self.showsLongPressHalo = showsLongPressHalo
         self.accessibilityLabel = accessibilityLabel
@@ -200,9 +208,9 @@ public struct PocketIonComposerActionButton: View {
     }
 
     public var body: some View {
-        let slotSize: CGFloat = isExpanded
+        let slotSize: CGFloat = slotSize ?? (isExpanded
             ? PocketIonMetrics.Composer.actionSlotSize
-            : PocketIonMetrics.Composer.stopWellSize
+            : PocketIonMetrics.Composer.stopWellSize)
         let morphTransition: AnyTransition = reduceMotion
             ? .opacity
             : .scale(scale: PocketIonMotionSpec.composerActionInitialScale).combined(with: .opacity)

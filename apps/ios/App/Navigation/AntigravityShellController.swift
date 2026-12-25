@@ -1578,7 +1578,7 @@ public struct AntigravityRootContainerView: View {
             // The fixture store is always English, so the gallery takes the language of the device.
             PartsButtonsShowcaseView()
                 .environment(\.appLanguage, Locale.preferredLanguages.first?.hasPrefix("zh") == true ? .zhHans : .english)
-        case .richMediaStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting:
+        case .richMediaStress, .markdownPreviewStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting:
             CascadeChatViewController(store: store)
         }
     }

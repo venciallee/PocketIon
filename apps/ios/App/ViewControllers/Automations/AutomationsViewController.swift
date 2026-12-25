@@ -188,7 +188,7 @@ public struct AutomationsViewController: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: showsFilters ? PocketIonSpacing.s16 : PocketIonSpacing.s20) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                 if isLiveMode {
                     liveAutomationsBody
                 } else {

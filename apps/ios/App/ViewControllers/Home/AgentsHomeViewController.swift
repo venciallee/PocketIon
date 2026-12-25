@@ -555,7 +555,8 @@ public struct AgentsHomeViewController: View {
             .antigravityReadableContentWidth()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AntigravityTheme.canvasObsidian)
+        // Also behind the keyboard: its top corners are round and show what is under them.
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agents-home-screen")
         .onAppear {
@@ -1587,9 +1588,9 @@ public struct AgentsHomeViewController: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AntigravityTheme.statusWaiting.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.32), lineWidth: 1)
         )
         .accessibilityIdentifier("home-google-auth-expired-banner")
@@ -1629,9 +1630,9 @@ public struct AgentsHomeViewController: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .strokeBorder(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
         )
         .accessibilityIdentifier("home-cloud-sync-error-banner")
@@ -3593,7 +3594,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     dismissDrawer()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s10) {
-                        AntigravityBrandVectorBadge(size: 30, cornerRadius: 8)
+                        AntigravityBrandVectorBadge(size: PocketIonSpec.Tile.sidebar, cornerRadius: 8)
 
                         Text("PocketIon")
                             .font(.system(size: 17, weight: .bold))
@@ -5447,7 +5448,7 @@ private struct GlobalConversationSearchSheet: View {
                 .onAppear { listHeight = 0 }
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         if !projectResults.isEmpty {
                             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                                 PocketIonSectionEyebrow(lang.t("Projects", "项目"))
@@ -5896,6 +5897,7 @@ private final class HomeDraftUIState {
 }
 
 private struct HomeAutocompleteOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AntigravitySessionStore
     let draftState: HomeDraftUIState
     let isSelectedProjectCloud: Bool
@@ -6088,7 +6090,7 @@ private struct HomeAutocompleteOverlay: View {
         }
         // Only animate popup show/hide; animating per filtered match ID forces frame-by-frame
         // Liquid Glass material re-resolution on every keystroke.
-        .animation(.easeOut(duration: 0.16), value: isPopupVisible)
+        .animation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion), value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if visible, abs(draftState.canvasHeight - draftState.latestCanvasHeight) > 1 {
                 draftState.canvasHeight = draftState.latestCanvasHeight
@@ -6257,6 +6259,9 @@ private struct HomeComposerDockSection: View {
             }
         }
         .onChange(of: store.homeDraftText) { _, newValue in
+            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+            // above, would come back.
+            guard newValue == store.homeDraftText else { return }
             if draftSyncTask == nil && draftState.draftText != newValue {
                 draftState.draftText = newValue
             }

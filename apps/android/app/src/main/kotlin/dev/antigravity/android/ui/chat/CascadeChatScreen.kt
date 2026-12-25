@@ -611,6 +611,7 @@ fun CascadeChatScreen(
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
+    val latestAppUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val effectiveSendScope = sendScope ?: scope
     // Keyboard dismissal on route exit is centralized in AntigravityAppRoot.navigateBack()/navigateTo()
@@ -624,9 +625,18 @@ fun CascadeChatScreen(
     var dismissedCompatKeys by remember { mutableStateOf(setOf<String>()) }
     var showCompatGuideSheet by remember { mutableStateOf(false) }
     var hasPendingLocalDraftEdit by remember(activeCascadeId) { mutableStateOf(false) }
+    // What this screen stored last. When it comes back, it must not undo a key pressed since.
+    var ownStoredDraft by remember(activeCascadeId) { mutableStateOf<String?>(null) }
+    fun storeLocalDraft() {
+        ownStoredDraft = localDraftText
+        coordinator.chatStore.setDraftInputText(localDraftText)
+    }
     LaunchedEffect(chatState.draftInputText) {
-        if (chatState.draftInputText != localDraftText) {
-            localDraftText = chatState.draftInputText
+        val storedDraft = coordinator.chatState.value.draftInputText
+        if (storedDraft == ownStoredDraft) return@LaunchedEffect
+        ownStoredDraft = null
+        if (storedDraft != localDraftText) {
+            localDraftText = storedDraft
             hasPendingLocalDraftEdit = false
         }
     }
@@ -636,14 +646,14 @@ fun CascadeChatScreen(
             return@LaunchedEffect
         }
         if (localDraftText.isEmpty() || coordinator.isVerificationMode) {
-            coordinator.chatStore.setDraftInputText(localDraftText)
+            storeLocalDraft()
             hasPendingLocalDraftEdit = false
         } else {
             delay(180)
             if (coordinator.chatState.value.activeCascadeId == activeCascadeId &&
                 localDraftText != coordinator.chatState.value.draftInputText
             ) {
-                coordinator.chatStore.setDraftInputText(localDraftText)
+                storeLocalDraft()
             }
             hasPendingLocalDraftEdit = false
         }
@@ -2034,11 +2044,14 @@ fun CascadeChatScreen(
                     connectionState.activeHost?.isOnline,
                     connectionState.isConnected,
                     chatState.stepLoadErrorText,
+                    latestAppUpdate,
                 ) {
                     DesktopVersionCompatibilityEvaluator.evaluate(
                         serverVersion = connectionState.activeHost?.version,
                         isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
                         recentProtocolError = chatState.stepLoadErrorText,
+                        hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                        latestAppVersion = latestAppUpdate?.latestVersion,
                     )
                 }
                 if (!coordinator.isVerificationMode &&
@@ -3306,8 +3319,8 @@ fun CascadeChatScreen(
         )
         val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
         val hasVisibleTimelineContent = displayItems.isNotEmpty()
-        // Board 154 hysteresis: fast syncs (<300ms) remain silent when cached messages are already
-        // visible; once shown, the pill dwells for at least 500ms so it never flashes in and out.
+        // Board 154 hysteresis: syncs shorter than `SHOW_DELAY_MS` remain silent when cached messages are already
+        // visible; once shown, the pill dwells for `MIN_VISIBLE_MS` so it never flashes in and out.
         var hysteresisFloatingPillKind by remember(activeCascadeId) {
             mutableStateOf(
                 if (ChatFloatingPillHysteresisPolicy.shouldDelayShow(
@@ -3492,7 +3505,7 @@ fun CascadeChatScreen(
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                             .testTag("chat-pending-draft-card"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(style.radii.card),
                         color = colors.surfaceCard,
                         border = BorderStroke(
                             1.dp,
@@ -3594,7 +3607,7 @@ fun CascadeChatScreen(
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                             .testTag("chat-empty-failed-send-card"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(style.radii.card),
                         color = colors.surfaceErrorCardTint.compositeOver(colors.surfaceCard),
                         border = BorderStroke(1.dp, colors.borderErrorCard),
                     ) {
@@ -6905,11 +6918,14 @@ fun CascadeChatScreen(
             connectionState.activeHost?.isOnline,
             connectionState.isConnected,
             chatState.stepLoadErrorText,
+            latestAppUpdate,
         ) {
             DesktopVersionCompatibilityEvaluator.evaluate(
                 serverVersion = connectionState.activeHost?.version,
                 isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
                 recentProtocolError = chatState.stepLoadErrorText,
+                hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
+                latestAppVersion = latestAppUpdate?.latestVersion,
             )
         }
         DesktopCompatUpdateGuideSheet(
