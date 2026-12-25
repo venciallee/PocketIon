@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -266,9 +267,6 @@ internal fun neutralIconBoxColor(): Color {
 
 private const val ICON_BOX_WASH = 0.07f
 
-/** The dot of a state in a row's second line (`v2-ds-sheets`). */
-private val SubtitleDotSize = 7.dp
-
 /**
  * Unified PocketIon v2 list row enforcing Board 005 vertical text-edge alignment and exact M3 heights:
  * - Guarantees a single lead slot width down an entire stack (`40dp` Android M3 or `34dp` compact capsule)
@@ -305,6 +303,10 @@ fun PocketIonListRow(
     subtitleContent: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** [title] as it is drawn, with colours and places where it may break. [title] stays what is read aloud. */
+    titleParts: AnnotatedString? = null,
+    /** [trailingValue] as it is read aloud: "2 hours ago" for "2h". */
+    trailingValueSpoken: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -397,92 +399,103 @@ fun PocketIonListRow(
             bottom = verticalPadding,
         )
 
-    Row(
-        modifier = baseModifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(leadGap),
-    ) {
-        if (leadingContent != null) {
-            Box(
-                modifier = Modifier.width(leadSlotWidth),
-                contentAlignment = Alignment.Center,
-            ) {
-                leadingContent()
-            }
-        }
+    val titleStyle = lineStyle(style.typography.rowTitle).copy(
+        fontWeight = titleWeight ?: when {
+            rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
+            isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
+            else -> FontWeight.Medium
+        },
+    )
+    val value = trailingValue?.takeIf { it.isNotBlank() }
+    val valueStyle = listRowValueStyle(asks = trailingValueColor != null)
+    val valueColor = if (enabled) trailingValueColor ?: colors.inkSecondary else colors.inkMuted
+    // From here on nothing is cut on a sheet; what stood beside the texts goes under them.
+    val isLarge = isOnSheet && isLargeText()
+    val trailingGap = if (rhythm == PocketIonRowRhythm.ANDROID_M3) spacing.s16 else spacing.s4
+    val checkSize = if (isOnSheet) style.iconSizes.androidBar else style.iconSizes.row
+    val nameToFit = if (isOnSheet && !isLarge && value != null && titleLines > 1) {
+        ListRowName(
+            name = titleParts ?: AnnotatedString(title),
+            nameStyle = titleStyle,
+            lines = titleLines,
+            value = value,
+            valueStyle = valueStyle,
+            taken = leadGap + (if (leadingContent != null) leadSlotWidth + leadGap else 0.dp) +
+                (if (showCheckmark) checkSize + trailingGap else 0.dp),
+        )
+    } else {
+        null
+    }
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
+    ListRowValuePlace(modifier = baseModifier, name = nameToFit, isUnder = isLarge) { rowModifier, valueIsUnder ->
+        Row(
+            modifier = rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(leadGap),
         ) {
-            Text(
-                text = title,
-                style = lineStyle(style.typography.rowTitle).copy(
-                    fontWeight = titleWeight ?: when {
-                        rhythm == PocketIonRowRhythm.COMPACT_CAPSULE -> FontWeight.SemiBold
-                        isOnSheet -> if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        else -> FontWeight.Medium
-                    },
-                ),
-                color = titleColor,
-                maxLines = if (isOnSheet && isLargeText()) titleLines.coerceAtLeast(2) else titleLines,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitleContent != null) {
-                subtitleContent()
-            } else if (hasSubtitle) {
+            if (leadingContent != null) {
+                Box(
+                    modifier = Modifier.width(leadSlotWidth),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    leadingContent()
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = if (isRoomy) Arrangement.Top else Arrangement.spacedBy(spacing.s2),
+            ) {
+                ListRowTitle(
+                    title = title,
+                    parts = titleParts,
+                    style = titleStyle,
+                    color = titleColor,
+                    maxLines = if (isLarge) Int.MAX_VALUE else titleLines,
+                )
+                if (subtitleContent != null) {
+                    subtitleContent()
+                } else if (hasSubtitle) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                    ) {
+                        if (subtitleDot != null) {
+                            PocketIonStateDot(subtitleDot)
+                        }
+                        Text(
+                            text = subtitle.orEmpty(),
+                            style = lineStyle(style.typography.rowSubtitle),
+                            color = colors.inkSecondary,
+                            maxLines = if (isLarge) Int.MAX_VALUE else subtitleMaxLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (value != null && valueIsUnder) ListRowValue(value, trailingValueSpoken, valueColor, valueStyle)
+            }
+
+            val valueBeside = value?.takeIf { !valueIsUnder }
+            if (trailingContent != null || valueBeside != null || showCheckmark || showChevron) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                    horizontalArrangement = Arrangement.spacedBy(trailingGap),
                 ) {
-                    if (subtitleDot != null) {
-                        Box(Modifier.size(SubtitleDotSize).background(subtitleDot, CircleShape))
+                    if (valueBeside != null) ListRowValue(valueBeside, trailingValueSpoken, valueColor, valueStyle)
+                    if (trailingContent != null) {
+                        trailingContent()
                     }
-                    Text(
-                        text = subtitle.orEmpty(),
-                        style = lineStyle(style.typography.rowSubtitle),
-                        color = colors.inkSecondary,
-                        maxLines = subtitleMaxLines,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        if (trailingContent != null || !trailingValue.isNullOrBlank() || showCheckmark || showChevron) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(
-                    if (rhythm == PocketIonRowRhythm.ANDROID_M3) spacing.s16 else spacing.s4,
-                ),
-            ) {
-                if (!trailingValue.isNullOrBlank()) {
-                    val valueStyle = if (isOnSheet) style.typography.bodySmall else style.typography.bodyMedium
-                    Text(
-                        text = trailingValue,
-                        style = if (trailingValueColor == null) {
-                            valueStyle
-                        } else {
-                            valueStyle.copy(fontWeight = FontWeight.SemiBold)
-                        },
-                        color = if (enabled) trailingValueColor ?: colors.inkSecondary else colors.inkMuted,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                if (trailingContent != null) {
-                    trailingContent()
-                }
-                if (showCheckmark) {
-                    Icon(
-                        imageVector = LineGlyphs.Tick,
-                        contentDescription = null,
-                        tint = colors.inkReading,
-                        modifier = Modifier.size(if (isOnSheet) style.iconSizes.androidBar else style.iconSizes.row),
-                    )
-                }
-                if (showChevron) {
-                    PocketIonRowChevron()
+                    if (showCheckmark) {
+                        Icon(
+                            imageVector = LineGlyphs.Tick,
+                            contentDescription = null,
+                            tint = colors.inkReading,
+                            modifier = Modifier.size(checkSize),
+                        )
+                    }
+                    if (showChevron) {
+                        PocketIonRowChevron()
+                    }
                 }
             }
         }

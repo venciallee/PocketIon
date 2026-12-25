@@ -20,24 +20,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
+import dev.antigravity.shared.model.UeWords
 
 /** Android's largest text before the settings for accessibility. From here a title gets a second line instead of being cut. */
 private const val LARGE_TEXT_FROM = 1.3f
 
 @Composable
-internal fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT_FROM
+fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT_FROM
 
 /**
  * The first line of a sheet, with the room above it and half of the room under it. The other half is the list's, so that
@@ -69,8 +75,10 @@ internal fun SheetHeaderRow(
             is SheetHeader.Title -> SheetTitle(header, tags, Modifier.weight(1f))
             is SheetHeader.Search -> SheetSearchField(header, tags, onFieldFocus, Modifier.weight(1f))
         }
-        if (action != null) {
-            PocketIonTextActionButton(
+        when {
+            action == null -> Unit
+            action.icon != null -> SheetIconAction(action, action.icon, Modifier.testTag(tags.action))
+            else -> PocketIonTextActionButton(
                 text = action.text,
                 onClick = action.onClick,
                 enabled = action.enabled,
@@ -80,6 +88,42 @@ internal fun SheetHeaderRow(
                 modifier = Modifier.overhangEnd(spacing.s12).testTag(tags.action),
             )
         }
+    }
+}
+
+/** A glyph that ends where the boxes do, or the ring in its place. Both are the same button to a screen reader. */
+@Composable
+private fun SheetIconAction(action: SheetAction, icon: ImageVector, modifier: Modifier) {
+    val style = LocalPocketIonStyle.current
+    val glyph = style.iconSizes.androidBar
+    val inPlace = Modifier.overhangEnd((PocketIonPopupSpec.headerHeight - glyph) / 2)
+    if (!action.isLoading) {
+        PocketIonTopBarIconButton(
+            icon = icon,
+            contentDescription = action.text,
+            onClick = action.onClick,
+            enabled = action.enabled,
+            iconSize = glyph,
+            modifier = inPlace.then(modifier),
+        )
+        return
+    }
+    Box(
+        modifier = inPlace
+            .then(modifier)
+            .size(PocketIonPopupSpec.headerHeight)
+            .semantics(mergeDescendants = true) {
+                contentDescription = action.text
+                role = Role.Button
+                disabled()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        PocketIonBrandRingSpinner(
+            size = style.iconSizes.toolbar,
+            strokeWidth = style.spacing.s2,
+            tint = style.colors.inkSecondary,
+        )
     }
 }
 
@@ -180,7 +224,7 @@ private fun SheetSearchField(
         if (header.query.isNotEmpty()) {
             PocketIonTopBarIconButton(
                 icon = LineGlyphs.Close,
-                contentDescription = tr("Clear search", "清除搜索内容"),
+                contentDescription = UeWords.clearSearch(LocalAppLanguage.current),
                 onClick = { header.onQueryChange("") },
                 tint = colors.inkSecondary,
                 iconSize = style.iconSizes.androidBar,

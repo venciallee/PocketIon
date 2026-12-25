@@ -22,6 +22,36 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
         self.trailing = trailing()
     }
 
+    public var body: some View {
+        PocketIonSheetBoxes(title) {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                LazyVStack(alignment: .leading, spacing: 0) { rows }
+                    .environment(\.pocketIonIsSheetRow, true)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sheet-section-box")
+        } trailing: {
+            trailing
+        }
+    }
+}
+
+/// Several boxes under one title. `PocketIonSheetSection` is the usual case with one box.
+public struct PocketIonSheetBoxes<Boxes: View, Trailing: View>: View {
+    private let title: String?
+    private let boxes: Boxes
+    private let trailing: Trailing
+
+    public init(
+        _ title: String? = nil,
+        @ViewBuilder boxes: () -> Boxes,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.boxes = boxes()
+        self.trailing = trailing()
+    }
+
     /// One line of the title, also when it is empty at the right.
     private static var titleMinHeight: CGFloat { PocketIonTypography.Style.eyebrow.lineHeight }
 
@@ -32,14 +62,14 @@ public struct PocketIonSheetSection<Rows: View, Trailing: View>: View {
                     .frame(minHeight: Self.titleMinHeight)
                     .accessibilityAddTraits(.isHeader)
             }
-
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.groupInSheet) {
-                LazyVStack(alignment: .leading, spacing: 0) { rows }
-                    .environment(\.pocketIonIsSheetRow, true)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("sheet-section-box")
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s12) { boxes }
         }
+    }
+}
+
+public extension PocketIonSheetBoxes where Trailing == EmptyView {
+    init(_ title: String? = nil, @ViewBuilder boxes: () -> Boxes) {
+        self.init(title, boxes: boxes, trailing: { EmptyView() })
     }
 }
 
@@ -57,11 +87,16 @@ extension EnvironmentValues {
 
 public extension View {
     /// For a row in a `PocketIonSheetSection` that isn't a `PocketIonListRow`: its margins, its least height, and the
-    /// line above it.
-    func pocketIonSheetRow(lines: Int = 2, hasIcon: Bool = true, hasLine: Bool = true) -> some View {
+    /// line above it. `minHeight` is for a board that draws another height.
+    func pocketIonSheetRow(
+        lines: Int = 2,
+        hasIcon: Bool = true,
+        hasLine: Bool = true,
+        minHeight: CGFloat? = nil
+    ) -> some View {
         padding(.horizontal, PocketIonSpec.Distance.inset)
             .padding(.vertical, PocketIonSpacing.s10)
-            .frame(maxWidth: .infinity, minHeight: lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one)
+            .frame(maxWidth: .infinity, minHeight: minHeight ?? (lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one))
             .contentShape(Rectangle())
             .pocketIonSheetRowLine(hasIcon: hasIcon, isHidden: !hasLine)
     }

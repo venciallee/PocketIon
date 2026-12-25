@@ -44,6 +44,8 @@ struct HomeProjectPickerSheet: View {
         .onChange(of: HomeProjectChoice(store: store).projects, initial: true) { _, projects in
             if kept.isEmpty { kept = projects }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-project-sheet")
     }
 
     private var projectPage: some View {
@@ -85,7 +87,6 @@ struct HomeProjectPickerSheet: View {
                 path.append(.newProject)
             }
         }
-        .accessibilityIdentifier("home-project-sheet")
     }
 
     private func state(of sheet: ProjectSheet) -> PocketIonSheetState {
@@ -157,7 +158,7 @@ private struct HomeNoRepositoriesRow: View {
             HStack(spacing: PocketIonSpec.Distance.iconGap) {
                 Text(
                     isSyncing
-                        ? lang.t("Syncing repositories...", "正在同步仓库...")
+                        ? lang.t("Syncing repositories…", "正在同步仓库…")
                         : lang.t("No repositories on \(hostName)", "\(hostName) 上暂无仓库")
                 )
                 .pocketIonFont(.footnote)

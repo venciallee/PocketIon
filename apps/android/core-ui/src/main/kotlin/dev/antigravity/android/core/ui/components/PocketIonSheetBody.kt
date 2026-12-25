@@ -97,9 +97,22 @@ internal fun SheetBody(
         when (target) {
             is SheetContentState.Loading -> SheetSkeletonRows(skeleton, loadingWhat, tags)
             is SheetContentState.Content -> SheetRowsList(listState, lastRow, hasPinned, tags, content)
-            is SheetContentState.Empty -> SheetMessage(place, target.title, target.message, null, tags.empty, tags)
-            is SheetContentState.Failed ->
-                SheetMessage(place, target.title, target.message, target.onRetry, tags.failed, tags)
+            is SheetContentState.Empty -> SheetMessage(
+                place = place,
+                title = target.title,
+                message = target.message,
+                action = target.action,
+                tag = tags.empty,
+                actionTag = tags.emptyAction,
+            )
+            is SheetContentState.Failed -> SheetMessage(
+                place = place,
+                title = target.title,
+                message = target.message,
+                action = SheetAction(UeWords.retry(LocalAppLanguage.current), onClick = target.onRetry),
+                tag = tags.failed,
+                actionTag = tags.retry,
+            )
         }
     }
 }
@@ -213,7 +226,9 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
             }
         }
         val above = if (skeleton.tabs) PocketIonPopupSpec.section else NoGap
-        if (skeleton.sectionTitle) {
+        if (skeleton.titleText != null) {
+            SheetSectionTitle(skeleton.titleText, above = above)
+        } else if (skeleton.sectionTitle) {
             Box(
                 // As high as the title that comes here.
                 modifier = Modifier
@@ -234,7 +249,7 @@ private fun SheetSkeletonRows(skeleton: SheetSkeleton, what: String, tags: Sheet
                 position = PocketIonSegmentedPosition.forIndex(index, PocketIonPopupSpec.skeletonRows),
                 above = when {
                     index > 0 -> spacing.androidSegmentedRowGap
-                    skeleton.sectionTitle -> NoGap
+                    skeleton.sectionTitle || skeleton.titleText != null -> NoGap
                     else -> above
                 },
                 tag = tags.sectionBox,
@@ -255,9 +270,9 @@ private fun SheetMessage(
     place: SheetPlace,
     title: String,
     message: String?,
-    onRetry: (() -> Unit)?,
+    action: SheetAction?,
     tag: String,
-    tags: SheetTags,
+    actionTag: String,
 ) {
     Box(
         modifier = Modifier
@@ -271,9 +286,9 @@ private fun SheetMessage(
             title = title,
             subtitle = message,
             isPlain = true,
-            actionText = if (onRetry != null) UeWords.retry(LocalAppLanguage.current) else null,
-            onActionClick = onRetry,
-            actionTestTag = tags.retry,
+            actionText = action?.text,
+            onActionClick = action?.onClick,
+            actionTestTag = actionTag,
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = PocketIonPopupSpec.edge)

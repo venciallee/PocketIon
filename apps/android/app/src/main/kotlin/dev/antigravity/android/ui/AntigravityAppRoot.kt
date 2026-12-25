@@ -1348,6 +1348,7 @@ fun AntigravityAppRoot(
                             coordinator = coordinator,
                             onDismiss = { returnToSidebarDrawer() },
                             onCreated = { returnToSidebarDrawer() },
+                            createScope = scope,
                         )
                     }
 
@@ -1535,7 +1536,6 @@ fun AntigravityAppRoot(
                                     ModelAndModeSheetScreen(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
-                                        showHomeBackdrop = false,
                                         conversationCascadeId = route.cascadeId,
                                     )
                                 }
@@ -1685,10 +1685,19 @@ fun AntigravityAppRoot(
                     }
 
                     AppRoute.ModelAndMode -> {
+                        // The sheet is a route of its own, so Home behind it is drawn here.
+                        AgentsHomeScreen(
+                            coordinator = coordinator,
+                            onOpenSidebar = {},
+                            onOpenConversation = {},
+                            showGreeting = false,
+                            showNeedsApprovalBanner = false,
+                            showSearchAction = false,
+                            showHostChevron = false,
+                        )
                         ModelAndModeSheetScreen(
                             coordinator = coordinator,
                             onDismiss = { navigateTo(AppRoute.NewConversationHome) },
-                            showHomeBackdrop = true,
                             initialShowUsagePage = initialShowcaseScene == AndroidShowcaseScene.MODEL_USAGE,
                         )
                     }

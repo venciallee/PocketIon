@@ -1,16 +1,17 @@
 package dev.antigravity.android.core.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,14 +20,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import kotlinx.coroutines.flow.first
 
 /** What a sheet is for. It decides how high it opens and whether it has a handle. */
@@ -53,7 +53,15 @@ sealed interface SheetHeader {
 
 /** The one thing at the right of the header. Never "Done": a choice applies when it is tapped. */
 @Immutable
-data class SheetAction(val text: String, val enabled: Boolean = true, val onClick: () -> Unit)
+data class SheetAction(
+    val text: String,
+    val enabled: Boolean = true,
+    /** Drawn instead of [text], which is then only read aloud. */
+    val icon: ImageVector? = null,
+    /** A ring takes the place of [icon], and the button waits. */
+    val isLoading: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /** What the sheet shows under its header. The frame draws all of it except the rows. */
 sealed interface SheetContentState {
@@ -61,8 +69,9 @@ sealed interface SheetContentState {
     data object Loading : SheetContentState
     data object Content : SheetContentState
 
+    /** @param action the one way out, "Clear search" for example. */
     @Immutable
-    data class Empty(val title: String, val message: String? = null) : SheetContentState
+    data class Empty(val title: String, val message: String? = null, val action: SheetAction? = null) : SheetContentState
 
     @Immutable
     data class Failed(val title: String, val message: String?, val onRetry: () -> Unit) : SheetContentState
@@ -73,6 +82,8 @@ sealed interface SheetContentState {
 data class SheetSkeleton(
     val tabs: Boolean = false,
     val sectionTitle: Boolean = false,
+    /** The section's title when it is known before its rows are: it is shown instead of a grey bar. */
+    val titleText: String? = null,
     val showsIcon: Boolean = true,
     val showsSecondLine: Boolean = true,
     /** Read aloud as "Loading …". Without it the header's title is used. */
@@ -103,6 +114,7 @@ data class SheetTags(
     val sectionBox: String = "sheet-section-box",
     val skeleton: String = "sheet-skeleton",
     val empty: String = "sheet-empty",
+    val emptyAction: String = "btn-sheet-empty-action",
     val failed: String = "sheet-failed",
     val retry: String = "btn-sheet-retry",
     val lastRow: String = "sheet-last-row",
@@ -121,8 +133,10 @@ data class SheetTags(
  * @param isDirty something was typed: no swipe and no tap outside closes it any more. Back does, without asking.
  * @param lastRow under the rows, only with [SheetContentState.Content].
  * @param page what was opened inside: it takes the place of header, list and [pinned]. A sheet never opens a sheet.
+ *   [PocketIonSheetPage] draws one with a header like this one's.
  * @param pinned one button, or one box with a switch: a [PocketIonListRow] with [PocketIonSegmentedPosition.SINGLE]. It stays
  *   at the lower end of what is visible.
+ * @param listState when the caller has to know which rows are in sight.
  */
 @Composable
 fun PocketIonModalSheet(
@@ -138,6 +152,7 @@ fun PocketIonModalSheet(
     tags: SheetTags = SheetTags(),
     page: (@Composable () -> Unit)? = null,
     pinned: (@Composable () -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
     content: SheetListScope.() -> Unit,
 ) {
     val place = rememberSheetPlace(opensAtHalf = kind == SheetKind.List)
@@ -153,7 +168,6 @@ fun PocketIonModalSheet(
         handleTag = tags.handle,
     ) {
         val shown = rememberShownState(state)
-        val listState = rememberLazyListState()
         val isSearching = header is SheetHeader.Search && (fieldHasFocus || header.query.isNotEmpty())
         val height = rememberSheetHeight(
             place = place,
@@ -168,7 +182,7 @@ fun PocketIonModalSheet(
                 .then(height.modifier)
                 .then(if (page == null) Modifier.semantics { paneTitle = title } else Modifier),
         ) {
-            SheetPages(page = page) {
+            SheetPages(page = page, place = place, hasHandle = kind == SheetKind.List) {
                 // What is pinned stays at the bottom when there are fewer rows than room.
                 Column(modifier = height.modifier.fillMaxWidth(), verticalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f, fill = height.bodyFills)) {
@@ -277,23 +291,23 @@ private fun Modifier.standsAt(isExact: Boolean, height: () -> Int): Modifier = l
 
 /** The list, or what was opened from it. The list keeps its place while the page is open. */
 @Composable
-private fun SheetPages(page: (@Composable () -> Unit)?, list: @Composable () -> Unit) {
-    val style = LocalPocketIonStyle.current
-    val slide = with(LocalDensity.current) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }
+private fun SheetPages(
+    page: (@Composable () -> Unit)?,
+    place: SheetPlace,
+    hasHandle: Boolean,
+    list: @Composable () -> Unit,
+) {
     // The page that leaves is still drawn when the caller has already forgotten it.
     var lastPage by remember { mutableStateOf(page) }
     if (page != null) lastPage = page
-    AnimatedContent(
-        targetState = page != null,
-        transitionSpec = {
-            AntigravityMotion.Navigation.sharedAxisXTransition(
-                forward = targetState,
-                slideOffsetPx = slide,
-                reducedMotion = style.reducedMotion,
-            )
-        },
-        label = "sheet-page",
-    ) { showsPage ->
-        if (showsPage) Box(modifier = Modifier.fillMaxSize()) { lastPage?.invoke() } else list()
+    val room = remember(place, hasHandle) { SheetPageRoom(place, hasHandle) }
+    PocketIonSheetSteps(step = if (page != null) 1 else 0) { step ->
+        if (step == 1) {
+            CompositionLocalProvider(LocalSheetPageRoom provides room) {
+                Box(modifier = Modifier.fillMaxSize()) { lastPage?.invoke() }
+            }
+        } else {
+            list()
+        }
     }
 }

@@ -3,11 +3,16 @@ package dev.antigravity.android.core.ui.components
 import dev.antigravity.shared.model.SheetListState
 
 /** What the shared rule says a list shows, as the sheet draws it. Use it with [toLastRow] and the same [onRetry]. */
-fun SheetListState.toContentState(emptyTitle: String, emptyMessage: String?, onRetry: () -> Unit): SheetContentState =
+fun SheetListState.toContentState(
+    emptyTitle: String,
+    emptyMessage: String?,
+    emptyAction: SheetAction? = null,
+    onRetry: () -> Unit,
+): SheetContentState =
     when (val body = body) {
         SheetListState.Body.Loading -> SheetContentState.Loading
         SheetListState.Body.Content -> SheetContentState.Content
-        SheetListState.Body.Empty -> SheetContentState.Empty(emptyTitle, emptyMessage)
+        SheetListState.Body.Empty -> SheetContentState.Empty(emptyTitle, emptyMessage, emptyAction)
         is SheetListState.Body.Failed -> SheetContentState.Failed(body.title, body.message, onRetry)
     }
 
