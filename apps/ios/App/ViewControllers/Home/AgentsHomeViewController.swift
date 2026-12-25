@@ -557,7 +557,8 @@ public struct AgentsHomeViewController: View {
             .antigravityReadableContentWidth()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AntigravityTheme.canvasObsidian)
+        // Also behind the keyboard: its top corners are round and show what is under them.
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agents-home-screen")
         .onAppear {
@@ -6278,6 +6279,9 @@ private struct HomeComposerDockSection: View {
             }
         }
         .onChange(of: store.homeDraftText) { _, newValue in
+            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+            // above, would come back.
+            guard newValue == store.homeDraftText else { return }
             if draftSyncTask == nil && draftState.draftText != newValue {
                 draftState.draftText = newValue
             }
