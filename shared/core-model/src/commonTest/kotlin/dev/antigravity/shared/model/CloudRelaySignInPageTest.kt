@@ -187,6 +187,28 @@ class CloudRelaySignInPageTest {
     }
 
     @Test
+    fun theAddressIsThatOfThePageThatFailed() {
+        val failed = after(100L to Event.Started(relay), 200L to Event.Started(google), 900L to Event.Failed("-2"))
+        assertEquals(google, failed.address)
+        // The web view also reports that the load has ended.
+        assertEquals(google, failed.on(Event.Stopped, 910).address)
+        val again = failed.on(Event.Retry, 5_000).on(Event.Started(google), 5_000)
+        assertEquals(google, again.address)
+        assertEquals(Stage.OPENING, again.stage(5_000))
+    }
+
+    @Test
+    fun cookiesAreLookedForOnlyAtTheRelay() {
+        assertFalse(CloudRelaySignInPage.start(relay, 0).isAtRelay, "nothing has begun")
+        assertTrue(after(100L to Event.Started(relay)).isAtRelay)
+        assertFalse(after(*onGoogle).isAtRelay)
+        val back = after(*onGoogle, 20_000L to Event.Started("antigravity.dev"))
+        assertTrue(back.isAtRelay)
+        assertTrue(back.on(Event.Committed("antigravity.dev"), 20_500).isAtRelay)
+        assertFalse(back.on(Event.Failed("-2"), 20_500).isAtRelay)
+    }
+
+    @Test
     fun everythingButThePageHasACover() {
         assertEquals(listOf(Stage.PAGE), Stage.entries.filterNot { it.hasCover })
     }

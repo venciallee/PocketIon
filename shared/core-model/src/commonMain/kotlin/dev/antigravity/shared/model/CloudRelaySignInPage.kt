@@ -12,7 +12,7 @@ public data class CloudRelaySignInPage(
     public val startHost: String,
     /** The host of the page that is there, null until the first one. */
     public val pageHost: String? = null,
-    /** The host a load is on its way to. */
+    /** The host a load is on its way to, or was when it failed. */
     public val nextHost: String? = null,
     public val failure: Failure? = null,
     /** Since when the cover says it is opening. */
@@ -87,6 +87,12 @@ public data class CloudRelaySignInPage(
 
     private val isRelay: Boolean get() = isRelay(nextHost ?: pageHost)
 
+    /**
+     * On the relay's page or on the way to it. Only there [hasCookies] counts, so whoever isn't told of new cookies, as
+     * on Android, looks for them now.
+     */
+    public val isAtRelay: Boolean get() = failure == null && isRelay
+
     // From the moment a load to or from the relay begins, so its page never shines through the fade.
     private val isCovered: Boolean get() = pageHost == null || isRelay(pageHost) || isRelay(nextHost)
 
@@ -153,10 +159,10 @@ public data class CloudRelaySignInPage(
                 this
             }
 
-        Event.Stopped -> copy(nextHost = null)
+        Event.Stopped -> if (failure == null) copy(nextHost = null) else this
         is Event.Cookies -> copy(hasCookies = event.areThere, showsRelayPage = showsRelayPage && !event.areThere)
         Event.NothingToContinue -> copy(hasCookies = false, showsRelayPage = isRelay(pageHost))
-        is Event.Failed -> copy(failure = Failure(event.code?.trim()?.ifEmpty { null }), nextHost = null)
+        is Event.Failed -> copy(failure = Failure(event.code?.trim()?.ifEmpty { null }))
         Event.Retry -> fromTheBeginning(nowMs)
         Event.Reset -> start(startHost, nowMs)
     }
