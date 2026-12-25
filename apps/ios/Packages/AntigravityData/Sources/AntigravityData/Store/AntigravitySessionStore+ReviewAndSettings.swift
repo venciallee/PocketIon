@@ -2496,38 +2496,6 @@ extension AntigravitySessionStore {
         }
     }
 
-    public func consumePendingSharePayload(id: String? = nil) async -> Bool {
-        guard let payload = await SharedAppGroupBridge.shared.consumeSharePayload(id: id) else {
-            return false
-        }
-        var parts: [String] = []
-        if !payload.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append(payload.text.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        if let urlStr = payload.urlString, !urlStr.isEmpty {
-            parts.append(urlStr)
-            composerAttachments.append(
-                ComposerAttachmentChip(kind: .genericFile, label: urlStr, targetUri: urlStr)
-            )
-        }
-        if let fname = payload.fileName, !fname.isEmpty {
-            composerAttachments.append(
-                ComposerAttachmentChip(kind: .genericFile, label: fname, targetUri: "share://\(fname)")
-            )
-        }
-        let joined = parts.joined(separator: "\n")
-        if !joined.isEmpty {
-            composerDraftText = composerDraftText.isEmpty ? joined : "\(composerDraftText)\n\(joined)"
-        }
-        if activeCascadeId.isEmpty, let first = summaries.first {
-            activeCascadeId = first.cascadeId
-        }
-        if !activeCascadeId.isEmpty {
-            activeRoute = .cascadeChat(activeCascadeId)
-        }
-        return true
-    }
-
     /// Evaluates NotificationPolicy on a status transition and emits a local notification payload when eligible.
     public func evaluateNotificationTransition(
         cascadeId: String,

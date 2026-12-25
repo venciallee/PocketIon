@@ -2034,6 +2034,7 @@ extension AntigravitySessionStore {
         preferencesStore.set(nil, forKey: Self.userDisplayNameDefaultsKey)
         clearAllPendingMarkReadsOnDisconnect()
         LiveQueueSnapshotStore.clear()
+        await shareBridge.clearShares()
         _ = await projectionStore.drainOutbox()
         await projectionStore.clearCachedProjections()
         await secretStore.clearCredentials()
@@ -4982,7 +4983,8 @@ extension AntigravitySessionStore {
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil
             composerWorkflowCommand = nil
-            composerAttachments = []
+            // Pictures and files from the phone stay; mentions belong to the computer that was connected before.
+            composerAttachments = composerAttachments.filter { !($0.inlineBase64Data ?? "").isEmpty }
             if !wasAlreadyPaired {
                 hydratePersistedComposerDrafts()
             } else {

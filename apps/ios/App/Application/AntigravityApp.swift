@@ -169,6 +169,9 @@ public struct AntigravityApp: App {
                 }
                 .modifier(WatchCompanionSyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
                 .modifier(WatchHostConnectivitySyncModifier(store: store, isVerifyMode: activeVerifyCase != nil || activeShowcaseCase != nil))
+                .onChange(of: store.hasPairedBackend) { _, isPaired in
+                    if isPaired { takePendingShares() }
+                }
                 .onChange(of: scenePhase) { oldPhase, newPhase in
                     handleScenePhaseChange(from: oldPhase, to: newPhase)
                 }
@@ -274,6 +277,7 @@ public struct AntigravityApp: App {
             )
             await store.consumePendingLiveActivityActions()
         } else if let saved = await store.hydrateSavedSessionFromDisk(deferStepWarmup: true) {
+            takePendingShares()
             let launchCacheState = (!store.summaries.isEmpty || !store.hosts.isEmpty) ? "hit" : "miss"
             _ = store.launchResumeTimeline.beginSession(
                 trigger: .coldLaunch,
@@ -354,6 +358,8 @@ public struct AntigravityApp: App {
             store.isAppInForeground = true
             LiveActivityCoordinator.shared.setAppForeground(true, store: store)
             applyUIKitWindowInterfaceStyle(resolvedColorScheme)
+            // The share sheet cannot open the app itself, so what it left is picked up here.
+            if store.isInitialSessionCheckComplete { takePendingShares() }
             if case .cascadeChat(let cid) = store.activeRoute, !cid.isEmpty {
                 if store.isUnsentLocalNewConversation(cid) {
                     store.isLoadingSteps = false
@@ -414,6 +420,12 @@ public struct AntigravityApp: App {
         @unknown default:
             break
         }
+    }
+
+    @MainActor
+    private func takePendingShares() {
+        let activeStore = store
+        Task { await activeStore.consumePendingShares() }
     }
 
     @MainActor
@@ -483,10 +495,7 @@ public struct AntigravityApp: App {
             let pathId = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             switch host {
             case "share":
-                let activeStore = store
-                Task {
-                    _ = await activeStore.consumePendingSharePayload(id: pathId.isEmpty ? nil : pathId)
-                }
+                takePendingShares()
                 return
             case "cascade", "c":
                 ShortBackgroundGraceCoordinator.shared.cancel(store: store)

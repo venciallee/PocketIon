@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.chat
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -80,8 +81,8 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
@@ -90,6 +91,7 @@ import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import dev.antigravity.shared.model.localizedTitle
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -226,82 +228,38 @@ fun AddContextSheetScreen(
         }
     }
 
+    fun addFromPhone(uris: List<Uri>, preferImageKind: Boolean) {
+        scope.launch {
+            val store = coordinator.workspaceStore
+            val loaded = loadMediaAttachments(
+                context = context,
+                uris = uris,
+                existing = store.state.value.attachedComposerChips,
+                preferImageKind = preferImageKind,
+            )
+            loaded.chips.forEach(store::addComposerChip)
+            store.setComposerChips(rebalanceInlineImageChipsIfNeeded(store.state.value.attachedComposerChips))
+            if (loaded.failedNames.isNotEmpty()) {
+                coordinator.postActionFeedback(
+                    ActionFeedback.failedAttachments(id = UUID.randomUUID().toString(), names = loaded.failedNames),
+                )
+            }
+            onDismiss()
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5),
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                val existingChips = coordinator.workspaceStore.state.value.attachedComposerChips
-                val existingImageCount = existingChips.count {
-                    it.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !it.inlinePayload.isNullOrEmpty()
-                }
-                val expectedTotalImages = existingImageCount + uris.size
-                val existingLabels = existingChips.mapTo(mutableSetOf()) { it.label }
-                for (uri in uris) {
-                    val chip = runCatching {
-                        loadMediaAttachmentFromUri(
-                            context = context,
-                            uri = uri,
-                            existingLabels = existingLabels,
-                            preferImageKind = true,
-                            expectedTotalImages = expectedTotalImages,
-                        )
-                    }.getOrNull()
-                    if (chip != null) {
-                        existingLabels.add(chip.label)
-                        coordinator.workspaceStore.addComposerChip(chip)
-                    }
-                }
-                val rebalanced = rebalanceInlineImageChipsIfNeeded(
-                    coordinator.workspaceStore.state.value.attachedComposerChips,
-                )
-                coordinator.workspaceStore.setComposerChips(rebalanced)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-            }
-            onDismiss()
-        }
+        addFromPhone(uris, preferImageKind = true)
     }
 
     val deviceFilePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                val existingChips = coordinator.workspaceStore.state.value.attachedComposerChips
-                val existingImageCount = existingChips.count {
-                    it.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !it.inlinePayload.isNullOrEmpty()
-                }
-                val expectedTotalImages = existingImageCount + uris.size
-                val existingLabels = existingChips.mapTo(mutableSetOf()) { it.label }
-                for (uri in uris) {
-                    val chip = runCatching {
-                        loadMediaAttachmentFromUri(
-                            context = context,
-                            uri = uri,
-                            existingLabels = existingLabels,
-                            preferImageKind = false,
-                            expectedTotalImages = expectedTotalImages,
-                        )
-                    }.getOrNull()
-                    if (chip != null) {
-                        existingLabels.add(chip.label)
-                        coordinator.workspaceStore.addComposerChip(chip)
-                    }
-                }
-                val rebalanced = rebalanceInlineImageChipsIfNeeded(
-                    coordinator.workspaceStore.state.value.attachedComposerChips,
-                )
-                coordinator.workspaceStore.setComposerChips(rebalanced)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-            }
-            onDismiss()
-        }
+        addFromPhone(uris, preferImageKind = false)
     }
 
     val homeBackdrop: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = if (showHomeBackdrop) {
