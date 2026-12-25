@@ -555,7 +555,8 @@ public struct AgentsHomeViewController: View {
             .antigravityReadableContentWidth()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AntigravityTheme.canvasObsidian)
+        // Also behind the keyboard: its top corners are round and show what is under them.
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agents-home-screen")
         .onAppear {
@@ -3593,7 +3594,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     dismissDrawer()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s10) {
-                        AntigravityBrandVectorBadge(size: 30, cornerRadius: 8)
+                        AntigravityBrandVectorBadge(size: PocketIonSpec.Tile.sidebar, cornerRadius: 8)
 
                         Text("PocketIon")
                             .font(.system(size: 17, weight: .bold))
@@ -6257,6 +6258,9 @@ private struct HomeComposerDockSection: View {
             }
         }
         .onChange(of: store.homeDraftText) { _, newValue in
+            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+            // above, would come back.
+            guard newValue == store.homeDraftText else { return }
             if draftSyncTask == nil && draftState.draftText != newValue {
                 draftState.draftText = newValue
             }

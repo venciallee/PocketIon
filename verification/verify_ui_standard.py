@@ -36,6 +36,7 @@ ANDROID_ROOTS = ("apps/android/app/src/main", "apps/android/core-ui/src/main")
 SKIP = (
     "DesignSystem/PocketIonTokens.swift", "DesignSystem/AntigravityTheme.swift", "/ui/theme/", "/ui/motion/", "/ui/icons/",
     "AntigravityFileIcon", "MaterialFileIcon", "SyntaxHighlight", "CodeHighlight", "LiveActivity", "Widget", "Watch", "DebugScene",
+    "SharedUI/Brand/AntigravityBrandMark.swift",  # made from assets/brand/icon-spec.json by scripts/render-brand-icons.py
 )
 
 # Words and times are looked for everywhere the app speaks, widgets and the Watch too.

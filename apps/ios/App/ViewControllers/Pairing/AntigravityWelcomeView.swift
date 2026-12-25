@@ -175,7 +175,7 @@ public struct AntigravityWelcomeView: View {
                 Spacer(minLength: PocketIonSpacing.s48)
 
                 VStack(spacing: PocketIonSpacing.s20) {
-                    AntigravityBrandAppIconView(size: 88, cornerRadius: 20)
+                    AntigravityBrandVectorBadge(size: PocketIonSpec.Tile.welcome, cornerRadius: 20)
 
                     VStack(spacing: PocketIonSpacing.s10) {
                         Text("PocketIon")
