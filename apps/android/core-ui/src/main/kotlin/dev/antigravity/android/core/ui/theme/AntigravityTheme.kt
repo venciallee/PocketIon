@@ -194,7 +194,7 @@ data class AntigravityExtendedColors(
     // -------------------------------------------------------------------------
     /** The one surface for code, files, plugins, sound, diagrams and loading. No border. */
     val surfaceReply: Color = if (isDark) Color(0xFF1B1C1E) else Color(UeSpec.Palette.BUBBLE_LIGHT),
-    /** Line under a table head, the bar of a quote and the edge of a still column. [cardBorder] is the plain hairline. */
+    /** Line under a table head and the bar of a quote. [cardBorder] is the plain hairline. */
     val hairlineStrong: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.16f),
     /** Code and keys in a sentence. */
     val surfaceInlineChip: Color = if (isDark) Color.White.copy(alpha = 0.11f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.06f),
@@ -308,6 +308,9 @@ object AntigravityDesignTokens {
     val ChipCornerRadius = 8.dp
     val FabCornerRadius = 16.dp
     val FabSize = 56.dp
+
+    /** The middle of the ground behind a camera's picture, dark in both themes. It ends in `surfaceCodeBlock`. */
+    val CameraGround = Color(0xFF2A2C31)
 
     /** Centralized v2 style token tables for fast global adjustments (`v2-ds-standard`). */
     val TypographyScale: PocketIonTypographyScale = PocketIonTypographyScale()

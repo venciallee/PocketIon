@@ -284,6 +284,8 @@ fun PocketIonListRow(
     subtitleContent: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** More than one where large text must not be cut off. */
+    titleMaxLines: Int = 1,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -397,7 +399,7 @@ fun PocketIonListRow(
                     },
                 ),
                 color = titleColor,
-                maxLines = 1,
+                maxLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitleContent != null) {

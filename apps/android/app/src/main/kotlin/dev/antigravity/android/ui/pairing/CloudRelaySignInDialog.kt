@@ -88,6 +88,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import java.util.concurrent.Executors
@@ -823,7 +824,7 @@ fun RemoteControlLinkDialog(
     var linkText by rememberSaveable { mutableStateOf(initialValue) }
 
     PocketIonModalDialog(
-        title = tr("Pair via Remote Control Link", "通过远程控制链接配对"),
+        title = tr("Pair via Remote Control Link", "通过 Remote Control 链接配对"),
         onDismiss = onDismiss,
         dialogTestTag = "dialog-remote-control-link",
         icon = Icons.Rounded.QrCodeScanner,
@@ -843,19 +844,20 @@ fun RemoteControlLinkDialog(
             )
         },
         body = {
+            val whereTheLinkIs = RemoteControlPairingGuide.pasteLink(LocalAppLanguage.current)
             Text(
-                text = tr(
-                    "Paste the link from Antigravity Desktop → Remote Control (or scan its QR code with your Android Camera app to open PocketIon directly).",
-                    "粘贴来自 Antigravity Desktop → 远程控制 的链接（或使用系统相机扫描二维码直接打开 PocketIon）。",
-                ),
+                text = whereTheLinkIs,
                 style = style.typography.bodyMedium,
                 color = colors.inkSecondary,
+                modifier = Modifier.semantics {
+                    contentDescription = RemoteControlPairingGuide.spoken(whereTheLinkIs)
+                },
             )
 
             OutlinedTextField(
                 value = linkText,
                 onValueChange = { linkText = it },
-                label = { Text(tr("Remote Control URL or Pairing URI", "远程控制 URL 或配对链接")) },
+                label = { Text(tr("Link", "链接")) },
                 placeholder = { Text("https://antigravity.google.com/r/...") },
                 singleLine = true,
                 modifier = Modifier

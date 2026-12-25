@@ -37,6 +37,17 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            case .tableGroups:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .groups)
+            case .tableWide:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
+            case .tableNames:
+                initialStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                initialStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
@@ -78,6 +89,9 @@ public struct AntigravityApp: App {
         }
         if let appearanceOverride {
             initialStore.appearancePreferences.appearanceMode = appearanceOverride
+        }
+        if launchCase != nil || showcaseCase != nil, let language = DebugSceneFactory.launchLanguageOverride() {
+            initialStore.appearancePreferences.language = language
         }
         self._store = State(initialValue: initialStore)
         self._activeVerifyCase = State(initialValue: launchCase)
@@ -440,6 +454,17 @@ public struct AntigravityApp: App {
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            case .tableGroups:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .groups)
+            case .tableWide:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .wide)
+            case .tableNames:
+                showcaseStore = AntigravitySessionStore.makeTablesVerificationStore(mode: .names)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                showcaseStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
             }

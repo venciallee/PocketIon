@@ -161,15 +161,10 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
                     ),
                     showsSource: presentation.showsSource
                 )
+                .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
             case .table(let presentation):
-                MarkdownTableFullScreenView(
-                    table: MarkdownTableData(
-                        headers: presentation.headers,
-                        alignments: presentation.alignments,
-                        rows: presentation.rows
-                    ),
-                    title: presentation.title
-                )
+                MarkdownTableFullScreenView(written: presentation.written, shown: presentation.shown, title: presentation.title)
+                    .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
             case .image(let presentation):
                 FullScreenImagePreviewSheet(
                     items: presentation.items,
@@ -178,6 +173,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
                 )
             }
         }
+        .pocketIonCoverFadesUnderReduceMotion(value: fullScreenModal?.id)
         .sheet(item: $inspectedArtifactURI) { target in
             RemoteArtifactPreviewSheet(uri: target.uri, store: store)
         }

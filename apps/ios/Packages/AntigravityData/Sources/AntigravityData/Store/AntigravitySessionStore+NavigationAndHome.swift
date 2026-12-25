@@ -646,7 +646,7 @@ extension AntigravitySessionStore {
         waitingApprovalSummaries(for: scope).count
     }
 
-    /// Unified Home `Unread` summaries matching `SidebarTaskStatusHelper.classifyConversation == .unreadDone`
+    /// Unified Home `Unread` summaries matching `SidebarTaskStatusHelper.isUnreadConversation`
     /// (`isUnread`, not archived, not waiting for approval, and not running/pending/background-working).
     /// Includes both completed (`DONE`/`UNSPECIFIED`) and failed (`ERROR`/`CANCELLED`) unread turns,
     /// sorted most recently finished first. Pure in-memory O(S) projection with zero network calls.
@@ -664,15 +664,11 @@ extension AntigravitySessionStore {
                     && !summary.wasRunningWhenHostWasLost
                     && !isUnsentLocalNewConversation(summary.cascadeId)
                     && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
-                    && SidebarTaskStatusHelper.classifyConversation(
-                        status: summary.status,
-                        pendingInteractionTitle: summary.pendingInteractionTitle,
-                        isUnread: summary.isUnread,
+                    && SidebarTaskStatusHelper.isUnreadConversation(
+                        summary,
                         hasFailedSend: failedSendIds.contains(summary.cascadeId),
-                        isRetryingSend: retryingSendIds.contains(summary.cascadeId),
-                        isBackgroundWorking: summary.isBackgroundWorking,
-                        hasRunningSubagents: summary.hasRunningSubagents
-                    ) == .unreadDone
+                        isRetryingSend: retryingSendIds.contains(summary.cascadeId)
+                    )
             }
             .sorted { $0.updatedAt > $1.updatedAt }
     }

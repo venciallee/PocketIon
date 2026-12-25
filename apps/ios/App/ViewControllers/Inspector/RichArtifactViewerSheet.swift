@@ -24,6 +24,9 @@ private struct PocketIonZoomDestinationModifier<SourceID: Hashable>: ViewModifie
         if #available(iOS 18.0, *), !reduceMotion {
             content
                 .navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else if #available(iOS 27.0, *) {
+            content
+                .navigationTransition(.crossFade)
         } else {
             content
                 .opacity(reduceMotion ? (isReducedMotionVisible ? 1 : 0) : 1)
@@ -40,7 +43,31 @@ private struct PocketIonZoomDestinationModifier<SourceID: Hashable>: ViewModifie
     }
 }
 
+/// The card that a full-screen viewer grows out of, for a viewer that is presented by the screen around the card.
+public struct PocketIonZoomSource: Hashable, Sendable {
+    let id: String
+    let namespace: Namespace.ID
+}
+
+private struct PocketIonFadingCoverModifier<Value: Equatable>: ViewModifier {
+    let value: Value
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.transaction(value: value) { transaction in
+            if reduceMotion, #unavailable(iOS 27.0) { transaction.disablesAnimations = true }
+        }
+    }
+}
+
 public extension View {
+    /// Before iOS 27 a cover only slides. Under Reduce Motion it comes without that, and what is on it fades in. `value`
+    /// is what the cover is presented by.
+    func pocketIonCoverFadesUnderReduceMotion<Value: Equatable>(value: Value) -> some View {
+        modifier(PocketIonFadingCoverModifier(value: value))
+    }
+
     /// Marks an inline card or attachment chip as the source of an iOS 18+ interactive
     /// `.navigationTransition(.zoom)` full-screen preview.
     @ViewBuilder
@@ -60,12 +87,16 @@ public extension View {
     }
 
     /// Applies the shared iOS 18+ interactive zoom-out shrink transition on a full-screen viewer,
-    /// falling back to the standard 200 ms fade when Reduce Motion is enabled.
+    /// falling back to a fade when Reduce Motion is enabled: the system's from iOS 27 on, before that our own of 200 ms.
     func pocketIonZoomTransitionDestination<ID: Hashable>(
         sourceID: ID,
         in namespace: Namespace.ID
     ) -> some View {
         modifier(PocketIonZoomDestinationModifier(sourceID: sourceID, namespace: namespace))
+    }
+
+    func pocketIonZoomTransitionDestination(from source: PocketIonZoomSource) -> some View {
+        pocketIonZoomTransitionDestination(sourceID: source.id, in: source.namespace)
     }
 }
 

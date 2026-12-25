@@ -28,6 +28,15 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** A conversation in the sidebar */
+        public const val CONVERSATION: Int = 48
+    }
+
+    public object NameStart {
+        /** A name in the sidebar, under a section title */
+        public const val SECTION: Int = 28
+        /** A project in the sidebar, and a name under it */
+        public const val PROJECT: Int = 64
     }
 
     public object Corner {
@@ -89,13 +98,39 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object Scanner {
+        /** What the camera sees, how high */
+        public const val PICTURE: Int = 300
+        /** The same with text at 200 % */
+        public const val PICTURE_LEAST: Int = 200
+        /** The finder in it */
+        public const val FINDER: Int = 200
+        /** The finder’s line */
+        public const val FINDER_LINE: Int = 4
+        /** A row that says where the code is */
+        public const val STEP: Int = 48
+    }
+
+    public object Table {
+        /** Above and below a cell */
+        public const val ROW: Int = 12
+        /** Between columns */
+        public const val COLUMN: Int = 16
+        /** Above a name that stands for several rows */
+        public const val NAME_ABOVE: Int = 14
+        /** From that name to its first row */
+        public const val NAME_BELOW: Int = 2
+    }
+
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 
-    /** How many a list shows before the rest */
+    /** From here on a list or a row looks different */
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
+        /** Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes */
+        public const val LARGE_TEXT: Int = 150
     }
 
     /** 0xAARRGGBB */
@@ -437,9 +472,17 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
+    public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
+    public fun more(count: Int, language: AppLanguage): String = language.t("$count more", "还有 $count 条")
+    public fun morePinned(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more pinned conversation" else "$count more pinned conversations", "还有 $count 条已置顶对话")
+    public fun conversationsNeedYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 条等你处理")
+    public fun conversationsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 条失败")
+    public fun conversationsRunning(count: Int, language: AppLanguage): String = language.t("$count running", "$count 条运行中")
+    public fun conversationsUnread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 条未读")
     /** Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not */
     public fun couldnt(what: String, language: AppLanguage): String = language.t("Couldn’t ${what}", "无法${what}")
     /** The computer can’t be reached. what: its name. Not: Host offline */

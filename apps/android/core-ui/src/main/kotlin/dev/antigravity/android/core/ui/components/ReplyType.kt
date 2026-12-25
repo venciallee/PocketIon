@@ -31,8 +31,13 @@ internal class ReplyType(scale: PocketIonTypographyScale) {
     val barTitle = scale.titleLarge.wholeLines()
     val barSubtitle = scale.bodyMedium.wholeLines()
 
-    /** Cells of a table opened full screen. */
+    /** Heads of a table's columns, and a name that stands above several of its rows. */
+    val tableHead = note.copy(fontWeight = FontWeight.Medium)
+    val tableName = cell.copy(fontWeight = FontWeight.Medium)
+
+    /** Cells of a table opened full screen; its heads and names. */
     val wideCell = scale.bodyMedium.copy(lineHeight = 19.sp, fontFeatureSettings = "tnum").wholeLines()
+    val wideHead = wideCell.copy(fontWeight = FontWeight.Medium)
 
     /** Words that open something in place. */
     val fold = body.copy(fontWeight = FontWeight.Medium)

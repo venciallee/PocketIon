@@ -69,6 +69,7 @@ fun PocketIonPageSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
+    titleMaxLines: Int = 1,
 ) {
     val style = LocalPocketIonStyle.current
     Row(
@@ -82,7 +83,7 @@ fun PocketIonPageSectionHeader(
             text = title,
             style = style.typography.titleSmall,
             color = style.colors.inkSecondary,
-            maxLines = 1,
+            maxLines = titleMaxLines,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
@@ -98,13 +99,15 @@ fun PocketIonPageSection(
     title: String,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
+    /** More than one for a sentence that must not be cut off when text is large. */
+    titleMaxLines: Int = 1,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s8),
     ) {
-        PocketIonPageSectionHeader(title = title, trailing = trailing)
+        PocketIonPageSectionHeader(title = title, trailing = trailing, titleMaxLines = titleMaxLines)
         content()
     }
 }

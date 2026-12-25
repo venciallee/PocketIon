@@ -1,552 +1,412 @@
 import SwiftUI
 import AntigravityData
+import os
 #if canImport(PhotosUI)
 import PhotosUI
 #endif
 #if canImport(UIKit)
 import UIKit
 import AVFoundation
-import CoreImage
 #endif
 #if canImport(Vision)
 import Vision
 #endif
 
-/// Native camera + photo library + link-paste QR code scanner for pairing directly with
-/// Antigravity Desktop's official Remote Control QR (`https://antigravity.google.com/r/<id>`).
-/// Matches UE v2 Board `010_iOS_扫码配对` (`v2-ios-qr-scan.png`).
+/// Pairs with the QR code Antigravity shows on the computer (`https://antigravity.google.com/r/<id>`), from the
+/// camera, a picture or a pasted link. The rows under the camera say where the code is
+/// (`RemoteControlPairingGuide`), `PairingScan` decides what happens with what was read. UE `v2-ios-qr-scan`.
 public struct RemoteControlQRScannerSheet: View {
-    public var onScannedQR: (String) -> Void
-    public var onDismiss: () -> Void
+    /// For pictures of the page and UI tests: the simulator has no camera and always has a network.
+    struct Showcase {
+        var scan = PairingScan()
+        var hasCamera = true
+    }
+
+    private static let logger = Logger(subsystem: "com.thousandtimes.pocketion", category: "PairingScanner")
+    /// Text at 200 %. Above that the names no longer fit in a row.
+    private static let largestText: CGFloat = 2
+    /// A row has one line at 100 %, up to this many with the largest text.
+    static let linesOfLargeText = 3
+
+    private let store: AntigravitySessionStore
+    private let onScannedQR: (String) -> Void
+    private let onDismiss: () -> Void
+    private let showcase: Showcase?
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var manualLinkDraft: String = ""
-    @State private var isManualLinkExpanded: Bool = false
-    @State private var scannerErrorMessage: String? = nil
-    @State private var selectedPhotoItem: PhotosPickerItem? = nil
-    @State private var isCameraAvailable: Bool = true
-    @State private var currentDisplayZoom: CGFloat = 1.0
-    @State private var maxDisplayZoom: CGFloat = 2.0
-    @State private var hasTorch: Bool = false
-    @State private var isTorchEnabled: Bool = false
-    @State private var requestedZoomTarget: CGFloat? = nil
-    @State private var requestedZoomNonce: Int = 0
-    @State private var requestedRefocusNonce: Int = 0
+    @Environment(\.openURL) private var openURL
+    @ScaledMetric(relativeTo: .callout) private var textScale: CGFloat = 1
+    @State private var scan: PairingScan
+    @State private var isCameraAvailable: Bool
+    @State private var isLinkExpanded: Bool
+    @State private var linkDraft = ""
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var hasTorch: Bool
+    @State private var isTorchOn = false
 
     public init(
+        store: AntigravitySessionStore,
         onScannedQR: @escaping (String) -> Void,
         onDismiss: @escaping () -> Void
     ) {
-        self.onScannedQR = onScannedQR
-        self.onDismiss = onDismiss
+        self.init(store: store, showcase: nil, onScannedQR: onScannedQR, onDismiss: onDismiss)
     }
 
-    private var showsManualLinkInput: Bool {
-        isManualLinkExpanded || !isCameraAvailable
+    init(
+        store: AntigravitySessionStore,
+        showcase: Showcase?,
+        onScannedQR: @escaping (String) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        let hasCamera = showcase?.hasCamera ?? QRCameraSessionController.mayLook
+        self.store = store
+        self.showcase = showcase
+        self.onScannedQR = onScannedQR
+        self.onDismiss = onDismiss
+        _scan = State(initialValue: showcase?.scan ?? PairingScan())
+        _isCameraAvailable = State(initialValue: hasCamera)
+        _isLinkExpanded = State(initialValue: !hasCamera)
+        _hasTorch = State(initialValue: showcase != nil)
     }
 
     public var body: some View {
-        let viewfinderRadius: CGFloat = 28
-        let viewfinderShape = RoundedRectangle(cornerRadius: viewfinderRadius, style: .continuous)
-        let cameraInk = PocketIonPalette.inkDark.swiftUIColor
-
-        VStack(spacing: PocketIonSpacing.s14) {
-            // Board 010 Header: Centered "Pair via QR Code" + trailing circular 40pt glass Close button
-            PocketIonSheetHeaderBar(
-                title: lang.t("Pair via QR Code", "扫码配对"),
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
-                closeAccessibilityIdentifier: "btn-qr-close",
-                horizontalPadding: 0,
-                onClose: onDismiss
-            )
-
-            // Camera Viewfinder Card (330pt, r28, dark backdrop, monochrome brackets + scanline, bottom Torch & Photos)
-            ZStack {
-                viewfinderShape
-                    .fill(PocketIonPalette.codeDark.swiftUIColor)
-
-                #if canImport(UIKit) && canImport(AVFoundation)
-                if isCameraAvailable {
-                    QRCameraPreviewRepresentable(
-                        requestedTorchOn: isTorchEnabled,
-                        requestedZoomDisplay: requestedZoomTarget,
-                        requestedZoomNonce: requestedZoomNonce,
-                        requestedRefocusNonce: requestedRefocusNonce,
-                        onCodeDetected: { rawValue in
-                            handleScannedCandidate(rawValue)
-                        },
-                        onCameraUnavailable: { reason in
-                            isCameraAvailable = false
-                            isTorchEnabled = false
-                            hasTorch = false
-                            scannerErrorMessage = reason
-                        },
-                        onCapabilitiesUpdated: { displayZoom, maxZoom, torchAvailable, torchActive in
-                            currentDisplayZoom = displayZoom
-                            maxDisplayZoom = maxZoom
-                            hasTorch = torchAvailable
-                            if isTorchEnabled != torchActive {
-                                isTorchEnabled = torchActive
-                            }
+        VStack(spacing: 0) {
+            header
+                .padding(PocketIonSpec.Distance.edge)
+            ScrollView {
+                VStack(alignment: .leading, spacing: PocketIonSpec.Distance.section) {
+                    if isCameraAvailable {
+                        VStack(alignment: .leading, spacing: PocketIonSpec.Distance.underTitle) {
+                            picture
+                            if noticePlace == .underCamera { noticeRow }
                         }
-                    )
-                    .clipShape(viewfinderShape)
-                } else {
-                    cameraFallbackPlaceholder
-                }
-                #else
-                cameraFallbackPlaceholder
-                #endif
-
-                // Monochrome 4-Corner Viewfinder Brackets + Animated Scanline (Board 010)
-                if isCameraAvailable {
-                    ZStack {
-                        QRViewfinderCornersShape(cornerLength: 38, cornerRadius: 16)
-                            .stroke(
-                                cameraInk,
-                                style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
-                            )
-
-                        QRViewfinderScanlineView(
-                            color: cameraInk,
-                            reduceMotion: reduceMotion
-                        )
-                        .padding(.horizontal, 26)
                     }
-                    .frame(width: 200, height: 200)
-                    .allowsHitTesting(false)
-                }
-
-                // Bottom-Overlay Circular Liquid Glass Controls: Torch (Left) + Choose from Photos (Right)
-                VStack {
-                    Spacer()
-                    HStack {
-                        if isCameraAvailable {
-                            Button {
-                                guard hasTorch else { return }
-                                AntigravityHaptics.selection()
-                                isTorchEnabled.toggle()
-                            } label: {
-                                Image(systemName: isTorchEnabled ? "bolt.fill" : "bolt")
-                                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                                    .foregroundStyle(
-                                        isTorchEnabled
-                                            ? PocketIonPalette.canvasDark.swiftUIColor
-                                            : cameraInk
-                                    )
-                                    .frame(width: 40, height: 40)
-                                    .background {
-                                        if isTorchEnabled {
-                                            Circle().fill(cameraInk)
-                                        } else {
-                                            Circle()
-                                                .fill(Color.clear)
-                                                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                                        }
-                                    }
-                                    .frame(
-                                        minWidth: PocketIonMetrics.minTouchTargetPt,
-                                        minHeight: PocketIonMetrics.minTouchTargetPt,
-                                        alignment: .leading
-                                    )
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
-                            .opacity(hasTorch ? 1.0 : 0.42)
-                            .disabled(!hasTorch)
-                            .accessibilityIdentifier("btn-qr-torch-toggle")
-                            .accessibilityLabel(lang.t("Toggle flashlight", "开关手电筒"))
+                    PairingStepsSection(lang: lang)
+                    if isCameraAvailable {
+                        VStack(alignment: .leading, spacing: PocketIonSpec.Distance.underTitle) {
+                            linkCard
+                            endAccessNote
                         }
-
-                        Spacer()
-
-                        #if canImport(PhotosUI)
-                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                            QRViewfinderPhotosIconLabel(color: cameraInk)
+                    } else {
+                        linkCard
+                        VStack(alignment: .leading, spacing: PocketIonSpec.Distance.underTitle) {
+                            allowCameraCard
+                            endAccessNote
                         }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
-                        .accessibilityLabel(lang.t("Choose from Photos", "从相册选择"))
-                        .accessibilityIdentifier("btn-qr-choose-photos")
-                        .onChange(of: selectedPhotoItem) { _, newItem in
-                            guard let newItem else { return }
-                            Task {
-                                await decodeQRFromPhotoItem(newItem)
-                            }
-                        }
-                        #endif
                     }
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .padding(.bottom, PocketIonSpacing.s12)
                 }
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
+                .padding(.bottom, PocketIonSpec.Distance.edge)
             }
-            .frame(height: isCameraAvailable ? 330 : 210)
-            .clipShape(viewfinderShape)
-
-            // Left-Aligned Instruction Copy with Bold "Remote Control" (Board 010)
-            instructionText
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, PocketIonSpacing.s4)
-
-            if let scannerErrorMessage, !scannerErrorMessage.isEmpty {
-                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .padding(.top, PocketIonSpacing.s2)
-                        .accessibilityHidden(true)
-
-                    Text(scannerErrorMessage)
-                        .pocketIonFont(.footnote, maxPointSize: 15)
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.vertical, PocketIonSpacing.s10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: PocketIonSpacing.s14, style: .continuous)
-                        .fill(PocketIonAccentSlot.amber.softCarrierFill)
-                )
-            }
-
-            // Always-Visible "Paste link instead" Glass-Nested Card Row (Board 010 + Board 005 spacing)
-            PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
-                Button {
-                    AntigravityHaptics.selection()
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        isManualLinkExpanded.toggle()
-                    }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "link", slot: .neutral),
-                        title: lang.t("Paste link instead", "改为粘贴链接"),
-                        subtitle: "antigravity.google/r/…",
-                        showsChevron: !showsManualLinkInput,
-                        minHeight: PocketIonSpacing.listRowHeightSubtitle
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-qr-paste-link-toggle")
-
-                if showsManualLinkInput {
-                    PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
-
-                    VStack(spacing: PocketIonSpacing.s10) {
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            TextField(
-                                lang.t("https://antigravity.google.com/r/…", "https://antigravity.google.com/r/…"),
-                                text: $manualLinkDraft
-                            )
-                            .pocketIonFont(.mono, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.go)
-                            .onSubmit {
-                                _ = handleScannedCandidate(manualLinkDraft)
-                            }
-                            .padding(.horizontal, PocketIonSpacing.s12)
-                            .frame(minHeight: PocketIonMetrics.Button.regularHeight)
-                            .background(
-                                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-                                    .fill(AntigravityTheme.surfaceWell)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-                                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                            )
-                            .accessibilityIdentifier("input-qr-manual-link")
-
-                            #if canImport(UIKit)
-                            PocketIonCapsuleButton(
-                                lang.t("Paste", "粘贴"),
-                                role: .secondary,
-                                size: .compact,
-                                accessibilityIdentifier: "btn-qr-paste-clipboard"
-                            ) {
-                                // Only access UIPasteboard on explicit user tap (never unsolicited on appear)
-                                if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-                                   !pasted.isEmpty {
-                                    manualLinkDraft = pasted
-                                }
-                            }
-                            #endif
-                        }
-
-                        PocketIonCapsuleButton(
-                            lang.t("Connect", "连接"),
-                            role: .prominent,
-                            size: .regular,
-                            isFullWidth: true,
-                            accessibilityIdentifier: "btn-qr-manual-connect"
-                        ) {
-                            _ = handleScannedCandidate(manualLinkDraft)
-                        }
-                        .disabled(manualLinkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.vertical, PocketIonSpacing.s12)
-                    .transition(.opacity)
-                }
-            }
-
-            Spacer(minLength: PocketIonSpacing.s8)
-
-            // Bottom Security Note (honest privacy copy per Board 010)
-            Text(lang.t(
-                "Pairing links this device to your Antigravity Remote Control. You can revoke access anytime from Remote Control.",
-                "配对会将此设备连接到你的 Antigravity 远程控制。你可以随时在远程控制中撤销访问权限。"
-            ))
-            .pocketIonFont(.footnote, maxPointSize: 15)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .multilineTextAlignment(.center)
-            .lineSpacing(PocketIonSpacing.s4)
-            .padding(.horizontal, PocketIonSpacing.s4)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .padding(.horizontal, PocketIonSpacing.s14)
-        .padding(.top, PocketIonSpacing.s10)
-        .padding(.bottom, PocketIonSpacing.s16)
+        .environment(\.pocketIonLargestText, Self.largestText)
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .pocketIonModalSheetPresentation(
             preset: .largeOnly,
-            dragIndicator: .visible,
+            dragIndicator: .hidden,
             disableDuoVerticalBar: true,
             duoPlacement: .centered
         )
-    }
-
-    private var instructionText: Text {
-        if lang == .zhHans {
-            let lead = Text("在电脑上打开 Antigravity → ")
-                .font(PocketIonTypography.Style.subhead.fixedFont)
-                .foregroundColor(AntigravityTheme.textBody)
-            let emphasis = Text("远程控制")
-                .font(PocketIonTypography.Style.subheadSemibold.fixedFont)
-                .fontWeight(.bold)
-                .foregroundColor(AntigravityTheme.inkReading)
-            let tail = Text("，将相机对准配对二维码。")
-                .font(PocketIonTypography.Style.subhead.fixedFont)
-                .foregroundColor(AntigravityTheme.textBody)
-            return Text("\(lead)\(emphasis)\(tail)")
-        } else {
-            let lead = Text("On your computer, open Antigravity → ")
-                .font(PocketIonTypography.Style.subhead.fixedFont)
-                .foregroundColor(AntigravityTheme.textBody)
-            let emphasis = Text("Remote Control")
-                .font(PocketIonTypography.Style.subheadSemibold.fixedFont)
-                .fontWeight(.bold)
-                .foregroundColor(AntigravityTheme.inkReading)
-            let tail = Text(" and point the camera at its QR code.")
-                .font(PocketIonTypography.Style.subhead.fixedFont)
-                .foregroundColor(AntigravityTheme.textBody)
-            return Text("\(lead)\(emphasis)\(tail)")
+        // Nothing is paired yet, so nothing else has asked whether there is a network.
+        .onAppear { store.startNetworkPathMonitoringIfNeeded() }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task { await readPicture(newItem) }
         }
     }
 
-    private var cameraFallbackPlaceholder: some View {
-        VStack(spacing: PocketIonSpacing.s10) {
-            Image(systemName: "qrcode.viewfinder")
-                .font(.system(size: 42, weight: .light))
-                .foregroundStyle(PocketIonPalette.inkDark.swiftUIColor.opacity(0.85))
-            Text(lang.t("Camera Unavailable", "相机不可用"))
-                .pocketIonFont(.calloutSemibold, maxPointSize: 18)
-                .foregroundStyle(PocketIonPalette.inkDark.swiftUIColor)
-            Text(lang.t(
-                "Choose a QR screenshot from Photos or paste the link below.",
-                "请从相册选择二维码截图，或在下方粘贴配对链接。"
-            ))
-            .pocketIonFont(.footnote, maxPointSize: 15)
-            .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, PocketIonSpacing.s24)
-        }
-    }
-
-    @discardableResult
-    private func handleScannedCandidate(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        if RemoteHostInstance.parseRemoteControlTarget(trimmed) != nil
-            || RemoteHostInstance.isDirectLANPairingURI(trimmed) {
-            scannerErrorMessage = nil
-            AntigravityHaptics.successNotification()
-            onScannedQR(trimmed)
-            return true
-        } else {
-            let singleLine = trimmed.replacingOccurrences(of: "\n", with: " ")
-            let preview = singleLine.count <= 44 ? singleLine : "\(singleLine.prefix(41))..."
-            scannerErrorMessage = lang.t(
-                "Unrecognized QR content (\"\(preview)\"). Point at Antigravity Desktop's Remote Control QR or paste the link.",
-                "无法识别二维码内容（\"\(preview)\"）。请对准 Antigravity 桌面端的远程控制二维码或粘贴链接。"
+    private var header: some View {
+        PocketIonSheetHeaderBar(title: lang.t("Pair via QR Code", "扫码配对"), horizontalPadding: 0) {
+            PocketIonSheetNestedIconButton(
+                systemImage: "xmark",
+                diameter: PocketIonSpec.Button.bar,
+                accessibilityLabel: lang.t("Close", "关闭"),
+                accessibilityIdentifier: "btn-qr-close",
+                action: onDismiss
             )
-            return false
+        } trailing: {
+            EmptyView()
         }
     }
 
-    #if canImport(PhotosUI)
-    private func decodeQRFromPhotoItem(_ item: PhotosPickerItem) async {
-        guard let imageData = try? await item.loadTransferable(type: Data.self) else {
-            scannerErrorMessage = lang.t("Could not load selected image.", "无法加载所选图片。")
-            return
-        }
-        var payloads: [String] = []
-        #if canImport(UIKit) && canImport(CoreImage)
-        if let ciImage = CIImage(data: imageData, options: [.applyOrientationProperty: true]),
-           let detector = CIDetector(
-               ofType: CIDetectorTypeQRCode,
-               context: nil,
-               options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
-           ) {
-            let features = detector.features(in: ciImage).compactMap { $0 as? CIQRCodeFeature }
-            payloads.append(contentsOf: features.compactMap(\.messageString).filter { !$0.isEmpty })
-        }
-        #endif
-        #if canImport(Vision)
-        if payloads.isEmpty {
-            let visionPayloads = await Task.detached(priority: .userInitiated) {
-                Self.detectQRPayloadsWithVision(imageData: imageData)
-            }.value
-            payloads.append(contentsOf: visionPayloads)
-        }
-        #endif
+    // MARK: Camera
 
-        guard !payloads.isEmpty else {
-            scannerErrorMessage = lang.t("No QR code found in the selected image.", "所选图片中未检测到二维码。")
-            return
-        }
-        // Prefer the first recognized Antigravity QR if the screenshot contains multiple QR codes
-        if let matching = payloads.first(where: {
-            RemoteHostInstance.parseRemoteControlTarget($0) != nil || RemoteHostInstance.isDirectLANPairingURI($0)
-        }) {
-            _ = handleScannedCandidate(matching)
-        } else {
-            _ = handleScannedCandidate(payloads[0])
-        }
-    }
-
-    #if canImport(Vision)
-    private nonisolated static func detectQRPayloadsWithVision(imageData: Data) -> [String] {
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
-        let handler = VNImageRequestHandler(data: imageData, options: [:])
-        do {
-            try handler.perform([request])
-            let observations = request.results ?? []
-            return observations.compactMap(\.payloadStringValue).filter { !$0.isEmpty }
-        } catch {
-            return []
-        }
-    }
-    #endif
-    #endif
-}
-
-/// Circular Liquid Glass Photos icon label for `PhotosPicker` (keeps `@MainActor` isolation clean in Swift 6).
-private struct QRViewfinderPhotosIconLabel: View {
-    let color: Color
-
-    var body: some View {
-        Image(systemName: "photo.fill")
-            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-            .foregroundStyle(color)
-            .frame(width: 40, height: 40)
-            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-            .frame(
-                minWidth: PocketIonMetrics.minTouchTargetPt,
-                minHeight: PocketIonMetrics.minTouchTargetPt,
-                alignment: .trailing
+    private var picture: some View {
+        let height = RemoteControlPairingGuide.pictureHeight(textScale: textScale)
+        let shape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
+        return ZStack {
+            shape.fill(
+                RadialGradient(
+                    colors: [PocketIonPalette.cameraGround.swiftUIColor, PocketIonPalette.codeDark.swiftUIColor],
+                    center: UnitPoint(x: 0.5, y: 0.4),
+                    startRadius: 0,
+                    endRadius: height
+                )
             )
-            .contentShape(Rectangle())
+            if showcase == nil {
+                cameraPreview.accessibilityHidden(true)
+            }
+            QRFinder(
+                side: min(PocketIonSpec.Scanner.finder, height - 2 * PocketIonSpec.Distance.inset),
+                isLooking: scan.code == nil && !reduceMotion
+            )
+        }
+        .overlay(alignment: .bottom) {
+            // The picture is dark in both themes, so the glass on it is too.
+            pictureButtons.environment(\.colorScheme, .dark)
+        }
+        .frame(height: height)
+        .clipShape(shape)
     }
-}
 
-/// Subtle horizontal scanline inside the QR reticle (Board 010).
-/// Smoothly oscillates vertically when active, and stays centered static under Reduce Motion.
-private struct QRViewfinderScanlineView: View {
-    let color: Color
-    let reduceMotion: Bool
-
-    @State private var atBottom: Bool = false
-
-    var body: some View {
-        Capsule()
-            .fill(color)
-            .frame(height: 2)
-            .shadow(color: color.opacity(0.60), radius: 7, x: 0, y: 0)
-            .offset(y: reduceMotion ? 0 : (atBottom ? 58 : -58))
-            .onAppear {
-                guard !reduceMotion else { return }
-                atBottom = false
-                withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
-                    atBottom = true
+    private var cameraPreview: some View {
+        QRCameraPreviewRepresentable(
+            isLooking: scan.code == nil,
+            requestedTorchOn: isTorchOn,
+            onCodeDetected: { raw in
+                // Read already and waiting for the network, or on its way: the camera has nothing to add.
+                if scan.code == nil {
+                    take(scan.reading(raw, from: .camera, isNetworkReachable: store.isDeviceNetworkReachable), isAct: false)
+                }
+                return scan.code != nil
+            },
+            onCameraUnavailable: { reason in
+                Self.logger.notice("No camera: \(reason, privacy: .public)")
+                isCameraAvailable = false
+                isLinkExpanded = true
+                isTorchOn = false
+                hasTorch = false
+            },
+            onCapabilitiesUpdated: { torchAvailable, torchActive in
+                hasTorch = torchAvailable
+                if isTorchOn != torchActive {
+                    isTorchOn = torchActive
                 }
             }
-            .onDisappear {
-                atBottom = false
-            }
+        )
     }
-}
 
-private struct QRViewfinderCornersShape: Shape {
-    let cornerLength: CGFloat
-    let cornerRadius: CGFloat
+    private var pictureButtons: some View {
+        HStack {
+            Button {
+                AntigravityHaptics.selection()
+                isTorchOn.toggle()
+            } label: {
+                QRPictureButtonLabel(systemImage: isTorchOn ? "bolt.fill" : "bolt", isOn: isTorchOn)
+            }
+            .buttonStyle(AntigravityTactileButtonStyle())
+            .opacity(hasTorch ? 1 : 0.42)
+            .disabled(!hasTorch)
+            .accessibilityLabel(lang.t("Flashlight", "手电筒"))
+            .accessibilityValue(isTorchOn ? lang.t("On", "已打开") : lang.t("Off", "已关闭"))
+            .accessibilityIdentifier("btn-qr-torch-toggle")
 
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let len = min(cornerLength, min(rect.width, rect.height) * 0.35)
-        let r = min(cornerRadius, len * 0.75)
+            Spacer()
 
-        // Top-left corner
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY + len))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX + r, y: rect.minY),
-            control: CGPoint(x: rect.minX, y: rect.minY)
-        )
-        path.addLine(to: CGPoint(x: rect.minX + len, y: rect.minY))
+            photosPicker { QRPictureButtonLabel(systemImage: "photo.fill", isOn: false) }
+                .buttonStyle(AntigravityTactileButtonStyle())
+        }
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .padding(.bottom, PocketIonSpacing.s12)
+    }
 
-        // Top-right corner
-        path.move(to: CGPoint(x: rect.maxX - len, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.minY + r),
-            control: CGPoint(x: rect.maxX, y: rect.minY)
-        )
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + len))
+    private func photosPicker(@ViewBuilder label: () -> some View) -> some View {
+        PhotosPicker(selection: $selectedPhotoItem, matching: .images, label: label)
+            .accessibilityLabel(lang.t("Choose from Photos", "从相册选择"))
+            .accessibilityIdentifier("btn-qr-choose-photos")
+    }
 
-        // Bottom-right corner
-        path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - len))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX - r, y: rect.maxY),
-            control: CGPoint(x: rect.maxX, y: rect.maxY)
-        )
-        path.addLine(to: CGPoint(x: rect.maxX - len, y: rect.maxY))
+    // MARK: What was read
 
-        // Bottom-left corner
-        path.move(to: CGPoint(x: rect.minX + len, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: rect.maxY - r),
-            control: CGPoint(x: rect.minX, y: rect.maxY)
-        )
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - len))
+    private var noticePlace: PairingScan.NoticePlace? {
+        scan.noticePlace(hasCamera: isCameraAvailable, isLinkExpanded: isLinkExpanded)
+    }
 
-        return path
+    @ViewBuilder
+    private var noticeRow: some View {
+        if let notice = scan.notice {
+            PairingNoticeRow(notice: notice, lang: lang) {
+                take(scan.retrying(isNetworkReachable: store.isDeviceNetworkReachable), isAct: true)
+            }
+        }
+    }
+
+    private func editLink(_ text: String) {
+        guard text != linkDraft else { return }
+        linkDraft = text
+        scan = scan.editingLink()
+    }
+
+    private func connectWithLink() {
+        guard !linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        take(scan.reading(linkDraft, from: .link, isNetworkReachable: store.isDeviceNetworkReachable), isAct: true)
+    }
+
+    /// - Parameter isAct: somebody asked for it with Retry, a link or a picture. The camera sees things by itself.
+    private func take(_ next: PairingScan, isAct: Bool) {
+        let isNew = next != scan
+        scan = next
+        if let code = next.codeToPair {
+            AntigravityHaptics.successNotification()
+            onScannedQR(code)
+        } else if let notice = next.notice, isAct || isNew {
+            // Also when it is the same as before: without it a second try seems to do nothing.
+            AccessibilityNotification.Announcement(notice.text(lang)).post()
+            if isAct { AntigravityHaptics.errorNotification() }
+        }
+    }
+
+    // MARK: Link
+
+    private var linkCard: some View {
+        PocketIonSheetNestedCard {
+            Button {
+                AntigravityHaptics.selection()
+                withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                    isLinkExpanded.toggle()
+                }
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "link", slot: .neutral),
+                    title: lang.t("Paste link instead", "改为粘贴链接"),
+                    titleLineLimit: Self.linesOfLargeText,
+                    subtitle: RemoteControlPairingGuide.linkHint(lang),
+                    subtitleLineLimit: textScale > 1 ? Self.linesOfLargeText : 1,
+                    showsChevron: !isLinkExpanded
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isLinkExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已收起"))
+            .accessibilityIdentifier("btn-qr-paste-link-toggle")
+
+            if isLinkExpanded {
+                PocketIonInsetDivider(leadingInset: PocketIonSpec.Distance.inset)
+                linkInput
+                    .transition(.opacity)
+            }
+            if !isCameraAvailable {
+                PocketIonInsetDivider()
+                photosPicker { PairingPhotosRowLabel(title: lang.t("Choose from Photos", "从相册选择")) }
+                    .buttonStyle(.plain)
+            }
+            if noticePlace == .underPhotosRow {
+                noticeRow
+                    .padding(.horizontal, PocketIonSpec.Distance.inset)
+                    .padding(.bottom, PocketIonSpacing.s12)
+            }
+        }
+    }
+
+    private var linkInput: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                TextField("https://antigravity.google.com/r/…", text: Binding(get: { linkDraft }, set: editLink))
+                    .pocketIonFont(.mono, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { connectWithLink() }
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .frame(minHeight: PocketIonMetrics.Button.regularHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                            .fill(AntigravityTheme.surfaceWell)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                            .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                    )
+                    .accessibilityLabel(lang.t("Link", "链接"))
+                    .accessibilityIdentifier("input-qr-manual-link")
+
+                PocketIonCapsuleButton(
+                    lang.t("Paste", "粘贴"),
+                    role: .secondary,
+                    size: .compact,
+                    accessibilityIdentifier: "btn-qr-paste-clipboard"
+                ) {
+                    // The clipboard is only read on a tap, never when the page opens.
+                    if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !pasted.isEmpty {
+                        editLink(pasted)
+                    }
+                }
+            }
+
+            PocketIonCapsuleButton(
+                lang.t("Connect", "连接"),
+                role: .prominent,
+                size: .regular,
+                isFullWidth: true,
+                accessibilityIdentifier: "btn-qr-manual-connect"
+            ) {
+                connectWithLink()
+            }
+            .disabled(linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if noticePlace == .inLinkField { noticeRow }
+        }
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .padding(.vertical, PocketIonSpacing.s12)
+    }
+
+    // MARK: No camera
+
+    private var allowCameraCard: some View {
+        PocketIonSheetNestedCard {
+            Button {
+                guard let settings = URL(string: UIApplication.openSettingsURLString) else { return }
+                openURL(settings)
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "camera", slot: .neutral),
+                    title: RemoteControlPairingGuide.allowCamera(lang),
+                    titleLineLimit: Self.linesOfLargeText,
+                    showsChevron: true
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("btn-qr-allow-camera")
+        }
+    }
+
+    private var endAccessNote: some View {
+        PocketIonPageNote(RemoteControlPairingGuide.endAccess(lang))
+    }
+
+    // MARK: Picture from Photos
+
+    private func readPicture(_ item: PhotosPickerItem) async {
+        // Cleared so that the same picture can be picked again.
+        defer { selectedPhotoItem = nil }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
+                Self.logger.error("Photos gave no data for the picture")
+                return takePicture(codes: nil)
+            }
+            takePicture(codes: try await QRPictureReader.codes(in: data))
+        } catch {
+            Self.logger.error("Picture not read: \(error.localizedDescription, privacy: .public)")
+            takePicture(codes: nil)
+        }
+    }
+
+    private func takePicture(codes: [String]?) {
+        take(scan.reading(codes: codes, isNetworkReachable: store.isDeviceNetworkReachable), isAct: true)
     }
 }
 
 #if canImport(UIKit) && canImport(AVFoundation)
 private struct QRCameraPreviewRepresentable: UIViewControllerRepresentable {
+    let isLooking: Bool
     let requestedTorchOn: Bool
-    let requestedZoomDisplay: CGFloat?
-    let requestedZoomNonce: Int
-    let requestedRefocusNonce: Int
     let onCodeDetected: (String) -> Bool
     let onCameraUnavailable: (String) -> Void
-    let onCapabilitiesUpdated: (CGFloat, CGFloat, Bool, Bool) -> Void
+    let onCapabilitiesUpdated: (_ hasTorch: Bool, _ isTorchOn: Bool) -> Void
 
     func makeUIViewController(context: Context) -> QRCameraScannerViewController {
         let vc = QRCameraScannerViewController()
@@ -561,10 +421,7 @@ private struct QRCameraPreviewRepresentable: UIViewControllerRepresentable {
         uiViewController.onCameraUnavailable = onCameraUnavailable
         uiViewController.onCapabilitiesUpdated = onCapabilitiesUpdated
         uiViewController.applyRequestedTorch(requestedTorchOn)
-        if let requestedZoomDisplay {
-            uiViewController.applyRequestedZoom(requestedZoomDisplay, nonce: requestedZoomNonce)
-        }
-        uiViewController.applyRequestedRefocus(nonce: requestedRefocusNonce)
+        if isLooking { uiViewController.lookAgainIfStopped() }
     }
 }
 
@@ -799,10 +656,6 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
         }
     }
 
-    func triggerCenterRefocus() {
-        focusAndExpose(at: CGPoint(x: 0.5, y: 0.5))
-    }
-
     private func maybeAutoZoom(forNormalizedCodeMaxSide maxSide: CGFloat) {
         sessionQueue.async { [weak self] in
             guard let self,
@@ -917,8 +770,12 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
     /// True when the device has any video capture device. The Simulator and some Macs running
     /// the iPad app have none; asking for camera permission there only shows an alert that can
     /// never lead to a working scanner.
-    static var hasAnyVideoCaptureDevice: Bool {
-        selectOptimalBackCamera() != nil
+    static let hasAnyVideoCaptureDevice = selectOptimalBackCamera() != nil
+
+    /// There is a camera, and nobody has said no yet.
+    static var mayLook: Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        return hasAnyVideoCaptureDevice && status != .denied && status != .restricted
     }
 
     /// Prefer virtual multi-camera devices (`.builtInTripleCamera` / `.builtInDualWideCamera`)
@@ -1137,7 +994,7 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
 private final class QRCameraScannerViewController: UIViewController {
     var onCodeDetected: ((String) -> Bool)?
     var onCameraUnavailable: ((String) -> Void)?
-    var onCapabilitiesUpdated: ((CGFloat, CGFloat, Bool, Bool) -> Void)?
+    var onCapabilitiesUpdated: ((Bool, Bool) -> Void)?
 
     private let sessionController = QRCameraSessionController()
     private var previewLayer: AVCaptureVideoPreviewLayer?
@@ -1148,8 +1005,6 @@ private final class QRCameraScannerViewController: UIViewController {
     private var didEmitCode = false
     private var lastRejectedValue: String?
     private var lastRejectedAt: Date = .distantPast
-    private var lastHandledZoomNonce: Int = 0
-    private var lastHandledRefocusNonce: Int = 0
     private var pinchStartDisplayZoom: CGFloat = 1.0
 
     override func viewDidLoad() {
@@ -1182,20 +1037,12 @@ private final class QRCameraScannerViewController: UIViewController {
         sessionController.setTorchEnabled(enabled)
     }
 
-    func applyRequestedZoom(_ displayZoom: CGFloat, nonce: Int) {
-        guard nonce != lastHandledZoomNonce else { return }
-        lastHandledZoomNonce = nonce
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        sessionController.setDisplayZoom(displayZoom, animated: true)
-    }
-
-    func applyRequestedRefocus(nonce: Int) {
-        guard nonce != lastHandledRefocusNonce else { return }
-        lastHandledRefocusNonce = nonce
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        animateFocusRing(at: center)
-        sessionController.triggerCenterRefocus()
+    /// The code that was kept is gone: a picture or a link was read after it and is not one of ours.
+    func lookAgainIfStopped() {
+        guard didEmitCode else { return }
+        didEmitCode = false
+        sessionController.setDetectionPaused(false)
+        sessionController.resumeIfConfigured()
     }
 
     private func setupPreviewLayerAndGestures() {
@@ -1237,9 +1084,9 @@ private final class QRCameraScannerViewController: UIViewController {
                 self?.onCameraUnavailable?(reason)
             }
         }
-        sessionController.onCapabilitiesChanged = { [weak self] displayZoom, maxZoom, hasTorch, isTorchOn in
+        sessionController.onCapabilitiesChanged = { [weak self] _, _, hasTorch, isTorchOn in
             Task { @MainActor [weak self] in
-                self?.onCapabilitiesUpdated?(displayZoom, maxZoom, hasTorch, isTorchOn)
+                self?.onCapabilitiesUpdated?(hasTorch, isTorchOn)
             }
         }
         sessionController.onVideoDeviceConfigured = { [weak self] deviceBox in
@@ -1366,7 +1213,7 @@ private final class QRCameraScannerViewController: UIViewController {
                 if granted {
                     self?.sessionController.configureAndStart()
                 } else {
-                    self?.onCameraUnavailable?("Camera permission denied. Enable Camera in iOS Settings or scan a screenshot.")
+                    self?.onCameraUnavailable?("Camera permission denied.")
                 }
             }
         default:

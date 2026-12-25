@@ -389,6 +389,13 @@ public enum AntigravityMotion {
             )
     }
 
+    /// Something opens in its place, or closes again. Under Reduce Motion the caller only fades.
+    public static func inPlace(opens: Bool) -> Animation {
+        opens
+            ? .spring(response: PocketIonSpec.Motion.Spring.openResponse, dampingFraction: PocketIonSpec.Motion.Spring.openDamping)
+            : .spring(response: PocketIonSpec.Motion.Spring.closeResponse, dampingFraction: PocketIonSpec.Motion.Spring.closeDamping)
+    }
+
     /// Collapse height return (the `close` spring, crisp zero-overshoot close).
     public static func collapseHeight(reduceMotion: Bool = false) -> Animation {
         reduceMotion

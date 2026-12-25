@@ -273,6 +273,23 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
+    /// Read and done, the newest first: "Pinned Task 1".
+    func seedPinnedSessions(count: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        for idx in 1...max(1, count) {
+            let modified = String(format: "2026-11-10T08:%02d:00.000000000Z", max(1, 45 - idx))
+            summariesMap["cid-pinned-\(idx)"] = [
+                "summary": "Pinned Task \(idx)",
+                "stepCount": 2,
+                "status": "CASCADE_RUN_STATUS_DONE",
+                "lastModifiedTime": modified,
+                "annotations": ["pinned": true, "lastUserViewTime": "2026-11-11T08:00:00.000000Z"],
+                "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+            ]
+        }
+    }
+
     private var streamedTailByCascadeId: [String: Int] = [:]
     /// One turn that has run for 900 steps, with a to-do list. The live stream carries only the steps that were
     /// asked for, else its end, as a real Desktop does; the message that started it is far above.
@@ -2021,6 +2038,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let reviewRow = app.buttons["drawer-conv-cid-sample-review"]
         XCTAssertTrue(reviewRow.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["sidebar-section-pinned"].exists, "Nothing pinned: no title for it")
 
         performSwipeCloseDrawer(in: app)
         XCTAssertTrue(
@@ -2307,9 +2325,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(pinnedHeader.waitForExistence(timeout: 8), "Pinned section header must exist in sidebar drawer")
         XCTAssertTrue(pinnedToggle.waitForExistence(timeout: 4), "Pinned section must expose collapse/expand chevron toggle")
         XCTAssertTrue(pinnedConvRow.waitForExistence(timeout: 4), "Pinned section must default to expanded")
-        XCTAssertFalse(pinnedCollapsedBadge.exists, "Collapsed count badge must be hidden while Pinned is expanded")
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "The title keeps its number while Pinned is expanded")
 
-        // Tap chevron toggle -> collapses Pinned section and shows count badge
+        // Tap chevron toggle -> collapses Pinned section, the number stays
         pinnedToggle.tap()
         XCTAssertTrue(
             waitForNonExistence(pinnedConvRow, timeout: 4),
@@ -2317,7 +2335,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must display entry count badge"
+            "Collapsed Pinned header must keep its number"
         )
 
         // Tap chevron toggle again -> expands Pinned section back
@@ -2326,10 +2344,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             pinnedConvRow.waitForExistence(timeout: 4),
             "Tapping Pinned collapse toggle a second time must expand pinned conversation rows back"
         )
-        XCTAssertTrue(
-            waitForNonExistence(pinnedCollapsedBadge, timeout: 4),
-            "Expanding Pinned section must hide the collapsed count badge"
-        )
+        XCTAssertTrue(pinnedCollapsedBadge.exists, "Expanding Pinned must keep the number of the title")
 
         // Tap Pinned section header directly -> also collapses and expands cleanly
         pinnedHeader.tap()
@@ -2339,7 +2354,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             pinnedCollapsedBadge.waitForExistence(timeout: 4),
-            "Collapsed Pinned header must show count badge after tapping header"
+            "Collapsed Pinned header must keep its number after tapping header"
         )
 
         pinnedHeader.tap()
@@ -3935,6 +3950,169 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Rules must remain selectable even when SearchWorkspaceFiles is unsupported (input=\(String(describing: chatInput.value)))"
         )
         attachScreenshot(named: "07f_Live_Mention_Host_Unsupported_Banner")
+    }
+
+    // MARK: Pairing: each thing that can go wrong ends in its own words
+
+    private func launchPairingShowcase(_ name: String, language: String = "en") -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", name, "--ui-appearance", "light", "--ui-language", language]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+        return app
+    }
+
+    func testPairingScannerSaysWhereTheCodeIs() {
+        let app = launchPairingShowcase("pair-qr")
+        let close = app.buttons["btn-qr-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertLessThan(close.frame.midX, app.frame.midX, "Close is on the left")
+        XCTAssertTrue(app.staticTexts["On your computer, in Antigravity"].exists)
+        let steps = ["1. Settings, Environments", "2. Turn on Remote Control", "3. Scan the code next to Device name"]
+        for (index, spoken) in steps.enumerated() {
+            let row = app.descendants(matching: .any)["qr-step-\(index + 1)"].firstMatch
+            XCTAssertEqual(row.label, spoken)
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            XCTAssertTrue(app.frame.contains(row.frame), "Row \(index + 1) is on the first screen")
+        }
+        XCTAssertTrue(app.staticTexts["Turn Remote Control off there to end the access."].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["qr-notice"].exists)
+    }
+
+    func testPairingWithoutACameraPutsTheRowsFirstAndRefusesAForeignLink() {
+        let app = launchPairingShowcase("pair-qr-no-camera")
+        let row = app.descendants(matching: .any)["qr-step-1"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let link = app.buttons["btn-qr-paste-link-toggle"]
+        let photos = app.buttons["btn-qr-choose-photos"]
+        let camera = app.buttons["btn-qr-allow-camera"]
+        XCTAssertTrue(camera.label.contains("Allow the camera in Settings"))
+        XCTAssertLessThan(row.frame.maxY, link.frame.minY)
+        XCTAssertLessThan(link.frame.maxY, camera.frame.minY)
+        XCTAssertTrue(photos.exists, "A picture still works without a camera")
+        XCTAssertFalse(app.buttons["btn-qr-torch-toggle"].exists)
+
+        let input = app.textFields["input-qr-manual-link"]
+        input.tap()
+        input.typeText("https://example.com/menu\n")
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertEqual(notice.label, "This isn’t an Antigravity code")
+        XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
+        XCTAssertFalse(app.staticTexts["showcase-accepted-code"].exists)
+
+        // Folding the field in must not take the reason with it.
+        link.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(notice.exists)
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY)
+    }
+
+    func testPairingWithoutACameraShowsWhatIsWrongWithAPicture() {
+        let app = launchPairingShowcase("pair-qr-no-camera-offline")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let photos = app.buttons["btn-qr-choose-photos"]
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, photos.frame.maxY, "Under the row the picture came from")
+
+        app.buttons["btn-qr-paste-link-toggle"].tap()
+        XCTAssertTrue(app.textFields["input-qr-manual-link"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(notice.label, "No internet connection")
+        XCTAssertTrue(retry.isHittable)
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Still no network: the code stays")
+    }
+
+    func testPairingNoticeAboutALinkOutlivesItsFieldButNotItsText() {
+        let app = launchPairingShowcase("pair-qr-offline")
+        let toggle = app.buttons["btn-qr-paste-link-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        let input = app.textFields["input-qr-manual-link"]
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("https://antigravity.google.com/r/66666666-7777-8888-9999-000000000000\n")
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        let connect = app.buttons["btn-qr-manual-connect"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, connect.frame.maxY, "At the field")
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 3))
+        let firstStep = app.descendants(matching: .any)["qr-step-1"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
+        XCTAssertLessThanOrEqual(notice.frame.maxY, firstStep.frame.minY, "Under the camera")
+        XCTAssertTrue(app.buttons["btn-qr-retry"].exists)
+
+        toggle.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+        input.tap()
+        input.typeText("1")
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 3), "Another link: Retry must not connect with the old one")
+        XCTAssertFalse(app.buttons["btn-qr-retry"].exists)
+    }
+
+    /// Passes with Reduce Motion on and off, and says the opposite in each: run it both ways.
+    func testPairingFinderLineFollowsReduceMotion() {
+        let app = launchPairingShowcase("pair-qr")
+        XCTAssertTrue(app.buttons["btn-qr-close"].waitForExistence(timeout: 10))
+        let torch = app.buttons["btn-qr-torch-toggle"]
+        // The camera's picture above its buttons. The bar with the clock is not in it.
+        let area = CGRect(x: 0, y: torch.frame.minY - 200, width: app.frame.width, height: 190)
+        Thread.sleep(forTimeInterval: 2)
+        let pictures = (0..<4).map { _ in
+            Thread.sleep(forTimeInterval: 0.4)
+            return pixels(of: app.screenshot().image, in: area)
+        }
+        let isMoving = Set(pictures).count > 1
+        XCTAssertEqual(isMoving, !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private func pixels(of image: UIImage, in area: CGRect) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        let cut = UIGraphicsImageRenderer(size: area.size, format: format).image { _ in
+            image.draw(at: CGPoint(x: -area.minX, y: -area.minY))
+        }
+        return cut.pngData() ?? Data()
+    }
+
+    func testPairingWithoutANetworkKeepsTheCodeAndOffersRetry() {
+        let app = launchPairingShowcase("pair-qr-offline")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let notice = app.descendants(matching: .any)["qr-notice"].firstMatch
+        XCTAssertEqual(notice.label, "No internet connection")
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Still no network: the code stays")
+        XCTAssertEqual(notice.label, "No internet connection")
+        XCTAssertFalse(app.staticTexts["showcase-accepted-code"].exists)
+    }
+
+    func testPairingRetryConnectsOnceTheNetworkIsBack() {
+        let app = launchPairingShowcase("pair-qr-back-online")
+        let retry = app.buttons["btn-qr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        retry.tap()
+        let accepted = app.staticTexts["showcase-accepted-code"]
+        XCTAssertTrue(accepted.waitForExistence(timeout: 5))
+        XCTAssertEqual(accepted.label, "https://antigravity.google.com/r/11111111-2222-3333-4444-555555555555")
+    }
+
+    func testExpiredLinkIsSaidOnWelcome() {
+        let app = launchPairingShowcase("link-expired")
+        let badge = app.descendants(matching: .any)["badge-welcome-session-expired"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 10))
+        XCTAssertTrue(badge.isHittable)
+    }
+
+    func testWelcomeSaysWhereTheCodeIsInChinese() {
+        let app = launchPairingShowcase("connect-host", language: "zh-Hans")
+        XCTAssertTrue(
+            app.staticTexts["在电脑上打开 Antigravity, Settings, Environments，扫描那里的二维码。"].waitForExistence(timeout: 10),
+            "VoiceOver reads the names without the arrows"
+        )
     }
 
     /// Regression test: pairing via modal `.sheet` on `AntigravityWelcomeView` must defer the root
