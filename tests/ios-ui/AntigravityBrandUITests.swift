@@ -2,33 +2,26 @@ import CoreGraphics
 import XCTest
 
 /// The mark on its tile, where it stands for the app: blue and gold in its ring, on a tile that follows the appearance.
-final class AntigravityBrandUITests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        continueAfterFailure = false
-    }
+/// The launch screen is drawn by iOS before any code runs: `scripts/render-brand-icons.py --check` reads its storyboard.
+///
+/// An extension, so that `verification/ios-simulator-runner.py` can select these tests like the others of the class.
+extension AntigravityInteractiveUITests {
 
-    @MainActor
     func testWelcomeDrawsTheMarkInItsColours() throws {
         for appearance in ["dark", "light"] {
-            let app = launch(["--ui-showcase", "UE00_WELCOME", "--ui-appearance", appearance])
+            let app = launchScene(["--ui-showcase", "UE00_WELCOME"], appearance: appearance)
             let name = app.staticTexts["PocketIon"].firstMatch
             XCTAssertTrue(name.waitForExistence(timeout: 15), "Welcome must show the app's name")
             // 88 wide, in the middle above the name.
             let tile = CGRect(x: name.frame.midX - 44, y: name.frame.minY - 20 - 88, width: 88, height: 88)
             try assertMark(in: app, on: tile, isDark: appearance == "dark", what: "Welcome, \(appearance)")
-            XCTAssertFalse(
-                app.images.allElementsBoundByIndex.contains { $0.frame.intersects(tile.insetBy(dx: 20, dy: 20)) },
-                "VoiceOver passes over the tile, the name under it says it all"
-            )
             app.terminate()
         }
     }
 
-    @MainActor
     func testSidebarDrawsTheMarkInItsColours() throws {
         for appearance in ["dark", "light"] {
-            let app = launch(["--ui-verify", "UE01B_SIDEBAR_DRAWER", "--ui-appearance", appearance])
+            let app = launchScene(["--ui-verify", "UE01B_SIDEBAR_DRAWER"], appearance: appearance)
             // The tile and the name are one button that closes the sidebar.
             let head = app.buttons["btn-close-sidebar"].firstMatch
             XCTAssertTrue(head.waitForExistence(timeout: 15), "The sidebar must start with the app's tile and name")
@@ -39,41 +32,74 @@ final class AntigravityBrandUITests: XCTestCase {
         }
     }
 
-    @MainActor
-    private func launch(_ arguments: [String]) -> XCUIApplication {
+    func testHomeDrawsTheMarkInItsColours() throws {
+        for appearance in ["dark", "light"] {
+            let app = launchScene(["--ui-verify", "UE01_AGENTS_HOME"], appearance: appearance)
+            let hello = app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch
+            XCTAssertTrue(hello.waitForExistence(timeout: 15), "Home must greet")
+            // Several lists, so the small one: 40 wide, 12 to the left of the greeting, both start at the same height.
+            let tile = CGRect(x: hello.frame.minX - 12 - 40, y: hello.frame.minY, width: 40, height: 40)
+            try assertMark(in: app, on: tile, isDark: appearance == "dark", what: "Home, \(appearance)")
+            app.terminate()
+        }
+    }
+
+    func testAboutShowsTheMarkInItsColours() throws {
+        for appearance in ["dark", "light"] {
+            let app = launchScene(["--ui-verify", "settings"], appearance: appearance)
+            let about = app.buttons["row-settings-about"].firstMatch
+            XCTAssertTrue(app.buttons["row-settings-language"].waitForExistence(timeout: 15), "Settings must open")
+            scrollUntilHittable(about, in: app, maxSwipes: 8)
+            about.tap()
+            let version = app.buttons["btn-about-copy-version"].firstMatch
+            XCTAssertTrue(version.waitForExistence(timeout: 10), "About must show the app's version")
+            // The page slides in.
+            XCTAssertTrue(waitUntilCondition { abs(version.frame.midX - app.frame.midX) < 1 }, "About must come to rest")
+            let name = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'PocketIon'"))
+                .allElementsBoundByIndex.map(\.frame).last { $0.maxY <= version.frame.minY && abs($0.midX - app.frame.midX) < 1 }
+            let nameTop = try XCTUnwrap(name, "About must show the app's name over the version").minY
+            // 72 wide, in the middle above the name.
+            let tile = CGRect(x: app.frame.midX - 36, y: nameTop - 10 - 72, width: 72, height: 72)
+            try assertMark(in: app, on: tile, isDark: appearance == "dark", what: "About, \(appearance)")
+            app.terminate()
+        }
+    }
+
+    private func launchScene(_ scene: [String], appearance: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = arguments
+        app.launchArguments = scene + ["--ui-appearance", appearance]
         app.launch()
         return app
     }
 
+    /// The colours, and that VoiceOver passes over the tile: the words beside it say it all.
     /// Looks again for a few seconds: the page may still be fading in.
-    @MainActor
     private func assertMark(in app: XCUIApplication, on tile: CGRect, isDark: Bool, what: String) throws {
+        XCTAssertFalse(
+            app.images.allElementsBoundByIndex.contains { $0.frame.intersects(tile.insetBy(dx: 4, dy: 4)) },
+            "\(what): VoiceOver must pass over the tile"
+        )
         let deadline = Date().addingTimeInterval(8)
-        var share = Share()
+        var share = MarkColours()
         repeat {
             let picture = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-            share = try Self.share(of: picture, in: tile, scale: CGFloat(picture.width) / app.frame.width)
+            share = try Self.markColours(of: picture, in: tile, scale: CGFloat(picture.width) / app.frame.width)
             if share.blue > 0.03, share.gold > 0.006, isDark ? share.white < 0.1 : share.white > 0.3 { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         } while Date() < deadline
 
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = what
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachScreenshot(named: what)
         XCTFail("\(what): the ring must be blue and gold, on a \(isDark ? "dark" : "white") tile, was \(share)")
     }
 
     /// How much of a part of the screen has the ring's blue, its gold, and white, from 0 to 1.
-    private struct Share {
+    private struct MarkColours {
         var blue = 0.0
         var gold = 0.0
         var white = 0.0
     }
 
-    private static func share(of image: CGImage, in frame: CGRect, scale: CGFloat) throws -> Share {
+    private static func markColours(of image: CGImage, in frame: CGRect, scale: CGFloat) throws -> MarkColours {
         let part = frame.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
         let crop = try XCTUnwrap(image.cropping(to: part), "The tile must be on the screen")
         let width = crop.width, height = crop.height
@@ -101,6 +127,6 @@ final class AntigravityBrandUITests: XCTestCase {
             if min(r, g, b) > 250 { white += 1 }
         }
         let all = Double(width * height)
-        return Share(blue: Double(blue) / all, gold: Double(gold) / all, white: Double(white) / all)
+        return MarkColours(blue: Double(blue) / all, gold: Double(gold) / all, white: Double(white) / all)
     }
 }
