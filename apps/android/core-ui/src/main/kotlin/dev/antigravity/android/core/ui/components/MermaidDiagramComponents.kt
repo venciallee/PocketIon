@@ -709,23 +709,18 @@ private fun MermaidFullScreenDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("mermaid-fullscreen-dialog"),
-            color = canvasColor,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-            ) {
-                ReplyFullScreenBar(
-                    title = tr("Diagram", "图表"),
-                    subtitle = kindLabel,
-                    onClose = onDismiss,
-                    closeTag = "mermaid-fullscreen-close",
-                ) {
+        PocketIonFullScreenZoomContainer(
+            transitionKey = source.hashCode(),
+            onDismiss = onDismiss,
+        ) { dismissWithTransition ->
+            PocketIonDocumentViewerFrame(
+                title = tr("Diagram", "图表"),
+                subtitle = kindLabel,
+                onDismiss = dismissWithTransition,
+                containerColor = canvasColor,
+                containerTestTag = "mermaid-fullscreen-dialog",
+                closeTestTag = "mermaid-fullscreen-close",
+                topBarActions = {
                     if (renderError == null) {
                         PocketIonTextActionButton(
                             text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
@@ -768,12 +763,12 @@ private fun MermaidFullScreenDialog(
                             modifier = Modifier.testTag("mermaid-fullscreen-share"),
                         )
                     }
-                }
-
+                },
+            ) { innerPadding ->
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxSize()
+                        .padding(innerPadding)
                         .background(canvasColor),
                 ) {
                     // Subtle 18dp canvas dot grid (Board 080)
