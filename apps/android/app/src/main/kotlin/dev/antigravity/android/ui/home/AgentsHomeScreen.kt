@@ -173,6 +173,7 @@ import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndica
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
@@ -4525,19 +4526,7 @@ fun AgentsSidebarDrawerContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
-            Surface(
-                modifier = Modifier.size(DrawerBrandTileSize),
-                shape = RoundedCornerShape(radii.chip),
-                color = if (colors.isDark) colors.canvasObsidian else colors.surfaceElevated,
-                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    PocketIonBrandMark(
-                        size = spacing.s24,
-                        tint = colors.inkReading,
-                    )
-                }
-            }
+            PocketIonBrandTile(size = UeSpec.Tile.SIDEBAR.dp, cornerRadius = radii.chip)
             Text(
                 text = "PocketIon",
                 style = style.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
@@ -5550,7 +5539,6 @@ private object SidebarDrawerProjectionCache {
     }
 }
 
-private val DrawerBrandTileSize = 30.dp
 private val DrawerSectionRowHeight = 40.dp
 private val DrawerFooterHeight = 64.dp
 

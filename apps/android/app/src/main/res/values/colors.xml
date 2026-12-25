@@ -2,5 +2,6 @@
 <resources>
     <color name="launch_background">#F4F5F7</color>
     <color name="launch_icon_background">#FFFFFF</color>
-    <color name="launch_icon_mark">#0C0D10</color>
+    <color name="launch_wordmark_name">#0C0D10</color>
+    <color name="launch_wordmark_line">#55585F</color>
 </resources>

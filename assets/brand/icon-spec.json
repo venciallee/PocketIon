@@ -10,7 +10,14 @@
     "statusDot": {
       "cx": 17.05,
       "cy": 5.54,
-      "r": 2.1
+      "r": 1.9
+    },
+    "ring": {
+      "from": [6.2, 17.8],
+      "to": [17.8, 6.2],
+      "offsets": [0, 0.35, 0.66, 0.76, 1],
+      "light": ["#1746C4", "#255CE6", "#6A9DFF", "#F6CF73", "#E8A81E"],
+      "dark": ["#3F6FF5", "#6F9DFF", "#C3D6FF", "#FBE7B4", "#F7C750"]
     },
     "strokeWidthDefault": 2.2,
     "strokeWidthWatch": 2.3,
@@ -25,7 +32,8 @@
     "darkPngOverride": "app-icon-dark.png",
     "watchSvgOverride": "app-icon-watch.svg",
     "watchPngOverride": "app-icon-watch.png",
-    "monochromeSvg": "app-icon-monochrome.svg"
+    "monochromeSvg": "app-icon-monochrome.svg",
+    "launchWordmarkSvg": "launch-wordmark.svg"
   },
   "canvas": {
     "default": {
@@ -92,6 +100,10 @@
     "launchBackground": {
       "light": "#F4F5F7",
       "dark": "#08090A"
+    },
+    "launchWordmark": {
+      "light": { "name": "#0C0D10", "line": "#55585F" },
+      "dark": { "name": "#F4F5F6", "line": "#8B8D93" }
     },
     "androidAdaptiveSafeScale": 0.7031,
     "androidForegroundHaloOuterColor": "#000000",

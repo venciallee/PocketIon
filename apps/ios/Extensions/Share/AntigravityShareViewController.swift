@@ -148,10 +148,7 @@ public struct AntigravityShareSheetView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: PocketIonSpacing.s8, style: .continuous)
                         .fill(colorScheme == .dark ? PocketIonPalette.inkLight.swiftUIColor : PocketIonPalette.cardLight.swiftUIColor)
-                    AntigravityBrandMonochromeMark(
-                        tint: colorScheme == .dark ? PocketIonPalette.inkDark.swiftUIColor : PocketIonPalette.inkLight.swiftUIColor,
-                        size: 18
-                    )
+                    AntigravityBrandMark(size: 18)
                 }
                 .frame(width: 28, height: 28)
                 .overlay(
