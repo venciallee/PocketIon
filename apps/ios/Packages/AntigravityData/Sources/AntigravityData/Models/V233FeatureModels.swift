@@ -1197,6 +1197,8 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
     public var hooks: [LifecycleHookItem]
     public var loadedTokensLabel: String
     public var supportsPluginToggle: Bool
+    /// The skills could not be loaded; `skills` holds what was known before, or nothing. Not saved.
+    public var hasSkillFailure = false
 
     public var isEmpty: Bool {
         skills.isEmpty
@@ -1215,7 +1217,8 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
         plugins: [PluginCatalogItem] = [],
         hooks: [LifecycleHookItem] = [],
         loadedTokensLabel: String = "",
-        supportsPluginToggle: Bool = false
+        supportsPluginToggle: Bool = false,
+        hasSkillFailure: Bool = false
     ) {
         self.skills = skills
         self.rules = rules
@@ -1225,6 +1228,7 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
         self.hooks = hooks
         self.loadedTokensLabel = loadedTokensLabel
         self.supportsPluginToggle = supportsPluginToggle
+        self.hasSkillFailure = hasSkillFailure
     }
 
     private enum CodingKeys: String, CodingKey {

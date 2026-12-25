@@ -17,6 +17,9 @@ public struct PendingMessageRecord: Sendable, Equatable {
     public var sendSequence: Int64 { identity.sendSequence }
     public var localDisplayId: String { identity.localDisplayId }
 
+    /// The send did not succeed, so only finding this very message on the host proves that it arrived.
+    internal var isUndelivered: Bool { deliveryState == .failed || deliveryState == .unknownPendingReconciliation }
+
     public init(
         identity: MessageIdentity,
         baselineMaxStepIndex: Int,
@@ -315,7 +318,8 @@ public enum MessageEchoReconciler {
         var remainingPending: [PendingMessageRecord] = []
         var duplicateCandidates = 0
 
-        for turn in validPending {
+        // A delivered message claims its step first: a lost one may have the same text.
+        for turn in validPending.filter({ !$0.isUndelivered }) + validPending.filter(\.isUndelivered) {
             if let existingMapping = updatedMappings[turn.clientMessageId] {
                 if let mappedStep = serverStepsByIndex[existingMapping.serverStepIndex],
                    mappedStep.type == .userInput {
@@ -447,7 +451,9 @@ public enum MessageEchoReconciler {
 
         // 5. Append strictly unconfirmed pending turns with stable localDisplayId and isOptimisticLocal = true.
         let confirmedClientIds = Set(enrichedServerSteps.compactMap(\.clientMessageId))
-        let finalPending = remainingPending.filter { !confirmedClientIds.contains($0.clientMessageId) }
+        let finalPending = remainingPending
+            .filter { !confirmedClientIds.contains($0.clientMessageId) }
+            .sorted { $0.sendSequence < $1.sendSequence }
         guard !finalPending.isEmpty else {
             return ReconcileResult(
                 confirmedServerSteps: enrichedServerSteps,
@@ -519,7 +525,11 @@ public enum MessageEchoReconciler {
         allServerSteps: [CascadeStep],
         claimedServerIndices: Set<Int>
     ) -> MatchOutcome? {
-        let unclaimedUsers = serverUserSteps.filter { !claimedServerIndices.contains($0.stepIndex) }
+        let unclaimedUsers = serverUserSteps.filter { remote in
+            let id = remote.clientMessageId ?? ""
+            return !claimedServerIndices.contains(remote.stepIndex)
+                && (!turn.isUndelivered || id.isEmpty || id == turn.clientMessageId)
+        }
         let isSteer = turn.step.deliveryStrategy.isSteer
 
         // P0: Exact clientMessageId echo.
@@ -573,7 +583,7 @@ public enum MessageEchoReconciler {
         }
 
         // P3C: Truncated tail slice strictly past baseline with renderable/error progress (non-steer only).
-        if !isSteer && turn.baselineMaxStepIndex >= 0, let firstRemote = allServerSteps.first {
+        if !isSteer && !turn.isUndelivered && turn.baselineMaxStepIndex >= 0, let firstRemote = allServerSteps.first {
             let remoteStartsAfterBaseline = firstRemote.stepIndex > turn.baselineMaxStepIndex + 1
             if remoteStartsAfterBaseline
                 && allServerSteps.contains(where: { $0.stepIndex > turn.baselineMaxStepIndex && ($0.hasRenderableChatContent || $0.isErrorMessageStep) }) {

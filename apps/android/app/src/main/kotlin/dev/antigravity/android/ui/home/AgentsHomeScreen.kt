@@ -775,10 +775,11 @@ fun AgentsHomeScreen(
     ) {
         val wsUris = selectedProject?.workspaceUri?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
         val hostOverride = selectedProject?.originInstanceUuid
-        if (isHomeSlashPopupOpen &&
+        if (isHomeSlashPopupOpen && !isSelectedProjectCloud && !connectionState.isConnected) {
+            coordinator.showSavedSlashCommands(workspaceUris = wsUris, instanceUuidOverride = hostOverride)
+        } else if (isHomeSlashPopupOpen &&
             !coordinator.isVerificationMode &&
             !isSelectedProjectCloud &&
-            connectionState.isConnected &&
             coordinator.needsSlashCommandsRefresh(
                 workspaceUris = wsUris,
                 instanceUuidOverride = hostOverride,
@@ -1035,7 +1036,7 @@ fun AgentsHomeScreen(
         targetIds.forEach { failedApprovalReasons.remove(it) }
         val isZh = lang == AppLanguage.ZH_HANS
 
-        scope.launch {
+        effectiveSendScope.launch {
             var approvedCount = 0
             var failedCount = 0
             coordinator.resolveBatchApprovals(

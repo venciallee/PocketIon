@@ -64,6 +64,7 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
     nonisolated let supportsNativeDurableOutbox: Bool
 
     private(set) var sendCalls: [(cascadeId: String, message: String, clientMessageId: String?)] = []
+    private(set) var stepReadCount = 0
     private var forcedRemoteSteps: [CascadeStep]
     private var shouldFailSyncSteps: Bool = false
     private var scriptedOutcomes: [KmpSendMessageResult]
@@ -173,6 +174,7 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
     }
 
     func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] {
+        stepReadCount += 1
         if shouldFailSyncSteps {
             throw AntigravityRPCError.httpError(statusCode: 504, body: "GetCascadeTrajectorySteps timed out")
         }
@@ -448,6 +450,154 @@ final class DuplicateSendPreventionTests: XCTestCase {
         XCTAssertEqual(calls.count, 2)
         XCTAssertEqual(calls[0].clientMessageId, firstClientId)
         XCTAssertEqual(calls[1].clientMessageId, firstClientId, "Manual retry must reuse the exact original clientMessageId")
+    }
+
+    /// The shared store found the message on the host while checking before the retry, so nothing was sent.
+    @MainActor
+    func testRetryOfMessageFoundOnHostLoadsNothing() async throws {
+        let cid = "demo-live-cid"
+        let engine = DedupeTestKmpEngineDouble(
+            scriptedOutcomes: [
+                KmpSendMessageResult(
+                    resolvedCascadeId: cid,
+                    dispatchedLive: false,
+                    queuedInOutbox: false,
+                    errorMessage: "SendUserCascadeMessage timed out",
+                    deliveryOutcomeUnknown: true
+                ),
+                KmpSendMessageResult(
+                    resolvedCascadeId: cid,
+                    dispatchedLive: true,
+                    queuedInOutbox: false,
+                    endedByDeliveryCheck: true
+                )
+            ]
+        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("retry-found-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+        store.activeCascadeId = cid
+        store.composerDraftText = "Run the tests"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        for _ in 0..<200 where !store.hasFailedSend(for: cid) || store.hasInFlightSend(for: cid) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(store.hasFailedSend(for: cid))
+        let readsBefore = await engine.stepReadCount
+
+        store.retryLastFailedSend(for: cid)
+        for _ in 0..<200 {
+            let sendCount = await engine.sendCalls.count
+            if sendCount == 2, !store.hasInFlightSend(for: cid) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        let readsAfter = await engine.stepReadCount
+        XCTAssertEqual(readsAfter, readsBefore, "nothing was sent, so there is no answer to load")
+        XCTAssertFalse(store.hasFailedSend(for: cid))
+        XCTAssertFalse(store.hasPendingOptimisticUserTurn(for: cid))
+        XCTAssertNil(store.optimisticActiveUntilByCascadeId[cid])
+        XCTAssertFalse((store.stepsByCascadeId[cid] ?? []).contains(where: \.isOptimisticLocal))
+        XCTAssertNotEqual(store.summaries.first(where: { $0.cascadeId == cid })?.status, .inProgress)
+    }
+
+    /// The check before the retry could not tell. Where the message was first sent must not get lost.
+    @MainActor
+    func testRetryThatStaysUnconfirmedIsStillFoundAtItsOldPlace() async throws {
+        let cid = "demo-live-cid"
+        let unconfirmed = KmpSendMessageResult(
+            resolvedCascadeId: cid,
+            dispatchedLive: false,
+            queuedInOutbox: false,
+            errorMessage: "SendUserCascadeMessage timed out",
+            deliveryOutcomeUnknown: true
+        )
+        let stillUnconfirmed = KmpSendMessageResult(
+            resolvedCascadeId: cid,
+            dispatchedLive: false,
+            queuedInOutbox: false,
+            errorMessage: "Waiting to verify delivery on server before retrying",
+            deliveryOutcomeUnknown: true,
+            endedByDeliveryCheck: true
+        )
+        let engine = DedupeTestKmpEngineDouble(scriptedOutcomes: [unconfirmed, stillUnconfirmed])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("retry-unclear-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+        func work(_ index: Int) -> CascadeStep {
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: index,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Working on step \(index)")
+            )
+        }
+        func receive(_ steps: [CascadeStep]) {
+            store.applyKmpLiveChatUpdate(
+                KmpLiveChatUpdate(cascadeId: cid, steps: steps, totalLength: 10, isSnapshotComplete: true)
+            )
+        }
+        func settle() async throws {
+            for _ in 0..<200 where !store.hasFailedSend(for: cid) || store.hasInFlightSend(for: cid) {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = (0...4).map(work)
+        store.composerDraftText = "Run the tests"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        try await settle()
+        XCTAssertTrue(store.hasFailedSend(for: cid))
+        XCTAssertFalse(store.isAwaitingUserTurn(for: cid), "a kept failure must not keep the conversation loading")
+        receive((6...9).map(work))
+        XCTAssertTrue(store.hasFailedSend(for: cid), "later steps are no answer")
+        XCTAssertEqual((store.stepsByCascadeId[cid] ?? []).compactMap(\.userInput).filter { !$0.isEmpty }, ["Run the tests"])
+
+        store.retryLastFailedSend(for: cid)
+        try await settle()
+        let sendCount = await engine.sendCalls.count
+        XCTAssertEqual(sendCount, 2)
+        XCTAssertTrue(store.hasFailedSend(for: cid))
+        XCTAssertFalse(store.isAwaitingUserTurn(for: cid))
+        XCTAssertEqual(store.lastFailedSendByCascadeId[cid]?.earliestStepIndex, 5)
+
+        let message = CascadeStep(cascadeId: cid, stepIndex: 5, type: .userInput, status: .done, userInput: "Run the tests")
+        receive((0...4).map(work) + [message] + (6...9).map(work))
+
+        XCTAssertFalse(store.hasFailedSend(for: cid))
+        XCTAssertEqual((store.stepsByCascadeId[cid] ?? []).compactMap(\.userInput).filter { !$0.isEmpty }, ["Run the tests"])
     }
 
     @MainActor

@@ -262,10 +262,14 @@ public final class LiveActivityCoordinator {
             return
         }
 
-        coalescedSyncTask?.cancel()
+        // The pending update reads the latest state when it runs. Restarting its timer on every change would
+        // postpone the Dynamic Island for as long as a busy task keeps reporting progress.
+        guard coalescedSyncTask == nil else { return }
         coalescedSyncTask = Task { @MainActor [weak self, weak store] in
             try? await Task.sleep(for: .milliseconds(250))
-            guard let self, let store, !Task.isCancelled, !self.isAppInForeground else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.coalescedSyncTask = nil
+            guard let store, !self.isAppInForeground else { return }
             self.performBackgroundSyncNow(with: store)
         }
     }
@@ -278,7 +282,8 @@ public final class LiveActivityCoordinator {
         #if canImport(BackgroundTasks) && os(iOS)
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: LiveQueueActivityPolicy.bgRefreshTaskIdentifier,
-            using: nil
+            // This closure belongs to the main actor: on the system's own queue (`nil`) Swift stops the app.
+            using: .main
         ) { task in
             guard let refreshTask = task as? BGAppRefreshTask else {
                 task.setTaskCompleted(success: false)

@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -830,6 +831,7 @@ public class ReadRequestCoordinator(
         var effectivePriority: ReadRequestPriority,
         val onPriorityPromoted: ((ReadRequestPriority) -> Unit)?,
         val resultDeferred: CompletableDeferred<List<Any?>> = CompletableDeferred(),
+        val transferWatch: TransferWatch = TransferWatch(),
     ) {
         var activeWaiterCount: Int = 1
         var invalidated: Boolean = false
@@ -1577,7 +1579,7 @@ public class ReadRequestCoordinator(
         stepIndexOf: (T) -> Int,
         fetchDelta: suspend (StepInterval, ReadRequestPriority) -> List<T>,
     ) {
-        val inherited = inheritedReadContext()
+        val inherited = inheritedReadContext() + task.transferWatch
         val job = coordinatorScope.launch(context = inherited, start = CoroutineStart.LAZY) {
             try {
                 val fetched = fetchDelta(task.interval, task.effectivePriority)
@@ -1710,6 +1712,8 @@ public class ReadRequestCoordinator(
         method: String,
     ): List<List<T>> {
         var departed = false
+        // The shared task downloads in its own context. Without this its readers would see a stuck transfer.
+        currentCoroutineContext()[TransferWatch]?.let { watch -> tasks.forEach { watch.follow(it.transferWatch) } }
         try {
             val rawLists: List<List<Any?>> = if (waiterDeadlineMs != null) {
                 val res = withTimeoutOrNull(waiterDeadlineMs.coerceAtLeast(1L)) {

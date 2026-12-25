@@ -511,9 +511,23 @@ fun ProjectRulesAndSkillsScreen(
                     when (selectedTabIndex) {
                         0 -> {
                             val visibleSkills = if (coordinator.isVerificationMode) catalog.skills.take(4) else catalog.skills
-                            if (visibleSkills.isEmpty()) {
-                                TabEmptyHint(tr("No plugin skills reported for this project.", "当前项目暂无插件技能。"))
-                            } else {
+                            if (catalog.hasSkillFailure && !settingsState.isRefreshingCustomizations) {
+                                TabEmptyHint(
+                                    tr(
+                                        "Couldn't get the latest skills. Refresh to try again.",
+                                        "没能获取最新技能，请刷新重试。",
+                                    ),
+                                )
+                            } else if (visibleSkills.isEmpty()) {
+                                TabEmptyHint(
+                                    if (settingsState.isRefreshingCustomizations) {
+                                        tr("Loading skills…", "正在加载技能…")
+                                    } else {
+                                        tr("No plugin skills reported for this project.", "当前项目暂无插件技能。")
+                                    },
+                                )
+                            }
+                            if (visibleSkills.isNotEmpty()) {
                                 PocketIonSegmentedGroup {
                                     visibleSkills.forEachIndexed { idx, skill ->
                                         val isPluginSkill = skill.scope.equals("Plugin", ignoreCase = true)

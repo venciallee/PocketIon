@@ -60,7 +60,9 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val VERIFY_PLAN_PREVIEW_MARKDOWN = """### Goal
@@ -89,6 +91,8 @@ fun ImplementationPlanReviewScreen(
     onBack: () -> Unit,
     onProceed: () -> Unit = onBack,
     modifier: Modifier = Modifier,
+    /** Outlives this screen, so leaving it does not cancel an approval that is being sent. */
+    sendScope: CoroutineScope? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -133,7 +137,10 @@ fun ImplementationPlanReviewScreen(
     }
 
     var isLoadingPlan by remember(activeCascadeId) { mutableStateOf(false) }
-    var isApproving by remember(activeCascadeId) { mutableStateOf(false) }
+    var isApprovingHere by remember(activeCascadeId) { mutableStateOf(false) }
+    // The approval outlives this screen, so coming back must not offer to send it a second time.
+    val isApproving = isApprovingHere || chatState.hasInFlightSend(activeCascadeId) ||
+        (waitingStep != null && chatState.isSubmittingApproval(activeCascadeId, waitingStep))
     var approvalError by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var copiedNotice by remember(activeCascadeId) { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -352,8 +359,8 @@ fun ImplementationPlanReviewScreen(
                                 onProceed()
                                 return@PocketIonPrimaryButton
                             }
-                            isApproving = true
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            isApprovingHere = true
+                            (sendScope ?: scope).launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
                                     coordinator.notifyUserTaskDispatched()
                                     val targetWaiting = waitingStep
@@ -383,14 +390,15 @@ fun ImplementationPlanReviewScreen(
                                         )
                                     }
                                     coordinator.reviewStore.proceedPlan()
-                                    onProceed()
+                                    // The user may have left already; do not navigate away from where they are now.
+                                    if (scope.isActive) onProceed()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
                                     approvalError = t.message?.takeIf { it.isNotBlank() }
                                         ?: lang.t("Failed to approve plan. Please try again.", "批准计划失败，请重试。")
                                 } finally {
-                                    isApproving = false
+                                    isApprovingHere = false
                                 }
                             }
                         },

@@ -60,6 +60,9 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSHumanReadableCopyright: "© 2026 PocketIon Contributors. Original app icon & client code. Independent third-party companion for Antigravity; Google and Antigravity are trademarks of Google LLC."
+        # Without this, iPhone caps the app's own animations at 60 frames per second on 120 Hz screens, so the
+        # composer visibly lags behind the system keyboard.
+        CADisableMinimumFrameDurationOnPhone: true
         UILaunchStoryboardName: LaunchScreen
         UIStatusBarStyle: UIStatusBarStyleDefault
         UISupportedInterfaceOrientations:

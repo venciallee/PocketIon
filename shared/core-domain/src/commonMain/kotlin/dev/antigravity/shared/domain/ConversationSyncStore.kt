@@ -33,6 +33,7 @@ import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.SchedulerTaskIntent
 import dev.antigravity.shared.protocol.WorkspaceProbeSource
 import dev.antigravity.shared.protocol.currentTimeMillis
+import dev.antigravity.shared.protocol.TransportConnectionDeadException
 import dev.antigravity.shared.protocol.withNetworkOperationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -816,6 +817,7 @@ public class ConversationSyncStore(
                                 var firstFrameAtMs = 0L
                                 var lastFrameAtMs = streamOpenedAtMs
                                 var recycledByWatchdog = false
+                                var isConnectionReplaced = false
                                 var firstFrameTimedOut = false
                                 var collectorFailure: Throwable? = null
                                 hostSyncHealthTracker?.recordStreamConnected(healthHostId)
@@ -952,6 +954,8 @@ public class ConversationSyncStore(
                                                 }
                                             } catch (ce: CancellationException) {
                                                 if (!recycledByWatchdog && !firstFrameTimedOut) throw ce
+                                            } catch (_: TransportConnectionDeadException) {
+                                                isConnectionReplaced = true
                                             } catch (err: Throwable) {
                                                 collectorFailure = err
                                             }
@@ -1083,10 +1087,15 @@ public class ConversationSyncStore(
                                     }
                                     collectorFailure?.let { throw it }
                                     if (!isActive) break
-                                    if (recycledByWatchdog) {
+                                    if (recycledByWatchdog || isConnectionReplaced) {
                                         needsReconnectCatchUp = true
-                                        client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
-                                        hostSyncHealthTracker?.recordStreamDisconnected(healthHostId, reason = "watchdog-recycle")
+                                        if (!isConnectionReplaced) {
+                                            client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
+                                        }
+                                        hostSyncHealthTracker?.recordStreamDisconnected(
+                                            healthHostId,
+                                            reason = if (isConnectionReplaced) "connection-replaced" else "watchdog-recycle",
+                                        )
                                         approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-watchdog-recycle")
                                         val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
@@ -1144,7 +1153,9 @@ public class ConversationSyncStore(
                                             summaryStreamSingleRebuildCount += 1
                                         }
                                     }
-                                    delay(cleanEofDelayMs)
+                                    // The relay ends long streams normally. Reopen soon, or updates arrive seconds late.
+                                    val didLiveLong = receivedFrame && clockMsProvider() - streamOpenedAtMs >= LONG_LIVED_STREAM_MS
+                                    delay(if (didLiveLong) minOf(cleanEofDelayMs, LONG_LIVED_STREAM_REOPEN_DELAY_MS) else cleanEofDelayMs)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Throwable) {
@@ -4331,6 +4342,10 @@ public class ConversationSyncStore(
         public const val STALE_SYNC_RUNNING_COPY_ZH: String = "上次同步时任务正在运行"
 
         private const val MAX_SENT_CONVERSATION_RUNTIMES: Int = 64
+
+        /** A summary stream open for this long was healthy, so its normal end needs no cool-down. */
+        private const val LONG_LIVED_STREAM_MS: Long = 10_000L
+        private const val LONG_LIVED_STREAM_REOPEN_DELAY_MS: Long = 500L
 
         /**
          * Formats the subtitle for a conversation summary with stale-sync awareness:

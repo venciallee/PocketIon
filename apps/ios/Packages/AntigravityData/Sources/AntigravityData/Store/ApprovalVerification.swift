@@ -161,6 +161,7 @@ extension AntigravitySessionStore {
         }
     }
     static func isUncertainApproval(_ error: Error) -> Bool {
+        if OutboxWaitPolicy.isNotSent(error) { return false }
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) { return true }
         switch error {
         case AntigravityRPCError.httpError(let code, _): return [408, 502, 503, 504].contains(code)
@@ -185,14 +186,15 @@ extension AntigravitySessionStore {
         syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-unknown", detail: "host=\(DrawerRefreshJournal.tag(check.owner ?? "")) step=\(step.stepIndex)")
         Task { [weak self] in
-            // Bounded max-2 backoff checks so weak networks settle automatically without a retry storm.
-            for delaySeconds in [1.5, 4.5] {
+            // A few bounded reads, so a weak network settles by itself without a retry storm.
+            for delaySeconds in [1.5, 4.5, 10, 20] {
                 try? await Task.sleep(for: .seconds(delaySeconds))
                 guard !Task.isCancelled,
                       let self,
                       !self.isNetworkingSuspended,
-                      self.isDeviceNetworkReachable,
                       self.pendingApprovalChecks[cid]?.id == check.id else { return }
+                // A short outage: skip this look and keep the later ones.
+                guard self.isDeviceNetworkReachable else { continue }
                 await self.checkPendingApproval(cid)
                 if self.pendingApprovalChecks[cid]?.id != check.id { return }
             }

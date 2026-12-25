@@ -274,7 +274,6 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         "CreateProject",
         "CreateProjectWorkspace",
         "GetAllCascadeTrajectories",
-        "GetAllCustomAgentConfigs",
         "GetArtifactSnapshots",
         "GetAvailableModels",
         "GetCascadeModelConfigData",
@@ -314,9 +313,13 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         "RenameCascade"
     ]
 
+    /// Requests that are not in the upstream catalog (`legacyUnverifiedQuarantine`). Some hosts may still
+    /// answer them; after one refusal a host is not asked again on the same connection.
+    public static let unverifiedOptionalMethods: Set<String> = ["GetAllCustomAgentConfigs"]
+
     /// Complete set of registered Connect-RPC methods (core + legacy aliases + optional capabilities).
     public static var allRegisteredMethods: Set<String> {
-        var methods = coreBaselineMethods.union(legacyAliasMethods)
+        var methods = coreBaselineMethods.union(legacyAliasMethods).union(unverifiedOptionalMethods)
         for cap in HostCapability.allCases {
             methods.formUnion(cap.rpcMethods)
         }
@@ -854,6 +857,12 @@ public enum ProtocolCompatibilityEngine: Sendable {
             || detail == "unknown error"
             || detail == "unknown"
             || detail.contains("unknown error")
+    }
+
+    /// The relay reports a request that the desktop does not have as an unknown error, not as unimplemented.
+    static func isMethodMissingOnHost(_ method: String, error: Error) -> Bool {
+        isMethodUnimplementedError(error)
+            || (HostCapability.unverifiedOptionalMethods.contains(method) && isRelayUnknownMethodFallbackError(error))
     }
 
     /// Strips any redundant leading `HTTP <code>: ` prefix (e.g. from KMP/SKIE error bridging).

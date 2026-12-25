@@ -756,7 +756,9 @@ enum KmpModelConverters {
             failedAt: req.failedAtEpochMs > 0
                 ? Date(timeIntervalSince1970: Double(req.failedAtEpochMs) / 1000.0)
                 : Date(),
-            clientMessageId: req.clientMessageId
+            clientMessageId: req.clientMessageId,
+            deliveryStateCode: req.deliveryStateCode,
+            baselineMaxStepIndex: req.baselineMaxStepIndex?.intValue
         )
     }
 
@@ -999,7 +1001,8 @@ enum KmpModelConverters {
             plugins: plugins,
             hooks: hooks,
             loadedTokensLabel: kmp.loadedTokensLabel,
-            supportsPluginToggle: kmp.supportsPluginToggle
+            supportsPluginToggle: kmp.supportsPluginToggle,
+            hasSkillFailure: kmp.hasSkillFailure
         )
     }
 

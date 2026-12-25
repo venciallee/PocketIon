@@ -3551,11 +3551,6 @@ extension AntigravitySessionStore {
                     selectionGenerationSnapshot: currentSelectionGen
                 )
             }
-            if cachedSlashCommandsByHostId[id] == nil {
-                Task { [weak self] in
-                    await self?.refreshSlashCommands(instanceUuidOverride: id, force: false)
-                }
-            }
 
         case .antigravityCloud, .allHosts:
             reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: didChangeScope)
@@ -4968,9 +4963,9 @@ extension AntigravitySessionStore {
         return try await output
     }
 
-    /// Loads what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open with
-    /// content. Best effort: does nothing for cloud chats, offline hosts, or a weak network, and errors surface
-    /// when the user opens the list.
+    /// Prepares what `@`, Files, Folders, and `/` show first, when the composer gets focus, so the popups open with
+    /// content. `/` only shows what is saved on the phone. Best effort: does nothing for cloud chats, offline hosts,
+    /// or a weak network, and errors surface when the user opens the list.
     public func prewarmComposerContext(
         workspaceUri: String,
         isCloudSession: Bool,
@@ -4983,7 +4978,8 @@ extension AntigravitySessionStore {
         guard currentNetworkBudget(forTarget: targetUuid).allowBackgroundPreload else { return }
 
         async let rootListing: Void = prewarmWorkspaceRoot(workspaceUri: workspaceUri, instanceUuidOverride: targetUuid)
-        await prefetchSlashCommandsIfNeverLoaded(workspaceUri: workspaceUri, instanceUuidOverride: targetUuid)
+        let hasWorkspace = !workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        await refreshSlashCommands(workspaceUris: hasWorkspace ? [workspaceUri] : [], instanceUuidOverride: targetUuid)
         await rootListing
     }
 

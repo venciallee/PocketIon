@@ -82,7 +82,7 @@ def _parse_registered_rpc_methods(registry_path: Path) -> set[str]:
     core_block = _extract_swift_block(text, "public static let coreBaselineMethods: Set<String>", "public static let legacyAliasMethods")
     registered.update(re.findall(r'"([A-Z][A-Za-z0-9_]+)"', core_block))
 
-    # 3. legacyAliasMethods set
+    # 3. legacyAliasMethods and unverifiedOptionalMethods sets
     legacy_block = _extract_swift_block(text, "public static let legacyAliasMethods: Set<String>", "public static var allRegisteredMethods")
     registered.update(re.findall(r'"([A-Z][A-Za-z0-9_]+)"', legacy_block))
 
@@ -106,6 +106,11 @@ def _parse_kmp_registered_rpc_methods(kt_registry_path: Path) -> set[str]:
     legacy_match = re.search(r"legacyAliasMethods\s*:\s*Set<String>\s*=\s*setOf\(([^)]*)\)", text, re.S)
     if legacy_match:
         registered.update(re.findall(r'"([A-Z][A-Za-z0-9_]+)"', legacy_match.group(1)))
+
+    # 4. unverifiedOptionalMethods set
+    unverified_match = re.search(r"unverifiedOptionalMethods\s*:\s*Set<String>\s*=\s*setOf\(([^)]*)\)", text, re.S)
+    if unverified_match:
+        registered.update(re.findall(r'"([A-Z][A-Za-z0-9_]+)"', unverified_match.group(1)))
 
     return registered
 

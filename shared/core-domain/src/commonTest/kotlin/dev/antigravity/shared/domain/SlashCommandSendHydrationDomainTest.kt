@@ -294,7 +294,7 @@ class SlashCommandSendHydrationDomainTest {
             assertNotNull(repoB)
             assertTrue(repoB.any { it.command == "/repo-b-skill" })
             assertFalse(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-b")))
-            assertEquals(3, skillCalls)
+            assertEquals(2, skillCalls, "A timeout must not start the big download; the other two opens needed it")
         }
     }
 
@@ -374,21 +374,21 @@ class SlashCommandSendHydrationDomainTest {
         )
         coordinator.restoreSavedSession(startSummaryStream = false)
 
-        // 1. Background connect fetch gets `/plan` while `GetAllSkills` fails -> must keep `needsSlashCommandsRefresh == true`.
+        // 1. Opening `/` gets `/plan` while `GetAllSkills` fails -> must keep `needsSlashCommandsRefresh == true`.
         val partial = coordinator.refreshSlashCommands(
             workspaceUris = listOf("file:///Users/dev/repo-a"),
             force = false,
-            userInitiated = false,
+            userInitiated = true,
         )
         assertEquals(listOf("/plan"), partial?.map { it.command })
         assertTrue(coordinator.isLastSlashCommandsFetchIncomplete())
         assertTrue(coordinator.needsSlashCommandsRefresh(workspaceUris = listOf("file:///Users/dev/repo-a")))
 
-        // 2. Immediate interactive `/` open (within background failure cooldown) must bypass cooldown and hydrate `/mobile-use`.
+        // 2. Retry must not wait for the failure cooldown and hydrates `/mobile-use`.
         failSkills = false
         val recovered = coordinator.refreshSlashCommands(
             workspaceUris = listOf("file:///Users/dev/repo-a"),
-            force = false,
+            force = true,
             userInitiated = true,
         )
         assertNotNull(recovered)
