@@ -710,7 +710,7 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 40pt Host Pill + 44×44 Search)
+    // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 44pt Host Pill + 44×44 Search)
 
     private var topNavigationBar: some View {
         ZStack(alignment: .leading) {

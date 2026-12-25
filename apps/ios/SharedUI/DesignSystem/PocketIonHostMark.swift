@@ -75,6 +75,17 @@ final class HostMarkView: UIView {
         var allowsHalo: Bool
     }
 
+    /// The life of one halo. It opens from where the last one is, and ends early once it has done what it is there for.
+    private struct Breathing {
+        let start: CFTimeInterval
+        let scale: CGFloat
+        let opacity: CGFloat
+        var isFinishing = false
+
+        /// The end of its last breath. After that it closes.
+        var end: CFTimeInterval { start + Double(isFinishing ? Motion.haloLeast : Motion.haloMost) * HostMarkView.breath }
+    }
+
     private typealias Motion = PocketIonSpec.Motion.Computer
     private static let breath = Motion.haloIn + Motion.haloOut
     private static let dotOfRing = PocketIonSpec.Computer.dot / PocketIonSpec.Computer.mark
@@ -85,7 +96,7 @@ final class HostMarkView: UIView {
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
     private var look: Look?
-    private var haloStart: CFTimeInterval?
+    private var breathing: Breathing?
     private var closings = 0
 
     init() {
@@ -131,13 +142,17 @@ final class HostMarkView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         paint(next, before: before)
+        var untilDotIsBack = 0.0
         if let before, before.moves == next.moves {
             if before.mark != .ring, next.mark == .ring { openRing(next) }
-            if before.mark == .ring, next.mark != .ring { closeRing(next) }
+            if before.mark == .ring, next.mark != .ring {
+                closeRing(next)
+                untilDotIsBack = Motion.ringGrow
+            }
         } else {
             settle(next)
         }
-        updateHalo()
+        updateHalo(after: untilDotIsBack)
         CATransaction.commit()
     }
 
@@ -145,7 +160,8 @@ final class HostMarkView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard let look else { return }
-        haloStart = nil
+        breathing = nil
+        halo.removeAllAnimations()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         settle(look)
@@ -160,8 +176,10 @@ final class HostMarkView: UIView {
         // Nobody sees the dot while the ring turns: it keeps its colour on the way out and has the new one when it comes back.
         guard next.mark != .ring || before == nil else { return }
         let isFading = before.map { $0.mark != .ring && $0.isDark == next.isDark } ?? false
-        let time = next.moves ? Motion.colour : PocketIonSpec.Motion.Base.fade
-        change(dot, "backgroundColor", to: next.tint, in: isFading ? time : 0)
+        let time = next.isLost ? Motion.colourLost : Motion.colour
+        change(dot, "backgroundColor", to: next.tint, in: isFading ? (next.moves ? time : PocketIonSpec.Motion.Base.fade) : 0)
+        // A halo that closes keeps its colour.
+        guard next.mark == .halo else { return }
         halo.colors = [Motion.haloInnerLight, Motion.haloMiddleLight, 0].compactMap { next.tint.copy(alpha: $0) }
     }
 
@@ -244,47 +262,65 @@ final class HostMarkView: UIView {
 
     // MARK: Halo
 
-    private func updateHalo() {
+    private func updateHalo(after wait: Double = 0) {
         guard let look, window != nil else { return }
-        let isWanted = look.mark == .halo && look.allowsHalo
-        if isWanted, haloStart == nil {
-            let now = halo.convertTime(CACurrentMediaTime(), from: nil)
-            haloStart = now
-            breathe(Motion.haloMost, since: now)
-        } else if !isWanted, let start = haloStart {
-            haloStart = nil
-            let isFinishing = look.mark == .dot && !look.isLost && look.allowsHalo
-            if isFinishing, halo.convertTime(CACurrentMediaTime(), from: nil) - start < Double(Motion.haloLeast) * Self.breath {
-                breathe(Motion.haloLeast, since: start)
-            } else {
-                closeHalo(from: halo.presentation() ?? halo)
+        let now = halo.convertTime(CACurrentMediaTime(), from: nil)
+        if look.mark == .halo && look.allowsHalo {
+            if let current = breathing, !current.isFinishing || now < current.end {
+                // The computer is behind again before its last breath is over: that breath just isn't the last one.
+                if current.isFinishing { breathe(Breathing(start: current.start, scale: current.scale, opacity: current.opacity)) }
+                return
             }
+            let from = halo.animationKeys() == nil ? nil : halo.presentation()
+            breathe(Breathing(start: now + wait, scale: from.map(Self.scale) ?? Motion.haloAway, opacity: CGFloat(from?.opacity ?? 0)))
+        } else if var current = breathing, now < current.end {
+            guard look.mark == .dot, !look.isLost, look.allowsHalo else { return closeHalo(at: now) }
+            guard !current.isFinishing else { return }
+            current.isFinishing = true
+            if now < current.end { breathe(current) } else { closeHalo(at: now) }
+        } else {
+            breathing = nil
         }
     }
 
     /// The whole life of the halo at once, so that the system runs it without this view.
-    private func breathe(_ times: Int, since start: CFTimeInterval) {
-        let breathing = CAAnimationGroup()
-        breathing.animations = [
-            Self.part("transform.scale", from: Motion.haloScale, to: 1, in: Motion.haloIn),
-            Self.part("opacity", from: Motion.haloLow, to: Motion.haloHigh, in: Motion.haloIn),
-        ]
-        breathing.beginTime = start
-        breathing.duration = Motion.haloIn
-        breathing.autoreverses = true
-        breathing.repeatCount = Float(times)
-        breathing.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        breathing.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
-        halo.add(breathing, forKey: "breath")
-        closeHalo(scale: Motion.haloScale, opacity: Motion.haloLow, at: start + Double(times) * Self.breath)
+    private func breathe(_ life: Breathing) {
+        breathing = life
+        halo.removeAllAnimations()
+        let breaths = Self.breath(from: (Motion.haloScale, Motion.haloLow))
+        breaths.beginTime = life.start
+        breaths.autoreverses = true
+        breaths.repeatCount = Float((life.end - life.start) / Self.breath)
+        halo.add(breaths, forKey: "breath")
+        // The first time it comes out of nothing. What is added last wins.
+        let opening = Self.breath(from: (life.scale, life.opacity))
+        opening.beginTime = life.start
+        halo.add(opening, forKey: "open")
+        closeHalo(scale: Motion.haloScale, opacity: Motion.haloLow, at: life.end)
     }
 
-    private func closeHalo(from layer: CALayer) {
-        let scale = layer.value(forKeyPath: "transform.scale") as? CGFloat ?? 1
-        let opacity = CGFloat(layer.opacity)
-        halo.removeAllAnimations()
-        closeHalo(scale: scale, opacity: opacity, at: halo.convertTime(CACurrentMediaTime(), from: nil))
+    private static func breath(from low: (scale: CGFloat, opacity: CGFloat)) -> CAAnimationGroup {
+        let breath = CAAnimationGroup()
+        breath.animations = [
+            part("transform.scale", from: low.scale, to: 1, in: Motion.haloIn),
+            part("opacity", from: low.opacity, to: Motion.haloHigh, in: Motion.haloIn),
+        ]
+        breath.duration = Motion.haloIn
+        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        breath.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
+        return breath
     }
+
+    /// From where it is, whether it breathes or finishes its last breath.
+    private func closeHalo(at now: CFTimeInterval) {
+        breathing = nil
+        guard let current = halo.presentation() else { return halo.removeAllAnimations() }
+        let (scale, opacity) = (Self.scale(of: current), CGFloat(current.opacity))
+        halo.removeAllAnimations()
+        closeHalo(scale: scale, opacity: opacity, at: now)
+    }
+
+    private static func scale(of layer: CALayer) -> CGFloat { layer.value(forKeyPath: "transform.scale") as? CGFloat ?? 1 }
 
     private func closeHalo(scale: CGFloat, opacity: CGFloat, at time: CFTimeInterval) {
         let closing = CAAnimationGroup()

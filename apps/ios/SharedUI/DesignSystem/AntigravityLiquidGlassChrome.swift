@@ -312,18 +312,10 @@ public struct PocketIonGlassHostPillLabel: View {
             PocketIonHostMark(shown: shown, slot: shown.hostStatusSlot(cloud: isCloud))
             #endif
 
-            HStack(spacing: 0) {
-                ZStack(alignment: .leading) {
-                    // The start of the name keeps its room: a word that is too long for the rest gets smaller.
-                    nameText(shortestName).fixedSize().hidden()
-                    nameText(shownName)
-                        .truncationMode(.tail)
-                        .contentTransition(.identity)
-                }
-                // A name that gets its room back shows as much as there is, not over the word that is leaving.
-                .clipped()
+            HostNameAndWord {
+                nameText(shownName, leastScale: 1)
+                nameText(shortestName, leastScale: HostNameAndWord.smallestShare)
                 HostPillWord(word: word, lang: lang)
-                    .layoutPriority(1)
             }
             .foregroundStyle(AntigravityTheme.inkReading)
 
@@ -340,27 +332,76 @@ public struct PocketIonGlassHostPillLabel: View {
         .antigravityLiquidGlass(in: Capsule(), isInteractive: isInteractive)
         .contentShape(Capsule())
         .animation(widthChange(to: word), value: word)
+        // "No Network" takes the place of the name, and the capsule follows its width as well.
+        .animation(reduceMotion ? nil : Self.widthSpring, value: shownName)
     }
 
     private var shownName: String { shown.reason == .noNetwork ? PocketIonWords.noNetwork(lang) : name }
     private var shortestName: String { shownName.count > 4 ? "\(shownName.prefix(3))…" : shownName }
 
-    private func nameText(_ text: String) -> some View {
+    private func nameText(_ text: String, leastScale: CGFloat) -> some View {
         Text(verbatim: text)
             .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
             .lineLimit(1)
+            .truncationMode(.tail)
+            .minimumScaleFactor(leastScale)
+            .contentTransition(.identity)
+            // A name that gets its room back shows as much as there is, not over the word that is leaving.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
     }
 
+    private static let widthSpring = Animation.spring(
+        response: PocketIonSpec.Motion.Spring.widthResponse, dampingFraction: PocketIonSpec.Motion.Spring.widthDamping
+    )
+
     private func widthChange(to word: String?) -> Animation? {
-        guard reduceMotion else {
-            return .spring(response: PocketIonSpec.Motion.Spring.widthResponse, dampingFraction: PocketIonSpec.Motion.Spring.widthDamping)
-        }
+        guard reduceMotion else { return Self.widthSpring }
         // Without a word the capsule gets narrower, but only when the old word is gone: it would lie on the arrow.
         return word == nil ? .linear(duration: 0.01).delay(PocketIonSpec.Motion.Base.fade) : nil
     }
 
     /// The largest text that leaves room for a word, for the start of a name and for both buttons beside the capsule.
     fileprivate static let largestText: CGFloat = 24
+}
+
+/// The name, its start and the word. The word gets its room first and the name what is left. If not even the start of
+/// the name has room beside the word, the start takes the place of the name and both get smaller by the same share.
+private struct HostNameAndWord: Layout {
+    /// Only the longest words at the largest text sizes need this.
+    static let smallestShare: CGFloat = 0.5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(
+            width: widths(in: proposal.width ?? .infinity, subviews).reduce(0, +),
+            height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (part, width) in zip(subviews, widths(in: bounds.width, subviews)) {
+            part.place(
+                at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height)
+            )
+            x += width
+        }
+    }
+
+    private func widths(in room: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        let whole = subviews.map { $0.sizeThatFits(.unspecified).width }
+        guard whole.count == 3 else { return whole }
+        let (name, start, word) = (whole[0], whole[1], whole[2])
+        if name + word <= room { return [name, 0, word] }
+        if start + word <= room { return [room - word, 0, word] }
+        let share = max(Self.smallestShare, room / (start + word))
+        return [0, start * share, word * share]
+    }
+}
+
+/// The room of a word, and above and below it as much as the word moves.
+private struct HostWordSlot: Shape {
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -PocketIonSpec.Motion.Word.rise)) }
 }
 
 /// The old word goes up and fades, the new one comes from below.
@@ -381,14 +422,15 @@ private struct HostPillWord: View {
                 text(word).id(word).transition(change)
             }
         }
+        // While the width follows, the arrow is where the room ends and never on the word.
+        .clipShape(HostWordSlot())
     }
 
     private func text(_ word: String) -> some View {
         Text(verbatim: " · \(word)")
             .pocketIonFont(.subheadSemibold, maxPointSize: PocketIonGlassHostPillLabel.largestText)
             .lineLimit(1)
-            // Only the longest words at the largest text sizes need this.
-            .minimumScaleFactor(0.6)
+            .minimumScaleFactor(HostNameAndWord.smallestShare)
     }
 
     private var change: AnyTransition {

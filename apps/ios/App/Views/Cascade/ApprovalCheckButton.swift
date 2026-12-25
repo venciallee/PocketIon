@@ -28,7 +28,7 @@ extension AntigravitySessionStore {
         let state = displaySyncState(for: summary)
         guard state.isConnectionLost else { return nil }
         if !isDeviceNetworkReachable { return PocketIonWords.noNetwork(lang) }
-        if isSignInNeeded(hostId: summary.originInstanceUuid) { return lang.t("Sign in needed", "需要重新登录") }
+        if isSignInNeeded(hostId: summary.originInstanceUuid) { return PocketIonWords.signInNeeded(lang) }
         return state == .reconnecting ? PocketIonWords.reconnecting(lang) : lang.t("Host offline", "主机离线")
     }
 

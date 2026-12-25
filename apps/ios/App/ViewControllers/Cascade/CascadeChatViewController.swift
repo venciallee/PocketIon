@@ -5553,9 +5553,9 @@ private struct CascadeDraftTargetSelectorBarView: View {
 
             let localHosts = store.pairedLocalHosts
             let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
-            let selectedHostOnline = !isPendingDraftSendBlocked
-            let hostDotColor = store.shownHostStatus(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
-                .hostStatusSlot().swatchColor
+            let shownHost = store.shownHostStatus(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
+            let selectedHostOnline = shownHost.state != .offline
+            let hostDotColor = shownHost.hostStatusSlot().swatchColor
             let hostPillLabel = HStack(spacing: 6) {
                 Circle()
                     .fill(hostDotColor)

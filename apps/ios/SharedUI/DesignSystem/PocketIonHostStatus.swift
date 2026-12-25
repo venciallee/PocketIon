@@ -23,7 +23,7 @@ extension HostStatusShown {
     func selectedHostStatusText(_ lang: AppLanguage) -> String {
         switch reason {
         case .noNetwork: return PocketIonWords.noNetwork(lang)
-        case .signIn: return lang.t("Sign in needed", "需要重新登录")
+        case .signIn: return PocketIonWords.signInNeeded(lang)
         case .none, .reconnecting: return hostStatusText(lang)
         }
     }
