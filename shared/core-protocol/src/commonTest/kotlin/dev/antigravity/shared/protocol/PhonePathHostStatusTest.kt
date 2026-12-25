@@ -5,6 +5,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.ByteArrayContent
@@ -48,6 +49,9 @@ class PhonePathHostStatusTest {
         @kotlin.concurrent.Volatile
         var isRelayAnswering = true
 
+        @kotlin.concurrent.Volatile
+        var isOtherHostAnswering = false
+
         var pings = 0
             private set
 
@@ -73,6 +77,9 @@ class PhonePathHostStatusTest {
                         headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
                     )
                 }
+                // An answer with an error still proves that this host is there.
+                isOtherHostAnswering && otherHostId in request.body.toByteArray().decodeToString() ->
+                    respond("", HttpStatusCode.NotImplemented)
                 // The Desktop tunnel never answers.
                 else -> awaitCancellation()
             }
@@ -174,7 +181,8 @@ class PhonePathHostStatusTest {
     @Test
     fun `a host that stays silent while the relay answers is marked offline`() = runTest {
         withContext(Dispatchers.Default) {
-            val relay = Relay()
+            // When every host is silent, the check reports a timeout and marks none of them.
+            val relay = Relay().apply { isOtherHostAnswering = true }
             relay.client.enablePathGuard = true
             relay.client.resolveCloudRelayInstance()
 

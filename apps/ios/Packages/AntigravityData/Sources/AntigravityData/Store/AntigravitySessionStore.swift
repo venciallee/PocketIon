@@ -3199,7 +3199,9 @@ public final class AntigravitySessionStore {
                         isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
                         deliveryState: failed.deliveryState,
                         step: protectedStep,
-                        expiresAt: now.addingTimeInterval(60)
+                        expiresAt: now.addingTimeInterval(60),
+                        baselineMinLoadedStepIndex: confirmed.map(\.stepIndex).min(),
+                        baselineFromConfirmedSteps: !confirmed.isEmpty
                     )
                 )
             }

@@ -50,7 +50,7 @@ struct UnconfirmedSendTests {
         )
     }
 
-    private func unconfirmed(_ text: String, bubbleAt stepIndex: Int = 5) -> PersistedFailedSendRecord {
+    private func unconfirmed(_ text: String, bubbleAt stepIndex: Int = 5, after baseline: Int = 4) -> PersistedFailedSendRecord {
         PersistedFailedSendRecord(
             cascadeId: cascadeId,
             stepIndex: stepIndex,
@@ -60,7 +60,7 @@ struct UnconfirmedSendTests {
             failedAt: Date().addingTimeInterval(-60),
             clientMessageId: "msg-lost",
             deliveryStateCode: SendDeliveryState.unknownPendingReconciliation.rawValue,
-            baselineMaxStepIndex: 4
+            baselineMaxStepIndex: baseline
         )
     }
 
@@ -163,6 +163,26 @@ struct UnconfirmedSendTests {
 
         #expect(!store.hasFailedSend(for: cascadeId))
         #expect(shownTexts(store) == ["Run the tests"])
+    }
+
+    @Test("After a restart, an earlier message with the same text is not mistaken for it")
+    func earlierMessageIsNoAnswer() async {
+        let sentBefore = Date().addingTimeInterval(-90)
+        func recent(_ step: CascadeStep) -> CascadeStep {
+            var copy = step
+            copy.createdAt = sentBefore
+            return copy
+        }
+        await projection.saveProjectedSteps((60...80).map { recent(work($0)) }, for: cascadeId)
+        await projection.saveFailedSend(unconfirmed("Run the tests", bubbleAt: 81, after: 80))
+        let store = makeStore()
+        defer { store.suspendNetworkingForBackground() }
+        await store.hydratePersistedDeliveryState()
+
+        receive((0...80).map { recent($0 == 45 ? user($0, "Run the tests") : work($0)) }, in: store)
+
+        #expect(store.hasFailedSend(for: cascadeId))
+        #expect(shownTexts(store) == ["Run the tests", "Run the tests"])
     }
 
     @Test("Another message that contains the same words is not mistaken for it")

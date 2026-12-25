@@ -1802,6 +1802,8 @@ public class CascadeChatDomainStore(
                                 deliveryState = failed.deliveryState,
                                 step = protectedStep,
                                 expiresAtEpochMs = nowMs + 60_000L,
+                                baselineMinLoadedStepIndex = confirmedForCid.minOfOrNull { it.stepIndex },
+                                baselineFromConfirmedSteps = confirmedForCid.isNotEmpty(),
                             )))
                         }
                     }
@@ -4184,7 +4186,11 @@ public class CascadeChatDomainStore(
             if (localSteps.isEmpty()) {
                 val cached = projectionStorage.loadSteps(cascadeId)
                 if (cached.isNotEmpty()) {
-                    val mergedCached = mergeRemoteStepsPreservingOptimisticTurn(cascadeId, cached)
+                    val mergedCached = mergeRemoteStepsPreservingOptimisticTurn(
+                        cascadeId = cascadeId,
+                        remoteSteps = cached,
+                        source = StepMergeSource.DISK_CACHE,
+                    )
                     putSteps(cascadeId, mergedCached)
                     localSteps = mergedCached
                 }
@@ -4284,7 +4290,11 @@ public class CascadeChatDomainStore(
             val cachedCoversMore = cached.size > existingSteps.size ||
                 ((cached.firstOrNull()?.stepIndex ?: Int.MAX_VALUE) < (existingSteps.firstOrNull()?.stepIndex ?: Int.MAX_VALUE))
             if (cached.isNotEmpty() && (existingSteps.isEmpty() || cachedCoversMore)) {
-                val mergedCached = mergeRemoteStepsPreservingOptimisticTurn(cascadeId, cached)
+                val mergedCached = mergeRemoteStepsPreservingOptimisticTurn(
+                    cascadeId = cascadeId,
+                    remoteSteps = cached,
+                    source = StepMergeSource.DISK_CACHE,
+                )
                 putSteps(cascadeId, mergedCached)
                 existingSteps = mergedCached
             } else if (existingSteps.isEmpty()) {
@@ -4986,6 +4996,8 @@ public class CascadeChatDomainStore(
                 deliveryState = if (optimisticStep.isQueuedInOutbox) SendDeliveryState.PENDING else SendDeliveryState.SENDING,
                 step = optimisticStep,
                 expiresAtEpochMs = nowMs + expiryMs,
+                baselineMinLoadedStepIndex = confirmedSteps.minOfOrNull { it.stepIndex },
+                baselineFromConfirmedSteps = confirmedSteps.isNotEmpty(),
             )
             pendingOptimisticTurnsByCascadeId.update { prev ->
                 val list = prev[targetCascadeId].orEmpty()

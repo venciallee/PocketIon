@@ -469,7 +469,9 @@ extension AntigravitySessionStore {
                 isBrandNewSession: isBrandNewOptimisticSession,
                 deliveryState: .sending,
                 step: userStep,
-                expiresAt: now.addingTimeInterval(expiryInterval)
+                expiresAt: now.addingTimeInterval(expiryInterval),
+                baselineMinLoadedStepIndex: confirmedSteps.map(\.stepIndex).min(),
+                baselineFromConfirmedSteps: !confirmedSteps.isEmpty
             )
             if pendingOptimisticTurnsByCascadeId[activeCascadeId]?.contains(where: { $0.clientMessageId == clientMessageId }) == true {
                 messageDeliveryDiagnostics.recordAnomaly(
@@ -3015,7 +3017,9 @@ extension AntigravitySessionStore {
                             isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
                             deliveryState: failed.deliveryState,
                             step: protectedStep,
-                            expiresAt: now.addingTimeInterval(60)
+                            expiresAt: now.addingTimeInterval(60),
+                            baselineMinLoadedStepIndex: confirmed.map(\.stepIndex).min(),
+                            baselineFromConfirmedSteps: !confirmed.isEmpty
                         )
                     )
                 }
