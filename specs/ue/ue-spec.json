@@ -82,6 +82,11 @@
       "lock": ["The lock before the address. It grows with the text", 11, 11],
       "line": ["How far the page has loaded, under the bar", 2, 2]
     },
+    "computer": {
+      "height": ["Its capsule in the bar of Home", 44, 44],
+      "mark": ["Room for the dot or the ring", 14, 14],
+      "dot": ["The dot", 8, 8]
+    },
     "scanner": {
       "picture": ["What the camera sees, how high", 300, 300],
       "pictureLeast": ["The same with text at 200 %", 200, 200],
@@ -178,6 +183,7 @@
       },
       "computer": {
         "colour": ["The dot from one colour to the next", 300, "ms"],
+        "colourLost": ["The same when the computer is gone", 200, "ms"],
         "dotToRing": ["The dot becomes a ring", 200, "ms"],
         "ringGrow": ["The arc grows to a full circle and turns green", 220, "ms"],
         "ringShrink": ["Then it shrinks into the dot", 180, "ms"],
@@ -189,7 +195,17 @@
         "haloLow": ["Its opacity at its smallest", 0.25, "x"],
         "haloHigh": ["Its opacity at its largest", 0.95, "x"],
         "haloLeast": ["Breaths, at least", 1, "n"],
-        "haloMost": ["Breaths, at most. After that only the word stays", 10, "n"]
+        "haloMost": ["Breaths, at most. After that only the word stays", 10, "n"],
+        "haloAway": ["Its size when it comes and when it has closed", 0.4, "x"],
+        "haloInner": ["Its light is even up to this part of the way out", 0.3, "x"],
+        "haloInnerLight": ["as strong as", 0.6, "x"],
+        "haloMiddle": ["and at this part of the way", 0.55, "x"],
+        "haloMiddleLight": ["as strong as", 0.34, "x"],
+        "ringLine": ["The line of the ring", 1.8, "pt"],
+        "ringArc": ["How much of it is drawn while it turns", 0.28, "x"],
+        "ringRound": ["One round of the ring", 1000, "ms"],
+        "dotAway": ["The dot grows to, as the ring comes", 1.5, "x"],
+        "dotBack": ["The dot comes back from, as the ring shrinks", 1.2, "x"]
       },
       "launch": {
         "go": ["The ring comes off, if the stored data is there", 300, "ms"],
@@ -493,7 +509,10 @@
       "offline": ["Offline", "离线", "It can’t", "Disconnected, Unavailable"],
       "syncing": ["Syncing", "正在同步", "Reached, getting what is new, for more than 2 s", "Loading, Refreshing"],
       "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
+      "connecting": ["Connecting", "正在连接", "Read aloud while the ring turns for the first time", "Loading"],
       "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
+      "noNetwork": ["No Network", "无网络", "The phone itself has no network. In place of the name", "No internet, Offline"],
+      "signInNeeded": ["Sign in needed", "需要重新登录", "The computer is there, but the sign-in for it has ended", "Session expired, Unauthorized"],
       "showAll": ["Show them all", "全部显示", "What a tap on “9 more” does, read aloud", "Expand, Load more"],
       "cloud": ["Cloud", "云端", "The name of the computer in the cloud", "Antigravity, Remote"],
       "theComputer": ["The computer", "电脑", "Starts a sentence about a computer without a name", "The host"],

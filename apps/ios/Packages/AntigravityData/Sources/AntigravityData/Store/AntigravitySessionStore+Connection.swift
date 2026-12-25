@@ -2252,6 +2252,7 @@ extension AntigravitySessionStore {
         cancelPendingTargetRecheck()
         networkPathReconnectTask?.cancel()
         networkPathReconnectTask = nil
+        isRetryingAfterLostNetwork = false
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
         deferredMenuHostSwitchTask?.cancel()
@@ -2719,6 +2720,8 @@ extension AntigravitySessionStore {
         }
     }
 
+    private static let noNetworkErrorText = "iPhone is offline. Waiting for Wi-Fi or cellular network..."
+
     internal func handleNetworkPathChange(_ status: NetworkReachabilityStatus) {
         let previous = lastNetworkStatus
         lastNetworkStatus = status
@@ -2747,9 +2750,10 @@ extension AntigravitySessionStore {
             isCloudOnline = false
             lastPingLatencyMs = nil
             nextReconnectAt = nil
+            isRetryingAfterLostNetwork = false
             connectionLifecyclePhase = .noNetwork
             connectionStatusText = "No Internet Connection"
-            connectionErrorText = "iPhone is offline. Waiting for Wi-Fi or cellular network..."
+            connectionErrorText = Self.noNetworkErrorText
             return
         }
 
@@ -2763,6 +2767,9 @@ extension AntigravitySessionStore {
             return prevFp != nextFp
         }()
 
+        // The phone has a network again, whether the computer answers or not.
+        if connectionErrorText == Self.noNetworkErrorText { connectionErrorText = nil }
+
         if recoveredFromNoNetwork || interfaceSwitched {
             recordConnectionDiagnostic(
                 code: recoveredFromNoNetwork ? "network-recovered" : "network-handoff",
@@ -2772,9 +2779,14 @@ extension AntigravitySessionStore {
             cancelAllSummaryStreams()
             let settleSeconds = interfaceSwitched ? networkHandoffSettleSeconds : 0.0
             networkPathReconnectTask?.cancel()
+            isRetryingAfterLostNetwork = isRetryingAfterLostNetwork || recoveredFromNoNetwork
             networkPathReconnectTask = Task { [weak self] in
                 defer {
-                    self?.networkPathReconnectTask = nil
+                    // Whoever cancelled this has already said what comes next.
+                    if !Task.isCancelled {
+                        self?.networkPathReconnectTask = nil
+                        self?.isRetryingAfterLostNetwork = false
+                    }
                 }
                 if settleSeconds > 0 {
                     do {

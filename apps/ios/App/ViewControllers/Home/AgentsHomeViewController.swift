@@ -4,30 +4,6 @@ import AntigravityData
 import UIKit
 #endif
 
-extension HostBusinessSyncState {
-    func hostStatusSlot(cloud: Bool = false) -> PocketIonAccentSlot {
-        switch self {
-        case .unavailable: return .coral
-        case .stale, .degraded, .reconnecting: return .amber
-        case .fresh, .syncing, .unknown: return cloud ? .ionBlue : .emerald
-        }
-    }
-
-    var isSyncDelayed: Bool {
-        self == .stale || self == .degraded
-    }
-
-    func hostStatusText(_ lang: AppLanguage) -> String {
-        switch self {
-        case .unavailable: return lang.t("Offline", "离线")
-        case .reconnecting: return lang.t("Reconnecting", "正在重连")
-        case .stale, .degraded: return lang.t("Sync delayed", "同步延迟")
-        case .syncing, .unknown: return lang.t("Syncing", "正在同步")
-        case .fresh: return lang.t("Online", "在线")
-        }
-    }
-}
-
 @MainActor
 extension AntigravitySessionStore {
     func selectedDeviceTitle(_ lang: AppLanguage) -> String {
@@ -42,10 +18,12 @@ extension AntigravitySessionStore {
         }
     }
 
+    var isSelectedDeviceCloud: Bool {
+        selectedHostScope == .antigravityCloud || (selectedHostScope == .allHosts && showsCloudOnly)
+    }
+
     var selectedDeviceStatusSlot: PocketIonAccentSlot {
-        displaySyncState(for: selectedHostScope).hostStatusSlot(
-            cloud: selectedHostScope == .antigravityCloud || (selectedHostScope == .allHosts && showsCloudOnly)
-        )
+        shownHostStatus(for: selectedHostScope).hostStatusSlot(cloud: isSelectedDeviceCloud)
     }
 }
 
@@ -733,7 +711,7 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 40pt Host Pill + 44×44 Search)
+    // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 44pt Host Pill + 44×44 Search)
 
     private var topNavigationBar: some View {
         ZStack(alignment: .leading) {
@@ -2053,10 +2031,6 @@ private struct HomeHostSwitcherMenuView: View {
     var onOpenGoogleSignIn: () -> Void
     var onOpenSettings: (() -> Void)?
 
-    /// Each host's last state other than Syncing. While a conversation runs, background checks turn a host to
-    /// Syncing and back every few seconds. The pill shows that; in the menu it would replace the open rows.
-    @State private var settledStates: [String: HostBusinessSyncState] = [:]
-
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
 
@@ -2072,41 +2046,11 @@ private struct HomeHostSwitcherMenuView: View {
         store.pairedLocalHosts
     }
 
-    private var isSelectedHostOnline: Bool { activeTargetSyncState != .unavailable }
     private var selectedHostDisplayName: String { store.selectedDeviceTitle(lang) }
 
-    private var isConnectingToHost: Bool {
-        if selectedHost == .antigravityCloud && store.activeHost.channel == .cloudRelay && store.isCloudOnline && !store.isCloudReauthRequired {
-            return false
-        }
-        return !store.isVerificationMode
-            && store.hasPairedBackend
-            && store.isDeviceNetworkReachable
-            && !store.isLiveBackendConnected
-            && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting)
-    }
+    private var shownStatus: HostStatusShown { store.shownHostStatus(for: selectedHost) }
 
-    private var activeTargetSyncState: HostBusinessSyncState { store.displaySyncState(for: selectedHost) }
-
-    private var hostSwitcherAccentSlot: PocketIonAccentSlot { store.selectedDeviceStatusSlot }
-
-    private var hostSwitcherLabelText: String {
-        if store.hasPairedBackend && !store.isDeviceNetworkReachable { return lang.t("No Network", "无网络") }
-        let name = selectedHostDisplayName
-        if isConnectingToHost || activeTargetSyncState == .fresh { return name }
-        return "\(name) · \(store.selectedHostStatusText(lang))"
-    }
-
-    private var hostSwitcherAccessibilityValue: String {
-        if store.hasPairedBackend && !store.isDeviceNetworkReachable { return lang.t("No Network", "无网络") }
-        if isConnectingToHost { return lang.t("Connecting", "连接中") }
-        return store.selectedHostStatusText(lang)
-    }
-
-    private var offlineMenuSummaryText: String? {
-        guard !store.isVerificationMode, store.hasPairedBackend, !isSelectedHostOnline, !isConnectingToHost else {
-            return nil
-        }
+    private var offlineMenuSummaryText: String {
         let isZh = (lang == .zhHans)
         let reason = ConnectionPowerPolicy.formatConciseOfflineReason(
             isDeviceNetworkReachable: store.isDeviceNetworkReachable,
@@ -2160,11 +2104,12 @@ private struct HomeHostSwitcherMenuView: View {
     private var menuSnapshot: HomeHostMenuSnapshot {
         HomeHostMenuSnapshot(
             isPaired: store.hasPairedBackend,
-            offline: isSelectedHostOnline ? nil : .init(
+            offline: shownStatus.state != .offline ? nil : .init(
                 hint: offlineMenuSummaryText,
                 hostName: selectedHostDisplayName,
                 needsGoogleSignIn: store.isCloudReauthRequired
             ),
+            isLate: shownStatus.state == .delayed,
             isAllHostsSelected: isHostSelected(.allHosts),
             isCloudSelected: isHostSelected(.antigravityCloud),
             hosts: store.hasPairedBackend ? pairedLocalHosts.map { menuHost($0) } : [unpairedMenuHost],
@@ -2174,22 +2119,10 @@ private struct HomeHostSwitcherMenuView: View {
         )
     }
 
-    private var liveStates: [String: HostBusinessSyncState] {
-        Dictionary(
-            pairedLocalHosts.map { ($0.instanceId, store.displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname))) },
-            uniquingKeysWith: { first, _ in first }
-        )
-    }
-
-    private func menuState(of host: RemoteHostInstance) -> HostBusinessSyncState {
-        let live = store.displaySyncState(for: .localHost(id: host.instanceId, name: host.hostname))
-        return live == .syncing ? settledStates[host.instanceId] ?? live : live
-    }
-
     private func menuHost(_ host: RemoteHostInstance) -> HomeHostMenuSnapshot.Host {
         let target = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
-        let state = menuState(of: host)
-        let statusLabel = state.hostStatusText(lang)
+        let shown = store.shownHostStatus(for: target)
+        let statusLabel = shown.hostStatusText(lang)
         let versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, language: lang)
         let versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, language: lang)
         return .init(
@@ -2198,8 +2131,8 @@ private struct HomeHostSwitcherMenuView: View {
             title: host.hostname,
             subtitle: versionBadge.map { "\(statusLabel) · \($0)" } ?? statusLabel,
             accessibilityLabel: [host.hostname, statusLabel, versionA11y].compactMap { $0 }.joined(separator: ", "),
-            isOnline: state != .unavailable,
-            isSyncDelayed: state.isSyncDelayed,
+            isOnline: shown.state != .offline,
+            isSyncDelayed: shown.state == .delayed,
             isSelected: isHostSelected(target)
         )
     }
@@ -2212,7 +2145,7 @@ private struct HomeHostSwitcherMenuView: View {
             target: target,
             title: name,
             subtitle: nil,
-            accessibilityLabel: "\(name), \(lang.t("Online", "在线"))",
+            accessibilityLabel: "\(name), \(PocketIonWords.online(lang))",
             isOnline: true,
             isSyncDelayed: false,
             isSelected: isHostSelected(target)
@@ -2236,6 +2169,9 @@ private struct HomeHostSwitcherMenuView: View {
                     Task {
                         await store.reconnectNow(userInitiated: true)
                     }
+                },
+                onRetry: {
+                    Task { await store.refreshFromHomePull() }
                 }
             )
             .equatable()
@@ -2249,29 +2185,22 @@ private struct HomeHostSwitcherMenuView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(hostSwitcherLabelText)
+        .accessibilityLabel(selectedHostDisplayName)
         .accessibilityIdentifier("host-switcher-pill")
-        .accessibilityValue(hostSwitcherAccessibilityValue)
+        .accessibilityValue(shownStatus.selectedHostStatusText(lang))
         .background(alignment: .center) {
             // Render the visual Liquid Glass capsule outside `Menu`'s `label:` so iOS 26+
             // keeps the pill compact around its text instead of stretching it across the
             // full center-slot anchor width.
             PocketIonGlassHostPillLabel(
-                hostName: hostSwitcherLabelText,
-                statusSlot: hostSwitcherAccentSlot,
-                showsChevron: true,
-                height: 40,
-                isLoading: isConnectingToHost || store.isSwitchingHost || store.isVerifyingSelectedHost,
-                isInteractive: false
+                name: selectedHostDisplayName,
+                shown: shownStatus,
+                isCloud: store.isSelectedDeviceCloud,
+                isInteractive: false,
+                lang: lang
             )
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-        }
-        .onChange(of: liveStates, initial: true) { _, states in
-            for (id, state) in states where state != .syncing {
-                // A host that comes back from Offline does show Syncing.
-                settledStates[id] = state == .unavailable ? nil : state
-            }
         }
         .task(id: "\(colorScheme == .dark)-\(Int((displayScale * 10).rounded()))") {
             #if canImport(UIKit)
@@ -4501,8 +4430,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         accessibilityId: String,
         topPadding: CGFloat
     ) -> some View {
-        let state = store.displaySyncState(for: scope)
-        let iconTint = state.hostStatusSlot(cloud: isCloud).swatchColor
+        let shown = store.shownHostStatus(for: scope)
+        let iconTint = shown.hostStatusSlot(cloud: isCloud).swatchColor
         let textTint = isCloud ? AntigravityTheme.accentPeriwinkle.opacity(0.92) : AntigravityTheme.textSecondary
         return HStack(spacing: 6) {
             Image(systemName: isCloud ? "cloud.fill" : "laptopcomputer")
@@ -4514,8 +4443,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .foregroundStyle(textTint)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if state != .fresh {
-                Text(state.hostStatusText(lang))
+            if let word = shown.hostStatusWord(lang) {
+                Text(word)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(iconTint)
                     .fixedSize()
@@ -5231,7 +5160,7 @@ private struct DrawerFooterHostStatusView: View {
     var body: some View {
         PocketIonHostLabel(hostDisplayName, slot: statusSlot, maxPointSize: nil)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(store.displaySyncState(for: store.selectedHostScope).hostStatusText(lang))
+        .accessibilityValue(store.shownHostStatus(for: store.selectedHostScope).selectedHostStatusText(lang))
         .accessibilityIdentifier("drawer-footer-host-status")
     }
 }
