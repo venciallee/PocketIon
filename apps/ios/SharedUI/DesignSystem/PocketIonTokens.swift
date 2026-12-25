@@ -641,7 +641,6 @@ public enum PocketIonMetrics {
         /// Toolbar glass pill (`36pt` per `v2-ds-standard`, e.g. `MacBook Pro`, `+128 −14`).
         public static let toolbarPillHeight: CGFloat = 36
         public static let hostPillHeight: CGFloat = toolbarPillHeight
-        public static let donePillHeight: CGFloat = 38
         public static let diffPillHeight: CGFloat = toolbarPillHeight
         public static let pillHorizontalPadding: CGFloat = 14
         public static let pillContentGap: CGFloat = 7

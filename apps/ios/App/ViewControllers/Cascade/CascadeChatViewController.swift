@@ -2976,7 +2976,7 @@ public struct CascadeChatViewController: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, PocketIonSpacing.pageMargin)
-                            .padding(.top, effectiveTopInset + 4)
+                            .padding(.top, effectiveTopInset + TopBarPolicy.contentTop())
                             .padding(.bottom, 8)
                             .antigravityReadableContentWidth()
                             .background(
@@ -3052,7 +3052,7 @@ public struct CascadeChatViewController: View {
                                             .id("chat-bottom-anchor")
                                     }
                                     .padding(.horizontal, PocketIonSpacing.pageMargin)
-                                    .padding(.top, effectiveTopInset + 4)
+                                    .padding(.top, effectiveTopInset + TopBarPolicy.contentTop())
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
@@ -3542,12 +3542,10 @@ public struct CascadeChatViewController: View {
                 }
             }
 
-            // Floating Liquid Glass Top Bar over soft top canvas backdrop (v3 Simple: no top status strip in any state)
+            // The page's bar lies over the timeline (v3 Simple: no top status strip in any state).
             VStack(spacing: PocketIonSpacing.s8) {
-                chatTopNavigationBar
+                conversationBar
                     .antigravityDismissKeyboardOnTap()
-                    .padding(.bottom, PocketIonSpacing.s6)
-                    .antigravityTopChromeBackdrop(fadeHeight: 20)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                         if newHeight > 1, abs(topFloatingChromeHeight - newHeight) > 1 {
                             topFloatingChromeHeight = newHeight
@@ -4603,7 +4601,7 @@ public struct CascadeChatViewController: View {
             ?? (store.isVerificationMode ? "Add rate limiter to /transfers" : lang.t("Conversation", "对话"))
     }
 
-    private var chatTopNavigationBar: some View {
+    private var conversationBar: some View {
         let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
         let navTitle = conversationTitle
         let rawProjectLabel = activeProjectWorkspace?.name
@@ -4640,46 +4638,9 @@ public struct CascadeChatViewController: View {
         let hasPersistedConversation = !targetCascadeId.isEmpty
         let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
 
-        return HStack(spacing: PocketIonSpacing.s8) {
-            if !duoLayout.usesVerticalSystemBar {
-                if let onOpenSidebar {
-                    AntigravityGlassIconButton(
-                        systemImage: "sidebar.left",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: 17,
-                        iconWeight: .medium,
-                        accessibilityLabel: lang.t("Open conversations", "打开会话列表"),
-                        accessibilityIdentifier: "btn-back-sessions"
-                    ) {
-                        dismissChatKeyboard()
-                        onOpenSidebar()
-                    }
-                } else {
-                    AntigravityBackButton(
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: 16,
-                        accessibilityLabel: lang.t("Back", "返回"),
-                        accessibilityIdentifier: "btn-back-sessions"
-                    ) {
-                        dismissChatKeyboard()
-                        store.discardPendingDraftConversation()
-                        store.discardUnsentEmptyLocalDrafts()
-                        if let onBack {
-                            onBack()
-                        } else {
-                            store.activeRoute = .tabRoot
-                        }
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(navTitle)
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityIdentifier("chat-nav-title")
+        return PocketIonPageBar(backdropFadeHeight: 20) {
+            VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
+                PocketIonPageBarName(navTitle, accessibilityIdentifier: "chat-nav-title")
 
                 // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
                 Button {
@@ -4691,19 +4652,19 @@ public struct CascadeChatViewController: View {
                             PocketIonStatusDot(slot: .coral, diameter: 7)
                         }
                         Text(projectLabel)
-                            .pocketIonFont(.caption1, maxPointSize: 14)
+                            .pocketIonPageBarDetailFont()
                             .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
                         if !branchLabel.isEmpty {
                             Text("·")
-                                .pocketIonFont(.caption1, maxPointSize: 14)
+                                .pocketIonPageBarDetailFont()
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                             PocketIonGlyphView(.branchSmall, side: 11)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                             Text(branchLabel)
-                                .pocketIonFont(.caption1, maxPointSize: 14)
+                                .pocketIonPageBarDetailFont()
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -4742,32 +4703,46 @@ public struct CascadeChatViewController: View {
                     .presentationCompactAdaptation(.popover)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !duoLayout.usesVerticalSystemBar {
-                if activePendingDraft == nil || hasPersistedConversation {
-                    Menu {
-                        chatOverflowMenuActions
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Circle())
+        } leading: {
+            if let onOpenSidebar {
+                AntigravityGlassIconButton(
+                    systemImage: "sidebar.left",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    accessibilityLabel: lang.t("Open conversations", "打开会话列表"),
+                    accessibilityIdentifier: "btn-back-sessions"
+                ) {
+                    dismissChatKeyboard()
+                    onOpenSidebar()
+                }
+            } else {
+                AntigravityBackButton(
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityIdentifier: "btn-back-sessions"
+                ) {
+                    dismissChatKeyboard()
+                    store.discardPendingDraftConversation()
+                    store.discardUnsentEmptyLocalDrafts()
+                    if let onBack {
+                        onBack()
+                    } else {
+                        store.activeRoute = .tabRoot
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Session menu", "会话菜单"))
-                    .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
                 }
             }
+        } trailing: {
+            if activePendingDraft == nil || hasPersistedConversation {
+                Menu {
+                    chatOverflowMenuActions
+                } label: {
+                    PocketIonPageBarButtonFace(systemImage: "ellipsis")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lang.t("Session menu", "会话菜单"))
+                .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
+            }
         }
-        .padding(.horizontal, PocketIonSpacing.pageMargin)
-        .padding(.top, PocketIonSpacing.s6)
-        .padding(.bottom, PocketIonSpacing.s4)
     }
 
     /// Finished replies stay forkable while a turn runs, as on Android and on each message. Hiding
@@ -6579,7 +6554,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
             section.contentInsets = NSDirectionalEdgeInsets(
-                top: 8,
+                top: TopBarPolicy.contentTop(),
                 leading: PocketIonSpacing.pageMargin,
                 bottom: 64,
                 trailing: PocketIonSpacing.pageMargin

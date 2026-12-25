@@ -190,6 +190,8 @@ public struct PocketIonSheetHeaderBar<Leading: View, Trailing: View>: View {
     public var title: String
     public var subtitle: String?
     public var horizontalPadding: CGFloat
+    /// Room for the wider of the two sides. The title is centred, so both sides get it.
+    public var titleInset: CGFloat
     private let leading: Leading
     private let trailing: Trailing
 
@@ -197,12 +199,14 @@ public struct PocketIonSheetHeaderBar<Leading: View, Trailing: View>: View {
         title: String,
         subtitle: String? = nil,
         horizontalPadding: CGFloat = PocketIonSpacing.s14,
+        titleInset: CGFloat = 52,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
         self.subtitle = subtitle
         self.horizontalPadding = horizontalPadding
+        self.titleInset = titleInset
         self.leading = leading()
         self.trailing = trailing()
     }
@@ -222,7 +226,7 @@ public struct PocketIonSheetHeaderBar<Leading: View, Trailing: View>: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 52)
+            .padding(.horizontal, titleInset)
             .accessibilityAddTraits(.isHeader)
 
             HStack(spacing: PocketIonSpacing.s8) {

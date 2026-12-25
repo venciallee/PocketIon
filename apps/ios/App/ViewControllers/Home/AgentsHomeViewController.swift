@@ -430,12 +430,6 @@ public struct AgentsHomeViewController: View {
         let lists = homeListsSnapshot
 
         VStack(spacing: 0) {
-            topNavigationBar
-                .padding(.horizontal, HomeListMetrics.edge)
-                .padding(.top, PocketIonSpacing.s8)
-                .padding(.bottom, PocketIonSpacing.s6)
-                .antigravityTopChromeBackdrop(fadeHeight: 0)
-
             // Main Home Canvas: Hero + Active `Needs you` & `Running` solid grouped cards (Boards 018, 019, 026).
             // Avoid wrapping the docked composer in a `GeometryReader` + fixed-frame `ZStack`
             // so SwiftUI's native keyboard safe-area avoidance keeps the composer above the keyboard.
@@ -454,6 +448,7 @@ public struct AgentsHomeViewController: View {
                         homeGreetingAndLists(lists)
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, PocketIonSpacing.s16)
                     .antigravityReadableContentWidth()
                     .antigravityPullToRefreshStyle(isEnabled: isHomePullToRefreshEnabled)
@@ -553,6 +548,9 @@ public struct AgentsHomeViewController: View {
             .padding(.top, PocketIonSpacing.s2)
             .padding(.bottom, PocketIonSpacing.s8)
             .antigravityReadableContentWidth()
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            homeBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AntigravityTheme.canvasObsidian)
@@ -731,81 +729,77 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 40pt Host Pill + 44×44 Search)
+    // MARK: - Page Bar (Board 018/019: sidebar, the computer's capsule, search)
 
-    private var topNavigationBar: some View {
-        ZStack(alignment: .leading) {
-            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityGlassIconButton(
-                        systemImage: "sidebar.left",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: 15,
-                        iconWeight: .medium,
-                        iconTint: AntigravityTheme.inkReading,
-                        accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
-                        accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
-                    ) {
-                        if let onOpenSidebar {
-                            onOpenSidebar()
-                        } else {
-                            withAnimation(AntigravityMotion.drawerOpen()) {
-                                store.isSidebarPresented = true
-                            }
-                        }
+    private var homeBar: some View {
+        PocketIonPageBar(
+            titleStaysInBar: true,
+            keepsButtonsBesideSystemBar: true,
+            backdropFadeHeight: 0
+        ) {
+            // A view of its own, so unrelated Home updates (summaries, draft edits, composer height)
+            // never rebuild or diff `UIMenu`.
+            HomeHostSwitcherMenuView(
+                store: store,
+                onOpenGoogleSignIn: {
+                    activeHomeSheet = .googleSignIn
+                },
+                onOpenSettings: onOpenSettings
+            )
+        } leading: {
+            AntigravityGlassIconButton(
+                systemImage: "sidebar.left",
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                iconSize: PocketIonMetrics.IconSize.toolbar,
+                accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
+                accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
+            ) {
+                if let onOpenSidebar {
+                    onOpenSidebar()
+                } else {
+                    withAnimation(AntigravityMotion.drawerOpen()) {
+                        store.isSidebarPresented = true
                     }
-                    .fixedSize()
-                    .layoutPriority(1)
-
-                    // Centered Host Switcher Capsule isolated in its own view so unrelated Home
-                    // updates (summaries, draft edits, composer height) never rebuild or diff `UIMenu`.
-                    HomeHostSwitcherMenuView(
-                        store: store,
-                        onOpenGoogleSignIn: {
-                            activeHomeSheet = .googleSignIn
-                        },
-                        onOpenSettings: onOpenSettings
-                    )
-
-                    AntigravityGlassIconButton(
-                        systemImage: "magnifyingglass",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: 15,
-                        iconWeight: .medium,
-                        iconTint: AntigravityTheme.inkReading,
-                        accessibilityLabel: lang.t("Search conversations", "搜索对话"),
-                        accessibilityIdentifier: "btn-global-search"
-                    ) {
-                        activeHomeSheet = .globalSearch
-                    }
-                    .fixedSize()
-                    .layoutPriority(1)
                 }
             }
-
-            // Keep the failed-send indicator outside `AntigravityGlassEffectGroup` so iOS 26
-            // `GlassEffectContainer` does not composite the circular glass lens above the dot.
-            if hasVisibleFailedSendInActiveScope {
-                Color.clear
-                    .frame(
-                        width: PocketIonMetrics.GlassControl.iconButtonSize,
-                        height: PocketIonMetrics.GlassControl.iconButtonSize
-                    )
-                    .overlay(alignment: .topTrailing) {
-                        Circle()
-                            .fill(PocketIonAccentSlot.coral.swatchColor)
-                            .frame(width: 8, height: 8)
-                            .padding(1.5)
-                            .background(AntigravityTheme.canvasObsidian, in: Circle())
-                            .padding(.top, 1)
-                            .padding(.trailing, 1)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(lang.t("Send failed", "发送失败"))
-                            .accessibilityIdentifier("sidebar-trigger-failed-dot")
-                    }
-                    .allowsHitTesting(false)
+        } trailing: {
+            AntigravityGlassIconButton(
+                systemImage: "magnifyingglass",
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                iconSize: PocketIonMetrics.IconSize.toolbar,
+                accessibilityLabel: lang.t("Search conversations", "搜索对话"),
+                accessibilityIdentifier: "btn-global-search"
+            ) {
+                activeHomeSheet = .globalSearch
             }
         }
+        // Over the finished bar: inside its glass group iOS 26 draws the button's glass above the dot.
+        .overlay(alignment: .topLeading) {
+            if hasVisibleFailedSendInActiveScope {
+                failedSendDot
+            }
+        }
+    }
+
+    /// At the top right corner of the sidebar button.
+    private var failedSendDot: some View {
+        Color.clear
+            .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
+            .overlay(alignment: .topTrailing) {
+                Circle()
+                    .fill(PocketIonAccentSlot.coral.swatchColor)
+                    .frame(width: 8, height: 8)
+                    .padding(1.5)
+                    .background(AntigravityTheme.canvasObsidian, in: Circle())
+                    .padding(.top, 1)
+                    .padding(.trailing, 1)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(lang.t("Send failed", "发送失败"))
+                    .accessibilityIdentifier("sidebar-trigger-failed-dot")
+            }
+            .padding(.leading, PocketIonSpec.Distance.edge)
+            .padding(.top, (PocketIonSpec.Bar.height - PocketIonSpec.Button.bar) / 2)
+            .allowsHitTesting(false)
     }
 
     // MARK: - Home Hero & Active Status Cards (Boards 018, 019, 026)

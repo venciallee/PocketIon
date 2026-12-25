@@ -692,7 +692,7 @@ public struct ConversationActivitySheetView: View {
     private func taskDetailScreen(taskId: String) -> some View {
         if let task = snapshot.tasks.first(where: { $0.id == taskId }) {
             VStack(spacing: 0) {
-                pushedHeaderBar(
+                pushedHead(
                     title: task.detailNavigationTitle(for: lang),
                     trailing: { statusCapsuleBadge(for: task) }
                 )
@@ -801,7 +801,7 @@ public struct ConversationActivitySheetView: View {
             }
 
             VStack(spacing: 0) {
-                pushedHeaderBar(
+                pushedHead(
                     title: "@\(member.name)",
                     trailing: {
                         PocketIonStatusChip(
@@ -920,7 +920,7 @@ public struct ConversationActivitySheetView: View {
         }
 
         return VStack(spacing: 0) {
-            pushedHeaderBar(title: lang.t("Discussion Board", "共享讨论板")) { EmptyView() }
+            pushedHead(title: lang.t("Discussion Board", "共享讨论板")) { EmptyView() }
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
@@ -970,7 +970,7 @@ public struct ConversationActivitySheetView: View {
 
     // MARK: - Shared Subcomponents
 
-    private func pushedHeaderBar<Trailing: View>(
+    private func pushedHead<Trailing: View>(
         title: String,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
@@ -1133,7 +1133,7 @@ public struct ConversationActivitySheetView: View {
 
     private func missingItemFallback(message: String) -> some View {
         VStack(spacing: PocketIonSpacing.s12) {
-            pushedHeaderBar(title: lang.t("Details", "详情")) { EmptyView() }
+            pushedHead(title: lang.t("Details", "详情")) { EmptyView() }
             Spacer()
             Text(message)
                 .pocketIonFont(.subhead, maxPointSize: 17)

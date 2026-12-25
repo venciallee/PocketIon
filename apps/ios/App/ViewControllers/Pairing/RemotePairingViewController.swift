@@ -362,7 +362,7 @@ public struct RemotePairingViewController: View {
                 .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
             .antigravityPullToRefreshStyle()
         }
@@ -375,7 +375,7 @@ public struct RemotePairingViewController: View {
         }
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
-            settingsRootTopBar
+            settingsBar
         }
         .toolbar {
             if duoLayout.usesVerticalSystemBar {
@@ -552,7 +552,7 @@ public struct RemotePairingViewController: View {
     // MARK: - Top Bars (Boards 121–127)
 
     /// Scan QR lives in Hosts & Connection, where a host is added; the page's own bar is Back and the title.
-    private var settingsRootTopBar: some View {
+    private var settingsBar: some View {
         PocketIonPageBar(title: lang.t("Settings", "设置")) {
             AntigravityBackButton(
                 diameter: PocketIonMetrics.GlassControl.iconButtonSize,
@@ -567,34 +567,6 @@ public struct RemotePairingViewController: View {
                     store.activeRoute = .tabRoot
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func subpageCenteredTopBar(title: String, onBack: @escaping () -> Void) -> some View {
-        if !duoLayout.usesVerticalSystemBar {
-            ZStack {
-                Text(title)
-                    .pocketIonFont(.headline, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .padding(.horizontal, 56)
-                    .accessibilityAddTraits(.isHeader)
-
-                HStack {
-                    AntigravityBackButton(
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        accessibilityLabel: lang.t("Back", "返回"),
-                        accessibilityIdentifier: "btn-settings-subpage-back",
-                        action: onBack
-                    )
-                    Spacer()
-                }
-            }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s6)
-            .padding(.bottom, PocketIonSpacing.s6)
-            .antigravityTopChromeBackdrop(fadeHeight: 6)
         }
     }
 
@@ -793,7 +765,7 @@ public struct RemotePairingViewController: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s4)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s28)
             .antigravityPullToRefreshStyle()
         }
@@ -810,8 +782,15 @@ public struct RemotePairingViewController: View {
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            subpageCenteredTopBar(title: title) {
-                activeSubpage = nil
+            // The subpages hide the system's bar, also the vertical one, so Back is always here.
+            PocketIonPageBar(title: title, keepsButtonsBesideSystemBar: true) {
+                AntigravityBackButton(
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityIdentifier: "btn-settings-subpage-back"
+                ) {
+                    activeSubpage = nil
+                }
             }
         }
         .toolbar(.hidden, for: .navigationBar)

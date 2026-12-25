@@ -66,7 +66,7 @@ public struct FeedbackIssueSheetView: View {
         }
     }
 
-    private var headerBar: some View {
+    private var sheetHead: some View {
         PocketIonSheetHeaderBar(
             title: headerTitle,
             horizontalPadding: PocketIonSpacing.s16,
@@ -101,7 +101,7 @@ public struct FeedbackIssueSheetView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            headerBar
+            sheetHead
                 .padding(.top, PocketIonSpacing.s14)
                 .padding(.bottom, PocketIonSpacing.s8)
 

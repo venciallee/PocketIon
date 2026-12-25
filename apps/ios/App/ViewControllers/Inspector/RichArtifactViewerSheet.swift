@@ -11,13 +11,12 @@ import UIKit
 #endif
 
 /// Shared reusable document viewer container used by both `RichArtifactViewerSheet` and
-/// `LongTextViewerView`: obsidian canvas, floating glass top bar (`✕` / `<`, centered title +
-/// subtitle, right Share button), and optional bottom-right floating glass Copy capsule.
+/// `LongTextViewerView`: the page's canvas and bar (Close or Back, title, second line, Share), and the
+/// optional Copy capsule at the bottom right. The content starts `TopBarPolicy.contentTop()` under the bar.
 public struct PocketIonDocumentViewerFrame<Content: View>: View {
     public let title: String
     public let subtitle: String
     public let closeSystemImage: String
-    public let closeIconSize: CGFloat
     public let closeAccessibilityLabel: String
     public let closeAccessibilityIdentifier: String
     public let onClose: () -> Void
@@ -39,7 +38,6 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
         title: String,
         subtitle: String,
         closeSystemImage: String = "xmark",
-        closeIconSize: CGFloat = 16,
         closeAccessibilityLabel: String,
         closeAccessibilityIdentifier: String,
         onClose: @escaping () -> Void,
@@ -60,7 +58,6 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
         self.title = title
         self.subtitle = subtitle
         self.closeSystemImage = closeSystemImage
-        self.closeIconSize = closeIconSize
         self.closeAccessibilityLabel = closeAccessibilityLabel
         self.closeAccessibilityIdentifier = closeAccessibilityIdentifier
         self.onClose = onClose
@@ -85,8 +82,9 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
 
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            floatingTopBar
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            documentBar
         }
         .overlay(alignment: .bottomTrailing) {
             if showsCopyDock {
@@ -103,63 +101,36 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
         .accessibilityIdentifier(containerAccessibilityIdentifier)
     }
 
-    private var floatingTopBar: some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityGlassIconButton(
-                    systemImage: closeSystemImage,
+    /// Also shown in the inspector's column and in a sheet, which have no system bar.
+    private var documentBar: some View {
+        PocketIonPageBar(title: title, subtitle: subtitle, keepsButtonsBesideSystemBar: true) {
+            if closeSystemImage == "chevron.left" {
+                AntigravityBackButton(
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: closeIconSize,
-                    iconWeight: .semibold,
                     accessibilityLabel: closeAccessibilityLabel,
                     accessibilityIdentifier: closeAccessibilityIdentifier,
                     action: onClose
                 )
-
-                VStack(spacing: PocketIonSpacing.s2) {
-                    Text(title)
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                        .fontWeight(.bold)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-
-                if let shareText, !shareText.isEmpty {
-                    ShareLink(item: shareText) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(shareAccessibilityLabel)
-                    .accessibilityIdentifier(shareAccessibilityIdentifier)
-                } else {
-                    Color.clear
-                        .frame(
-                            width: PocketIonMetrics.GlassControl.iconButtonSize,
-                            height: PocketIonMetrics.GlassControl.iconButtonSize
-                        )
-                }
+            } else {
+                AntigravityGlassIconButton(
+                    systemImage: closeSystemImage,
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    accessibilityLabel: closeAccessibilityLabel,
+                    accessibilityIdentifier: closeAccessibilityIdentifier,
+                    action: onClose
+                )
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s4)
+        } trailing: {
+            if let shareText, !shareText.isEmpty {
+                ShareLink(item: shareText) {
+                    PocketIonPageBarButtonFace(systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(shareAccessibilityLabel)
+                .accessibilityIdentifier(shareAccessibilityIdentifier)
+            }
         }
-        .antigravityTopChromeBackdrop(fadeHeight: 14)
     }
 
     private var floatingBottomActionPill: some View {
@@ -194,8 +165,7 @@ public struct PocketIonDocumentViewerFrame<Content: View>: View {
 }
 
 /// Native v2 Artifact Viewer (`105_iOS_Artifact_查看器`):
-/// - Floating glass top bar (`44pt` Close/Back circle + centered 2-line title/conversation subtitle
-///   + `44pt` Share circle) over a soft top scroll fade gradient
+/// - The page's bar: Back or Close, the artifact's title over its conversation, Share
 /// - `vN · time ago` metadata header + generous `20pt` reading margins for Markdown documents
 /// - Bottom-right floating glass capsule with Copy action (`Versions` omitted per RPC audit: no verified
 ///   multi-revision history RPC exists)
@@ -273,7 +243,6 @@ public struct RichArtifactViewerSheet: View {
             title: headerTitle,
             subtitle: headerSubtitle,
             closeSystemImage: isEmbeddedInNavigationStack ? "chevron.left" : "xmark",
-            closeIconSize: isEmbeddedInNavigationStack ? 18 : 16,
             closeAccessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : lang.t("Close", "关闭"),
             closeAccessibilityIdentifier: "btn-artifact-viewer-close",
             onClose: {
@@ -338,7 +307,7 @@ public struct RichArtifactViewerSheet: View {
                         message: FilePatchDiff.cleanDisplayFilePath(artifactPath)
                     )
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, 76)
+                    .padding(.top, TopBarPolicy.contentTop())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
@@ -370,7 +339,7 @@ public struct RichArtifactViewerSheet: View {
                         message: FilePatchDiff.cleanDisplayFilePath(art.artifactPath)
                     )
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, 76)
+                    .padding(.top, TopBarPolicy.contentTop())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
@@ -384,7 +353,7 @@ public struct RichArtifactViewerSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, PocketIonSpacing.s20)
-                    .padding(.top, 68)
+                    .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, 100)
                 }
             }
@@ -464,7 +433,7 @@ public struct RichArtifactViewerSheet: View {
             }
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, 68)
+        .padding(.top, TopBarPolicy.contentTop())
         .padding(.bottom, PocketIonSpacing.s16)
     }
 
@@ -482,7 +451,7 @@ public struct RichArtifactViewerSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, 68)
+            .padding(.top, TopBarPolicy.contentTop())
 
             if showRawNotebook {
                 ScrollView {
@@ -745,7 +714,7 @@ public struct RichArtifactViewerSheet: View {
             }
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, 68)
+        .padding(.top, TopBarPolicy.contentTop())
         .padding(.bottom, PocketIonSpacing.s16)
     }
 
@@ -788,7 +757,7 @@ public struct RichArtifactViewerSheet: View {
             #endif
         }
         .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, 68)
+        .padding(.top, TopBarPolicy.contentTop())
         .padding(.bottom, PocketIonSpacing.s16)
     }
 
@@ -805,7 +774,6 @@ public struct RichArtifactViewerSheet: View {
             } else {
                 #if canImport(WebKit) && canImport(UIKit)
                 SandboxedArtifactWebView(htmlOrUrl: effectiveContent, isDarkMode: colorScheme == .dark)
-                    .padding(.top, 60)
                     .ignoresSafeArea(edges: .bottom)
                 #else
                 ScrollView {
@@ -813,7 +781,7 @@ public struct RichArtifactViewerSheet: View {
                         .font(.system(size: 13, design: .monospaced))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, PocketIonSpacing.s16)
-                        .padding(.top, 68)
+                        .padding(.top, TopBarPolicy.contentTop())
                 }
                 #endif
             }
@@ -874,7 +842,7 @@ public struct RichArtifactViewerSheet: View {
                 .padding(PocketIonSpacing.s16)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, 68)
+            .padding(.top, TopBarPolicy.contentTop())
             .padding(.bottom, PocketIonSpacing.s24)
         }
     }

@@ -161,6 +161,14 @@ public enum DebugSceneFactory {
         return nil
     }
 
+    /// Resolves optional `--ui-language en|zh` CLI argument: the demo keeps its settings in memory, so it can't be saved.
+    public static func launchLanguageOverride(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> AppLanguage? {
+        guard let index = arguments.firstIndex(of: "--ui-language"), index + 1 < arguments.count else { return nil }
+        return AppLanguage.fromTag(arguments[index + 1])
+    }
+
     /// Resolves optional `?appearance=light|dark|system` query item on `antigravity://verify/<case>` deep links.
     public static func resolveDeepLinkAppearance(_ url: URL) -> AppAppearanceMode? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -229,6 +237,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case stepsRailDone = "UE07F_STEPS_RAIL_DONE"
     case stepsRailOpen = "UE07G_STEPS_RAIL_OPEN"
     case stepsRailWaiting = "UE07H_STEPS_RAIL_WAITING"
+    case topBar = "UE18_TOP_BAR"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -258,6 +267,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .stepsRailOpen
         case "ue07h", "steps-rail-waiting":
             return .stepsRailWaiting
+        case "ue18", "top-bar":
+            return .topBar
         default:
             return nil
         }

@@ -371,10 +371,12 @@ public struct LongTextViewerView: View {
             onEdit: onEdit,
             containerAccessibilityIdentifier: "sheet-long-text-viewer"
         ) {
-            // Clears the floating top bar and the bottom action pill, like the artifact viewer.
+            // Clears the copy capsule at the bottom, like the artifact viewer.
             ScrollView {
                 bodyContent
-                    .padding(.top, 56)
+                    .padding(.horizontal, 20)
+                    .padding(.top, TopBarPolicy.contentTop())
+                    .padding(.bottom, 12)
                     .padding(.bottom, 88)
             }
         }
@@ -399,8 +401,6 @@ public struct LongTextViewerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
 
         case .mono:
             let chunks = LongTextViewerChunker.lineChunks(card.text)
@@ -416,8 +416,6 @@ public struct LongTextViewerView: View {
                         .textSelection(.enabled)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
 
         case .prose:
             let chunks = LongTextViewerChunker.lineChunks(card.text)
@@ -433,8 +431,6 @@ public struct LongTextViewerView: View {
                         .textSelection(.enabled)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
         }
     }
 

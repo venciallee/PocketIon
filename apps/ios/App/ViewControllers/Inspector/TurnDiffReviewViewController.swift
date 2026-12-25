@@ -93,6 +93,8 @@ public struct TurnDiffReviewViewController: View {
     @State private var presentedSheet: ReviewSheet? = nil
     @State private var scrollTargetFileId: String? = nil
     @State private var requestedFilePath: String? = nil
+    /// What the bar and the screen's edges cover of the list, which runs under both.
+    @State private var listInsets = EdgeInsets()
     /// `false` until the first load pass ends, so the first frame shows a skeleton, not "No changed files".
     @State private var hasFinishedInitialLoad: Bool = false
 
@@ -234,18 +236,19 @@ public struct TurnDiffReviewViewController: View {
                     ScrollView {
                         DiffLoadingCard(lang: lang, rowCount: 3)
                             .padding(.horizontal, PocketIonSpacing.s12)
-                            .padding(.top, 66)
+                            .padding(.top, TopBarPolicy.contentTop())
                     }
                 } else if let failure = liveLoadFailure {
                     DiffLoadFailureView(failure: failure, lang: lang, onRetry: retryLiveLoad)
-                        .padding(.top, 50)
+                        .padding(.top, TopBarPolicy.contentTop())
                 } else {
                     DiffEmptyStateCard(lang: lang)
-                        .padding(.top, 50)
+                        .padding(.top, TopBarPolicy.contentTop())
                 }
             }
-
-            floatingTopBar(files)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            changesBar(files)
         }
         .pocketIonConfirmDialog(
             isPresented: Binding(
@@ -373,53 +376,36 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
-    // MARK: - 1. Floating Top Bar (Board 107)
+    // MARK: - 1. Page Bar (Board 107)
 
-    private func floatingTopBar(_ files: [DiffFileItem]) -> some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
+    /// Also shown in the inspector's column, which has no system bar.
+    private func changesBar(_ files: [DiffFileItem]) -> some View {
+        PocketIonPageBar(
+            title: lang.t("Conversation changes", "本次会话改动"),
+            keepsButtonsBesideSystemBar: true
+        ) {
+            AntigravityBackButton(
+                diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                accessibilityLabel: lang.t("Back", "返回"),
+                accessibilityIdentifier: "btn-back-from-diff"
+            ) {
+                AntigravityHaptics.selection()
+                store.currentRoute = .chatAndComposer
+            }
+        } trailing: {
+            if files.count > 1 {
                 AntigravityGlassIconButton(
-                    systemImage: "chevron.left",
+                    systemImage: "list.bullet",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: 18,
-                    iconWeight: .semibold,
-                    accessibilityLabel: lang.t("Back", "返回"),
-                    accessibilityIdentifier: "btn-back-from-diff"
+                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    accessibilityLabel: lang.t("Go to file", "跳转文件"),
+                    accessibilityIdentifier: "diff-summary-pill"
                 ) {
                     AntigravityHaptics.selection()
-                    store.currentRoute = .chatAndComposer
-                }
-
-                Text(lang.t("Conversation changes", "本次会话改动"))
-                    .pocketIonFont(.headline, maxPointSize: 20)
-                    .fontWeight(.bold)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-
-                if files.count > 1 {
-                    AntigravityGlassCapsuleButton(
-                        title: lang.t("Go to file", "跳转文件"),
-                        leadingSystemImage: "list.bullet",
-                        height: 40,
-                        accessibilityIdentifier: "diff-summary-pill"
-                    ) {
-                        AntigravityHaptics.selection()
-                        presentedSheet = .goToFile
-                    }
-                } else {
-                    Color.clear
-                        .frame(
-                            width: PocketIonMetrics.GlassControl.iconButtonSize,
-                            height: PocketIonMetrics.GlassControl.iconButtonSize
-                        )
+                    presentedSheet = .goToFile
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s4)
         }
-        .antigravityTopChromeBackdrop(fadeHeight: 10)
     }
 
     // MARK: - 2. Go-to-File Sheet (Board 107 & 153)
@@ -846,6 +832,7 @@ public struct TurnDiffReviewViewController: View {
             isDark: colorScheme == .dark,
             lang: lang,
             reduceMotion: reduceMotion,
+            coveredInsets: listInsets,
             scrollTargetRowId: scrollTargetFileId.map { "file-header:\($0)" },
             onConsumeScrollTarget: {
                 scrollTargetFileId = nil
@@ -857,7 +844,8 @@ public struct TurnDiffReviewViewController: View {
                 AnyView(structuralRowView(for: row))
             }
         )
-        .ignoresSafeArea(.container, edges: .bottom)
+        .ignoresSafeArea(.container, edges: .vertical)
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { listInsets = $0 }
     }
     #else
     private func continuousDiffScroll(_ files: [DiffFileItem]) -> some View {
@@ -896,7 +884,7 @@ public struct TurnDiffReviewViewController: View {
                     }
                 }
                 .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.top, 66)
+                .padding(.top, TopBarPolicy.contentTop())
                 .padding(.bottom, PocketIonSpacing.s28)
             }
             .onChange(of: scrollTargetFileId) { _, target in
@@ -1708,6 +1696,7 @@ extension TurnDiffReviewViewController {
         let isDark: Bool
         let lang: AppLanguage
         let reduceMotion: Bool
+        let coveredInsets: EdgeInsets
         let scrollTargetRowId: String?
         let onConsumeScrollTarget: @MainActor () -> Void
         let onUserScrollingChanged: @MainActor (Bool) -> Void
@@ -1720,6 +1709,7 @@ extension TurnDiffReviewViewController {
         func updateUIViewController(_ uiViewController: TurnDiffCollectionViewController, context: Context) {
             uiViewController.onUserScrollingChanged = onUserScrollingChanged
             uiViewController.structuralRowBuilder = structuralRowBuilder
+            uiViewController.setCoveredInsets(top: coveredInsets.top, bottom: coveredInsets.bottom)
             uiViewController.apply(
                 rows: rows,
                 isDark: isDark,
@@ -1769,8 +1759,9 @@ extension TurnDiffReviewViewController {
             collectionView.allowsSelection = false
             collectionView.keyboardDismissMode = .interactive
             collectionView.delaysContentTouches = false
-            collectionView.contentInset = UIEdgeInsets(top: 66, left: 0, bottom: 28, right: 0)
-            collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 56, left: 0, bottom: 0, right: 0)
+            // The bar isn't part of UIKit's safe area, so the page passes both insets.
+            collectionView.contentInsetAdjustmentBehavior = .never
+            setCoveredInsets(top: 0, bottom: 0)
             collectionView.selfSizingInvalidation = .enabledIncludingConstraints
             collectionView.delegate = self
 
@@ -1805,6 +1796,20 @@ extension TurnDiffReviewViewController {
                     return collectionView.dequeueConfiguredReusableCell(using: codeLineRegistration, for: indexPath, item: rowId)
                 }
                 return collectionView.dequeueConfiguredReusableCell(using: structuralRegistration, for: indexPath, item: rowId)
+            }
+        }
+
+        /// A list that stands at its top stays there when the bar gets taller or shorter.
+        func setCoveredInsets(top: CGFloat, bottom: CGFloat) {
+            loadViewIfNeeded()
+            let insets = UIEdgeInsets(top: top + TopBarPolicy.contentTop(), left: 0, bottom: bottom + 28, right: 0)
+            let previousTop = collectionView.contentInset.top
+            guard collectionView.contentInset != insets else { return }
+            let isAtTop = collectionView.contentOffset.y <= -previousTop + 1
+            collectionView.contentInset = insets
+            collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+            if isAtTop {
+                collectionView.contentOffset.y = -insets.top
             }
         }
 

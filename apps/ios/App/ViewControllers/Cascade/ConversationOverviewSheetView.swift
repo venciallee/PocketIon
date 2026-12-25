@@ -244,7 +244,7 @@ public struct ConversationOverviewSheetView: View {
 
     private var rootSheetContent: some View {
         VStack(spacing: 0) {
-            sheetHeader
+            sheetHead
 
             if !availableFilterTabs.isEmpty {
                 segmentedFilterStrip
@@ -291,35 +291,25 @@ public struct ConversationOverviewSheetView: View {
 
     // MARK: - 1. Sheet Header & Segmented Filter (Boards 103 & 104)
 
-    private var sheetHeader: some View {
-        HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(lang.t("Artifacts", "产物"))
-                    .pocketIonFont(.title2, maxPointSize: 26)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .accessibilityAddTraits(.isHeader)
-
-                if !conversationSubtitle.isEmpty {
-                    Text(conversationSubtitle)
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+    private var sheetHead: some View {
+        PocketIonSheetHeaderBar(
+            title: lang.t("Artifacts", "产物"),
+            subtitle: conversationSubtitle,
+            horizontalPadding: PocketIonSpacing.s16,
+            // The conversation's name is long: it ends before Done.
+            titleInset: 80,
+            leading: { EmptyView() },
+            trailing: {
+                PocketIonSheetNestedPillButton(
+                    lang.t("Done", "完成"),
+                    height: 40,
+                    accessibilityIdentifier: "btn-close-overview"
+                ) {
+                    store.presentedSheet = nil
+                    dismiss()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            AntigravityGlassCapsuleButton(
-                title: lang.t("Done", "完成"),
-                height: PocketIonMetrics.GlassControl.donePillHeight,
-                accessibilityIdentifier: "btn-close-overview"
-            ) {
-                AntigravityHaptics.selection()
-                store.presentedSheet = nil
-                dismiss()
-            }
-        }
-        .padding(.horizontal, PocketIonSpacing.s16)
+        )
         .padding(.top, isPresentedAsNativeSheet ? PocketIonSpacing.s16 : PocketIonSpacing.s12)
         .padding(.bottom, PocketIonSpacing.s12)
     }

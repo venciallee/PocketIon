@@ -138,12 +138,12 @@ public struct AutomationDetailView: View {
                         recentRunsSection(for: item)
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s4)
+                    .padding(.top, TopBarPolicy.contentTop())
                     .padding(.bottom, PocketIonSpacing.s28)
                 }
                 .antigravitySoftTopScrollEdge()
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    topNavBar(for: item)
+                    automationBar(for: item)
                 }
                 .toolbar {
                     if duoLayout.usesVerticalSystemBar {
@@ -244,14 +244,7 @@ public struct AutomationDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    AntigravityFloatingBackBar(
-                        backAccessibilityLabel: lang.t("Back", "返回"),
-                        backAccessibilityIdentifier: "btn-back-automations",
-                        horizontalPadding: PocketIonSpacing.s16,
-                        onBack: navigateBack
-                    ) {
-                        EmptyView()
-                    }
+                    PocketIonPageBar(title: "") { backButton }
                 }
             }
         }
@@ -306,41 +299,38 @@ public struct AutomationDetailView: View {
         }
     }
 
-    private func topNavBar(for item: AutomationItem) -> some View {
-        AntigravityFloatingBackBar(
-            backAccessibilityLabel: lang.t("Back", "返回"),
-            backAccessibilityIdentifier: "btn-back-automations",
-            horizontalPadding: PocketIonSpacing.s16,
-            onBack: navigateBack
-        ) {
-            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityGlassIconButton(
-                        systemImage: "pencil",
-                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                        iconSize: PocketIonMetrics.IconSize.badge,
-                        accessibilityLabel: lang.t("Edit", "编辑"),
-                        accessibilityIdentifier: "btn-edit-automation"
-                    ) {
-                        openEdit(for: item)
-                    }
+    private var backButton: some View {
+        AntigravityBackButton(
+            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+            accessibilityLabel: lang.t("Back", "返回"),
+            accessibilityIdentifier: "btn-back-automations",
+            action: navigateBack
+        )
+    }
 
-                    Menu {
-                        automationOverflowMenuActions(for: item)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel(lang.t("More", "更多操作"))
-                    .accessibilityIdentifier("btn-detail-overflow-automation")
+    /// The name can be long, so it stands below the bar with as many lines as it needs.
+    private func automationBar(for item: AutomationItem) -> some View {
+        PocketIonPageBar(title: "") {
+            backButton
+        } trailing: {
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                AntigravityGlassIconButton(
+                    systemImage: "pencil",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.IconSize.toolbar,
+                    accessibilityLabel: lang.t("Edit", "编辑"),
+                    accessibilityIdentifier: "btn-edit-automation"
+                ) {
+                    openEdit(for: item)
                 }
+
+                Menu {
+                    automationOverflowMenuActions(for: item)
+                } label: {
+                    PocketIonPageBarButtonFace(systemImage: "ellipsis")
+                }
+                .accessibilityLabel(lang.t("More", "更多操作"))
+                .accessibilityIdentifier("btn-detail-overflow-automation")
             }
         }
     }
