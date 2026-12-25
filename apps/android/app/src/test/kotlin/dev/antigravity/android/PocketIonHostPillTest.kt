@@ -271,7 +271,8 @@ class PocketIonHostPillTest {
                 val wordWidth = with(composeRule.density) { bounds(Word).let { it.right - it.left }.toPx() }
                 assertTrue("$at: the whole word fits, $wholeWord in $wordWidth", wordWidth >= wholeWord - 1f)
 
-                val nameWidth = with(composeRule.density) { nameBounds(LongName).let { it.right - it.left }.toPx() }
+                // The word follows at once, so it starts where the room of the name ends.
+                val nameWidth = with(composeRule.density) { (bounds(Word).left - nameBounds(LongName).left).toPx() }
                 assertTrue("$at: the name is cut", name.isLineEllipsized(0))
                 assertTrue("$at: something of the name is left", nameWidth >= with(composeRule.density) { 24.dp.toPx() })
                 assertEquals("$at: no hole after a cut name", name.getLineRight(0), nameWidth, 1.5f)
