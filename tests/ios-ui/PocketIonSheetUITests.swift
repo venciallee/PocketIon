@@ -6,7 +6,14 @@ import XCTest
 /// An extension, so that `verification/ios-simulator-runner.py` can select these tests like the others of the class.
 extension AntigravityInteractiveUITests {
     private struct SheetCase {
-        enum Kind { case list, short, form }
+        enum Kind {
+            /// Opens half: more rows than fit.
+            case list
+            /// A list that needs less than half.
+            case few
+            case short
+            case form
+        }
 
         let showcase: String
         let root: String
@@ -16,18 +23,32 @@ extension AntigravityInteractiveUITests {
         /// with a second line: a text that is alone in a button has the frame of the whole row.
         var row: String
         var rowStart: CGFloat = 32
+        var hasPinned = false
+        var hasAction = false
     }
+
+    /// The home indicator's strip on every iPhone that has one.
+    private static let homeIndicator: CGFloat = 34
 
     private static let sheets = [
         artifacts,
         search,
+        SheetCase(showcase: "ue20-few", root: "sheet_showcase_few", kind: .few, row: "ledger-svc-wt"),
         SheetCase(showcase: "ue20-short", root: "sheet_showcase_short", kind: .short, row: "feat/ratelimit"),
+        SheetCase(
+            showcase: "ue20-short-pinned",
+            root: "sheet_showcase_short",
+            kind: .short,
+            row: "feat/ratelimit",
+            hasPinned: true
+        ),
         SheetCase(
             showcase: "ue20-form",
             root: "sheet_showcase_form",
             kind: .form,
             wayOut: "btn-sheet-cancel",
-            row: "main"
+            row: "main",
+            hasAction: true
         ),
     ]
 
@@ -44,10 +65,12 @@ extension AntigravityInteractiveUITests {
         showcase: "ue20-search",
         root: "sheet_showcase_search",
         kind: .list,
-        row: "feat/transfer-rate-limiter"
+        row: "feat/transfer-rate-limiter",
+        hasPinned: true
     )
 
     func testSheetsHaveTheSameMarginsAndHeights() throws {
+        var half: CGFloat?
         for sheet in Self.sheets {
             let (app, root) = try openSheet(sheet)
             assertBoxes(in: app, of: root, at: 16, sheet.showcase)
@@ -63,14 +86,19 @@ extension AntigravityInteractiveUITests {
             let screen = app.frame
             switch sheet.kind {
             case .list:
-                XCTAssertGreaterThan(root.frame.minY, screen.height * 0.45, "\(sheet.showcase): opens half or lower")
-                app.descendants(matching: .any)["sheet-list"].firstMatch.swipeUp()
-                XCTAssertTrue(
-                    waitUntilCondition { root.frame.minY < screen.height * 0.15 },
-                    "\(sheet.showcase): full after a scroll, not at \(root.frame.minY)"
-                )
+                assertHalf(root, in: app, sheet.showcase)
+                XCTAssertEqual(root.frame.minY, half ?? root.frame.minY, accuracy: 1, "\(sheet.showcase): as every list")
+                half = root.frame.minY
+                assertLowerEnd(in: app, of: root, sheet, at: 16)
+                scrollToFull(app, root, sheet.showcase)
+                if sheet.hasPinned { assertLowerEnd(in: app, of: root, sheet, at: Self.homeIndicator) }
+            case .few:
+                XCTAssertGreaterThan(root.frame.minY, screen.height / 2 + 20, "\(sheet.showcase): as high as its rows")
+                assertLowerEnd(in: app, of: root, sheet, at: 16)
+                scrollToFull(app, root, sheet.showcase)
             case .short:
-                XCTAssertGreaterThan(root.frame.minY, screen.height * 0.45, "\(sheet.showcase): as tall as its content")
+                XCTAssertGreaterThan(root.frame.minY, screen.height * 0.15, "\(sheet.showcase): as tall as its content")
+                assertLowerEnd(in: app, of: root, sheet, at: 16)
             case .form:
                 XCTAssertLessThan(root.frame.minY, screen.height * 0.15, "\(sheet.showcase): full from the start")
             }
@@ -81,6 +109,10 @@ extension AntigravityInteractiveUITests {
             XCTAssertEqual(wayOut.frame.height / scale, 44, accuracy: 1, "\(sheet.showcase): the way out")
             if sheet.kind != .form {
                 XCTAssertEqual(wayOut.frame.width / scale, 44, accuracy: 1, "\(sheet.showcase): the way out")
+            }
+            if sheet.hasAction {
+                let action = app.buttons["btn-sheet-action"].firstMatch
+                XCTAssertEqual(action.frame.height / scale, 44, accuracy: 1, "\(sheet.showcase): the action")
             }
             wayOut.tap()
             XCTAssertTrue(waitForNonExistence(root, timeout: 4), "\(sheet.showcase): closes")
@@ -131,6 +163,63 @@ extension AntigravityInteractiveUITests {
         XCTAssertTrue(waitForNonExistence(emptyRoot, timeout: 4), "With nothing typed a swipe closes it")
     }
 
+    /// What was typed is still there while another page covers it, so a swipe there must not drop it either.
+    func testFormKeepsWhatWasTypedBelowAnotherPage() throws {
+        let pages = SheetCase(showcase: "ue20-form-pages", root: "sheet_showcase_form_pages", kind: .form, row: "main")
+        let (app, root) = try openSheet(pages)
+        app.buttons["sheet-showcase-from"].firstMatch.tap()
+        let back = app.buttons["btn-sheet-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 4), "The list opens in the same sheet")
+        swipeDown(root, in: app)
+        XCTAssertFalse(waitForNonExistence(root, timeout: 2), "A swipe must not drop what was typed on the page below")
+        back.tap()
+        let field = app.textFields["sheet-showcase-name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        XCTAssertEqual(field.value as? String, "feat/rate-limit")
+        app.buttons["btn-sheet-cancel"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(root, timeout: 4), "Cancel closes without asking")
+    }
+
+    /// Two rows need less than half. A sheet that came up half with grey rows stays there all the same.
+    func testListKeepsItsHeightWhenItsRowsCome() throws {
+        let loads = SheetCase(showcase: "ue20-few-loads", root: "sheet_showcase_few", kind: .list, row: "ledger-svc-wt")
+        let (app, root) = try openSheet(loads)
+        assertHalf(root, in: app, "While the rows come")
+        let top = root.frame.minY
+        XCTAssertTrue(root.staticTexts[loads.row].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(
+            waitUntilCondition(timeout: 2) { abs(root.frame.minY - top) > 1 },
+            "The rows must not move the sheet, it is at \(root.frame.minY)"
+        )
+    }
+
+    func testRowThatCannotBePickedDoesNotTakeTheTap() throws {
+        let (app, _) = try openSheet(Self.search)
+        let taken = app.buttons.matching(NSPredicate(format: "label CONTAINS 'fix/settlement-clock'")).firstMatch
+        XCTAssertTrue(taken.waitForExistence(timeout: 4))
+        XCTAssertFalse(taken.isEnabled, "The button itself is off, so VoiceOver says so")
+        taken.tap()
+        let main = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'main'")).firstMatch
+        XCTAssertTrue(main.isSelected, "What was picked stays picked")
+        XCTAssertFalse(taken.isSelected)
+    }
+
+    func testSmallControlsInArtifactsAreBigEnoughToTouch() throws {
+        let (app, root) = try openSheet(Self.artifacts)
+        scrollToFull(app, root, Self.artifacts.showcase)
+        let tab = app.buttons["artifacts-filter-docs"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(tab.frame.height.rounded(), 44)
+
+        tab.tap()
+        let link = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'btn-overview-open-pull-request-'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 4), "The pull request is under the documents")
+        XCTAssertGreaterThanOrEqual(link.frame.height.rounded(), 44)
+        XCTAssertGreaterThanOrEqual(link.frame.width.rounded(), 44)
+        XCTAssertTrue(link.label.hasPrefix("Open pull request"), "Not only an arrow: \(link.label)")
+    }
+
     func testArtifactsSayWhyTheyDidNotLoad() throws {
         let failed = SheetCase(showcase: "ue07c-failed", root: Self.artifacts.root, kind: .list, row: "")
         let (app, root) = try openSheet(failed)
@@ -165,11 +254,7 @@ extension AntigravityInteractiveUITests {
         let root = app.descendants(matching: .any)[sheet.root].firstMatch
         XCTAssertTrue(root.waitForExistence(timeout: 20), "\(sheet.showcase) must open its sheet")
         // Measured only when it has stopped moving.
-        var last = CGRect.null
-        _ = waitUntilCondition(timeout: 5) {
-            defer { last = root.frame }
-            return root.frame == last
-        }
+        waitUntilStill(root)
         return (app, root)
     }
 
@@ -186,6 +271,51 @@ extension AntigravityInteractiveUITests {
         let scale = drawnScale(of: root, in: app)
         XCTAssertEqual((box.frame.minX - root.frame.minX) / scale, edge, accuracy: 1, "\(name): left of the box")
         XCTAssertEqual((root.frame.maxX - box.frame.maxX) / scale, edge, accuracy: 1, "\(name): right of the box")
+    }
+
+    /// The system's half is a little more than half of the screen: 415 of 874 are left above the sheet.
+    private func assertHalf(_ root: XCUIElement, in app: XCUIApplication, _ name: String) {
+        XCTAssertEqual(root.frame.minY / app.frame.height, 0.475, accuracy: 0.01, "\(name): opens half")
+    }
+
+    /// From what is lowest in the sheet, pinned or the last box, to the sheet's edge.
+    ///
+    /// The frame of the sheet's element may end above the home indicator, so the edge comes from the screen: a sheet that
+    /// isn't full stays as far from its lower end as from its sides.
+    private func assertLowerEnd(in app: XCUIApplication, of root: XCUIElement, _ sheet: SheetCase, at distance: CGFloat) {
+        let lowest: XCUIElement
+        if sheet.hasPinned {
+            lowest = app.descendants(matching: .any)["sheet-pinned"].firstMatch
+        } else if sheet.kind == .list {
+            return // More rows than fit: the last box ends below the sheet's edge.
+        } else {
+            let boxes = app.descendants(matching: .any).matching(identifier: "sheet-section-box")
+            lowest = boxes.element(boundBy: boxes.count - 1)
+        }
+        let edge = app.frame.maxY - root.frame.minX
+        XCTAssertEqual(
+            (edge - lowest.frame.maxY) / drawnScale(of: root, in: app),
+            distance,
+            accuracy: 1.5,
+            "\(sheet.showcase): from the lowest thing to the sheet's edge"
+        )
+    }
+
+    private func scrollToFull(_ app: XCUIApplication, _ root: XCUIElement, _ name: String) {
+        app.descendants(matching: .any)["sheet-list"].firstMatch.swipeUp()
+        XCTAssertTrue(
+            waitUntilCondition { root.frame.minY < app.frame.height * 0.15 },
+            "\(name): full after a scroll, not at \(root.frame.minY)"
+        )
+        waitUntilStill(root)
+    }
+
+    private func waitUntilStill(_ root: XCUIElement) {
+        var last = CGRect.null
+        _ = waitUntilCondition(timeout: 5) {
+            defer { last = root.frame }
+            return root.frame == last
+        }
     }
 
     private func swipeDown(_ root: XCUIElement, in app: XCUIApplication) {

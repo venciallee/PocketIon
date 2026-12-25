@@ -72,6 +72,10 @@ ALL_XCUITESTS: list[str] = [
     "testSheetMarginIsOneNumber",
     "testSheetGoesFullForItsFieldAndForWhatOpensInside",
     "testFormKeepsWhatWasTypedUntilCancel",
+    "testFormKeepsWhatWasTypedBelowAnotherPage",
+    "testListKeepsItsHeightWhenItsRowsCome",
+    "testRowThatCannotBePickedDoesNotTakeTheTap",
+    "testSmallControlsInArtifactsAreBigEnoughToTouch",
     "testArtifactsSayWhyTheyDidNotLoad",
 ]
 
