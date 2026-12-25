@@ -282,6 +282,37 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         }
     }
 
+    /// A turn that began at `start` and still works, after an answered one from `earlier`.
+    func seedRunningTurn(startedAt start: Date, afterTurnAt earlier: Date) {
+        let cid = "cid-timed-turn"
+        let format = ISO8601DateFormatter()
+        func step(_ index: Int, _ type: String, _ status: String, at date: Date, _ content: [String: Any]) -> [String: Any] {
+            [
+                "stepIndex": index,
+                "type": "CORTEX_STEP_TYPE_\(type)",
+                "status": "CORTEX_STEP_STATUS_\(status)",
+                "metadata": ["createdAt": format.string(from: date)]
+            ].merging(content) { $1 }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        trajectoriesByCascadeId[cid] = [
+            step(0, "USER_INPUT", "DONE", at: earlier, ["userInput": ["items": [["text": "Where is the retry limit?"]]]]),
+            step(1, "PLANNER_RESPONSE", "DONE", at: earlier, ["plannerResponse": ["response": "In internal/retry."]]),
+            step(2, "USER_INPUT", "DONE", at: start, ["userInput": ["items": [["text": "Raise it to five"]]]]),
+            step(3, "VIEW_FILE", "IN_PROGRESS", at: start, [
+                "viewFile": ["absolutePathUri": "file:///Users/dev/sample_app_ai/internal/retry.go", "startLine": 1, "endLine": 40]
+            ])
+        ]
+        summariesMap[cid] = [
+            "summary": "Raise the retry limit",
+            "stepCount": 4,
+            "status": "CASCADE_RUN_STATUS_RUNNING",
+            "lastModifiedTime": format.string(from: Date()),
+            "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+        ]
+    }
+
     private var streamedTailByCascadeId: [String: Int] = [:]
     /// One turn that has run for 900 steps, with a to-do list. The live stream carries only the steps that were
     /// asked for, else its end, as a real Desktop does; the message that started it is far above.
@@ -2329,6 +2360,33 @@ final class AntigravityInteractiveUITests: XCTestCase {
         for invented in ["1970", "January 1", "now"] {
             XCTAssertFalse(untimedRow.label.contains(invented), "Invented time in '\(untimedRow.label)'")
         }
+    }
+
+    /// Domain: Times — an answer says how long ago it was. While a turn runs, its row on Home counts from the start of
+    /// the turn, and VoiceOver hears how long that is instead of a clock that changes under the finger.
+    func testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.seedRunningTurn(
+            startedAt: Date(timeIntervalSinceNow: -3_849), afterTurnAt: Date(timeIntervalSinceNow: -3 * 86_400)
+        )
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.buttons["home-running-cid-timed-turn"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45), "The running conversation must be on Home")
+        XCTAssertTrue(waitUntilResting(row))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["chat-nav-title"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForTextContaining("In internal/retry.", in: app, timeout: 15))
+        XCTAssertTrue(app.staticTexts["3 days ago"].firstMatch.waitForExistence(timeout: 6), "The answer must say its age")
+        attachScreenshot(named: "Answer_Age")
+
+        app.buttons["btn-back-sessions"].firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let clock = app.descendants(matching: .any)["row-time-cid-timed-turn"].firstMatch
+        XCTAssertTrue(clock.waitForExistence(timeout: 8), "A running row must show how long its turn has run")
+        XCTAssertTrue(clock.label.hasPrefix("1h "), "VoiceOver says '\(clock.label)'")
+        attachScreenshot(named: "Running_Row_Clock")
     }
 
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
