@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -170,6 +171,9 @@ class MainActivity : FragmentActivity() {
         if (motion != null && isFromIcon) {
             splashScreen.setOnExitAnimationListener { provider ->
                 motion.start(provider.launchPicture(page = findViewById(android.R.id.content)))
+                // The next drawing already has to have the words where the system had them. Told with the next frame of the
+                // clock, which can be late now, they would be gone for a moment.
+                Snapshot.sendApplyNotifications()
                 provider.remove()
                 // On Android 12 and later that gave the bars the look of the theme.
                 styleSystemBars()

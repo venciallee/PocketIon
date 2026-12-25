@@ -126,9 +126,14 @@ internal class LaunchMotion private constructor(
     private var zero by mutableFloatStateOf(0f)
     private var hasStarted by mutableStateOf(!start.isFromIcon)
     private var isDataReady = false
+
+    /** It went without a word of the system, whose launch screen can still be there. */
+    private var hasGivenUp = false
     private var screen = Size.Zero
-    private var known: LaunchPicture? = null
-    private var ring: LaunchRing? = null
+
+    // Whatever is drawn is state: the clock doesn't draw a picture again that stands still.
+    private var known: LaunchPicture? by mutableStateOf(null)
+    private var ring: LaunchRing? by mutableStateOf(null)
     private var ions: List<LaunchIon> = emptyList()
     private var computerFrom: Float? = null
     private var fadesFrom = 0f
@@ -149,11 +154,11 @@ internal class LaunchMotion private constructor(
         private set
 
     /** Android 12 and later can start with the colour alone. */
-    var showsMark: Boolean = showsMark
+    var showsMark: Boolean by mutableStateOf(showsMark)
         private set
 
     /** Since when the picture stands still, because it only fades. Null while the ring turns. */
-    private var stillFrom: Float? = if (show == LaunchShow.OPEN) null else 0f
+    private var stillFrom: Float? by mutableStateOf(if (show == LaunchShow.OPEN) null else 0f)
 
     // ---------------------------------------------------------------- what the pages ask
 
@@ -239,15 +244,22 @@ internal class LaunchMotion private constructor(
      * [picture] is null when the system showed no icon: then there is no mark to go on with, and the colour fades.
      */
     fun start(picture: LaunchPicture?) {
-        if (hasStarted || !isCovering) return
-        zero = clock()
-        hasStarted = true
-        if (isDataReady) readyAt = 0f
+        if (hasGivenUp) {
+            // Nobody has seen the fade under the system's launch screen, so it begins now.
+            hasGivenUp = false
+            fadesFrom = ms
+            phase = Phase.FADING
+        } else if (hasStarted || !isCovering) {
+            return
+        } else {
+            zero = clock()
+            hasStarted = true
+            if (isDataReady) readyAt = 0f
+        }
+        known = picture
         if (picture == null) {
             showsMark = false
             onlyFade()
-        } else {
-            known = picture
         }
     }
 
@@ -273,7 +285,10 @@ internal class LaunchMotion private constructor(
         }
     }
 
-    fun wentToBackground(): Unit = end()
+    fun wentToBackground() {
+        hasGivenUp = false
+        end()
+    }
 
     /** A mark of Home says where it is, before Home is scaled. After go only its look can change, not its place. */
     fun report(owner: Any, mark: LaunchMark, color: Color) {
@@ -306,9 +321,10 @@ internal class LaunchMotion private constructor(
 
     private fun goWhenDue() {
         if (!hasStarted) {
-            // The system may never say that its launch screen is gone.
+            // The system may never say that its launch screen is gone, or say it late on a busy phone.
             if (clock() < UeSpec.Motion.Launch.LATEST) return
             hasStarted = true
+            hasGivenUp = true
             onlyFade()
         }
         val due = LaunchPlan.goAt(show, readyAt)

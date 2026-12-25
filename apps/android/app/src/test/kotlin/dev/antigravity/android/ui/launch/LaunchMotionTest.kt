@@ -1,6 +1,8 @@
 package dev.antigravity.android.ui.launch
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import dev.antigravity.shared.model.LaunchMark
@@ -219,11 +221,59 @@ class LaunchMotionTest {
         motion.runTo(800f)
         assertEquals(LaunchShow.FADE, motion.show)
         assertFalse(motion.isCovering)
-        // Too late now.
-        motion.start(LaunchPicture(MIDDLE))
-        assertEquals(LaunchShow.FADE, motion.show)
         motion.runTo(1_000f)
         assertTrue(motion.isOver)
+    }
+
+    @Test
+    fun `a system that says it late has the same picture under its launch screen, and that fades`() {
+        listOf(850f, 1_400f).forEach { late ->
+            now = 0f
+            val motion = requireNotNull(motionOf())
+            motion.dataReady()
+            motion.runTo(late)
+            motion.start(LaunchPicture(MIDDLE, words = WORDS))
+            assertTrue(motion.isOverlayShown)
+            assertEquals("nothing of Home shows through yet", 1f, motion.overlayAlpha)
+            assertEquals(WORDS, motion.picture.words)
+            assertTrue(motion.showsMark)
+            assertFalse("the page keeps the finger", motion.isCovering)
+            assertFalse(motion.isHomeMoving)
+            motion.runTo(late + 100f)
+            assertTrue(motion.overlayAlpha in 0.4f..0.6f)
+            motion.runTo(late + 200f)
+            assertTrue(motion.isOver)
+            motion.start(LaunchPicture(MIDDLE))
+            assertTrue("only once", motion.isOver)
+        }
+    }
+
+    @Test
+    fun `after the background a late word of the system changes nothing`() {
+        val motion = requireNotNull(motionOf())
+        motion.runTo(820f)
+        motion.wentToBackground()
+        motion.start(LaunchPicture(MIDDLE))
+        assertTrue(motion.isOver)
+        assertFalse(motion.isOverlayShown)
+    }
+
+    /** Nothing else draws it again: a picture that only fades never looks at the clock. */
+    @Test
+    fun `a picture that stands still is drawn again with the place and the words the system had`() {
+        listOf(LaunchPicture(MIDDLE, words = WORDS), null).forEach { picture ->
+            now = 0f
+            val motion = requireNotNull(motionOf(startOf(reduceMotion = true)))
+            val drawnWith = mutableSetOf<Any>()
+            Snapshot.observe(readObserver = { drawnWith += it }) {
+                motion.drawnMs
+                motion.picture
+                motion.showsMark
+            }
+            val changed = mutableSetOf<Any>()
+            Snapshot.observe(writeObserver = { changed += it }) { motion.start(picture) }
+            assertTrue("$picture", drawnWith.any { it in changed })
+        }
     }
 
     // ---------------------------------------------------------------- the ions
@@ -434,5 +484,6 @@ class LaunchMotionTest {
     private companion object {
         val PAGE = Size(412f, 915f)
         val MIDDLE = Offset(206f, 457.5f)
+        val WORDS = Rect(106f, 790f, 306f, 870f)
     }
 }
