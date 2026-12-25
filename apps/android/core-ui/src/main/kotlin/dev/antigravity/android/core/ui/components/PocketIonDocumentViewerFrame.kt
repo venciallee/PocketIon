@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
  * Shared full-screen zoom container transition used across every full-screen document, long-text,
  * HTML/SVG/PDF/video/code embed, wide table, and Mermaid diagram viewer on Android.
  *
- * Animates scale (`0.92 -> 1.0`) + alpha over 300 ms from [sourceBoundsInRoot] (or a 200 ms fade
+ * Animates scale (`0.92 -> 1.0`) + alpha from [sourceBoundsInRoot] (or the one fade
  * when Reduce Motion is active) and routes system Back through the same shrink-out dismissal.
  */
 @Composable
@@ -66,7 +66,7 @@ fun PocketIonFullScreenZoomContainer(
     var isClosing by remember(transitionKey) { mutableStateOf(false) }
     val progress = remember(transitionKey) { Animatable(0f) }
     val durationMs = if (style.reducedMotion) {
-        AntigravityMotion.Sheet.ANDROID_DISMISS_MS
+        AntigravityMotion.Sheet.REDUCED_MOTION_FADE_MS
     } else {
         AntigravityMotion.Sheet.ANDROID_ENTER_MS
     }

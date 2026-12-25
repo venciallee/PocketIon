@@ -177,6 +177,12 @@ struct ChatSyncTransitionPolicyTests {
     }
 
     @Test
+    func floatingPillWaitsAsLongAsTheData() {
+        #expect(ChatFloatingPillHysteresisPolicy.showDelaySeconds == PocketIonSpec.Wait.show)
+        #expect(ChatFloatingPillHysteresisPolicy.minVisibleSeconds == PocketIonSpec.Wait.hold)
+    }
+
+    @Test
     func floatingPillHysteresisOnlyDelaysWhenCachedContentIsVisible() {
         #expect(ChatFloatingPillHysteresisPolicy.shouldDelayShow(hasVisibleContent: true, isVerificationMode: false))
         #expect(ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(hasVisibleContent: true, isVerificationMode: false))
@@ -193,7 +199,7 @@ struct ChatSyncTransitionPolicyTests {
                 isVerificationMode: false
             ) == "Loading conversation..."
         )
-        // Cached content defers to hysteresis state so fast (<300ms) syncs stay silent.
+        // Cached content defers to hysteresis state so syncs shorter than `Wait.show` stay silent.
         #expect(
             ChatFloatingPillHysteresisPolicy.effectivePill(
                 targetPill: "Syncing latest messages...",

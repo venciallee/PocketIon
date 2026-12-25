@@ -401,9 +401,9 @@ private fun HomeCapsuleButton(
                     if (motion == HomeMotion.NONE) {
                         EnterTransition.None togetherWith ExitTransition.None using null
                     } else {
-                        fadeIn(tween(HomeListTiming.CHANGE_IN_MS)) togetherWith
-                            fadeOut(tween(HomeListTiming.CHANGE_OUT_MS)) using
-                            SizeTransform(clip = false) { _, _ -> tween(HomeListTiming.CHANGE_IN_MS) }
+                        fadeIn(tween(HomeListTiming.changeInMs(motion))) togetherWith
+                            fadeOut(tween(HomeListTiming.changeOutMs(motion))) using
+                            SizeTransform(clip = false) { _, _ -> tween(HomeListTiming.changeInMs(motion)) }
                     }
                 },
                 contentAlignment = Alignment.CenterStart,
@@ -432,7 +432,7 @@ private fun HomeApproveGlyph(state: HomeApproveState, ink: Color, motion: HomeMo
     val isStill = motion == HomeMotion.NONE
     val ring = animateFloatAsState(
         targetValue = if (state is HomeApproveState.Busy) 1f else 0f,
-        animationSpec = if (isStill) snap() else tween(HomeListTiming.CHANGE_IN_MS),
+        animationSpec = if (isStill) snap() else tween(HomeListTiming.changeInMs(motion)),
         label = "homeApproveRing",
     )
     val share = animateFloatAsState(

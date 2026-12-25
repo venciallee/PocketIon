@@ -224,7 +224,7 @@ public struct ChatComposerView: View {
         let chip = ComposerAttachmentChip.pastedText(text: text)
         withAnimation(
             reduceMotion
-                ? .easeInOut(duration: 0.2)
+                ? AntigravityMotion.reduceMotionCrossfade()
                 : .spring(response: 0.35, dampingFraction: 0.86)
         ) {
             store.composerAttachments.append(chip)
@@ -451,6 +451,13 @@ public struct ChatComposerView: View {
         )
     }
 
+    /// Something is above the text inside the box: a queued edit, attachments, a workflow or an error.
+    private func composerHasHeaderStrip(isVoiceActive: Bool) -> Bool {
+        if voiceManager.errorMessage != nil || mediaErrorMessage != nil { return true }
+        guard !isVoiceActive else { return false }
+        return isEditingQueuedMessage || hasAttachmentsOrWorkflow
+    }
+
     private func trailingActionAccessibilityId(for mode: PocketIonComposerActionMode) -> String {
         switch mode {
         case .mic:
@@ -529,11 +536,11 @@ public struct ChatComposerView: View {
     public var body: some View {
         let isVoiceActive = voiceManager.isVoiceSessionUIActive
         let expanded = isComposerExpanded
-        let expandedTextInput = expanded && !isVoiceActive
+        let hasHeaderStrip = composerHasHeaderStrip(isVoiceActive: isVoiceActive)
         let isBorderElevated = isInputFocused || isVoiceActive
         let shellCornerRadius: CGFloat = isVoiceActive
             ? PocketIonRadii.floatingTabBar
-            : (expanded ? PocketIonMetrics.Composer.expandedConcentricCornerRadius : PocketIonMetrics.Composer.pillCornerRadius)
+            : PocketIonSpec.Composer.corner
         let shellShape = RoundedRectangle(cornerRadius: shellCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -635,7 +642,7 @@ public struct ChatComposerView: View {
 
             // 3-Part Floating Liquid Glass Composer (`+ │ text │ one action`, Board 002 & Board 158)
             AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s6) {
-                VStack(alignment: .leading, spacing: expanded ? PocketIonSpacing.s8 : 0) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     // In-Place Queued Message Edit Header Strip (`v2-ios-queued-edit`)
                     if isEditingQueuedMessage && !isVoiceActive {
                         PocketIonComposerQueuedEditBar(
@@ -644,6 +651,7 @@ public struct ChatComposerView: View {
                         ) {
                             cancelQueuedMessageEdit()
                         }
+                        .padding(.horizontal, ComposerRowsLayout.openTextInset)
                         .transition(
                             reduceMotion
                                 ? .opacity
@@ -686,7 +694,7 @@ public struct ChatComposerView: View {
                                     .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
                                 }
                             }
-                            .padding(.horizontal, PocketIonSpacing.s2)
+                            .padding(.horizontal, ComposerRowsLayout.textStart)
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -694,7 +702,7 @@ public struct ChatComposerView: View {
                         }
                         .animation(
                             reduceMotion
-                                ? .easeInOut(duration: 0.2)
+                                ? AntigravityMotion.reduceMotionCrossfade()
                                 : .spring(response: 0.35, dampingFraction: 0.86),
                             value: store.composerAttachments.map(\.id)
                         )
@@ -747,13 +755,14 @@ public struct ChatComposerView: View {
 
                             Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, ComposerRowsLayout.textStart)
                     }
 
                     if let voiceErr = voiceManager.errorMessage {
                         Text(voiceErr)
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .padding(.horizontal, PocketIonSpacing.s4)
+                            .padding(.horizontal, ComposerRowsLayout.textStart)
                             .accessibilityIdentifier("composer-voice-error")
                             .onTapGesture {
                                 voiceManager.clearError()
@@ -764,16 +773,54 @@ public struct ChatComposerView: View {
                         Text(mediaErr)
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                            .padding(.horizontal, PocketIonSpacing.s4)
+                            .padding(.horizontal, ComposerRowsLayout.textStart)
                     }
 
-                    // Single Persistent Input Row (NEVER unmounts TextField across collapsed/expanded/voice!)
-                    HStack(alignment: .center, spacing: expanded ? 0 : PocketIonSpacing.s2) {
-                        if !expanded {
-                            composerPlusButton(isExpanded: false)
+                    // The row with + and the one button stays at the bottom in both states; opening puts the text a
+                    // line up and fades the model in. NEVER unmounts the TextField across the states or voice!
+                    ComposerRowsLayout(
+                        isExpanded: expanded,
+                        topInset: isVoiceActive ? 0 : (hasHeaderStrip ? PocketIonSpacing.s2 : PocketIonSpacing.s6)
+                    ) {
+                        ZStack {
+                            if isVoiceActive {
+                                // Voice bar (`× | waveform | 0:07 | ■`)
+                                inlineVoiceControlRow
+                                    .transition(.opacity)
+                            } else {
+                                HStack(spacing: PocketIonSpacing.s8) {
+                                    composerPlusButton
+                                        .layoutPriority(2)
+                                    if expanded {
+                                        ComposerModelChipView(
+                                            store: store,
+                                            conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
+                                            lang: lang,
+                                            reduceMotion: reduceMotion
+                                        ) {
+                                            openComposerSheet(.modelAndMode)
+                                        }
+                                        .layoutPriority(1)
+                                        .transition(modelChipTransition)
+                                    }
+                                    Color.clear
+                                        .frame(minWidth: 0, maxWidth: .infinity)
+                                        .frame(height: PocketIonSpec.Composer.button)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            focusComposerInput()
+                                        }
+                                        .accessibilityHidden(true)
+                                    composerTrailingActionSlot
+                                        .layoutPriority(2)
+                                }
+                                .transition(.opacity)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("composer-idle-toolbar")
+                            }
                         }
 
-                        ZStack(alignment: expanded ? .topLeading : .leading) {
+                        ZStack(alignment: isVoiceActive ? .topLeading : .leading) {
                             TextField(
                                 resolvedPlaceholder,
                                 text: Binding(
@@ -837,8 +884,8 @@ public struct ChatComposerView: View {
                                     submitMessage()
                                 }
                             }
-                            .padding(.horizontal, expanded ? PocketIonSpacing.s6 : PocketIonSpacing.s4)
-                            .padding(.vertical, expandedTextInput ? 3 : (expanded ? 2 : PocketIonSpacing.s8))
+                            .padding(.horizontal, ComposerRowsLayout.textFieldInset)
+                            .padding(.vertical, PocketIonSpacing.s4)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(AntigravityTheme.inkReading.opacity(voiceEditHandoffHighlight ? 0.10 : 0.0))
@@ -850,7 +897,7 @@ public struct ChatComposerView: View {
 
                             if isVoiceActive {
                                 voiceLiveTranscriptRow
-                                    .padding(.horizontal, PocketIonSpacing.s10)
+                                    .padding(.horizontal, ComposerRowsLayout.textFieldInset)
                                     .padding(.top, PocketIonSpacing.s2)
                                     .padding(.bottom, PocketIonSpacing.s2)
                                     .transition(.opacity)
@@ -858,8 +905,8 @@ public struct ChatComposerView: View {
                         }
                         .frame(
                             maxWidth: .infinity,
-                            minHeight: expandedTextInput ? 28 : (expanded ? 28 : 40),
-                            alignment: expanded ? .topLeading : .leading
+                            minHeight: ComposerRowsLayout.textLineHeight,
+                            alignment: isVoiceActive ? .topLeading : .leading
                         )
                         .background {
                             if !isVoiceActive {
@@ -871,59 +918,19 @@ public struct ChatComposerView: View {
                                     .accessibilityHidden(true)
                             }
                         }
-
-                        if !expanded {
-                            composerTrailingActionSlot(isExpanded: false)
-                        }
-                    }
-                    .frame(minHeight: expandedTextInput ? 28 : (expanded ? 28 : 42))
-
-                    // Expanded Bottom Row: Voice Bar (`× | waveform | 0:07 | ■`) OR Expanded Toolbar (`+ · ModelChip · Spacer · action`)
-                    if isVoiceActive {
-                        inlineVoiceControlRow
-                            .transition(.opacity)
-                    } else if expanded {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            composerPlusButton(isExpanded: true)
-                                .layoutPriority(2)
-                            ComposerModelChipView(
-                                store: store,
-                                conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
-                                lang: lang,
-                                reduceMotion: reduceMotion
-                            ) {
-                                openComposerSheet(.modelAndMode)
-                            }
-                            .layoutPriority(1)
-                            Color.clear
-                                .frame(minWidth: 0, maxWidth: .infinity)
-                                .frame(height: PocketIonMetrics.Composer.actionSlotSize)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    focusComposerInput()
-                                }
-                                .accessibilityHidden(true)
-                            composerTrailingActionSlot(isExpanded: true)
-                                .layoutPriority(2)
-                        }
-                        .transition(.opacity)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("composer-idle-toolbar")
                     }
                 }
                 .padding(
                     isVoiceActive
                         ? EdgeInsets(top: PocketIonSpacing.s10, leading: PocketIonSpacing.s10, bottom: PocketIonSpacing.s10, trailing: PocketIonSpacing.s10)
-                        : (expanded
-                            ? EdgeInsets(
-                                top: PocketIonSpacing.s10,
-                                leading: PocketIonMetrics.Composer.expandedInnerPadding,
-                                bottom: PocketIonSpacing.s8,
-                                trailing: PocketIonMetrics.Composer.expandedInnerPadding
-                            )
-                            : EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 5))
+                        : EdgeInsets(
+                            top: hasHeaderStrip ? PocketIonSpacing.s10 : PocketIonSpec.Composer.inset,
+                            leading: PocketIonSpec.Composer.inset,
+                            bottom: PocketIonSpec.Composer.inset,
+                            trailing: PocketIonSpec.Composer.inset
+                        )
                 )
-                .frame(minHeight: PocketIonMetrics.Composer.pillHeight)
+                .frame(minHeight: PocketIonSpec.Composer.height)
                 .background {
                     if !isVoiceActive {
                         Color.clear
@@ -957,10 +964,10 @@ public struct ChatComposerView: View {
                         },
                     including: isVoiceActive ? .all : .subviews
                 )
+                // Opens and closes in one step, and the keyboard carries the box: a spring of its own at the same time
+                // gives the text view another size on every frame while the keyboard comes up, and the text lags behind.
                 .animation(
-                    isVoiceActive
-                        ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion)
-                        : AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
+                    isVoiceActive ? AntigravityMotion.voiceStartMorph(reduceMotion: reduceMotion) : nil,
                     value: expanded
                 )
                 .animation(
@@ -1463,13 +1470,13 @@ public struct ChatComposerView: View {
         voiceEditHandoffTask?.cancel()
         guard !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isInputFocused = true
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
             voiceEditHandoffHighlight = true
         }
         voiceEditHandoffTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.34)) {
+            withAnimation(AntigravityMotion.fade(0.34, reduceMotion: reduceMotion)) {
                 voiceEditHandoffHighlight = false
             }
         }
@@ -1714,9 +1721,9 @@ public struct ChatComposerView: View {
 
     // MARK: - 3-Part Floating Liquid Glass Composer Controls (Board 002, 041, 044, 158, 159)
 
-    private func composerPlusButton(isExpanded: Bool) -> some View {
+    private var composerPlusButton: some View {
         PocketIonComposerPlusButton(
-            isExpanded: isExpanded,
+            slotSize: PocketIonSpec.Composer.button,
             accessibilityLabel: lang.t("Add context and permissions", "添加上下文与权限"),
             accessibilityIdentifier: PocketIonAccessibilityID.Composer.addContext
         ) {
@@ -1728,13 +1735,12 @@ public struct ChatComposerView: View {
                 isHomeComposer: isHomeComposer,
                 isRemoteSession: resolvedIsRemoteSession
             )
-            .padding(.top, isExpanded ? 5 : 7)
-            .padding(.trailing, isExpanded ? 5 : 7)
+            .padding(PocketIonSpacing.s4)
         }
     }
 
     @ViewBuilder
-    private func composerTrailingActionSlot(isExpanded: Bool) -> some View {
+    private var composerTrailingActionSlot: some View {
         let mode = trailingActionMode
         let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let isFeedbackDraft = !hasWorkflow && SlashCommandItem.isFeedbackCommand(currentDraftText)
@@ -1743,7 +1749,7 @@ public struct ChatComposerView: View {
 
         PocketIonComposerActionButton(
             mode: mode,
-            isExpanded: isExpanded,
+            slotSize: PocketIonSpec.Composer.button,
             isDisabled: isActionDisabled,
             accessibilityLabel: trailingActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn),
             accessibilityIdentifier: trailingActionAccessibilityId(for: mode)
@@ -1787,6 +1793,14 @@ public struct ChatComposerView: View {
                 .accessibilityIdentifier("btn-send-menu-send-now")
             }
         }
+    }
+
+    /// The model fades in where the text was, and is gone at once when the text comes back down to that place.
+    private var modelChipTransition: AnyTransition {
+        AnyTransition.asymmetric(
+            insertion: AnyTransition.opacity.animation(AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion)),
+            removal: AnyTransition.identity
+        )
     }
 
     /// Live dictation transcript row (Board 044 & 159):
@@ -2512,6 +2526,63 @@ private struct ComposerModelChipView: View {
         .animation(AntigravityMotion.composerModelChipWidth(reduceMotion: reduceMotion), value: animationKey)
         .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier(PocketIonAccessibilityID.Composer.model)
+    }
+}
+
+/// The composer's two rows (`v2-ds-composer-model`): first subview the row with + and the one button, second the text.
+///
+/// The row is at the bottom in both states and never moves. The text is beside the + while the composer is closed, and a
+/// line above it when it is open.
+private struct ComposerRowsLayout: Layout {
+    let isExpanded: Bool
+    /// Room above the text.
+    let topInset: CGFloat
+
+    static let textLineHeight: CGFloat = 28
+    private static let rowSpacing: CGFloat = PocketIonSpacing.s8
+    /// What the text field has of its own on each side, for the highlight behind it.
+    static let textFieldInset: CGFloat = PocketIonSpacing.s6
+    static let openTextInset: CGFloat = 3
+    /// Where the text and everything above it starts: 16 from the edge of the box.
+    static let textStart: CGFloat = openTextInset + textFieldInset
+    /// In one row the text starts as far from the + as the model does when the box is open.
+    private static let oneRowTextInset: CGFloat = PocketIonSpec.Composer.button + rowSpacing - textFieldInset
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let row = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let width = max(proposal.width ?? row.width, row.width)
+        let text = subviews[1].sizeThatFits(textProposal(width: width, height: proposal.height, rowHeight: row.height))
+        let height = isExpanded ? topInset + text.height + Self.rowSpacing + row.height : max(row.height, text.height)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let rowProposal = ProposedViewSize(width: bounds.width, height: nil)
+        let rowHeight = subviews[0].sizeThatFits(rowProposal).height
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: rowProposal)
+        if isExpanded {
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + Self.openTextInset, y: bounds.maxY - rowHeight - Self.rowSpacing),
+                anchor: .bottomLeading,
+                proposal: textProposal(width: bounds.width, height: bounds.height, rowHeight: rowHeight)
+            )
+        } else {
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + Self.oneRowTextInset, y: bounds.midY),
+                anchor: .leading,
+                proposal: textProposal(width: bounds.width, height: nil, rowHeight: rowHeight)
+            )
+        }
+    }
+
+    private func textProposal(width: CGFloat, height: CGFloat?, rowHeight: CGFloat) -> ProposedViewSize {
+        let inset = isExpanded ? Self.openTextInset : Self.oneRowTextInset
+        return ProposedViewSize(
+            width: max(0, width - inset * 2),
+            height: height.map { max(Self.textLineHeight, $0 - topInset - Self.rowSpacing - rowHeight) }
+        )
     }
 }
 

@@ -392,7 +392,8 @@ class MultiDeviceStabilityFaultMatrixProtocolTest {
     @Test
     fun p0_1_coalesceProbeSeparatesIncompatibleSemanticsAndIsolatesPerHostCircuitBreaker() = runTest {
         var nowMs = 200_000L
-        val arbiter = SmartHeartbeatCoordinator(clockMs = { nowMs })
+        // Both probes run on the test's own thread: "calls" is a plain counter.
+        val arbiter = SmartHeartbeatCoordinator(clockMs = { nowMs }, probeScope = backgroundScope)
         val hostA = "breaker-host-a"
         val hostB = "breaker-host-b"
 

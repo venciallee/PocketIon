@@ -322,6 +322,7 @@ public struct AntigravityBrandAppIconView: View {
                         lineWidth: max(0.75, size * 0.0104)
                     )
                 )
+                .accessibilityHidden(true)
         } else {
             AntigravityBrandVectorBadge(size: size, cornerRadius: cornerRadius)
         }

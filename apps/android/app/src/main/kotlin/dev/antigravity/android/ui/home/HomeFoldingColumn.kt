@@ -35,7 +35,7 @@ import kotlin.math.roundToInt
 internal enum class HomeMotion {
     FULL,
 
-    /** Remove animations: nothing folds or travels, what changes fades for 200 ms. */
+    /** Remove animations: nothing folds or travels, what changes takes the one fade. */
     FADE,
 
     /** Still pictures: the end state at once. */
@@ -45,8 +45,8 @@ internal enum class HomeMotion {
 /** Timing of Home's lists (`v2-ios-home-actions-motion`; the same values on Android). */
 internal object HomeListTiming {
     /** Marks and labels change over. */
-    const val CHANGE_IN_MS = 160
-    const val CHANGE_OUT_MS = 120
+    private const val CHANGE_IN_MS = 160
+    private const val CHANGE_OUT_MS = 120
 
     /** A list that leaves fades first, then its room closes and the one below moves up. */
     const val LEAVE_FADE_MS = 180
@@ -64,6 +64,16 @@ internal object HomeListTiming {
     /** From the tap on Mark all read until the list leaves, for [dots] dots on screen. */
     fun readMs(dots: Int): Int =
         DOT_DELAY_MS + DOT_STAGGER_MS * (dots - 1).coerceAtLeast(0) + DOT_OUT_MS + READ_HOLD_MS
+
+    fun changeInMs(motion: HomeMotion): Int = changeMs(motion, CHANGE_IN_MS)
+
+    fun changeOutMs(motion: HomeMotion): Int = changeMs(motion, CHANGE_OUT_MS)
+
+    private fun changeMs(motion: HomeMotion, full: Int): Int = when (motion) {
+        HomeMotion.FULL -> full
+        HomeMotion.FADE -> REDUCED_FADE_MS
+        HomeMotion.NONE -> 0
+    }
 
     /** How long a leaving list is still on screen. */
     fun leaveMs(motion: HomeMotion): Int = when (motion) {
