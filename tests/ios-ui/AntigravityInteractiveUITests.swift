@@ -4694,7 +4694,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
     /// Domain: Composer (`v2-ds-composer-model`) — A tap on the input box brings the keyboard and a second line. The + and
     /// the one button keep their place in the box: the text goes up a line, the model takes its place, and everything
-    /// comes back when the keyboard goes.
+    /// comes back when the keyboard goes. The page keeps its colour beside the round corners of the keyboard.
     func testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
@@ -4702,15 +4702,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["host-switcher-pill"].firstMatch.waitForExistence(timeout: 12), "Home must appear on launch")
 
         let greeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
-        checkInputBoxOpensInPlace(in: app, page: "Home") { greeting.tap() }
+        try checkInputBoxOpensInPlace(in: app, page: "Home") { greeting.tap() }
 
         XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
-        checkInputBoxOpensInPlace(in: app, page: "Conversation") {
+        try checkInputBoxOpensInPlace(in: app, page: "Conversation") {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30)).tap()
         }
     }
 
-    private func checkInputBoxOpensInPlace(in app: XCUIApplication, page: String, close: () -> Void) {
+    private func checkInputBoxOpensInPlace(in app: XCUIApplication, page: String, close: () -> Void) throws {
         let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         let plus = app.buttons[PocketIonAccessibilityID.Composer.addContext].firstMatch
         let mic = app.buttons[PocketIonAccessibilityID.Composer.mic].firstMatch
@@ -4747,6 +4747,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertEqual(send.frame.midX, closedMic.midX, accuracy: 1, "\(page): Send must be where the microphone was")
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Retry budget".count))
         XCTAssertTrue(mic.waitForExistence(timeout: 5), "\(page): without a draft the microphone must come back")
+
+        if keyboard.exists {
+            // At the edge of the screen: the page beside the box, then down past the top corners of the keyboard.
+            for x in [1, app.frame.width - 3] {
+                let beside = CGRect(x: x, y: plus.frame.minY - 60, width: 2, height: 60 + plus.frame.height)
+                let below = CGRect(x: x, y: plus.frame.maxY, width: 2, height: 60)
+                let pageGrey = try XCTUnwrap(greysOnScreen(in: beside, of: app).max())
+                let greys = try greysOnScreen(in: below, of: app)
+                let lighter = greys.filter { Int($0) > Int(pageGrey) + 4 }.count
+                XCTAssertLessThan(
+                    Double(lighter) / Double(greys.count),
+                    0.1,
+                    "\(page): the page must keep its colour (\(pageGrey)) by the keyboard at x \(x), found \(greys.max() ?? 0)"
+                )
+            }
+        }
 
         close()
         XCTAssertTrue(
@@ -5001,6 +5017,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
     /// Whether that part of the screen shows only one colour.
     private func isBlankOnScreen(_ rect: CGRect, of app: XCUIApplication) throws -> Bool {
+        let greys = try greysOnScreen(in: rect, of: app)
+        let darkest = try XCTUnwrap(greys.min())
+        let lightest = try XCTUnwrap(greys.max())
+        return lightest - darkest < 16
+    }
+
+    /// How light each pixel of that part of the screen is, 0 to 255.
+    private func greysOnScreen(in rect: CGRect, of app: XCUIApplication) throws -> [UInt8] {
         let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
         let scale = CGFloat(screen.width) / app.frame.width
         let part = try XCTUnwrap(
@@ -5021,9 +5045,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             )
             context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
         }
-        let darkest = try XCTUnwrap(greys.min())
-        let lightest = try XCTUnwrap(greys.max())
-        return lightest - darkest < 16
+        return greys
     }
 
     /// Verifies that the online Home top Host Switcher menu omits "Sync ... Now"

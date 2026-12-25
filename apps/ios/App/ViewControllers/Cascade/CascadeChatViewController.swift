@@ -3563,7 +3563,8 @@ public struct CascadeChatViewController: View {
                 .id(store.activeCascadeId)
             }
         }
-        .background(AntigravityTheme.canvasObsidian)
+        // Also behind the keyboard: its top corners are round and show what is under them.
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
     }
 
     private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
