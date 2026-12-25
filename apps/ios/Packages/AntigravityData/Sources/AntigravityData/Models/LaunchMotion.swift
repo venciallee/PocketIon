@@ -178,8 +178,7 @@ public final class LaunchMotion {
             return
         }
         updateWaitingIon()
-        // Should no picture ever come, nothing may stay over the page.
-        wake(in: PocketIonSpec.Motion.Launch.latest)
+        watchForPicture(rounds: 2)
     }
 
     /// The first picture has been drawn, and time starts to count. That can take a while at a cold start: the ring
@@ -248,12 +247,10 @@ public final class LaunchMotion {
 
     /// Does what is due and sets the alarm for what comes next. Safe to call at any time.
     private func advance() {
-        guard startedAt != nil else { return }
+        guard isPictureDrawn else { return }
         let time = time
         guard let go else {
-            let at = isPictureDrawn
-                ? LaunchPlan.goAt(show: show, readyAt: readyAt)
-                : PocketIonSpec.Motion.Launch.latest
+            let at = LaunchPlan.goAt(show: show, readyAt: readyAt)
             if time >= at { letGo(at: time) } else { wake(in: at - time) }
             return
         }
@@ -269,6 +266,15 @@ public final class LaunchMotion {
         if case .fading(let since) = cover { next.append(since + PocketIonSpec.Motion.Launch.fade) }
         if flight != nil { next.append(go + LaunchPlan.done) }
         if let soonest = next.min() { wake(in: soonest - time) }
+    }
+
+    /// Should no picture ever come, nothing may stay over the page. A busy phone rings this alarm late and draws the
+    /// picture right after it, so one round is not enough.
+    private func watchForPicture(rounds: Int) {
+        alarm(PocketIonSpec.Motion.Launch.latest) { [weak self] in
+            guard let self, !isPictureDrawn, go == nil else { return }
+            if rounds > 1 { watchForPicture(rounds: rounds - 1) } else { end() }
+        }
     }
 
     private func wake(in seconds: Double) {

@@ -20,6 +20,12 @@ private final class SetClock {
         }
         now = max(now, time)
     }
+
+    /// The main thread was busy until `time`: every alarm on the way rings late.
+    func stall(until time: Double) {
+        now = max(now, time)
+        move(to: time)
+    }
 }
 
 @MainActor
@@ -114,10 +120,31 @@ struct LaunchMotionTests {
     func nothingStaysOverThePageWhenNoPictureEverComes() {
         let launch = clock.motion()
         launch.start(page: .home, startedInBackground: false, reduceMotion: false)
-        clock.move(to: 0.799)
+        launch.dataReady()
+        clock.move(to: 1.599)
         #expect(launch.isWaiting)
-        clock.move(to: 1.6)
+        clock.move(to: 1.601)
         #expect(!launch.isOverlayShown)
+        expectNothingLeft(launch, rows: 0)
+    }
+
+    /// A busy phone rings the alarm late and only then draws the picture. The ring still turns once before it goes.
+    @Test
+    func aLateFirstPictureIsNotCutShort() {
+        let launch = clock.motion()
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        clock.stall(until: 3)
+        launch.dataReady()
+        #expect(launch.isWaiting)
+        clock.move(to: 3.016)
+        launch.firstPicture()
+        #expect(launch.time == 0)
+        clock.move(to: 3.315)
+        #expect(launch.isWaiting)
+        clock.move(to: 3.318)
+        #expect(launch.cover == .opening)
+        clock.move(to: 4.4)
+        expectNothingLeft(launch, rows: 0)
     }
 
     // MARK: What it shows
