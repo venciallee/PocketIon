@@ -408,6 +408,66 @@ struct LaunchMotionTests {
         launch.start(page: .home, startedInBackground: true, reduceMotion: false)
         #expect(await settled.value == false)
     }
+
+    // MARK: What has to wait until all of it is over
+
+    private enum End: CaseIterable { case byItself, anotherPage, anotherPageAfterTheOverlay, background, neverAPicture }
+
+    @Test(arguments: End.allCases)
+    private func heavyWorkWaitsUntilEverythingStandsStill(end: End) async {
+        let launch = clock.motion()
+        launch.measured(screen: screen, startRadius: 24.6, startLine: 6.6)
+        launch.start(page: .home, startedInBackground: false, reduceMotion: false)
+        var isIdle = false
+        let idle = Task {
+            await launch.untilDone()
+            isIdle = true
+        }
+        /// Everything on the main actor that can go on does.
+        func expect(_ idleNow: Bool, at time: Double) async {
+            clock.move(to: time)
+            for _ in 0..<5 { await Task.yield() }
+            #expect(isIdle == idleNow, "at \(time)")
+        }
+
+        await expect(false, at: 0)
+        if end != .neverAPicture {
+            launch.firstPicture()
+            launch.dataReady()
+        }
+        switch end {
+        case .byItself:
+            // The overlay is away at 1.0, the last mark still springs.
+            await expect(false, at: 1.05)
+            await expect(true, at: 1.301)
+        case .anotherPage:
+            await expect(false, at: 0.5)
+            launch.pageChanged(to: .other)
+            await expect(false, at: 0.69)
+            await expect(true, at: 0.701)
+        case .anotherPageAfterTheOverlay:
+            await expect(false, at: 1.05)
+            launch.pageChanged(to: .other)
+            await expect(true, at: 1.05)
+        case .background:
+            await expect(false, at: 0.5)
+            launch.wentToBackground()
+            await expect(true, at: 0.5)
+        case .neverAPicture:
+            await expect(false, at: 1.59)
+            await expect(true, at: 1.601)
+        }
+        await idle.value
+    }
+
+    @Test
+    func nothingWaitsForALaunchThatShowsNothingOrIsOver() async {
+        await clock.motion(isStaged: true).untilDone()
+        let launch = started()
+        launch.dataReady()
+        clock.move(to: 3)
+        await launch.untilDone()
+    }
 }
 
 @MainActor
