@@ -76,9 +76,41 @@ extension AntigravitySessionStore {
             hostname: hostTitle
         )
     }
+
     /// For a sheet with a list: nothing new can come, so it says so.
     public var isOpenConversationOffline: Bool {
         guard !isVerificationMode, hasPairedBackend else { return false }
         return !isDeviceNetworkReachable || !isOpenConversationHostOnline
+    }
+
+    /// What a sentence calls the computer of the open conversation. The one in the cloud is called Cloud.
+    public func openConversationComputerName(_ language: AppLanguage) -> String {
+        if isOpenConversationInCloud { return PocketIonWords.cloud(language) }
+        return resolvedHostName(
+            forInstanceUuid: activeSummary?.originInstanceUuid,
+            fallback: activeSummary?.originHostName
+        )
+    }
+
+    /// The Google sign-in has run out: over the relay no computer can be asked before the next one.
+    public var needsGoogleSignIn: Bool {
+        hasPairedBackend && isCloudReauthRequired && activeHost.channel == .cloudRelay
+    }
+
+    /// What a list says when there is nobody to ask. Nil without a paired computer: then nothing went wrong.
+    var failureWithoutClient: SheetListFailure? {
+        guard hasPairedBackend else { return nil }
+        return needsGoogleSignIn
+            ? SheetListFailure(kind: .signIn, isHostRefusal: false)
+            : SheetListFailure(kind: .noAnswer)
+    }
+
+    /// Why the artifacts of the open conversation aren't there, or aren't new.
+    ///
+    /// The changed files come with another request. Without a row its failure counts too: "No artifacts yet" would be a
+    /// guess.
+    public func artifactsSheetFailure(hasRows: Bool) -> SheetListFailure? {
+        if needsGoogleSignIn { return failureWithoutClient }
+        return artifactsLoadFailure ?? (hasRows ? nil : turnDiffLoadFailure?.listFailure)
     }
 }

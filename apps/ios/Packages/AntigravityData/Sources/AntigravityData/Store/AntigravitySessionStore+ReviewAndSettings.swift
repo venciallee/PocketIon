@@ -1392,8 +1392,12 @@ extension AntigravitySessionStore {
         case .failure(let error) where SheetListFailure.isCancellation(error):
             break
         case .failure(let error):
-            let failure = SheetListFailure.from(error)
+            let failure = SheetListFailure.from(error, channel: activeHost.channel)
             artifactsLoadFailure = failure
+            // The sheet only says that the computer answered with an error. What it said is in the diagnostics.
+            if let failure {
+                recordConnectionDiagnostic(code: "Artifacts.failed", detail: "kind=\(failure.kind) \(failure.detail)")
+            }
             showArtifacts(remote: failure == nil ? [] : activeArtifacts, steps: steps)
         }
     }
@@ -1410,7 +1414,7 @@ extension AntigravitySessionStore {
         guard let client = rpcClient else {
             if includeArtifacts {
                 // Nothing was asked: what is there stays, with what the steps add, and none isn't "none".
-                if hasPairedBackend { artifactsLoadFailure = SheetListFailure(kind: .noAnswer) }
+                artifactsLoadFailure = failureWithoutClient
                 showArtifacts(remote: activeArtifacts, steps: fallbackSteps)
             }
             hydrateLiveTurnDiffsFromStepsIfEmpty(for: cid)
@@ -1500,9 +1504,10 @@ extension AntigravitySessionStore {
             if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
-                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff)
+                unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff),
+                channel: activeHost.channel
             )
-            outcome = "failed kind=\(turnDiffLoadFailure?.kind.rawValue ?? "other")"
+            outcome = "failed kind=\(turnDiffLoadFailure?.kind.rawValue ?? "other") \(turnDiffLoadFailure?.detail ?? "")"
             if activeTurnDiffs.isEmpty {
                 let synthesized = FilePatchDiff.synthesizeFromSteps(fallbackSteps)
                 if !synthesized.isEmpty {

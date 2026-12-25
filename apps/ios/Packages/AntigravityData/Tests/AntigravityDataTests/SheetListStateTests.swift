@@ -5,11 +5,13 @@ import XCTest
 final class SheetListStateTests: XCTestCase {
     private let noAnswer = SheetListFailure(kind: .noAnswer, detail: "timeout")
     private let signIn = SheetListFailure(kind: .signIn, detail: "Unauthorized (401/403)")
+    private let googleSignIn = SheetListFailure(kind: .signIn, detail: "Unauthorized (401/403)", isHostRefusal: false)
 
     private func state(
         hasRows: Bool = false,
         isLoading: Bool = false,
         isOffline: Bool = false,
+        isPhoneOffline: Bool = false,
         failure: SheetListFailure? = nil,
         computer: String = "MacBook Pro",
         language: AppLanguage = .english
@@ -21,7 +23,8 @@ final class SheetListStateTests: XCTestCase {
             failure: failure,
             what: language.t("load artifacts", "加载产物"),
             computer: computer,
-            language: language
+            language: language,
+            isPhoneOffline: isPhoneOffline
         )
     }
 
@@ -88,17 +91,53 @@ final class SheetListStateTests: XCTestCase {
         )
     }
 
-    func testWhatTheComputerSaidIsShownOnlyWhenNothingElseIsKnown() {
-        let other = SheetListFailure(kind: .other, detail: "HTTP 500: internal")
-        XCTAssertEqual(other.message(computer: "MacBook Pro", language: .english), "HTTP 500: internal")
+    func testAnExpiredGoogleSignInDoesNotBlameTheComputer() {
+        let said = "Your Google sign-in has expired. Sign in again, then retry."
+        XCTAssertEqual(state(failure: googleSignIn), failed("Couldn’t load artifacts", said))
+        XCTAssertEqual(state(hasRows: true, failure: googleSignIn).lastRow, .failed(said))
         XCTAssertEqual(
-            SheetListFailure(kind: .other, detail: " ").message(computer: "MacBook Pro", language: .english),
-            "MacBook Pro didn’t answer."
+            googleSignIn.message(computer: "MacBook Pro", language: .zhHans),
+            "Google 登录已过期。请重新登录，然后重试。"
         )
+    }
+
+    func testARejectedSignInMakesTheComputerLookOfflineAndStillAsksToSignIn() {
+        for failure in [signIn, googleSignIn] {
+            let said = failure.message(computer: "MacBook Pro", language: .english)
+            XCTAssertEqual(state(isOffline: true, failure: failure), failed("Couldn’t load artifacts", said))
+            XCTAssertEqual(state(hasRows: true, isOffline: true, failure: failure).lastRow, .failed(said))
+        }
+    }
+
+    func testWithoutANetworkNobodyCanSignIn() {
+        XCTAssertEqual(
+            state(isOffline: true, isPhoneOffline: true, failure: googleSignIn),
+            failed("Couldn’t load artifacts", "MacBook Pro is offline")
+        )
+        XCTAssertEqual(
+            state(hasRows: true, isPhoneOffline: true, failure: googleSignIn).lastRow,
+            .note("MacBook Pro is offline")
+        )
+    }
+
+    func testWhatTheComputerSaidIsNeverShown() {
+        let other = SheetListFailure(kind: .other, detail: "HTTP 500: internal")
+        XCTAssertEqual(other.message(computer: "MacBook Pro", language: .english), "MacBook Pro answered with an error.")
+        XCTAssertEqual(other.message(computer: "MacBook Pro", language: .zhHans), "MacBook Pro 返回了错误。")
+        XCTAssertEqual(other.message(computer: "", language: .english), "The computer answered with an error.")
+    }
+
+    func testAComputerWithoutAName() {
         XCTAssertEqual(noAnswer.message(computer: " ", language: .english), "The computer didn’t answer.")
+        XCTAssertEqual(signIn.message(computer: " ", language: .english), "Sign in again on the computer, then retry.")
+        XCTAssertEqual(signIn.message(computer: "", language: .zhHans), "请在 电脑 上重新登录，然后重试。")
         XCTAssertEqual(
             state(hasRows: true, isOffline: true, computer: "").lastRow,
             .note("The computer is offline")
+        )
+        XCTAssertEqual(
+            state(failure: signIn, computer: ""),
+            failed("Couldn’t load artifacts", "Sign in again on the computer, then retry.")
         )
     }
 }
