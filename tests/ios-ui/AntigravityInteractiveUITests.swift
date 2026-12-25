@@ -2403,7 +2403,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         let clock = app.descendants(matching: .any)["row-time-cid-timed-turn"].firstMatch
         XCTAssertTrue(clock.waitForExistence(timeout: 8), "A running row must show how long its turn has run")
-        XCTAssertTrue(clock.label.hasPrefix("1h "), "VoiceOver says '\(clock.label)'")
+        XCTAssertTrue(clock.label.hasPrefix("1 hour"), "VoiceOver says '\(clock.label)'")
         attachScreenshot(named: "Running_Row_Clock")
     }
 
@@ -5536,6 +5536,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             unreadSheet.waitForExistence(timeout: 5),
             "Tapping home-unread-overflow must open home-unread-sheet"
         )
+        let sheetTime = unreadSheet.descendants(matching: .any)["row-time-cid-extra-unread-4"].firstMatch
+        XCTAssertTrue(sheetTime.waitForExistence(timeout: 5), "A row in the sheet must show its time, as on Home")
+        XCTAssertFalse(sheetTime.label.isEmpty)
+        attachScreenshot(named: "Unread_Sheet_Times")
         XCTAssertFalse(
             unreadSheet.buttons["Mark all read"].exists,
             "Unread overflow sheet must not duplicate Home's Mark all read action"
