@@ -41,9 +41,11 @@ import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
 import dev.antigravity.shared.protocol.RelayResolutionResult
 import dev.antigravity.shared.protocol.SapisidHashGenerator
+import dev.antigravity.shared.protocol.SkillInventoryCache
 import dev.antigravity.shared.protocol.SmartHeartbeatCoordinator
 import dev.antigravity.shared.protocol.TlsEngineConfig
 import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
+import dev.antigravity.shared.protocol.TransportConnectionDeadException
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -686,6 +688,9 @@ public class ConnectionDomainStore(
 
     /** Optional provider supplying the shared [UnifiedTaskNetworkScheduler] to attach to every active RPC client. */
     public var taskSchedulerProvider: (() -> UnifiedTaskNetworkScheduler)? = null
+
+    /** Handed to every new client, so that skill lists outlive the connection. */
+    internal var skillInventoryCache: SkillInventoryCache? = null
 
     @kotlin.concurrent.Volatile
     private var lastProbeTargetHostId: String? = null
@@ -1944,6 +1949,7 @@ public class ConnectionDomainStore(
                         heartbeatArbiter.recordDiscoveryFailure(probeGen, probeStartedAtMs)
                         return@leader
                     }
+                    if (e is AntigravityRpcError.HttpError && e.saysNothingAboutHost) return@leader
                     val isAuthError = e is AntigravityRpcError.Unauthorized
                     val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                     val isRateLimit429 = e is AntigravityRpcError.HttpError && e.statusCode == 429
@@ -3840,6 +3846,7 @@ public class ConnectionDomainStore(
         client.heartbeatArbiter = heartbeatArbiter
         client.hostSyncHealthTracker = hostSyncHealthTracker
         (taskSchedulerProvider?.invoke() ?: taskScheduler)?.let { client.taskScheduler = it }
+        skillInventoryCache?.let { client.skillInventoryCache = it }
         val persisted = loadPersistedStrippedFieldsByHost()
         if (persisted.isNotEmpty()) {
             client.seedStrippedFieldsByHost(persisted)
@@ -3947,8 +3954,12 @@ public class ConnectionDomainStore(
         }
 
         internal fun isBackendOfflineError(error: Throwable): Boolean {
-            if (error is CancellationException) return false
-            if (error is AntigravityRpcError.HttpError && error.isDiscoveryFailure) return false
+            if (error is CancellationException || error is TransportConnectionDeadException) return false
+            if (error is AntigravityRpcError.HttpError &&
+                (error.isDiscoveryFailure || error.isPhonePathFailure || error.isLocalCircuitOpen)
+            ) {
+                return false
+            }
             if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)) return true
             return when (error) {
                 is AntigravityRpcError.Unauthorized,

@@ -1367,6 +1367,43 @@ final class MessageDeliveryConsistencyTests: XCTestCase {
         XCTAssertFalse(store.hasPendingOptimisticUserTurn(for: cid))
     }
 
+    // The baseline is a guess here, so only the last user steps of the host may be the echo of a pending message.
+    func testAFailedMessageBeforeItDoesNotLetASentMessageTakeAnOlderStepWithTheSameText() {
+        let cid = "cas-ios-failed-before-sent"
+        func pending(_ id: String, _ text: String, sequence: Int64, state: SendDeliveryState) -> PendingMessageRecord {
+            let step = makeUserStep(cascadeId: cid, stepIndex: 200, text: text, clientMessageId: id)
+            return PendingMessageRecord(
+                identity: MessageIdentity(clientMessageId: id, cascadeId: cid, createdAtMs: 1_000, sendSequence: sequence, localDisplayId: id),
+                baselineMaxStepIndex: 199,
+                preExistingUserStepIndices: [],
+                normalizedPrompt: text,
+                attachmentSignature: AttachmentMatchSignature.fromStep(step),
+                isBrandNewSession: false,
+                deliveryState: state,
+                step: step,
+                expiresAt: Date().addingTimeInterval(90)
+            )
+        }
+
+        let result = MessageEchoReconciler.reconcile(
+            cascadeId: cid,
+            confirmedServerSteps: [
+                makeUserStep(cascadeId: cid, stepIndex: 190, text: "ok"),
+                makeAssistantStep(cascadeId: cid, stepIndex: 191, text: "Done"),
+                makeUserStep(cascadeId: cid, stepIndex: 198, text: "ok")
+            ],
+            pendingMessages: [
+                pending("msg-failed", "Fix the sign-in page", sequence: 1, state: .failed),
+                pending("msg-sent", "ok", sequence: 2, state: .sending)
+            ],
+            confirmedMappings: [:],
+            source: .streamDelta
+        )
+
+        XCTAssertEqual(result.confirmedMappings["msg-sent"]?.serverStepIndex, 198)
+        XCTAssertEqual(result.remainingPending.map(\.clientMessageId), ["msg-failed"])
+    }
+
     func testPromptCompatibleRejectsShortMidWordSubstringsWhileAllowingExactAndStandaloneTokens() {
         XCTAssertTrue(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "好", remoteInput: "好"))
         XCTAssertTrue(MessageEchoReconciler.promptCompatible(normalizedOptimistic: "好", remoteInput: "@App.swift 好"))

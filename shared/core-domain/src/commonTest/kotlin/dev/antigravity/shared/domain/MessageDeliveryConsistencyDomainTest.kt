@@ -903,4 +903,39 @@ class MessageDeliveryConsistencyDomainTest {
         assertFalse(MessageEchoReconciler.promptCompatible("ok", "look at token"))
         assertTrue(MessageEchoReconciler.promptCompatible("explain reconciler", "@file.kt explain reconciler please"))
     }
+
+    /** The baseline is a guess here, so only the last user steps of the host may be the echo of a pending message. */
+    @Test
+    fun aFailedMessageBeforeItDoesNotLetASentMessageTakeAnOlderStepWithTheSameText() {
+        val cid = "cas-kmp-failed-before-sent"
+        fun pending(id: String, text: String, sequence: Long, state: SendDeliveryState): PendingMessageRecord {
+            val step = userStep(cid, 200, text, clientMessageId = id, localDisplayId = id, isOptimisticLocal = true)
+            return PendingMessageRecord(
+                identity = MessageIdentity(id, cascadeId = cid, createdAtMs = 1_000L, sendSequence = sequence, localDisplayId = id),
+                baselineMaxStepIndex = 199,
+                preExistingUserStepIndices = emptySet(),
+                normalizedPrompt = text,
+                attachmentSignature = AttachmentMatchSignature.fromStep(step),
+                isBrandNewSession = false,
+                deliveryState = state,
+                step = step,
+                expiresAtEpochMs = 90_000L,
+            )
+        }
+
+        val result = MessageEchoReconciler.reconcile(
+            cascadeId = cid,
+            confirmedServerSteps = listOf(userStep(cid, 190, "ok"), assistantStep(cid, 191, "Done"), userStep(cid, 198, "ok")),
+            pendingMessages = listOf(
+                pending("msg-failed", "Fix the sign-in page", sequence = 1L, state = SendDeliveryState.FAILED),
+                pending("msg-sent", "ok", sequence = 2L, state = SendDeliveryState.SENDING),
+            ),
+            confirmedMappings = emptyMap(),
+            source = StepMergeSource.STREAM_DELTA,
+            nowMs = 2_000L,
+        )
+
+        assertEquals(198, result.confirmedMappings["msg-sent"]?.serverStepIndex)
+        assertEquals(listOf("msg-failed"), result.remainingPending.map { it.clientMessageId })
+    }
 }

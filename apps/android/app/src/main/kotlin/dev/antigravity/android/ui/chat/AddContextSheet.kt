@@ -226,37 +226,6 @@ fun AddContextSheetScreen(
         }
     }
 
-    LaunchedEffect(
-        isCloudSession,
-        connectionState.isConnected,
-        activeWorkspaceUri,
-        activeCascadeId,
-        resolvedInstanceUuid,
-    ) {
-        val wsUris = activeWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
-        if (!coordinator.isVerificationMode &&
-            !isCloudSession &&
-            connectionState.isConnected &&
-            coordinator.needsSlashCommandsRefresh(
-                workspaceUris = wsUris,
-                instanceUuidOverride = resolvedInstanceUuid,
-            )
-        ) {
-            try {
-                coordinator.refreshSlashCommands(
-                    workspaceUris = wsUris,
-                    cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
-                    instanceUuidOverride = resolvedInstanceUuid,
-                    force = false,
-                    userInitiated = false,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5),
     ) { uris ->

@@ -926,6 +926,8 @@ public final class AntigravitySessionStore {
     internal var preEditQueuedComposerWorkflowCommand: String? = nil
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle
+    @ObservationIgnored internal var startedPluginsPageReads = 0
+    @ObservationIgnored internal var runningPluginsPageReads = 0
     public var customizationsErrorMessage: String? = nil
     public var customizationsHostName: String? = nil
     public var customizationsScopeKey: String? = nil
@@ -943,7 +945,6 @@ public final class AntigravitySessionStore {
     internal var lastSlashCommandsIncomplete: Bool = false
     internal var lastSlashCommandsFailedDate: Date? = nil
     internal var lastSlashCommandsFailedScopeKey: String? = nil
-    internal var lastSlashCommandsFailedUserInitiated: Bool = false
     public var appearancePreferences: AppAppearancePreferences = AppAppearancePreferences()
     public var diffCompareMode: DiffCompareMode = .turn
     public var gitCommitDraft: GitCommitDraft = GitCommitDraft()
@@ -1216,7 +1217,8 @@ public final class AntigravitySessionStore {
 
     public static let defaultOutboxBackoffDelaysSeconds: [TimeInterval] = [2.0, 5.0, 12.0, 25.0]
     public static let maxOutboxAutoRetries: Int = 4
-    public static let staleOutboxTTLSeconds: TimeInterval = 120.0
+    /// How long a queued message may wait for a connection before the user has to confirm sending it.
+    public nonisolated static let staleOutboxTTLSeconds: TimeInterval = 600.0
 
     @ObservationIgnored private var _isLoadingSteps: Bool = false
     public var isLoadingSteps: Bool {
@@ -1833,7 +1835,6 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var slashMenuScopeKey: String? = nil
     @ObservationIgnored internal var slashRefreshFlights: [SlashRefreshFlight] = []
     /// Scopes whose full `/` catalog was loaded since sign-in.
-    @ObservationIgnored internal var loadedSlashScopeKeys: Set<String> = []
     @ObservationIgnored internal var activeRefreshCount: Int = 0
     @ObservationIgnored internal var locallyViewedAtByCascadeId: [String: Date] = [:]
     internal var optimisticActiveUntilByCascadeId: [String: Date] = [:]
@@ -2281,7 +2282,12 @@ public final class AntigravitySessionStore {
         let effectiveVisible: [CascadeStep]
         switch semantics {
         case .earlierPage, .detailRepair:
-            // Earlier paging and detail repair NEVER confirm pending optimistic sends or clear failed/queued states!
+            // Earlier paging and detail repair never confirm a pending send. A failed message may turn up here, though,
+            // when the phone had skipped the steps around it.
+            if let failed = lastFailedSendByCascadeId[cascadeId],
+               isFailedMessageOnHost(failed, in: cascadeId, steps: result.steps + result.nonAdjacentCachedPages.values) {
+                clearResolvedFailedSend(for: cascadeId)
+            }
             effectiveVisible = reattachUnconfirmedLocalTailSteps(
                 cascadeId: cascadeId,
                 confirmedSteps: result.steps,
@@ -2294,13 +2300,6 @@ public final class AntigravitySessionStore {
             verifiedTailDedupKeysByCascadeId.removeValue(forKey: cascadeId)
         case .tailRefresh, .liveDelta, .authoritativeSnapshot:
             let hadPending = hasPendingOptimisticUserTurn(for: cascadeId)
-            let existingFailed = lastFailedSendByCascadeId[cascadeId]
-            let resolvedFailed = existingFailed.map {
-                Self.isFailedSendResolvedByServerSteps(failed: $0, confirmedServerSteps: result.steps)
-            } ?? false
-            if resolvedFailed, let existingFailed {
-                prunePendingOptimisticTurn(forCascadeId: cascadeId, matching: existingFailed)
-            }
             let withSteers = Self.mergeIncomingStepsPreservingCachedPrefix(
                 existing: latestConfirmed,
                 incoming: result.steps,
@@ -2308,11 +2307,11 @@ public final class AntigravitySessionStore {
                 isSnapshotComplete: false,
                 steerSourceSteps: latestVisible
             )
-            effectiveVisible = mergeRemoteStepsPreservingOptimisticTurn(
-                cascadeId: cascadeId,
-                remoteSteps: withSteers
-            )
-            if resolvedFailed {
+            let (settledSteps, isSettled) = mergeSettlingFailedSend(in: cascadeId) {
+                mergeRemoteStepsPreservingOptimisticTurn(cascadeId: cascadeId, remoteSteps: withSteers)
+            }
+            effectiveVisible = settledSteps
+            if isSettled {
                 clearResolvedFailedSend(for: cascadeId)
             }
         }
@@ -2552,6 +2551,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var unreadRequests: [UnreadRequest] = []
     @ObservationIgnored internal var confirmedMessageMappingsByCascadeId: [String: [String: ConfirmedMessageMapping]] = [:]
     @ObservationIgnored internal var inFlightClientMessageIds: Set<String> = []
+    /// Conversations whose failed message is being looked up on the host.
+    @ObservationIgnored internal var deliveryChecksInProgress: Set<String> = []
     @ObservationIgnored internal var nextSendSequence: Int64 = 0
     @ObservationIgnored internal var stepMergeRevisionByCascadeId: [String: Int64] = [:]
     @ObservationIgnored internal var messageDeliveryDiagnostics: MessageDeliveryDiagnostics = .shared
@@ -2742,6 +2743,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var queuedOutboxReplayFlags: (promote: Bool, increment: Bool)? = nil
     @ObservationIgnored internal var queuedOutboxReplayTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var outboxAutoReplayTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var outboxAutoReplaySleep: Task<Void, Never>? = nil
+    @ObservationIgnored internal var outboxAutoReplayRequests: UInt64 = 0
     @ObservationIgnored internal var outboxBackoffDelaysSecondsForTesting: [TimeInterval]? = nil
     internal var lowPowerModeOverrideForTesting: Bool? = nil
     internal var hostRefreshExecutorOverrideForTesting: ((AgentsHostFilterScope) async throws -> ScopedWorkspaceSyncResult)? = nil
@@ -3112,10 +3115,9 @@ public final class AntigravitySessionStore {
 
         let now = Date()
         for (cid, failed) in snapshot.failedSendsByCascadeId {
-            // If confirmed server steps already advanced past this failed send (e.g. a 504 timeout
-            // where the server actually committed the turn), resolve and clear instead of resurrecting.
+            // The host may have accepted the message although its answer was lost (e.g. a 504 timeout).
             let confirmed = confirmedServerSteps(for: cid)
-            if Self.isFailedSendResolvedByServerSteps(failed: failed, confirmedServerSteps: confirmed) {
+            if isFailedMessageOnHost(failed, in: cid, steps: confirmed) {
                 clearResolvedFailedSend(for: cid)
                 continue
             }
@@ -3124,23 +3126,23 @@ public final class AntigravitySessionStore {
             var preservedStep: CascadeStep
             if var steps = stepsByCascadeId[cid] {
                 var didChange = false
-                for idx in steps.indices where steps[idx].isQueuedInOutbox && (steps[idx].stepIndex == failed.stepIndex || steps[idx].userInput == failed.message) {
-                    steps[idx].isQueuedInOutbox = false
-                    didChange = true
-                }
-                if let existing = steps.last(where: { $0.type == .userInput && ($0.stepIndex == failed.stepIndex || $0.userInput == failed.message) }) {
-                    preservedStep = existing
+                let failedBubble = OutboxQueuePolicy.bubbleIndex(
+                    in: steps,
+                    clientMessageId: failed.clientMessageId,
+                    stepIndex: failed.stepIndex,
+                    message: failed.message
+                )
+                if let failedBubble {
+                    if steps[failedBubble].isQueuedInOutbox {
+                        steps[failedBubble].isQueuedInOutbox = false
+                        didChange = true
+                    }
+                    preservedStep = steps[failedBubble]
                 } else {
-                    let synthesized = CascadeStep(
-                        cascadeId: cid,
-                        stepIndex: max(failed.stepIndex, (steps.map(\.stepIndex).max() ?? -1) + 1),
-                        type: .userInput,
-                        status: .done,
-                        createdAt: failed.failedAt,
-                        userInput: failed.message,
-                        attachedMentions: failed.attachments.map(\.label),
-                        isQueuedInOutbox: false,
-                        deliveryStrategy: failed.deliveryStrategy
+                    let synthesized = Self.failedMessageBubble(
+                        for: failed,
+                        in: cid,
+                        stepIndex: max(failed.stepIndex, (steps.map(\.stepIndex).max() ?? -1) + 1)
                     )
                     steps.append(synthesized)
                     preservedStep = synthesized
@@ -3152,17 +3154,7 @@ public final class AntigravitySessionStore {
                     Task { await storeRef.saveProjectedSteps(snapshotSteps, for: cid) }
                 }
             } else {
-                let synthesized = CascadeStep(
-                    cascadeId: cid,
-                    stepIndex: failed.stepIndex,
-                    type: .userInput,
-                    status: .done,
-                    createdAt: failed.failedAt,
-                    userInput: failed.message,
-                    attachedMentions: failed.attachments.map(\.label),
-                    isQueuedInOutbox: false,
-                    deliveryStrategy: failed.deliveryStrategy
-                )
+                let synthesized = Self.failedMessageBubble(for: failed, in: cid, stepIndex: failed.stepIndex)
                 preservedStep = synthesized
                 stepsByCascadeId[cid] = [synthesized]
                 Task { await storeRef.saveProjectedSteps([synthesized], for: cid) }
@@ -3175,6 +3167,10 @@ public final class AntigravitySessionStore {
                 }
                 return "kmp-fail-\(cid)-\(preservedStep.stepIndex)"
             }()
+            // While a retry is under way, the shared store may still report the failure from before.
+            if !inFlightClientMessageIds.contains(failedClientId) {
+                markUndelivered(clientMessageId: failedClientId, in: cid, as: failed.deliveryState)
+            }
             if !isClientMessageConfirmed(failedClientId, for: cid),
                !(pendingOptimisticTurnsByCascadeId[cid]?.contains(where: {
                    $0.clientMessageId == failedClientId || $0.step.stepIndex == preservedStep.stepIndex
@@ -3573,9 +3569,7 @@ public final class AntigravitySessionStore {
         }
     }
 
-    /// Returns `true` when confirmed server steps prove a persisted failed-send record has
-    /// already been resolved on the server (either the message actually landed despite a timeout,
-    /// or the conversation trajectory has strictly advanced past `failed.stepIndex`).
+    /// True when the message itself is among the steps of the host. Later steps alone prove nothing about it.
     internal static func isFailedSendResolvedByServerSteps(
         failed: FailedSendSnapshot,
         confirmedServerSteps: [CascadeStep]
@@ -3583,19 +3577,16 @@ public final class AntigravitySessionStore {
         guard !confirmedServerSteps.isEmpty else { return false }
         let normalizedFailed = normalizeOptimisticPrompt(failed.message)
         if !normalizedFailed.isEmpty {
-            let minMatchIndex = failed.stepIndex > 0 ? failed.stepIndex : 0
+            let minMatchIndex = failed.earliestStepIndex
             let matchedConfirmedPrompt = confirmedServerSteps.contains { step in
                 step.type == .userInput
                     && step.stepIndex >= minMatchIndex
                     && optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: normalizedFailed)
             }
             if matchedConfirmedPrompt
-                && (failed.stepIndex > 0 || confirmedServerSteps.contains { $0.type != .userInput }) {
+                && (minMatchIndex > 0 || confirmedServerSteps.contains { $0.type != .userInput }) {
                 return true
             }
-        }
-        if failed.stepIndex > 0 && confirmedServerSteps.contains(where: { $0.stepIndex > failed.stepIndex }) {
-            return true
         }
         return false
     }
@@ -3604,18 +3595,55 @@ public final class AntigravitySessionStore {
         let normalizedFailed = Self.normalizeOptimisticPrompt(failed.message)
         let failedClientId = failed.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var list = pendingOptimisticTurnsByCascadeId[cid], !list.isEmpty else { return }
-        list.removeAll { turn in
-            if let fcid = failedClientId, !fcid.isEmpty, turn.clientMessageId == fcid {
-                return true
-            }
-            return turn.step.stepIndex == failed.stepIndex
-                || (!normalizedFailed.isEmpty && turn.normalizedPrompt == normalizedFailed)
+        // Another message may have the same text, or the same position, so these only decide when there is no ID.
+        let failedTurn: Int? = if let failedClientId, !failedClientId.isEmpty {
+            list.lastIndex { $0.clientMessageId == failedClientId }
+        } else {
+            list.lastIndex { $0.step.stepIndex == failed.stepIndex }
+                ?? list.lastIndex { !normalizedFailed.isEmpty && $0.normalizedPrompt == normalizedFailed }
         }
+        if let failedTurn { list.remove(at: failedTurn) }
         if list.isEmpty {
             pendingOptimisticTurnsByCascadeId.removeValue(forKey: cid)
         } else {
             pendingOptimisticTurnsByCascadeId[cid] = list
         }
+    }
+
+    /// Forgets the failure of one message after it was sent. The failure of another message stays.
+    internal func clearFailedSend(for cid: String, clientMessageId: String) {
+        guard lastFailedSendByCascadeId[cid]?.clientMessageId == clientMessageId else { return }
+        lastFailedSendByCascadeId.removeValue(forKey: cid)
+    }
+
+    /// There is room for one failed message per conversation, so a second one stays in the queue. The failure
+    /// counts as new, which keeps the queue waiting until the user has dealt with the first one.
+    internal func keepBehindOtherFailure(_ entry: OutboxEntry, in cid: String) async -> Bool {
+        guard let other = lastFailedSendByCascadeId[cid], !OutboxQueuePolicy.isSameMessage(entry, as: other) else {
+            return false
+        }
+        let renewed = FailedSendSnapshot(
+            cascadeId: other.cascadeId,
+            stepIndex: other.stepIndex,
+            message: other.message,
+            attachments: other.attachments,
+            deliveryStrategy: other.deliveryStrategy,
+            errorMessage: other.errorMessage,
+            attemptCount: other.attemptCount,
+            failedAt: max(Date(), entry.createdAt),
+            clientMessageId: other.clientMessageId,
+            deliveryStateCode: other.deliveryStateCode,
+            baselineMaxStepIndex: other.baselineMaxStepIndex
+        )
+        lastFailedSendByCascadeId[cid] = renewed
+        retryingOutboxByCascadeId.removeValue(forKey: cid)
+        if activeCascadeId == cid {
+            stepLoadErrorText = Self.formatSendBannerMessage(entry.lastErrorMessage ?? "Message dispatch failed")
+        }
+        await projectionStore.saveFailedSend(renewed)
+        await projectionStore.updateOutboxEntry(entry)
+        pendingOutboxCount = max(await projectionStore.loadPendingOutbox().count, kmpPendingOutboxCount)
+        return true
     }
 
     /// Atomically clears a resolved/obsolete failed-send record from in-memory state,
@@ -3648,6 +3676,8 @@ public final class AntigravitySessionStore {
             if self?.lastFailedSendByCascadeId[cid] == nil {
                 await storeRef.removeFailedSend(cascadeId: cid)
                 _ = await engineRef?.dismissFailedSend(cascadeId: cid)
+                // Messages that waited behind the failed one may go now.
+                self?.schedulePendingOutboxAutoReplay()
             }
         }
     }
@@ -3708,21 +3738,15 @@ public final class AntigravitySessionStore {
             }
             self.lastWriteSemanticsByCascadeId[cid] = StepWriteSemantics.liveDelta().wireName
             self.lastReadSourceByCascadeId[cid] = .liveStreamDelta
-            let existingFailed = self.lastFailedSendByCascadeId[cid]
-            let resolvedFailedByConfirmed = existingFailed.map { failed in
-                self.isClientMessageConfirmed(failed.clientMessageId, for: cid)
-                    || Self.isFailedSendResolvedByServerSteps(failed: failed, confirmedServerSteps: confirmedMerged)
-            } ?? false
-            if resolvedFailedByConfirmed, let existingFailed {
-                self.prunePendingOptimisticTurn(forCascadeId: cid, matching: existingFailed)
+            let (mergedSteps, isFailedSendSettled) = mergeSettlingFailedSend(in: cid) {
+                mergeRemoteStepsPreservingOptimisticTurn(
+                    cascadeId: cid,
+                    remoteSteps: confirmedMerged,
+                    source: update.isSnapshotComplete ? .fullSnapshot : .streamDelta,
+                    totalLengthHint: update.totalLength,
+                    isSnapshotComplete: update.isSnapshotComplete
+                )
             }
-            let mergedSteps = mergeRemoteStepsPreservingOptimisticTurn(
-                cascadeId: cid,
-                remoteSteps: confirmedMerged,
-                source: update.isSnapshotComplete ? .fullSnapshot : .streamDelta,
-                totalLengthHint: update.totalLength,
-                isSnapshotComplete: update.isSnapshotComplete
-            )
 
             let existingTimestampsByIdx: [Int: Date] = existing.isEmpty
                 ? [:]
@@ -3762,7 +3786,7 @@ public final class AntigravitySessionStore {
                     for: cid,
                     immediate: update.isSnapshotComplete
                         && !isActivelyStreamingFrame
-                        && !hasPendingOptimisticUserTurn(for: cid)
+                        && !isAwaitingUserTurn(for: cid)
                 )
             }
             if !self.syncedConfigCascadeIds.contains(cid),
@@ -3774,12 +3798,12 @@ public final class AntigravitySessionStore {
                     self.applyRecordedConversationConfig(from: latestCfgStep)
                 }
             }
-            let remoteAdvanced = resolvedFailedByConfirmed
-                || normalizedMergedSteps.count > existing.count
-                || (hadPendingOptimistic && !hasPendingOptimisticUserTurn(for: cid))
-            if remoteAdvanced, self.lastFailedSendByCascadeId[cid] != nil {
+            if isFailedSendSettled {
                 self.clearResolvedFailedSend(for: cid)
             }
+            let remoteAdvanced = isFailedSendSettled
+                || normalizedMergedSteps.count > existing.count
+                || (hadPendingOptimistic && !hasPendingOptimisticUserTurn(for: cid))
             if self.activeCascadeId == cid {
                 let hasReadable = normalizedMergedSteps.contains(where: \.hasReadableConversationText)
                 if hasReadable {
@@ -3833,9 +3857,7 @@ public final class AntigravitySessionStore {
                 let preserveApprovalFailureBanner = !remoteAdvanced
                     && (self.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
                     && normalizedMergedSteps.contains(where: \.isWaitingForUser)
-                if remoteAdvanced {
-                    self.stepLoadErrorText = nil
-                } else if self.lastFailedSendByCascadeId[cid] == nil && !preserveApprovalFailureBanner {
+                if self.lastFailedSendByCascadeId[cid] == nil && !preserveApprovalFailureBanner {
                     self.stepLoadErrorText = nil
                 }
             }
@@ -3993,7 +4015,7 @@ public final class AntigravitySessionStore {
                 self.summaries[sumIdx].statusSubtitle = nextSubtitle
                 summaryDidMutate = true
             }
-            if update.isSnapshotComplete && !hasPendingOptimisticUserTurn(for: cid) {
+            if update.isSnapshotComplete && !isAwaitingUserTurn(for: cid) {
                 self.syncedStepsMarkerByCascadeId[cid] = (
                     stepCount: self.summaries[sumIdx].stepCount,
                     updatedAt: self.summaries[sumIdx].updatedAt

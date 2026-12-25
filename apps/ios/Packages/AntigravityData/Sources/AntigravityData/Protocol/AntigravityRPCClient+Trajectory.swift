@@ -6358,6 +6358,12 @@ extension AntigravityRPCClient {
         }
     }
 
+    static func requestedModelJSON(modelId: String, isModelAlias: Bool) -> JSONValue {
+        isModelAlias
+            ? .object(["alias": .string(modelId)])
+            : .object(["model": .string(normalizeProtoModelEnum(modelId))])
+    }
+
     public static func normalizeProtoModelEnum(_ modelId: String) -> String {
         let trimmed = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("MODEL_") {
@@ -7061,9 +7067,7 @@ extension AntigravityRPCClient {
         let mediaItems = encodedPayload.mediaItems
 
         let protoModel = Self.normalizeProtoModelEnum(modelId)
-        let requestedModelPayload: JSONValue = isModelAlias
-            ? .object(["alias": .string(modelId)])
-            : .object(["model": .string(protoModel)])
+        let requestedModelPayload = Self.requestedModelJSON(modelId: modelId, isModelAlias: isModelAlias)
 
         let isRemoteCloud = isKnownCloudCascade(cascadeId, isCloudHint: isCloud)
         let effectivePermission = (permissionPreset ?? .inheritGlobal).resolvedForRuntime(isRemote: isRemoteCloud)

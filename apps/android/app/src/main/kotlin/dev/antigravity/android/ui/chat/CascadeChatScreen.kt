@@ -975,7 +975,7 @@ fun CascadeChatScreen(
 
         if (chatState.isSubmittingApproval(activeCascadeId, step)) return
         coordinator.chatStore.clearStepLoadError()
-        scope.launch {
+        effectiveSendScope.launch {
             var approvalFailed = false
             try {
                 coordinator.resolveWaitingInteraction(
@@ -2183,7 +2183,7 @@ fun CascadeChatScreen(
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
                                                 val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
-                                                if (outcome?.dispatchedLive == true) {
+                                                if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
                                                     onRetryLoadSteps()
                                                 }
                                             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2407,7 +2407,7 @@ fun CascadeChatScreen(
                     },
                     onStop = {
                         voiceController.stopRecording()
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             try {
                                 coordinator.cancelActiveTurn(
                                     cascadeId = activeCascadeId,
@@ -3710,7 +3710,7 @@ fun CascadeChatScreen(
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
                                                 val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
-                                                if (outcome?.dispatchedLive == true) {
+                                                if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
                                                     onRetryLoadSteps()
                                                 }
                                             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -5924,7 +5924,7 @@ fun CascadeChatScreen(
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             try {
                                                 val outcome = coordinator.retryLastFailedMessage(activeCascadeId)
-                                                if (outcome?.dispatchedLive == true) {
+                                                if (outcome?.dispatchedLive == true && !outcome.endedByDeliveryCheck) {
                                                     onRetryLoadSteps()
                                                 }
                                             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -6342,10 +6342,14 @@ fun CascadeChatScreen(
                 effectiveMentionOriginUuid,
             ) {
                 val wsUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
-                if (isChatSlashPopupOpen &&
+                if (isChatSlashPopupOpen && !resolvedIsCloud && !connectionState.isConnected) {
+                    coordinator.showSavedSlashCommands(
+                        workspaceUris = wsUris,
+                        instanceUuidOverride = effectiveMentionOriginUuid,
+                    )
+                } else if (isChatSlashPopupOpen &&
                     !coordinator.isVerificationMode &&
                     !resolvedIsCloud &&
-                    connectionState.isConnected &&
                     coordinator.needsSlashCommandsRefresh(
                         workspaceUris = wsUris,
                         instanceUuidOverride = effectiveMentionOriginUuid,
