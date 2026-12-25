@@ -69,13 +69,13 @@ public enum ChatTimelineTransitionMode: Equatable, Sendable {
 
 /// Board 154 hysteresis rules for the chat top floating sync pill (`AntigravityFloatingLoadingPill`).
 ///
-/// - When cached messages are already visible, fast syncs (<300ms) remain completely silent;
-///   once shown, the pill dwells for at least 500ms so it never flashes in and out.
+/// - When cached messages are already visible, a sync shorter than `Wait.show` remains completely silent;
+///   once shown, the pill dwells for at least `Wait.hold` so it never flashes in and out.
 /// - When the canvas is empty (cold open) or verification mode is active, the pill shows and
 ///   dismisses synchronously so the user never stares at an unexplained blank viewport.
 public enum ChatFloatingPillHysteresisPolicy: Sendable {
-    public static let showDelaySeconds: Double = 0.30
-    public static let minVisibleSeconds: Double = 0.50
+    public static let showDelaySeconds: Double = PocketIonSpec.Wait.show
+    public static let minVisibleSeconds: Double = PocketIonSpec.Wait.hold
 
     public static func shouldDelayShow(
         hasVisibleContent: Bool,

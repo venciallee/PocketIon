@@ -411,7 +411,7 @@ fun ArtifactsSheet(
                                     top = spacing.s4,
                                     bottom = spacing.s24,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                                verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
                             ) {
                                 // 1. Documents Section
                                 if (docArtifacts.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.DOCS)) {

@@ -338,7 +338,7 @@ internal object LongTextViewerChunker {
  * Full-screen reading page overlay for a long user message, sharing [PocketIonDocumentViewerFrame]
  * with [dev.antigravity.android.ui.review.RichArtifactViewerSheet].
  *
- * Uses a 300 ms container-style scale+fade transition from the tapped card's bounds (or 200 ms fade
+ * Uses a container-style scale+fade transition from the tapped card's bounds (or the one fade
  * when Reduce Motion is active), supports predictive back via [BackHandler], and keeps the
  * underlying chat [LazyColumn] mounted so closing returns to the exact scroll position.
  */

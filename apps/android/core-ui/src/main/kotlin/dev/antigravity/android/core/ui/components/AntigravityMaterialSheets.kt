@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
  * - Single-source adaptive top corner radius (`28dp` Android 12–16, `24dp` Android 10–11)
  * - Centered drag handle with velocity-preserving swipe-to-dismiss (`> 600dp/s` or `>= 40%` drag)
  * - Board 153 motion: expressive spring / emphasized-decelerate entry, scrim fade (`250ms`), and
- *   instant / `150ms` cross-fade under Android Remove Animations / Reduce Motion
+ *   instant / the one fade under Android Remove Animations / Reduce Motion
  * - Built-in system [BackHandler], navigation bar, and IME inset handling
  * - Renders inside the caller's composition root so live devices and Compose/Roborazzi UI tests
  *   observe unified bounds and semantics cleanly.
