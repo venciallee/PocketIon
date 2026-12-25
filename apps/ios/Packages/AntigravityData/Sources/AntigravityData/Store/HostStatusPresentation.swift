@@ -13,6 +13,13 @@ extension AntigravitySessionStore {
             ?? HostStatusShown(.online)
     }
 
+    /// The computer is lost or tried again, but not for long enough to show it. Whatever explains that waits as well.
+    public func isHostLossTooShortToShow(for scope: AgentsHostFilterScope) -> Bool {
+        let fact = hostStatusInput(for: scope).fact
+        let state = shownHostStatus(for: scope).state
+        return (fact == .offline || fact == .trying) && state != .offline && state != .trying
+    }
+
     /// Follows what is known about every computer for as long as the store lives.
     public func startHostStatusUpdates() {
         guard !isFollowingHostStatus else { return }
@@ -35,7 +42,10 @@ extension AntigravitySessionStore {
     internal func hostStatusInput(for scope: AgentsHostFilterScope) -> HostStatusInput {
         if isVerificationMode || !hasPairedBackend { return HostStatusInput(.online) }
         if !isDeviceNetworkReachable { return HostStatusInput(.offline, .noNetwork) }
-        if scope.statusKey == selectedHostScope.statusKey, isTryingSelectedHost { return HostStatusInput(.trying) }
+        if scope.statusKey == selectedHostScope.statusKey {
+            if isSwitchingHost || isVerifyingSelectedHost { return HostStatusInput(.trying, isPicked: true) }
+            if isConnectingSelectedHost { return HostStatusInput(.trying) }
+        }
         // Whether the selected host is still connecting was answered above, and the cloud doesn't wait for a computer.
         switch displaySyncState(for: scope, isConnectingCounted: false) {
         case .fresh: return HostStatusInput(.online)
@@ -46,8 +56,9 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// What is known about every computer the app can show, by `statusKey`.
+    /// What is known about every computer the app can show, by `statusKey`. Nothing before the first one is paired.
     internal func hostStatusInputs() -> [String: HostStatusInput] {
+        guard hasPairedBackend else { return [:] }
         let scopes: [AgentsHostFilterScope] = [.allHosts, .antigravityCloud]
             + availableRelayInstances.map { .localHost(id: $0.uuid, name: $0.name) }
             + (hosts + [activeHost]).map { .localHost(id: $0.instanceId, name: $0.hostname) }
@@ -55,11 +66,13 @@ extension AntigravitySessionStore {
         return Dictionary(scopes.map { ($0.statusKey, hostStatusInput(for: $0)) }, uniquingKeysWith: { $1 })
     }
 
-    private var isTryingSelectedHost: Bool {
-        if isSwitchingHost || isVerifyingSelectedHost { return true }
+    private var isConnectingSelectedHost: Bool {
         // The cloud answers over the relay on its own, so it doesn't wait for a computer to connect.
         let cloudAnswers = selectedHostScope == .antigravityCloud && activeHost.channel == .cloudRelay && isCloudOnline && !isCloudReauthRequired
-        return !isLiveBackendConnected && !cloudAnswers && (isConnectingToBackend || connectionLifecyclePhase == .connecting)
+        guard !isLiveBackendConnected, !cloudAnswers else { return false }
+        // The network is back, and until the first answer the phase still says that there was none.
+        let isTryingAgain = isRetryingAfterLostNetwork && connectionLifecyclePhase == .noNetwork
+        return isConnectingToBackend || connectionLifecyclePhase == .connecting || isTryingAgain
     }
 
     /// The sign-in belongs to the relay: a computer on the local network is reached without it.
@@ -99,7 +112,11 @@ internal final class HostStatusPresenter {
         self.inputs = inputs
         wakeUp?.cancel()
         wakeUp = nil
-        guard let inputs else { return }
+        guard let inputs else {
+            // Nobody watches meanwhile, so that time counts for nothing.
+            board = board.withoutWaits()
+            return
+        }
         settle(inputs, now: nowMs())
     }
 

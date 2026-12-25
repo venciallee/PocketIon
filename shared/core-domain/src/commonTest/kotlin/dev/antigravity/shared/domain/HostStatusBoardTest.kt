@@ -49,13 +49,13 @@ class HostStatusBoardTest {
     fun connectingWinsOverSyncingForTheSelectedComputerOnly() {
         val syncing = health("a" to HostBusinessSyncState.SYNCING, "b" to HostBusinessSyncState.FRESH)
         val trying = listOf(
-            connected.copy(isConnected = false, isConnecting = true),
-            connected.copy(isConnected = false, lifecyclePhase = ConnectionLifecyclePhase.Connecting),
-            connected.copy(isSwitchingHost = true),
-            connected.copy(verifyingTargetHostId = "a"),
+            connected.copy(isConnected = false, isConnecting = true) to false,
+            connected.copy(isConnected = false, lifecyclePhase = ConnectionLifecyclePhase.Connecting) to false,
+            connected.copy(isSwitchingHost = true) to true,
+            connected.copy(verifyingTargetHostId = "a") to true,
         )
-        for (state in trying) {
-            assertEquals(HostStatusInput(HostFact.TRYING), state.hostStatusInput(scopeA, syncing))
+        for ((state, isPicked) in trying) {
+            assertEquals(HostStatusInput(HostFact.TRYING, isPicked = isPicked), state.hostStatusInput(scopeA, syncing))
             assertEquals(HostStatusInput(HostFact.ONLINE), state.hostStatusInput(scopeB, syncing))
         }
         // A connection that is there already is no reason for a ring.
@@ -67,6 +67,17 @@ class HostStatusBoardTest {
         val cloud = connected.copy(isConnected = false, isConnecting = true, selectedHostScope = AgentsHostFilterScope.AntigravityCloud)
         assertEquals(HostFact.ONLINE, cloud.hostStatusInput(AgentsHostFilterScope.AntigravityCloud, emptyMap()).fact)
         assertEquals(HostFact.TRYING, cloud.copy(isCloudOnline = false).hostStatusInput(AgentsHostFilterScope.AntigravityCloud, emptyMap()).fact)
+        // Without the relay nothing else carries the cloud.
+        val direct = cloud.copy(activeHost = a.copy(channel = RemoteConnectionChannel.DIRECT_HOST))
+        assertEquals(HostFact.TRYING, direct.hostStatusInput(AgentsHostFilterScope.AntigravityCloud, emptyMap()).fact)
+    }
+
+    @Test
+    fun aComputerThatConnectsSaysNothingAboutTheOthers() {
+        val fresh = health("a" to HostBusinessSyncState.FRESH, "b" to HostBusinessSyncState.FRESH)
+        val connecting = connected.copy(isConnected = false, isConnecting = true)
+        assertEquals(HostBusinessSyncState.SYNCING, connecting.displaySyncState(AgentsHostFilterScope.AllHosts, fresh))
+        assertEquals(HostStatusInput(HostFact.ONLINE), connecting.hostStatusInput(AgentsHostFilterScope.AllHosts, fresh))
     }
 
     @Test
@@ -97,6 +108,11 @@ class HostStatusBoardTest {
         assertEquals(HostBusinessSyncState.FRESH, all(HostBusinessSyncState.FRESH, HostBusinessSyncState.FRESH))
         assertEquals(HostBusinessSyncState.SYNCING, all(HostBusinessSyncState.FRESH, HostBusinessSyncState.SYNCING))
         assertEquals(HostBusinessSyncState.SYNCING, all(HostBusinessSyncState.UNKNOWN, HostBusinessSyncState.FRESH))
+        val lost = mapOf("b" to HostSyncHealth("b", syncState = HostBusinessSyncState.UNAVAILABLE, reconnecting = true))
+        assertEquals(
+            HostBusinessSyncState.SYNCING,
+            connected.displaySyncState(AgentsHostFilterScope.AllHosts, health("a" to HostBusinessSyncState.FRESH) + lost),
+        )
         assertEquals(HostBusinessSyncState.DEGRADED, all(HostBusinessSyncState.FRESH, HostBusinessSyncState.DEGRADED))
         assertEquals(HostBusinessSyncState.DEGRADED, all(HostBusinessSyncState.STALE, HostBusinessSyncState.SYNCING))
         assertEquals(HostBusinessSyncState.STALE, all(HostBusinessSyncState.STALE, HostBusinessSyncState.STALE))
@@ -142,6 +158,30 @@ class HostStatusBoardTest {
         assertEquals(HostStatusShown(HostShown.ONLINE), blip.shown["host:a"])
     }
 
+    /** Connecting is for the first time and for a computer that was picked. Any other computer was there before. */
+    @Test
+    fun aTriedComputerIsReconnectingUnlessItIsNew() {
+        fun said(vararg facts: HostStatusInput): List<HostStatusReason> {
+            var board = HostStatusBoard()
+            return facts.mapIndexed { index, fact ->
+                board = board.next(mapOf("host:a" to fact), index * 400L).next(mapOf("host:a" to fact), index * 400L + 300)
+                board.shown.getValue("host:a").reason
+            }
+        }
+        val none = HostStatusReason.NONE
+        val again = HostStatusReason.RECONNECTING
+        val trying = HostStatusInput(HostFact.TRYING)
+        val picked = HostStatusInput(HostFact.TRYING, isPicked = true)
+        val online = HostStatusInput(HostFact.ONLINE)
+        val noNetwork = HostStatusInput(HostFact.OFFLINE, HostStatusReason.NO_NETWORK)
+        assertEquals(listOf(none, none), said(trying, trying))
+        assertEquals(listOf(none, again, again), said(online, trying, trying))
+        assertEquals(listOf(none, again), said(HostStatusInput(HostFact.OFFLINE), trying))
+        assertEquals(listOf(HostStatusReason.NO_NETWORK, again), said(noNetwork, trying))
+        assertEquals(listOf(none, none, none), said(online, picked, trying))
+        assertEquals(listOf(again, none), said(HostStatusInput(HostFact.TRYING, again), picked))
+    }
+
     /** Offline, ring, halo, Online: each once. */
     @Test
     fun aNetworkThatGoesAndComesBackShowsEachStateOnce() {
@@ -166,7 +206,8 @@ class HostStatusBoardTest {
         assertEquals(
             listOf(
                 HostStatusShown(HostShown.ONLINE), HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK),
-                HostStatusShown(HostShown.TRYING), HostStatusShown(HostShown.CATCHING_UP), HostStatusShown(HostShown.ONLINE),
+                HostStatusShown(HostShown.TRYING, HostStatusReason.RECONNECTING), HostStatusShown(HostShown.CATCHING_UP),
+                HostStatusShown(HostShown.ONLINE),
             ),
             shown,
         )

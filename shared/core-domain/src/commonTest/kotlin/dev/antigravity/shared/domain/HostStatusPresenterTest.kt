@@ -80,6 +80,40 @@ class HostStatusPresenterTest {
         assertEquals(HostShown.ONLINE, presenter.state())
     }
 
+    /** Nobody looked meanwhile, so a wait that ran when the app went away starts anew. */
+    @Test
+    fun aWaitDoesNotGoOnInTheBackground() = runTest {
+        for (fact in listOf(HostFact.BEHIND, HostFact.LATE)) {
+            inputs.value = facts(HostFact.ONLINE)
+            val presenter = present()
+            inputs.value = facts(fact)
+            advanceTimeBy(1_500)
+            inputs.value = null
+            advanceTimeBy(60_000)
+            inputs.value = facts(fact)
+            advanceTimeBy(1_999)
+            assertEquals(HostShown.ONLINE, presenter.state(), "$fact")
+            advanceTimeBy(2)
+            assertEquals(HostShown.SYNCING, presenter.state(), "$fact")
+        }
+    }
+
+    @Test
+    fun whatIsShownStaysOnTheWayBack() = runTest {
+        inputs.value = facts(HostFact.LATE)
+        val presenter = present()
+        advanceTimeBy(5_000)
+        assertEquals(HostShown.SYNCING, presenter.state())
+        inputs.value = null
+        advanceTimeBy(60_000)
+        assertEquals(HostShown.SYNCING, presenter.state())
+        inputs.value = facts(HostFact.LATE)
+        advanceTimeBy(9_999)
+        assertEquals(HostShown.SYNCING, presenter.state())
+        advanceTimeBy(2)
+        assertEquals(HostShown.DELAYED, presenter.state())
+    }
+
     @Test
     fun afterAFailureTheScreensGoBackToWhatIsKnown() = runTest {
         val presenter = present(flow { emit(facts(HostFact.ONLINE)); error("broken") })

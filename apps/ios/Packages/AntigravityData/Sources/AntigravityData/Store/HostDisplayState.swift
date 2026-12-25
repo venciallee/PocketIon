@@ -18,15 +18,15 @@ extension AntigravitySessionStore {
         }
         switch scope {
         case .allHosts:
-            if showsCloudOnly { return displaySyncState(for: .antigravityCloud) }
+            if showsCloudOnly { return displaySyncState(for: .antigravityCloud, isConnectingCounted: isConnectingCounted) }
             let states: [HostBusinessSyncState]
             if !availableRelayInstances.isEmpty && activeHost.channel == .cloudRelay {
                 states = availableRelayInstances.filter { $0.status.isReachable || isHostReconnecting($0.uuid) }.map {
-                    displaySyncState(for: .localHost(id: $0.uuid, name: $0.name))
+                    displaySyncState(for: .localHost(id: $0.uuid, name: $0.name), isConnectingCounted: isConnectingCounted)
                 }
             } else {
                 states = (hosts.isEmpty ? [activeHost] : hosts).filter { $0.isOnline || isHostReconnecting($0.instanceId) }.map {
-                    displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname))
+                    displaySyncState(for: .localHost(id: $0.instanceId, name: $0.hostname), isConnectingCounted: isConnectingCounted)
                 }
             }
             return Self.stateOfAll(states)

@@ -12,6 +12,8 @@ public enum class HostStatusReason { NONE, RECONNECTING, NO_NETWORK, SIGN_IN }
 public data class HostStatusInput(
     public val fact: HostFact,
     public val reason: HostStatusReason = HostStatusReason.NONE,
+    /** Another computer was picked: its first answer is on the way, whatever was shown of it before. */
+    public val isPicked: Boolean = false,
 ) {
     /** For a computer that was found just now, before its settler has seen it. */
     public fun shownAtOnce(): HostStatusShown = HostStatusBoard().next(mapOf("" to this), now = 0).shown.getValue("")
@@ -44,9 +46,17 @@ public data class HostStatusBoard(
         return HostStatusBoard(nextSettlers, nextShown)
     }
 
+    /** For the way back into the app: everything stays as it is shown, and every wait starts anew. */
+    public fun withoutWaits(): HostStatusBoard = copy(settlers = settlers.mapValues { (_, settler) -> HostStatusSettler(settler.shown) })
+
     /** The reason belongs to what is shown, not to what is known: a ring that is held keeps its own. */
     private fun reasonFor(state: HostShown, input: HostStatusInput, before: HostStatusShown?): HostStatusReason = when {
-        state == HostShown.TRYING && input.fact == HostFact.TRYING -> input.reason
+        state == HostShown.TRYING && input.fact == HostFact.TRYING -> when {
+            input.isPicked || input.reason != HostStatusReason.NONE -> input.reason
+            // The first ring turns, or goes on turning. After any other state the computer is tried again.
+            before == null || before == HostStatusShown(HostShown.TRYING) -> HostStatusReason.NONE
+            else -> HostStatusReason.RECONNECTING
+        }
         state == HostShown.OFFLINE && input.fact == HostFact.OFFLINE -> input.reason
         state == before?.state -> before.reason
         else -> HostStatusReason.NONE
@@ -69,7 +79,10 @@ public fun ConnectionState.hostStatusInput(
 ): HostStatusInput {
     if (verification || !hasPairedBackend) return HostStatusInput(HostFact.ONLINE)
     if (!isDeviceNetworkReachable) return HostStatusInput(HostFact.OFFLINE, HostStatusReason.NO_NETWORK)
-    if (scope.statusKey == selectedHostScope.statusKey && isTryingSelectedHost) return HostStatusInput(HostFact.TRYING)
+    if (scope.statusKey == selectedHostScope.statusKey) {
+        if (isSwitchingHost || verifyingTargetHostId != null) return HostStatusInput(HostFact.TRYING, isPicked = true)
+        if (isConnectingSelectedHost) return HostStatusInput(HostFact.TRYING)
+    }
     // Whether the selected host is still connecting was answered above, and the cloud doesn't wait for a computer.
     return when (copy(isConnecting = false).displaySyncState(scope, health)) {
         HostBusinessSyncState.FRESH -> HostStatusInput(HostFact.ONLINE)
@@ -83,11 +96,12 @@ public fun ConnectionState.hostStatusInput(
     }
 }
 
-/** What is known about every computer the app can show, by [statusKey]. */
+/** What is known about every computer the app can show, by [statusKey]. Nothing before the first one is paired. */
 public fun ConnectionState.hostStatusInputs(
     health: Map<String, HostSyncHealth>,
     verification: Boolean = false,
 ): Map<String, HostStatusInput> {
+    if (!hasPairedBackend) return emptyMap()
     val scopes = listOf(AgentsHostFilterScope.AllHosts, AgentsHostFilterScope.AntigravityCloud) +
         availableRelayInstances.map { AgentsHostFilterScope.LocalHost(it.uuid, it.name) } +
         (knownHosts + listOfNotNull(activeHost)).map { AgentsHostFilterScope.LocalHost(it.instanceId, it.hostname) } +
@@ -95,11 +109,11 @@ public fun ConnectionState.hostStatusInputs(
     return scopes.associate { it.statusKey to hostStatusInput(it, health, verification) }
 }
 
-private val ConnectionState.isTryingSelectedHost: Boolean
+private val ConnectionState.isConnectingSelectedHost: Boolean
     get() {
-        if (isSwitchingHost || verifyingTargetHostId != null) return true
         // The cloud answers over the relay on its own, so it doesn't wait for a computer to connect.
-        val cloudAnswers = selectedHostScope == AgentsHostFilterScope.AntigravityCloud && isCloudOnline && !requiresCloudSignIn
+        val cloudAnswers = selectedHostScope == AgentsHostFilterScope.AntigravityCloud &&
+            activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && isCloudOnline && !requiresCloudSignIn
         return !isConnected && !cloudAnswers && (isConnecting || lifecyclePhase is ConnectionLifecyclePhase.Connecting)
     }
 

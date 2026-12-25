@@ -44,7 +44,11 @@ internal class HostStatusPresenter(
     private suspend fun present() {
         var board = HostStatusBoard()
         inputs.distinctUntilChanged().collectLatest { current ->
-            if (current == null) return@collectLatest
+            if (current == null) {
+                // Nobody watched meanwhile, so that time counts for nothing.
+                board = board.withoutWaits()
+                return@collectLatest
+            }
             var now = clockMs()
             while (true) {
                 board = board.next(current, now)

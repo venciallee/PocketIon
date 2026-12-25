@@ -1817,6 +1817,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingTargetRecheckTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var networkPathReconnectTask: Task<Void, Never>? = nil
+    /// Only for what is drawn: the network is back and the app tries again by itself. The raw state says nothing of it.
+    internal var isRetryingAfterLostNetwork = false
     @ObservationIgnored internal var deferredMenuHostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored public internal(set) var hostSwitchGeneration: UInt64 = 0
     @ObservationIgnored internal var refreshJournal = DrawerRefreshJournal.shared

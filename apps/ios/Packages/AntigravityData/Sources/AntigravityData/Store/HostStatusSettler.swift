@@ -22,7 +22,7 @@ public struct HostStatusSettler: Equatable, Sendable {
     public static let lateMs = milliseconds(PocketIonSpec.Wait.wayOut)
     public static let holdMs = milliseconds(PocketIonSpec.Wait.hold)
 
-    public init() {}
+    public init(shown: HostShown? = nil) { self.shown = shown }
 
     private init(
         _ shown: HostShown, wakeAtMs: Int64? = nil, behindSince: Int64? = nil, lostSince: Int64? = nil, ringSince: Int64? = nil

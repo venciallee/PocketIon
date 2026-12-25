@@ -6,6 +6,9 @@ import XCTest
 final class HostStatusBoardTests: XCTestCase {
     private let scopeA = AgentsHostFilterScope.localHost(id: "a", name: "Studio")
     private let scopeB = AgentsHostFilterScope.localHost(id: "b", name: "Laptop")
+    private let wifi = NetworkReachabilityStatus.satisfied(interfaceFingerprint: "wifi", isExpensive: false, isConstrained: false)
+    private let directComputer = RemoteHostInstance(instanceId: "a", hostname: "Studio", channel: .directHost,
+                                                    endpointURL: URL(string: "http://127.0.0.1:9")!, isOnline: true)
 
     private func makeStore(_ states: [String: HostBusinessSyncState] = [:]) -> AntigravitySessionStore {
         let hosts = [("a", "Studio"), ("b", "Laptop")].map { id, name in
@@ -39,16 +42,16 @@ final class HostStatusBoardTests: XCTestCase {
     }
 
     func testConnectingWinsOverSyncingForTheSelectedComputerOnly() {
-        let trying: [(AntigravitySessionStore) -> Void] = [
-            { $0.isLiveBackendConnected = false; $0.isConnectingToBackend = true },
-            { $0.isLiveBackendConnected = false; $0.connectionLifecyclePhase = .connecting },
-            { $0.isSwitchingHost = true },
-            { $0.isVerifyingSelectedHost = true }
+        let trying: [(isPicked: Bool, start: (AntigravitySessionStore) -> Void)] = [
+            (false, { $0.isLiveBackendConnected = false; $0.isConnectingToBackend = true }),
+            (false, { $0.isLiveBackendConnected = false; $0.connectionLifecyclePhase = .connecting }),
+            (true, { $0.isSwitchingHost = true }),
+            (true, { $0.isVerifyingSelectedHost = true })
         ]
-        for start in trying {
+        for (isPicked, start) in trying {
             let store = makeStore(["a": .syncing, "b": .fresh])
             start(store)
-            XCTAssertEqual(store.hostStatusInput(for: scopeA), .init(.trying))
+            XCTAssertEqual(store.hostStatusInput(for: scopeA), .init(.trying, isPicked: isPicked))
             XCTAssertEqual(store.hostStatusInput(for: scopeB), .init(.online))
         }
         // A connection that is there already is no reason for a ring.
@@ -64,8 +67,21 @@ final class HostStatusBoardTests: XCTestCase {
         store.isLiveBackendConnected = false
         store.isConnectingToBackend = true
         XCTAssertEqual(store.hostStatusInput(for: .antigravityCloud).fact, .online)
+        // Without the relay nothing else carries the cloud.
+        store.activeHost = directComputer
+        XCTAssertEqual(store.hostStatusInput(for: .antigravityCloud).fact, .trying)
+        store.activeHost = store.hosts[0]
         store.isCloudOnline = false
         XCTAssertEqual(store.hostStatusInput(for: .antigravityCloud).fact, .trying)
+    }
+
+    func testAComputerThatConnectsSaysNothingAboutTheOthers() {
+        let store = makeStore(["a": .fresh, "b": .fresh])
+        store.isLiveBackendConnected = false
+        store.isConnectingToBackend = true
+        XCTAssertEqual(store.displaySyncState(for: .allHosts), .syncing)
+        XCTAssertEqual(store.displaySyncState(for: .allHosts, isConnectingCounted: false), .fresh)
+        XCTAssertEqual(store.hostStatusInput(for: .allHosts), .init(.online))
     }
 
     func testOfflineKeepsItsReason() {
@@ -138,6 +154,24 @@ final class HostStatusBoardTests: XCTestCase {
         XCTAssertEqual(online.next(["host:a": .init(.offline, .noNetwork)], now: 1_000).shown["host:a"], HostStatusShown(.online))
     }
 
+    /// Connecting is for the first time and for a computer that was picked. Any other computer was there before.
+    func testATriedComputerIsReconnectingUnlessItIsNew() {
+        func said(_ facts: [HostStatusInput]) -> [HostStatusReason] {
+            var board = HostStatusBoard()
+            return facts.enumerated().map { index, fact in
+                board = board.next(["host:a": fact], now: Int64(index) * 400)
+                board = board.next(["host:a": fact], now: Int64(index) * 400 + 300)
+                return board.shown["host:a"]!.reason
+            }
+        }
+        XCTAssertEqual(said([.init(.trying), .init(.trying)]), [.none, .none])
+        XCTAssertEqual(said([.init(.online), .init(.trying), .init(.trying)]), [.none, .reconnecting, .reconnecting])
+        XCTAssertEqual(said([.init(.offline), .init(.trying)]), [.none, .reconnecting])
+        XCTAssertEqual(said([.init(.offline, .noNetwork), .init(.trying)]), [.noNetwork, .reconnecting])
+        XCTAssertEqual(said([.init(.online), .init(.trying, isPicked: true), .init(.trying)]), [.none, .none, .none])
+        XCTAssertEqual(said([.init(.trying, .reconnecting), .init(.trying, isPicked: true)]), [.reconnecting, .none])
+    }
+
     /// Offline, ring, halo, Online: each once.
     func testANetworkThatGoesAndComesBackShowsEachStateOnce() {
         let store = makeStore(["a": .fresh, "b": .fresh])
@@ -148,21 +182,61 @@ final class HostStatusBoardTests: XCTestCase {
             if let state = board.shown[scopeA.statusKey], shown.last != state { shown.append(state) }
         }
         ask(at: 0)
-        store.isDeviceNetworkReachable = false
-        store.isLiveBackendConnected = false
+        store.handleNetworkPathChange(.unsatisfied)
         ask(at: 1_000)
         ask(at: 1_300)
-        store.isDeviceNetworkReachable = true
-        store.isConnectingToBackend = true
+        store.handleNetworkPathChange(wifi)
+        store.networkPathReconnectTask?.cancel()
         ask(at: 20_000)
         store.isLiveBackendConnected = true
-        store.isConnectingToBackend = false
+        store.connectionLifecyclePhase = .onlineIdle
         store.kmpDisplayStatusByHost = ["a": .syncing, "b": .fresh]
         ask(at: 21_000)
         store.kmpDisplayStatusByHost = ["a": .fresh, "b": .fresh]
         ask(at: 22_000)
-        XCTAssertEqual(shown, [.init(.online), .init(.offline, .noNetwork), .init(.trying), .init(.catchingUp), .init(.online)])
+        XCTAssertEqual(shown, [
+            .init(.online), .init(.offline, .noNetwork), .init(.trying, .reconnecting), .init(.catchingUp), .init(.online)
+        ])
         XCTAssertNil(board.wakeAtMs)
+    }
+
+    /// The app connects again by itself, without a word in the raw state: what decides something must not change.
+    func testTheAutomaticReconnectAfterALostNetworkIsARing() async {
+        for host in [makeStore().hosts[0], directComputer] {
+            let store = makeStore(["a": .unavailable, "b": .fresh])
+            store.activeHost = host
+            store.handleNetworkPathChange(.unsatisfied)
+            XCTAssertEqual(store.hostStatusInput(for: scopeA), .init(.offline, .noNetwork))
+            XCTAssertNotNil(store.connectionErrorText)
+
+            store.handleNetworkPathChange(wifi)
+            XCTAssertNil(store.connectionErrorText, "The phone isn't offline any more")
+            XCTAssertEqual(store.hostStatusInput(for: scopeA), .init(.trying), "\(host.channel)")
+            XCTAssertFalse(store.isConnectingToBackend)
+            XCTAssertEqual(store.displaySyncState(for: scopeA), .unavailable)
+
+            // Another try takes over from the first one, and the first one's end is not the end.
+            let first = store.networkPathReconnectTask
+            store.handleNetworkPathChange(.satisfied(interfaceFingerprint: "cellular", isExpensive: true, isConstrained: false))
+            await first?.value
+            XCTAssertEqual(store.hostStatusInput(for: scopeA), .init(.trying), "\(host.channel)")
+
+            // Nobody answered.
+            store.networkHandoffSettleSeconds = 0
+            store.handleNetworkPathChange(wifi)
+            await store.networkPathReconnectTask?.value
+            XCTAssertEqual(store.hostStatusInput(for: scopeA), .init(.offline), "\(host.channel)")
+        }
+    }
+
+    func testTheFirstAnswerEndsTheRing() {
+        let store = makeStore(["a": .fresh, "b": .fresh])
+        store.handleNetworkPathChange(.unsatisfied)
+        store.handleNetworkPathChange(wifi)
+        store.networkPathReconnectTask?.cancel()
+        store.connectionLifecyclePhase = .offlineBackoff(attempt: 1, nextRetrySeconds: 3)
+        store.kmpDisplayStatusByHost = ["a": .unavailable]
+        XCTAssertEqual(store.hostStatusInput(for: scopeA), .init(.offline))
     }
 
     func testARemovedComputerIsForgotten() {
@@ -208,6 +282,59 @@ final class HostStatusBoardTests: XCTestCase {
         presenter.update(["all": .init(.online)])
         XCTAssertEqual(clock.reads, reads + 1)
         XCTAssertEqual(presenter.shown["all"]?.state, .online)
+    }
+
+    /// Nobody looked meanwhile, so a wait that ran when the app went away starts anew.
+    func testAWaitDoesNotGoOnInTheBackground() async {
+        for fact in [HostFact.behind, .late] {
+            let clock = ManualClock()
+            let presenter = clock.presenter()
+            presenter.update(["all": .init(.online)])
+            presenter.update(["all": .init(fact)])
+            await clock.waitForSleep(of: 2_000)
+            presenter.update(nil)
+            await clock.settle()
+            clock.now += 60_000
+            presenter.update(["all": .init(fact)])
+            XCTAssertEqual(presenter.shown["all"]?.state, .online, "\(fact)")
+            await clock.waitForSleep(of: 2_000)
+            await clock.finishSleep()
+            XCTAssertEqual(presenter.shown["all"]?.state, .syncing, "\(fact)")
+        }
+    }
+
+    func testWhatIsShownStaysOnTheWayBack() async {
+        let clock = ManualClock()
+        let presenter = clock.presenter()
+        presenter.update(["all": .init(.late)])
+        await clock.waitForSleep(of: 2_000)
+        await clock.finishSleep()
+        await clock.waitForSleep(of: 8_000)
+        presenter.update(nil)
+        await clock.settle()
+        XCTAssertEqual(presenter.shown["all"]?.state, .syncing)
+        clock.now += 60_000
+        presenter.update(["all": .init(.late)])
+        XCTAssertEqual(presenter.shown["all"]?.state, .syncing)
+        await clock.waitForSleep(of: 10_000)
+        await clock.finishSleep()
+        XCTAssertEqual(presenter.shown["all"]?.state, .delayed)
+    }
+
+    /// Settings explains a loss only when the loss is shown.
+    func testAShortLossIsNotExplained() async {
+        let clock = ManualClock()
+        let store = makeStore(["a": .fresh, "b": .fresh])
+        store.hostStatusPresenter = clock.presenter()
+        store.startHostStatusUpdates()
+        XCTAssertFalse(store.isHostLossTooShortToShow(for: scopeA))
+        store.isDeviceNetworkReachable = false
+        XCTAssertTrue(store.isHostLossTooShortToShow(for: scopeA))
+        await clock.waitForSleep(of: 300)
+        XCTAssertTrue(store.isHostLossTooShortToShow(for: scopeA))
+        await clock.finishSleep()
+        XCTAssertFalse(store.isHostLossTooShortToShow(for: scopeA))
+        XCTAssertEqual(store.shownHostStatus(for: scopeA), HostStatusShown(.offline, .noNetwork))
     }
 
     func testTheSameFactAgainAsksNothing() {

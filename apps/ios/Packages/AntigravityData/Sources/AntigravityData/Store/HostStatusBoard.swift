@@ -6,10 +6,13 @@ public enum HostStatusReason: Sendable { case none, reconnecting, noNetwork, sig
 public struct HostStatusInput: Equatable, Sendable {
     public let fact: HostFact
     public let reason: HostStatusReason
+    /// Another computer was picked: its first answer is on the way, whatever was shown of it before.
+    public let isPicked: Bool
 
-    public init(_ fact: HostFact, _ reason: HostStatusReason = .none) {
+    public init(_ fact: HostFact, _ reason: HostStatusReason = .none, isPicked: Bool = false) {
         self.fact = fact
         self.reason = reason
+        self.isPicked = isPicked
     }
 }
 
@@ -51,10 +54,19 @@ public struct HostStatusBoard: Equatable, Sendable {
         return HostStatusBoard(settlers: nextSettlers, shown: nextShown)
     }
 
+    /// For the way back into the app: everything stays as it is shown, and every wait starts anew.
+    public func withoutWaits() -> HostStatusBoard {
+        HostStatusBoard(settlers: settlers.mapValues { HostStatusSettler(shown: $0.shown) }, shown: shown)
+    }
+
     /// The reason belongs to what is shown, not to what is known: a ring that is held keeps its own.
     private func reason(for state: HostShown, _ input: HostStatusInput, before: HostStatusShown?) -> HostStatusReason {
         switch (state, input.fact) {
-        case (.trying, .trying), (.offline, .offline): return input.reason
+        case (.trying, .trying):
+            if input.isPicked || input.reason != .none { return input.reason }
+            // The first ring turns, or goes on turning. After any other state the computer is tried again.
+            return before == nil || before == HostStatusShown(.trying) ? .none : .reconnecting
+        case (.offline, .offline): return input.reason
         default: return state == before?.state ? before?.reason ?? .none : .none
         }
     }
