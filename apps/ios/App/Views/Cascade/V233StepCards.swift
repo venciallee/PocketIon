@@ -782,7 +782,7 @@ internal struct VoiceCallSummaryCardView: View {
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .padding(.leading, PocketIonSpacing.rowDividerInset)
-                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.trailing, PocketIonSpacing.rowTrailingInset)
                 .padding(.vertical, PocketIonSpacing.s8)
             }
         }
@@ -794,7 +794,7 @@ internal struct VoiceCallSummaryCardView: View {
 public enum ApprovalCardPresentationStyle: Sendable, Equatable {
     /// Floating Liquid Glass dock above composer (`r=26`, `16pt` padding, `50pt` CTAs).
     case docked
-    /// Solid grouped card inside transcript stream or sheet (`r=18`, `16pt` padding, `36pt` CTAs).
+    /// Solid grouped card inside transcript stream or sheet (`PocketIonRadii.card`, `16pt` padding, `36pt` CTAs).
     case inlineCard
 }
 

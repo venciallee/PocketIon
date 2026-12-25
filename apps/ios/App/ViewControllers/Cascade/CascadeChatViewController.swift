@@ -3584,7 +3584,8 @@ public struct CascadeChatViewController: View {
                 .id(store.activeCascadeId)
             }
         }
-        .background(AntigravityTheme.canvasObsidian)
+        // Also behind the keyboard: its top corners are round and show what is under them.
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
     }
 
     private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
@@ -4159,13 +4160,13 @@ public struct CascadeChatViewController: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(AntigravityTheme.surfaceCard)
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                     .stroke(
                         isPendingDraftSendBlocked ? AntigravityTheme.statusError.opacity(0.32) : AntigravityTheme.cardBorder,
                         lineWidth: 1
                     )
             )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
             .padding(.top, 12)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-pending-draft-card")
@@ -4240,18 +4241,18 @@ public struct CascadeChatViewController: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                     .fill(AntigravityTheme.surfaceCard)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                             .fill(AntigravityTheme.surfaceErrorCardTint)
                     )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                     .stroke(AntigravityTheme.borderErrorCard, lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
             .padding(.top, 12)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-empty-failed-send-card")
@@ -4305,10 +4306,10 @@ public struct CascadeChatViewController: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(AntigravityTheme.surfaceCard)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                         .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
                 .padding(.top, 12)
             } else if (store.hasPairedBackend || store.isLiveBackendConnected) && !isBrandNewEmpty {
                 let rawStepCount = store.activeSteps.count
@@ -4356,10 +4357,10 @@ public struct CascadeChatViewController: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(AntigravityTheme.surfaceCard)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                         .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
                 .padding(.top, 12)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chat-empty-history-card")
@@ -4385,10 +4386,10 @@ public struct CascadeChatViewController: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(AntigravityTheme.surfaceCard)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                         .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
                 .padding(.top, 12)
                 .accessibilityIdentifier("chat-empty-ready-card")
             }
@@ -5003,12 +5004,12 @@ public struct CascadeChatViewController: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                     .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
         .accessibilityIdentifier("card-docked-question-\(waitingStep.stepIndex)")
@@ -5751,6 +5752,9 @@ private struct CascadeComposerDockSection<Header: View>: View {
             }
         }
         .onChange(of: store.composerDraftText) { _, newValue in
+            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+            // above, would come back.
+            guard newValue == store.composerDraftText else { return }
             if draftSyncTask == nil && draftState.draftText != newValue {
                 draftState.draftText = newValue
             }
@@ -5767,6 +5771,7 @@ private struct CascadeComposerDockSection<Header: View>: View {
 }
 
 private struct CascadeAutocompleteOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AntigravitySessionStore
     let draftState: ChatDraftUIState
     let isActiveSessionCloud: Bool
@@ -5967,7 +5972,7 @@ private struct CascadeAutocompleteOverlay: View {
         }
         // Only animate popup show/hide transitions; animating on every filtered match ID change
         // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
-        .animation(.easeOut(duration: 0.16), value: isPopupVisible)
+        .animation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion), value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if visible {
                 if abs(draftState.chatBodyHeight - draftState.latestChatBodyHeight) > 1 {
@@ -7246,7 +7251,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 collectionView.alpha = 0
                 collectionView.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: 6)
                 UIView.animate(
-                    withDuration: reduceMotion ? 0.12 : 0.16,
+                    withDuration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : 0.16,
                     delay: 0,
                     options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
                 ) {

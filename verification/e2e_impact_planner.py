@@ -36,7 +36,7 @@ ALL_XCUITESTS: list[str] = [
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testApprovalSettlesByItselfAfterShortHostDrop",
-    "testNewerHostSaysUpdateAppOnlineAndOffline",
+    "testNewerHostStaysCompatibleOnlineAndOffline",
     "testOfflineHostRecoveryAndSettingsAttribution",
     "testAutomationsCreateWithPromptDraftFlow",
     "testAutomationNewAndEditPagesSaveToTheHost",
@@ -50,6 +50,7 @@ ALL_XCUITESTS: list[str] = [
     "testLiveAddContextWebParityEndToEnd",
     "testQueuedMessagesInlineBubblesAndSendNowOrder",
     "testExpandedComposerModelChipShowsFullNameWithoutClipping",
+    "testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat",
     "testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent",
     "testStepsV4RailRunningDoneOpenAndWaiting",
     "testTopHostSwitcherMenuHorizontalStability",
@@ -70,6 +71,15 @@ ALL_XCUITESTS: list[str] = [
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
     "testCodeInSentencesStaysInsideTheMargins",
+    # AntigravityDesignSizeUITests.swift, another one
+    "testSettingsRowsAndSectionsFollowTheData",
+    "testSettingsSubpagesKeepTheGapBetweenSections",
+    "testSettingsRowsGrowWithLargeText",
+    # AntigravityBrandUITests.swift, another one
+    "testWelcomeDrawsTheMarkInItsColours",
+    "testSidebarDrawsTheMarkInItsColours",
+    "testHomeDrawsTheMarkInItsColours",
+    "testAboutShowsTheMarkInItsColours",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -139,7 +149,12 @@ APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
         "testTopHostSwitcherMenuHorizontalStability",
         "testCapsuleKeepsItsHeightAndIsAsWideForSyncingAsForDelayed",
     ]),
-    ("apps/ios/SharedUI/Brand/*", "Shared Brand primitives affect the app, its extensions and the Watch", []),
+    ("apps/ios/SharedUI/Brand/*", "Shared Brand primitives affect the app, its extensions and the Watch", [
+        "testWelcomeDrawsTheMarkInItsColours",
+        "testSidebarDrawsTheMarkInItsColours",
+        "testHomeDrawsTheMarkInItsColours",
+        "testAboutShowsTheMarkInItsColours",
+    ]),
 ]
 
 # What a Store/ file adds to the core tests, by its name.
@@ -831,6 +846,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testLiveAddContextWebParityEndToEnd",
             "testQueuedMessagesInlineBubblesAndSendNowOrder",
             "testExpandedComposerModelChipShowsFullNameWithoutClipping",
+            "testInputBoxKeepsPlusAndActionInPlaceWhenItOpensOnHomeAndChat",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
         ]
@@ -863,7 +879,7 @@ def classify_file(path: str) -> dict[str, Any]:
         res = _empty_impact("ui-pairing-settings", "Pairing, Cloud Relay sign-in & Settings views changed")
         res["gate3_ios_build"] = True
         res["xcuitests"] = [
-            "testNewerHostSaysUpdateAppOnlineAndOffline",
+            "testNewerHostStaysCompatibleOnlineAndOffline",
             "testOfflineHostRecoveryAndSettingsAttribution",
             "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
             "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
@@ -1059,6 +1075,8 @@ def detect_version_bump_in_git_diff(
 UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
+    "tests/ios-ui/AntigravityDesignSizeUITests.swift",
+    "tests/ios-ui/AntigravityBrandUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"
@@ -1783,6 +1801,7 @@ def run_self_tests() -> None:
     for path, extra in (
         ("apps/ios/SharedUI/DesignSystem/AntigravityTheme.swift", "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat"),
         ("apps/ios/App/Navigation/AntigravityShellController.swift", "testHomeMenuTapsSurviveLiveUpdates"),
+        ("apps/ios/SharedUI/Brand/AntigravityBrandMark.swift", "testSidebarDrawsTheMarkInItsColours"),
         (store + "AntigravitySessionStore.swift", None),
         (store + "MessageEchoReconciler.swift", "testLongPasteBecomesComposerCardEditRemoveAndSend"),
         (store + "FutureChatPolicy.swift", "testLongTextMessageCardOpenCopyAndPreserveScroll"),
@@ -1888,7 +1907,7 @@ def run_self_tests() -> None:
         assert pr["esdd"]["testCases"] == ALL_ESDD_TCS
         assert pr["esdd"]["screens"] == ALL_UE_STATES
 
-    # 14. Verify ALL_XCUITESTS matches the class's method names 1:1, its extension included
+    # 14. Verify ALL_XCUITESTS matches the class's method names 1:1, its extensions included
     uitest_files = [repo_root / path for path in UITEST_SUITE_FILES]
     if all(f.exists() for f in uitest_files):
         swift_methods = [
@@ -1926,7 +1945,7 @@ def run_self_tests() -> None:
     assert p16["mode"] == "scoped" and not p16["isRelease"]
     assert p16["gates"]["iosSimulatorMode"] == "scoped"
     assert p16["xcuitests"] == [
-        "testNewerHostSaysUpdateAppOnlineAndOffline",
+        "testNewerHostStaysCompatibleOnlineAndOffline",
         "testOfflineHostRecoveryAndSettingsAttribution",
         "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
         "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",

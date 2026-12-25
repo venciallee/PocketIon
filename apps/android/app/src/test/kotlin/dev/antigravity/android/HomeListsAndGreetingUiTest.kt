@@ -40,6 +40,7 @@ import dev.antigravity.android.ui.home.HomeListHead
 import dev.antigravity.android.ui.home.HomeListTiming
 import dev.antigravity.android.ui.home.HomeMarkReadButton
 import dev.antigravity.android.ui.home.HomeMotion
+import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -264,7 +265,17 @@ class HomeListsAndGreetingUiTest {
     @Test
     fun foldingTakesAsLongAsTheBoardSays() {
         assertEquals(480, HomeListTiming.leaveMs(HomeMotion.FULL))
-        assertEquals(200, HomeListTiming.leaveMs(HomeMotion.FADE))
+        assertEquals(UeSpec.Motion.Base.FADE, HomeListTiming.leaveMs(HomeMotion.FADE))
         assertEquals(0, HomeListTiming.leaveMs(HomeMotion.NONE))
+    }
+
+    @Test
+    fun withoutAnimationsMarksAndWordsTakeTheOneFade() {
+        assertEquals(160, HomeListTiming.changeInMs(HomeMotion.FULL))
+        assertEquals(120, HomeListTiming.changeOutMs(HomeMotion.FULL))
+        assertEquals(UeSpec.Motion.Base.FADE, HomeListTiming.changeInMs(HomeMotion.FADE))
+        assertEquals(UeSpec.Motion.Base.FADE, HomeListTiming.changeOutMs(HomeMotion.FADE))
+        assertEquals(0, HomeListTiming.changeInMs(HomeMotion.NONE))
+        assertEquals(0, HomeListTiming.changeOutMs(HomeMotion.NONE))
     }
 }

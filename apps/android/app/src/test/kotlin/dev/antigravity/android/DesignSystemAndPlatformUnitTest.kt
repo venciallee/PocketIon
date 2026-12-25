@@ -51,6 +51,7 @@ import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.SemanticIcon
+import dev.antigravity.shared.model.UeSpec
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -175,7 +176,7 @@ class DesignSystemAndPlatformUnitTest {
         }
         assertEquals(0xFFF4F5F6.toInt(), darkObsidian.monochromeCtaBackground.toArgb())
         assertEquals(0xFF08090A.toInt(), darkObsidian.monochromeCtaForeground.toArgb())
-        assertEquals(0xFF0C0D10.toInt(), lightObsidian.monochromeCtaBackground.toArgb())
+        assertEquals(UeSpec.Palette.INK_LIGHT.toInt(), lightObsidian.monochromeCtaBackground.toArgb())
         assertEquals(0xFFFFFFFF.toInt(), lightObsidian.monochromeCtaForeground.toArgb())
         assertTrue(darkObsidian.cardBorder.alpha <= 0.12f)
         assertTrue(darkObsidian.subtleDivider.alpha <= 0.12f)
@@ -245,14 +246,14 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals(800f, AntigravityMotion.Springs.SLOW_EFFECTS_STIFFNESS)
         assertNotNull(AntigravityMotion.Springs.defaultSpatial<Float>(reducedMotion = false))
         assertNotNull(AntigravityMotion.Springs.defaultSpatial<Float>(reducedMotion = true))
-        assertEquals(56, AntigravityDesignTokens.Metrics.buttonMediumHeight.value.toInt())
-        assertEquals(40, AntigravityDesignTokens.Metrics.buttonSmallHeight.value.toInt())
-        assertEquals(32, AntigravityDesignTokens.Metrics.filterPillHeight.value.toInt())
+        assertEquals(UeSpec.Button.FULL, AntigravityDesignTokens.Metrics.buttonMediumHeight.value.toInt())
+        assertEquals(UeSpec.Button.ROW, AntigravityDesignTokens.Metrics.buttonSmallHeight.value.toInt())
+        assertEquals(UeSpec.Button.CHIP, AntigravityDesignTokens.Metrics.filterPillHeight.value.toInt())
         assertEquals(36, AntigravityDesignTokens.Metrics.toolbarPillHeight.value.toInt())
         assertEquals(24, AntigravityDesignTokens.IconSizes.androidBar.value.toInt())
         assertNotNull(AntigravityMotion.Sheet.enterSpec(expressive))
         assertNotNull(AntigravityMotion.Sheet.enterSpec(standard, reducedMotion = true))
-        assertEquals(300, AntigravityMotion.Loading.SHOW_DELAY_MS)
+        assertEquals(UeSpec.Wait.SHOW, AntigravityMotion.Loading.SHOW_DELAY_MS.toLong())
         assertEquals(300, AntigravityMotion.Navigation.SHARED_AXIS_DURATION_MS)
         assertNotNull(AntigravityMotion.LiveUpdate.oneShotChipPulseSpec(reducedMotion = false))
         assertNotNull(AntigravityMotion.Disclosure.expandEnterTransition(expressive))

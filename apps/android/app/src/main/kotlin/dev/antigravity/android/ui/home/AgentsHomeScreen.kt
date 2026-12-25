@@ -1310,12 +1310,12 @@ fun AgentsHomeScreen(
                             enter = if (homeMotion == HomeMotion.NONE) {
                                 EnterTransition.None
                             } else {
-                                fadeIn(tween(HomeListTiming.CHANGE_IN_MS))
+                                fadeIn(tween(HomeListTiming.changeInMs(homeMotion)))
                             },
                             exit = if (homeMotion == HomeMotion.NONE) {
                                 ExitTransition.None
                             } else {
-                                fadeOut(tween(HomeListTiming.CHANGE_OUT_MS))
+                                fadeOut(tween(HomeListTiming.changeOutMs(homeMotion)))
                             },
                         ) {
                             approveButton(Modifier.testTag("btn-approve-all-home"))
@@ -1879,7 +1879,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp, vertical = 4.dp)
                                                     .testTag("home-demo-mode-banner"),
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceCard,
                                                 border = BorderStroke(1.dp, colors.accentPeriwinkle.copy(alpha = 0.35f)),
                                             ) {
@@ -1931,7 +1931,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                                                     .testTag("home-google-reauth-banner"),
-                                                shape = RoundedCornerShape(16.dp),
+                                                shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceAmberTint,
                                                 border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.35f)),
                                             ) {
@@ -1968,7 +1968,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                                                     .testTag("home-cloud-sync-error-banner"),
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(style.radii.card),
                                                 color = colors.surfaceCard,
                                                 border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
                                             ) {
@@ -3525,14 +3525,14 @@ private fun HomeWaitingMark(
     }
 }
 
-/** Marks and words change over in place: in 160 ms, out 120 ms. */
+/** Marks and words change over in place, out a little quicker than in. */
 private fun homeChangeOver(motion: HomeMotion): ContentTransform =
     if (motion == HomeMotion.NONE) {
         ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
     } else {
         ContentTransform(
-            targetContentEnter = fadeIn(tween(HomeListTiming.CHANGE_IN_MS)),
-            initialContentExit = fadeOut(tween(HomeListTiming.CHANGE_OUT_MS)),
+            targetContentEnter = fadeIn(tween(HomeListTiming.changeInMs(motion))),
+            initialContentExit = fadeOut(tween(HomeListTiming.changeOutMs(motion))),
             sizeTransform = null,
         )
     }

@@ -56,6 +56,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.StructuredQuestionStepItem
+import dev.antigravity.shared.model.UeSpec
 
 /** Composer placeholder while an agent question panel is docked (`v2-and-ask-question`). */
 internal const val AGENT_QUESTION_COMPOSER_PLACEHOLDER_EN: String = "Or type your own answer…"
@@ -528,7 +529,7 @@ internal fun AgentQuestionOptionRow(
     val selectedHighlight = if (colors.isDark) {
         Color.White.copy(alpha = 0.06f)
     } else {
-        Color(0xFF0C0D10).copy(alpha = 0.04f)
+        Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.04f)
     }
     val recommendedSuffix = tr(" · Recommended", " · 推荐")
     val optionTitleAnnotated = remember(parsed.title, parsed.isRecommended, recommendedSuffix, colors.inkMuted) {
