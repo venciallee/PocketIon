@@ -1697,6 +1697,7 @@ fun AntigravityAppRoot(
                         StructuredQuestionScreen(
                             coordinator = coordinator,
                             onBack = { navigateBack() },
+                            sendScope = scope,
                         )
                     }
 
@@ -1705,6 +1706,7 @@ fun AntigravityAppRoot(
                             coordinator = coordinator,
                             onBack = { navigateBack() },
                             onProceed = { navigateBack() },
+                            sendScope = scope,
                         )
                     }
 

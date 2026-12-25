@@ -543,6 +543,8 @@ public data class CustomizationsCatalog(
     public val customAgents: List<String> = emptyList(),
     public val loadedTokensLabel: String = "",
     public val supportsPluginToggle: Boolean = false,
+    /** The skills could not be loaded; [skills] holds what was known before, or nothing. */
+    public val hasSkillFailure: Boolean = false,
 ) {
     public val isEmpty: Boolean
         get() = skills.isEmpty() &&

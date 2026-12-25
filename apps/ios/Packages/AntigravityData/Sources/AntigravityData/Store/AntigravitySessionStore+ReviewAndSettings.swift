@@ -1892,9 +1892,12 @@ extension AntigravitySessionStore {
         return "\(scopeKey)|\(targetState)"
     }
 
+    /// `skillRead` limits how old the page's skills may be; without it, a refresh (`probeIfOffline`) asks the
+    /// computer and an open uses a recent saved list.
     public func refreshCustomizations(
         scope: CustomizationsPresentationScope? = nil,
-        probeIfOffline: Bool = false
+        probeIfOffline: Bool = false,
+        skillRead: SkillRead? = nil
     ) async {
         let effectiveScope = scope ?? customizationsPresentationScope
         let scopeKey = effectiveScope.scopeKey
@@ -1904,6 +1907,18 @@ extension AntigravitySessionStore {
             isRefreshingCustomizations = false
             return
         }
+
+        // A read for the plugins page wins over one that only shows what is saved, which only the engine has.
+        let isForPage = skillRead != .savedOnly
+        let hasEngine = kmpEngine?.supportsNativeCustomizations == true && kmpEngine?.hasActiveBackendClient == true
+        if !isForPage, runningPluginsPageReads > 0 || !hasEngine { return }
+        let earlierPageReads = startedPluginsPageReads
+        if isForPage {
+            startedPluginsPageReads += 1
+            runningPluginsPageReads += 1
+        }
+        defer { if isForPage { runningPluginsPageReads -= 1 } }
+        func mayShow() -> Bool { isForPage || startedPluginsPageReads == earlierPageReads }
 
         if case .project(_, _, let wsUri, _, let isCloud) = effectiveScope,
            isCloud || (wsUri.map { AntigravityCloudDetector.isCloudWorkspaceURI($0) } ?? false) {
@@ -1998,7 +2013,14 @@ extension AntigravitySessionStore {
             if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
                 fetched = try await engine.fetchCustomizationsCatalog(
                     workspaceUris: workspaceUris,
-                    instanceUuidOverride: targetInstanceUuid
+                    instanceUuidOverride: targetInstanceUuid,
+                    skillRead: skillRead ?? (probeIfOffline ? .refresh : .opened),
+                    onPartialCatalog: { [weak self] partial in
+                        Task { @MainActor [weak self] in
+                            guard let self, isForPage || self.startedPluginsPageReads == earlierPageReads else { return }
+                            self.showPartialCustomizations(partial, scopeKey: scopeKey, hostName: targetHostName)
+                        }
+                    }
                 )
             } else if let client = rpcClient {
                 fetched = try await client.fetchCustomizationsCatalog(
@@ -2012,6 +2034,7 @@ extension AntigravitySessionStore {
                 isRefreshingCustomizations = false
                 return
             }
+            guard mayShow() else { return }
             customizations = fetched
             customizationsLoadPhase = .loaded
             customizationsErrorMessage = nil
@@ -2019,8 +2042,9 @@ extension AntigravitySessionStore {
             hasLiveCustomizationsCatalog = true
             await refreshHostCapabilitiesFromClient()
         } catch is CancellationError {
-            isRefreshingCustomizations = false
+            if mayShow() { isRefreshingCustomizations = false }
         } catch {
+            guard mayShow() else { return }
             let isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
             customizations = .empty
             customizationsLoadPhase = isUnimplemented ? .unsupported : .error
@@ -2030,6 +2054,15 @@ extension AntigravitySessionStore {
             isRefreshingCustomizations = false
             await refreshHostCapabilitiesFromClient()
         }
+    }
+
+    /// Shows the plugins while the skills still load.
+    private func showPartialCustomizations(_ partial: CustomizationsCatalog, scopeKey: String, hostName: String) {
+        guard isRefreshingCustomizations,
+              customizationsScopeKey == scopeKey,
+              customizationsHostName == hostName else { return }
+        customizations = partial
+        hasLiveCustomizationsCatalog = true
     }
 
     private func resolvedSlashCommandsScopeKey(
@@ -2107,6 +2140,9 @@ extension AntigravitySessionStore {
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
     /// `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
     ///
+    /// Skills can be several MB, so only `userInitiated` (the user opened the list) or `force` asks the computer.
+    /// Without them this shows what is saved on the phone.
+    ///
     /// The best known list is shown at once and live results are added to it as they arrive; only the
     /// finished catalog replaces it. Callers of the same scope share one refresh, which belongs to the
     /// store: closing the popup does not throw away a half-finished skill download.
@@ -2123,10 +2159,8 @@ extension AntigravitySessionStore {
             instanceUuidOverride: instanceUuidOverride
         )
         let scopeKey = resolved.scopeKey
-        if userInitiated {
-            slashMenuScopeKey = scopeKey
-            syncSlashRefreshingFlag()
-        }
+        slashMenuScopeKey = scopeKey
+        syncSlashRefreshingFlag()
         if !force, hasFreshSlashCommands(scopeKey: scopeKey) { return }
 
         let request = SlashRefreshRequest(
@@ -2154,28 +2188,27 @@ extension AntigravitySessionStore {
             lastSlashCommandsFetchDate = nil
             lastSlashCommandsIncomplete = false
         }
-        // Never let an earlier background connect failure's cooldown block an explicit interactive `/` open.
-        let cooldownApplies = !userInitiated || lastSlashCommandsFailedUserInitiated
-        let failureCooldownSeconds: TimeInterval = userInitiated ? 1.5 : 5.0
+        guard userInitiated || force else {
+            await showSavedSlashCommands(for: request)
+            return
+        }
+        let failureCooldownSeconds: TimeInterval = 1.5
         if !force,
-           cooldownApplies,
            lastSlashCommandsFailedScopeKey == scopeKey,
            let lastFailedDate = lastSlashCommandsFailedDate,
            Date().timeIntervalSince(lastFailedDate) < failureCooldownSeconds {
             return
         }
         let hasLiveEngine = (kmpEngine?.supportsNativeCustomizations == true && kmpEngine?.hasActiveBackendClient == true)
-        guard hasLiveEngine || rpcClient != nil else {
-            return
+        if !hasLiveEngine {
+            await showSavedSlashCommands(for: request)
+            guard rpcClient != nil else { return }
         }
 
-        // An interactive open does not wait behind a background refresh: it starts its own, and the client
-        // joins the RPCs already in flight at the higher priority.
         let running = slashRefreshFlights.first {
             $0.request.scopeKey == scopeKey
                 && $0.request.hostGeneration == hostSwitchGeneration
                 && ($0.request.force || !force)
-                && ($0.request.userInitiated || !userInitiated)
         }
         if let running {
             await running.task?.value
@@ -2192,33 +2225,15 @@ extension AntigravitySessionStore {
         await task.value
     }
 
-    /// Loads `/` for the composer the user would open next: the open chat's workspace, else the selected project's.
-    internal func prefetchSlashCommandsForVisibleComposer() async {
-        let summary = activeCascadeId.isEmpty ? nil : activeSummary
-        let workspaceUri: String
-        let originUuid: String?
-        if let summary, !summary.workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            workspaceUri = summary.workspaceUri
-            originUuid = summary.originInstanceUuid
-        } else {
-            workspaceUri = selectedWorkspaceUri
-            originUuid = selectedProject?.originInstanceUuid
-        }
-        await refreshSlashCommands(
-            workspaceUris: workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri],
-            instanceUuidOverride: originUuid?.isEmpty == false ? originUuid : nil
-        )
-    }
-
-    /// Skill lists can be several MB: composer focus loads each scope once and leaves refreshes to `/` itself.
-    internal func prefetchSlashCommandsIfNeverLoaded(workspaceUri: String, instanceUuidOverride: String?) async {
-        let workspaceUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
-        let scopeKey = resolvedSlashCommandsScopeKey(
-            workspaceUris: workspaceUris,
-            instanceUuidOverride: instanceUuidOverride
-        ).scopeKey
-        guard !loadedSlashScopeKeys.contains(scopeKey) else { return }
-        await refreshSlashCommands(workspaceUris: workspaceUris, instanceUuidOverride: instanceUuidOverride)
+    /// Fills an empty `/` list with the skills saved on the phone, for example before the connection is there.
+    private func showSavedSlashCommands(for request: SlashRefreshRequest) async {
+        guard liveSlashCommands?.isEmpty != false,
+              let saved = await kmpEngine?.savedSlashCommands(
+                  workspaceUris: request.workspaceUris,
+                  instanceUuidOverride: request.hostKey
+              ),
+              liveSlashCommands?.isEmpty != false else { return }
+        showPartialSlashCommands(saved, for: request)
     }
 
     private func runSlashRefresh(_ flight: SlashRefreshFlight) async {
@@ -2247,6 +2262,8 @@ extension AntigravitySessionStore {
                     cascadeId: request.cascadeId,
                     instanceUuidOverride: request.instanceUuidOverride,
                     userInitiated: request.userInitiated,
+                    modelId: selectedModelConfig.resolvedModelId(),
+                    isModelAlias: selectedModelConfig.resolvedIsModelAlias(),
                     onPartialCommands: onPartial
                 )
             } else {
@@ -2272,11 +2289,9 @@ extension AntigravitySessionStore {
         if isComplete {
             if lastSlashCommandsFailedScopeKey == request.scopeKey { clearSlashFailure() }
             if !request.hostKey.isEmpty { cachedSlashCommandsByHostId[request.hostKey] = usable }
-            loadedSlashScopeKeys.insert(request.scopeKey)
         } else {
             lastSlashCommandsFailedScopeKey = request.scopeKey
             lastSlashCommandsFailedDate = completedAt
-            lastSlashCommandsFailedUserInitiated = request.userInitiated
         }
         guard mayPublishSlashCommands(for: request) else { return }
         lastSlashCommandsIncomplete = !isComplete
@@ -2326,7 +2341,6 @@ extension AntigravitySessionStore {
     private func clearSlashFailure() {
         lastSlashCommandsFailedScopeKey = nil
         lastSlashCommandsFailedDate = nil
-        lastSlashCommandsFailedUserInitiated = false
     }
 
     /// Forgets which scope the `/` list shows. `cancelsRefreshes` also stops running downloads (sign-out, disconnect).
@@ -2342,7 +2356,6 @@ extension AntigravitySessionStore {
                 flight.task?.cancel()
             }
             slashRefreshFlights.removeAll()
-            loadedSlashScopeKeys.removeAll()
         }
         syncSlashRefreshingFlag()
     }
