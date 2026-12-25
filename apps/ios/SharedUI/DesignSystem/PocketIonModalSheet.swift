@@ -78,7 +78,10 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
 
     public var body: some View {
         if case .alone = place {
-            tracked.modifier(PocketIonSheetPresentation(height: ownHeight, kind: kind))
+            tracked
+                .modifier(PocketIonSheetPresentation(height: ownHeight, kind: kind))
+                // One element for the whole sheet, so that a name given to it from outside is there once.
+                .accessibilityElement(children: .contain)
         } else {
             tracked
         }

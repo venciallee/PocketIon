@@ -190,7 +190,10 @@ struct PocketIonSheetPresentation: ViewModifier {
                 guard inset <= PocketIonSpacing.s40 else { return }
                 height.homeIndicatorInset = inset
             }
-            .background { PocketIonSheetRoomReader { height.fullHeight = $0 } }
+            .background {
+                PocketIonSheetRoomReader { height.fullHeight = $0 }
+                    .accessibilityHidden(true)
+            }
             .modifier(
                 AntigravityLiquidGlassSheetPresentationModifier(
                     detents: kind == .list ? [resting, .large] : [resting],

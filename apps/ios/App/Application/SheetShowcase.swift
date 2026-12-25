@@ -45,11 +45,20 @@ struct SheetShowcaseSearch: View {
     @State private var picked = "main"
     @State private var newWorktree = true
 
-    private static let branches = ["main", "feat/transfer-rate-limiter", "fix/settlement-clock"]
-        + (1...40).map { "feat/ledger-export-\($0)" }
+    private static let openHere = "feat/transfer-rate-limiter"
+    private static let openElsewhere = "fix/settlement-clock"
+    private static let branches = ["main", openHere, openElsewhere] + (1...40).map { "feat/ledger-export-\($0)" }
 
     private var found: [String] {
         query.isEmpty ? Self.branches : Self.branches.filter { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func secondLine(_ branch: String) -> String? {
+        switch branch {
+        case Self.openHere: lang.t("In this worktree", "在此工作树中")
+        case Self.openElsewhere: lang.t("In another worktree · ~/code/ledger-svc-wt", "已在其他 Worktree · ~/code/ledger-svc-wt")
+        default: nil
+        }
     }
 
     var body: some View {
@@ -65,7 +74,13 @@ struct SheetShowcaseSearch: View {
                     Button {
                         picked = branch
                     } label: {
-                        PocketIonListRow(title: branch, titleWeight: .regular, isSelected: branch == picked)
+                        PocketIonListRow(
+                            title: branch,
+                            titleWeight: .regular,
+                            subtitle: secondLine(branch),
+                            isSelected: branch == picked,
+                            isDisabled: branch == Self.openElsewhere
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -137,7 +152,12 @@ struct SheetShowcaseShort: View {
                 Button {
                     picked = index
                 } label: {
-                    PocketIonListRow(title: branch, titleWeight: .regular, isSelected: index == picked)
+                    PocketIonListRow(
+                        title: branch,
+                        titleWeight: .regular,
+                        subtitle: index == 1 ? lang.t("4 files changed", "4 个文件有变更") : nil,
+                        isSelected: index == picked
+                    )
                 }
                 .buttonStyle(.plain)
             }
