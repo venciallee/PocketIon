@@ -58,7 +58,8 @@ final class AntigravitySidebarUITests: XCTestCase {
 
         app.swipeUp()
         XCTAssertTrue(text("Shell setup on a new computer", app).waitForExistence(timeout: 4))
-        XCTAssertEqual(text("Recents", app).frame.minX, edge, accuracy: 0.5)
+        // Without a number next to it the word is the whole button, not a text of its own.
+        XCTAssertEqual(app.buttons["Recents"].firstMatch.frame.minX, edge, accuracy: 0.5)
         XCTAssertEqual(text("Shell setup on a new computer", app).frame.minX, edge, accuracy: 0.5)
     }
 
