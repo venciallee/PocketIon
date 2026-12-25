@@ -7,16 +7,26 @@ extension ShowcaseSceneCase {
     var isSheet: Bool {
         switch self {
         case .conversationOverview, .artifactsLoading, .artifactsEmpty, .artifactsFailed, .artifactsOffline,
-             .sheetSearch, .sheetForm, .sheetFormTyped, .sheetShort, .sheetShortPinned:
+             .sheetSearch, .sheetForm, .sheetFormTyped, .sheetFormPages, .sheetFew, .sheetFewLoads, .sheetShort,
+             .sheetShortPinned:
             true
         default:
             false
         }
     }
 
-    /// Takes the made-up artifacts away again where the picture is about having none.
+    private static let pullRequest = GitHubPullRequestInfo(
+        ownerRepo: "example/ledger-svc",
+        number: 42,
+        title: "Limit transfers per account",
+        url: "https://github.com/example/ledger-svc/pull/42"
+    )
+
+    /// Adds a pull request to the made-up artifacts, and takes all of them away again where the picture is about having
+    /// none.
     @MainActor
     func setUpArtifacts(in store: AntigravitySessionStore) {
+        if self == .conversationOverview { store.conversationOverview.pullRequests = [Self.pullRequest] }
         guard self == .artifactsLoading || self == .artifactsEmpty || self == .artifactsFailed else { return }
         store.activeArtifacts = []
         store.activeTurnDiffs = []
@@ -78,11 +88,11 @@ struct SheetShowcaseSearch: View {
                             title: branch,
                             titleWeight: .regular,
                             subtitle: secondLine(branch),
-                            isSelected: branch == picked,
-                            isDisabled: branch == Self.openElsewhere
+                            isSelected: branch == picked
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pocketIonRow)
+                    .disabled(branch == Self.openElsewhere)
                 }
             }
         } pinned: {
@@ -100,6 +110,8 @@ struct SheetShowcaseForm: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.dismiss) private var dismiss
     @State var name: String
+    /// Opens the list to pick from, in the same sheet.
+    var pickFrom: (() -> Void)?
 
     var body: some View {
         PocketIonModalSheet(
@@ -115,10 +127,74 @@ struct SheetShowcaseForm: View {
                     .pocketIonSheetRow(lines: 1, hasIcon: false)
             }
             PocketIonSheetSection(lang.t("From", "来自")) {
-                PocketIonListRow(title: "main", trailingValue: "MacBook Pro")
+                if let pickFrom {
+                    Button(action: pickFrom) {
+                        PocketIonListRow(title: "main", trailingValue: "MacBook Pro", showsChevron: true)
+                    }
+                    .buttonStyle(.pocketIonRow)
+                    .accessibilityIdentifier("sheet-showcase-from")
+                } else {
+                    PocketIonListRow(title: "main", trailingValue: "MacBook Pro")
+                }
             }
         }
         .accessibilityIdentifier("sheet_showcase_form")
+    }
+}
+
+/// The form with something typed, and a page that covers it.
+struct SheetShowcaseFormPages: View {
+    private enum Page: Hashable { case from }
+
+    @Environment(\.appLanguage) private var lang
+    @State private var path: [Page] = []
+
+    var body: some View {
+        PocketIonSheetStack(path: $path) {
+            SheetShowcaseForm(name: "feat/rate-limit") { path.append(.from) }
+        } destination: { _ in
+            PocketIonModalSheet(.list, header: .title(lang.t("From", "来自"), wayOut: .back)) {
+                PocketIonSheetSection {
+                    PocketIonListRow(title: "main", titleWeight: .regular, isSelected: true)
+                    PocketIonListRow(title: "fix/settlement-clock", titleWeight: .regular)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sheet_showcase_form_pages")
+    }
+}
+
+/// A list with two rows: there from the start, or after a wait.
+struct SheetShowcaseFew: View {
+    private static let wait: Duration = .seconds(4)
+
+    @Environment(\.appLanguage) private var lang
+    let loads: Bool
+    @State private var isLoaded = false
+
+    var body: some View {
+        PocketIonModalSheet(
+            .list,
+            header: .title(lang.t("Worktrees", "工作树")),
+            state: loads && !isLoaded ? .loading : .content,
+            skeleton: .init(lang.t("worktrees", "工作树"), showsIcon: false)
+        ) {
+            PocketIonSheetSection {
+                ForEach(["ledger-svc", "ledger-svc-wt"], id: \.self) { name in
+                    PocketIonListRow(title: name, titleWeight: .regular, subtitle: "~/code/\(name)")
+                }
+            }
+        }
+        .accessibilityIdentifier("sheet_showcase_few")
+        .task {
+            do {
+                try await Task.sleep(for: Self.wait)
+                isLoaded = true
+            } catch {
+                return // Closed before the rows came.
+            }
+        }
     }
 }
 
@@ -156,10 +232,12 @@ struct SheetShowcaseShort: View {
                         title: branch,
                         titleWeight: .regular,
                         subtitle: index == 1 ? lang.t("4 files changed", "4 个文件有变更") : nil,
+                        subtitleDot: index == 1 ? .amber : nil,
+                        subtitleState: index == 1 ? lang.t("Needs review", "待审阅") : nil,
                         isSelected: index == picked
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pocketIonRow)
             }
         }
     }

@@ -181,10 +181,7 @@ public struct ConversationOverviewSheetView: View {
     }
 
     private var isOffline: Bool {
-        if showcase == .offline { return true }
-        // To the store a computer that rejects the session is offline too. Here the sheet knows better.
-        if failure?.kind == .signIn && store.isDeviceNetworkReachable { return false }
-        return store.isOpenConversationOffline
+        showcase == .offline || store.isOpenConversationOffline
     }
 
     /// Only a load that someone waits for: the first one with nothing to show, or the one after Retry.
@@ -192,25 +189,16 @@ public struct ConversationOverviewSheetView: View {
         showcase == .loading || isRetrying || (canAsk && !hasAsked && !hasAnyOverviewContent && !isOffline)
     }
 
-    private var failure: SheetListFailure? {
-        if let failure = store.artifactsLoadFailure { return failure }
-        // The changed files come with another request. Rejected there, an empty list isn't the truth either.
-        guard !hasAnyOverviewContent, store.turnDiffLoadFailure?.kind == .auth else { return nil }
-        return SheetListFailure(kind: .signIn)
-    }
-
     private var listState: SheetListState {
         .of(
             hasRows: hasAnyOverviewContent,
             isLoading: isLoading,
             isOffline: isOffline,
-            failure: failure,
+            failure: store.artifactsSheetFailure(hasRows: hasAnyOverviewContent),
             what: lang.t("load artifacts", "加载产物"),
-            computer: store.resolvedHostName(
-                forInstanceUuid: store.activeSummary?.originInstanceUuid,
-                fallback: store.activeSummary?.originHostName
-            ),
-            language: lang
+            computer: store.openConversationComputerName(lang),
+            language: lang,
+            isPhoneOffline: store.hasPairedBackend && !store.isDeviceNetworkReachable
         )
     }
 
@@ -316,6 +304,13 @@ public struct ConversationOverviewSheetView: View {
 
     // MARK: - Tabs
 
+    /// The strip is lower than a finger needs, so each tab reaches a little over its edge.
+    private enum Tabs {
+        static let strip: CGFloat = 36
+        static let pill: CGFloat = 30
+        static let inset: CGFloat = 3
+    }
+
     private var segmentedFilterStrip: some View {
         HStack(spacing: PocketIonSpacing.s2) {
             ForEach(availableFilterTabs) { tab in
@@ -333,7 +328,7 @@ public struct ConversationOverviewSheetView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 30)
+                        .frame(height: Tabs.pill)
                         .padding(.horizontal, PocketIonSpacing.s6)
                         .background {
                             if isSelected {
@@ -349,14 +344,16 @@ public struct ConversationOverviewSheetView: View {
                                     )
                             }
                         }
-                        .contentShape(Capsule())
+                        .frame(height: PocketIonMetrics.minTouchTargetPt)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityIdentifier("artifacts-filter-\(tab.rawValue)")
             }
         }
-        .padding(3)
+        .padding(.horizontal, Tabs.inset)
+        .frame(height: Tabs.strip)
         .background(AntigravityTheme.surfaceSegmentedTrack, in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifacts-filter-strip")
@@ -402,7 +399,7 @@ public struct ConversationOverviewSheetView: View {
                         if artifact.requestFeedback { reviewPill }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pocketIonRow)
             }
         }
     }
@@ -439,7 +436,7 @@ public struct ConversationOverviewSheetView: View {
                 } label: {
                     fileRow(file, hasLine: file.id != changedFiles.first?.id)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pocketIonRow)
             }
 
             reviewAllRow
@@ -530,7 +527,7 @@ public struct ConversationOverviewSheetView: View {
             }
             .pocketIonSheetRow(lines: 1, hasIcon: false)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pocketIonRow)
         .accessibilityIdentifier("btn-overview-open-diff-review")
     }
 
@@ -558,7 +555,7 @@ public struct ConversationOverviewSheetView: View {
                         showsChevron: true
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pocketIonRow)
             }
         }
     }
@@ -593,16 +590,26 @@ public struct ConversationOverviewSheetView: View {
         }
     }
 
+    /// The picture is smaller than a finger needs. What reaches over it takes no room in the row.
     @ViewBuilder
     private func openPullRequest(_ pr: GitHubPullRequestInfo) -> some View {
+        let circle: CGFloat = 30
+        let touch = PocketIonMetrics.minTouchTargetPt
         if let url = URL(string: pr.url) {
             Link(destination: url) {
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(width: 30, height: 30)
+                    .frame(width: circle, height: circle)
                     .background(AntigravityTheme.surfaceWell, in: Circle())
+                    .frame(width: touch, height: touch)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel(
+                lang.t("Open pull request #\(pr.number) on GitHub", "在 GitHub 上打开拉取请求 #\(pr.number)")
+            )
+            .accessibilityIdentifier("btn-overview-open-pull-request-\(pr.number)")
+            .padding((circle - touch) / 2)
             .simultaneousGesture(TapGesture().onEnded {
                 store.markPullRequestOpenedExternally(pr)
             })

@@ -1594,6 +1594,12 @@ public struct AntigravityRootContainerView: View {
             SheetShowcaseScene(store: store) { SheetShowcaseForm(name: "") }
         case .sheetFormTyped:
             SheetShowcaseScene(store: store) { SheetShowcaseForm(name: "feat/rate-limit") }
+        case .sheetFormPages:
+            SheetShowcaseScene(store: store) { SheetShowcaseFormPages() }
+        case .sheetFew:
+            SheetShowcaseScene(store: store) { SheetShowcaseFew(loads: false) }
+        case .sheetFewLoads:
+            SheetShowcaseScene(store: store) { SheetShowcaseFew(loads: true) }
         case .sheetShort:
             SheetShowcaseScene(store: store) { SheetShowcaseShort(hasPinned: false) }
         case .sheetShortPinned:

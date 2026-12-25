@@ -237,6 +237,9 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sheetSearch = "UE20_SHEET_SEARCH"
     case sheetForm = "UE20_SHEET_FORM"
     case sheetFormTyped = "UE20_SHEET_FORM_TYPED"
+    case sheetFormPages = "UE20_SHEET_FORM_PAGES"
+    case sheetFew = "UE20_SHEET_FEW"
+    case sheetFewLoads = "UE20_SHEET_FEW_LOADS"
     case sheetShort = "UE20_SHEET_SHORT"
     case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
     case modelUsage = "UE09B_MODEL_USAGE"
@@ -275,6 +278,12 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sheetForm
         case "ue20-form-typed", "sheet-form-typed":
             return .sheetFormTyped
+        case "ue20-form-pages", "sheet-form-pages":
+            return .sheetFormPages
+        case "ue20-few", "sheet-few":
+            return .sheetFew
+        case "ue20-few-loads", "sheet-few-loads":
+            return .sheetFewLoads
         case "ue20-short", "sheet-short":
             return .sheetShort
         case "ue20-short-pinned", "sheet-short-pinned":
