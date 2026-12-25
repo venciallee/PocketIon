@@ -29,6 +29,15 @@ public enum PocketIonSpec {
         public static let one: CGFloat = 52
         /// Row, two lines
         public static let two: CGFloat = 60
+        /// A conversation in the sidebar
+        public static let conversation: CGFloat = 44
+    }
+
+    public enum NameStart {
+        /// A name in the sidebar, under a section title
+        public static let section: CGFloat = 16
+        /// A project in the sidebar, and a name under it
+        public static let project: CGFloat = 62
     }
 
     public enum Corner {
@@ -99,13 +108,39 @@ public enum PocketIonSpec {
         public static let dot: CGFloat = 8
     }
 
+    public enum Scanner {
+        /// What the camera sees, how high
+        public static let picture: CGFloat = 300
+        /// The same with text at 200 %
+        public static let pictureLeast: CGFloat = 200
+        /// The finder in it
+        public static let finder: CGFloat = 200
+        /// The finder’s line
+        public static let finderLine: CGFloat = 4
+        /// A row that says where the code is
+        public static let step: CGFloat = 44
+    }
+
+    public enum Table {
+        /// Above and below a cell
+        public static let row: CGFloat = 10
+        /// Between columns
+        public static let column: CGFloat = 16
+        /// Above a name that stands for several rows
+        public static let nameAbove: CGFloat = 14
+        /// From that name to its first row
+        public static let nameBelow: CGFloat = 2
+    }
+
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
-    /// How many a list shows before the rest
+    /// From here on a list or a row looks different
     public enum Limit {
         /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
         public static let pinned: Int = 5
+        /// Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes
+        public static let largeText: Int = 150
     }
 
     /// 0xRRGGBB
@@ -491,9 +526,17 @@ public enum PocketIonWords {
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
     /// The phone itself has no network. In place of the name. Not: No internet, Offline
     public static func noNetwork(_ language: AppLanguage) -> String { language.t("No Network", "无网络") }
+    /// What a tap on “9 more” does, read aloud. Not: Expand, Load more
+    public static func showAll(_ language: AppLanguage) -> String { language.t("Show them all", "全部显示") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
+    public static func more(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more", "还有 \(count) 条") }
+    public static func morePinned(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more pinned conversation" : "\(count) more pinned conversations", "还有 \(count) 条已置顶对话") }
+    public static func conversationsNeedYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 条等你处理") }
+    public static func conversationsFailed(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) failed", "\(count) 条失败") }
+    public static func conversationsRunning(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 条运行中") }
+    public static func conversationsUnread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 条未读") }
     /// Something failed. what: open the conversation · 打开对话. Not: Failed to, Unable to, Could not
     public static func couldnt(_ what: String, _ language: AppLanguage) -> String { language.t("Couldn’t \(what)", "无法\(what)") }
     /// The computer can’t be reached. what: its name. Not: Host offline

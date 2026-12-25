@@ -176,6 +176,12 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| A conversation in the sidebar | 44 | 48 | `Row.conversation` |
+
+| NameStart | iPhone | Android | Name |
+|---|---|---|---|
+| A name in the sidebar, under a section title | 16 | 28 | `NameStart.section` |
+| A project in the sidebar, and a name under it | 62 | 64 | `NameStart.project` |
 
 | Corner | iPhone | Android | Name |
 |---|---|---|---|
@@ -220,9 +226,25 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for the dot or the ring | 14 | 14 | `Computer.mark` |
 | The dot | 8 | 8 | `Computer.dot` |
 
+| Scanner | iPhone | Android | Name |
+|---|---|---|---|
+| What the camera sees, how high | 300 | 300 | `Scanner.picture` |
+| The same with text at 200 % | 200 | 200 | `Scanner.pictureLeast` |
+| The finder in it | 200 | 200 | `Scanner.finder` |
+| The finder’s line | 4 | 4 | `Scanner.finderLine` |
+| A row that says where the code is | 44 | 48 | `Scanner.step` |
+
+| Table | iPhone | Android | Name |
+|---|---|---|---|
+| Above and below a cell | 10 | 12 | `Table.row` |
+| Between columns | 16 | 16 | `Table.column` |
+| Above a name that stands for several rows | 14 | 14 | `Table.nameAbove` |
+| From that name to its first row | 2 | 2 | `Table.nameBelow` |
+
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
+Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 
 ## Colours
 
@@ -489,6 +511,7 @@ That is iPhone. Android has the ripple.
 | Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
+| Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |

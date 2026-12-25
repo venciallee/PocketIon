@@ -37,7 +37,11 @@
       "inline": ["Between things side by side", 8, 8],
       "lines": ["Title to its second line", 2, 0]
     },
-    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72]},
+    "row": {"slot": ["Room for a row’s icon", 34, 40], "one": ["Row, one line", 52, 56], "two": ["Row, two lines", 60, 72], "conversation": ["A conversation in the sidebar", 44, 48]},
+    "nameStart": {
+      "section": ["A name in the sidebar, under a section title", 16, 28],
+      "project": ["A project in the sidebar, and a name under it", 62, 64]
+    },
     "corner": {
       "box": ["A box", 22, 20],
       "between": ["Between the rows of a box", 0, 4],
@@ -69,11 +73,25 @@
       "height": ["Its capsule in the bar of Home", 44, 44],
       "mark": ["Room for the dot or the ring", 14, 14],
       "dot": ["The dot", 8, 8]
+    },
+    "scanner": {
+      "picture": ["What the camera sees, how high", 300, 300],
+      "pictureLeast": ["The same with text at 200 %", 200, 200],
+      "finder": ["The finder in it", 200, 200],
+      "finderLine": ["The finder’s line", 4, 4],
+      "step": ["A row that says where the code is", 44, 48]
+    },
+    "table": {
+      "row": ["Above and below a cell", 10, 12],
+      "column": ["Between columns", 16, 16],
+      "nameAbove": ["Above a name that stands for several rows", 14, 14],
+      "nameBelow": ["From that name to its first row", 2, 2]
     }
   },
   "steps": [2, 4, 6, 8, 12, 16, 20, 24, 32],
   "limit": {
-    "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5]
+    "pinned": ["Pinned conversations in the sidebar, then “9 more”. One more than this shows all", 5],
+    "largeText": ["Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes", 150]
   },
   "color": {
     "canvas": ["The page", "#F4F5F7", "#08090A"],
@@ -469,12 +487,19 @@
       "delayed": ["Delayed", "同步延迟", "Behind for 10 s, and the last check failed", "Sync delayed, Degraded, Stale"],
       "connecting": ["Connecting", "正在连接", "Read aloud while the ring turns for the first time", "Loading"],
       "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
-      "noNetwork": ["No Network", "无网络", "The phone itself has no network. In place of the name", "No internet, Offline"]
+      "noNetwork": ["No Network", "无网络", "The phone itself has no network. In place of the name", "No internet, Offline"],
+      "showAll": ["Show them all", "全部显示", "What a tap on “9 more” does, read aloud", "Expand, Load more"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],
       "unread": ["{n} unread", "{n} unread", "{n} 项未读"],
-      "running": ["{n} running", "{n} running", "{n} 项运行中"]
+      "running": ["{n} running", "{n} running", "{n} 项运行中"],
+      "more": ["{n} more", "{n} more", "还有 {n} 条"],
+      "morePinned": ["{n} more pinned conversation", "{n} more pinned conversations", "还有 {n} 条已置顶对话"],
+      "conversationsNeedYou": ["{n} needs you", "{n} need you", "{n} 条等你处理"],
+      "conversationsFailed": ["{n} failed", "{n} failed", "{n} 条失败"],
+      "conversationsRunning": ["{n} running", "{n} running", "{n} 条运行中"],
+      "conversationsUnread": ["{n} unread", "{n} unread", "{n} 条未读"]
     },
     "patterns": {
       "couldnt": ["Couldn’t {what}", "无法{what}", "Something failed. what: open the conversation · 打开对话", "Failed to, Unable to, Could not"],

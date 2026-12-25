@@ -466,6 +466,7 @@ public struct RemotePairingViewController: View {
             switch sheet {
             case .qrScanner:
                 RemoteControlQRScannerSheet(
+                    store: store,
                     onScannedQR: { scannedValue in
                         pendingScannedQRCode = scannedValue
                         activeModalSheet = nil
@@ -906,7 +907,11 @@ public struct RemotePairingViewController: View {
                 PocketIonListRow(
                     leading: .badge(systemName: "qrcode", slot: .neutral),
                     title: lang.t("Not Connected", "未连接"),
-                    subtitle: lang.t("Open Antigravity → Remote Control to pair", "打开电脑端 Antigravity → 远程控制扫码配对")
+                    subtitle: RemoteControlPairingGuide.fullPath
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    "\(lang.t("Not Connected", "未连接")), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
                 )
             } else {
                 let allSortedHosts = displayedHosts

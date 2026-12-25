@@ -3907,19 +3907,16 @@ public struct CascadeChatViewController: View {
                             ),
                             showsSource: presentation.showsSource
                         )
+                        .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
                     }
+                    .pocketIonCoverFadesUnderReduceMotion(value: mermaidFullScreenPresentation?.id)
                 Color.clear
                     .frame(width: 0, height: 0)
                     .fullScreenCover(item: $tableFullScreenPresentation) { presentation in
-                        MarkdownTableFullScreenView(
-                            table: MarkdownTableData(
-                                headers: presentation.headers,
-                                alignments: presentation.alignments,
-                                rows: presentation.rows
-                            ),
-                            title: presentation.title
-                        )
+                        MarkdownTableFullScreenView(written: presentation.written, shown: presentation.shown, title: presentation.title)
+                            .pocketIonZoomTransitionDestination(from: presentation.zoomSource)
                     }
+                    .pocketIonCoverFadesUnderReduceMotion(value: tableFullScreenPresentation?.id)
                 #else
                 Color.clear
                     .frame(width: 0, height: 0)
