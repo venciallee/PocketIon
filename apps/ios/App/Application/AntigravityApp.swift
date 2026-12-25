@@ -214,6 +214,9 @@ public struct AntigravityApp: App {
             store.isInitialSessionCheckComplete = true
         }
         let env = ProcessInfo.processInfo.environment
+        #if DEBUG
+        await DebugSceneFactory.leaveSharedFiles(environment: env)
+        #endif
         let hasEnvEndpoint = !(env["ANTIGRAVITY_RELAY_URL"] ?? "").isEmpty
             || !(env["ANTIGRAVITY_BACKEND_URL"] ?? "").isEmpty
         // Prioritize KMP bring-up at `.userInitiated` only when restoring a paired host or env target;
