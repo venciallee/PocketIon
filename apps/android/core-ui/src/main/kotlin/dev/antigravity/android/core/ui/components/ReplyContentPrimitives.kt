@@ -429,55 +429,6 @@ internal fun ReplyActionMenu(actions: List<ReplyHoldAction>, onDismiss: () -> Un
     }
 }
 
-/** The bar of everything opened full screen: close, what it is, and what can be done with it. */
-@Composable
-internal fun ReplyFullScreenBar(
-    title: String,
-    subtitle: String,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    closeTag: String = "reply-full-screen-close",
-    actions: @Composable RowScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .defaultMinSize(minHeight = 64.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ReplyBarButton(
-            icon = ReplyGlyphs.Close,
-            label = tr("Close", "关闭"),
-            onClick = onClose,
-            iconSize = 24.dp,
-            modifier = Modifier.testTag(closeTag),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = style.reply.barTitle,
-                color = colors.inkReading,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = subtitle,
-                style = style.reply.barSubtitle,
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        actions()
-    }
-}
-
 @Composable
 internal fun ReplyBarButton(
     icon: ImageVector,

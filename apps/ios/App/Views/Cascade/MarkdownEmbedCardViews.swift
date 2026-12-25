@@ -174,6 +174,13 @@ internal struct MarkdownAgentEmbedCardView: View {
     @State private var didPageFail = false
     @State private var fileDetail: MarkdownFileDetail?
     @State private var showsFullScreen = false
+    @Namespace private var fullScreenZoomNamespace
+
+    private static let fullScreenZoomSourceID = "embed-fullscreen-card"
+
+    private var usesZoomTransition: Bool {
+        presentation != .picture && known?.resource.isImage != true
+    }
 
     enum Presentation {
         case page
@@ -308,6 +315,10 @@ internal struct MarkdownAgentEmbedCardView: View {
 
     var body: some View {
         content
+            .pocketIonZoomTransitionSource(
+                id: Self.fullScreenZoomSourceID,
+                in: usesZoomTransition ? fullScreenZoomNamespace : nil
+            )
             .contextMenu { pathMenu }
             .onChange(of: src) { _, newSource in
                 known = isStreamingIncomplete ? nil : Self.known(newSource, store: store)
@@ -328,7 +339,15 @@ internal struct MarkdownAgentEmbedCardView: View {
                 await readDetail()
             }
             .fullScreenCover(isPresented: $showsFullScreen) {
-                EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+                let modal = EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+                if usesZoomTransition {
+                    modal.pocketIonZoomTransitionDestination(
+                        sourceID: Self.fullScreenZoomSourceID,
+                        in: fullScreenZoomNamespace
+                    )
+                } else {
+                    modal
+                }
             }
     }
 

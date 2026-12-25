@@ -118,6 +118,161 @@ class AutomationAndCloud403RegressionTest {
     }
 
     @Test
+    fun testDirectCloudListConversationsFiltersSubagentsAndHiddenInternalAndRollsUpActiveChild() {
+        val parentFullId = "v1/default/jetski_remote_agents_3p_devbox/11111111-aaaa-bbbb-cccc-000000000001"
+        val parentBareId = "11111111-aaaa-bbbb-cccc-000000000001"
+        val idleParentId = "v1/default/jetski_remote_agents_3p_devbox/22222222-aaaa-bbbb-cccc-000000000002"
+        val bgTaskConvId = "v1/default/jetski_remote_agents_3p_devbox/33333333-aaaa-bbbb-cccc-000000000003"
+
+        // 1. Running child subagent arrives BEFORE its parent in the response, referencing bare parent UUID
+        val runningSubagent = pbStr(1, "Subagent") +
+            pbVarint(2, 4L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-active-1") +
+            pbVarint(5, 2L) + // RUNNING
+            pbLen(
+                17,
+                pbStr(5, parentBareId) +
+                    pbLen(8, pbStr(1, "research") + pbStr(2, "MCP Events Code Researcher")),
+            )
+
+        // 2. Completed subagent of idleParentId must be hidden and MUST NOT mark idleParentId as running
+        val finishedSubagent = pbStr(1, "MCP Apps Code Researcher") +
+            pbVarint(2, 12L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-done-2") +
+            pbVarint(5, 1L) + // IDLE/DONE
+            pbLen(17, pbStr(5, idleParentId))
+
+        // 3. Subagent with only subagent_spec (no parent_conversation_id)
+        val specOnlySubagent = pbStr(1, "Skills Researcher") +
+            pbVarint(2, 3L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-spec-3") +
+            pbVarint(5, 1L) +
+            pbLen(17, pbLen(8, pbStr(1, "research")))
+
+        // 4. Subagent flagged only via CortexTrajectorySource.SUBAGENT (16)
+        val sourceOnlySubagent = pbStr(1, "Source Subagent") +
+            pbVarint(2, 2L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/sub-src-4") +
+            pbVarint(5, 1L) +
+            pbVarint(20, 16L)
+
+        // 5. Hidden internal via trajectory_metadata.source_metadata.hide_from_conversation_list = true
+        val hiddenSourceMeta = pbStr(1, "Hidden Tool Task") +
+            pbVarint(2, 2L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/hidden-5") +
+            pbVarint(5, 1L) +
+            pbLen(17, pbLen(12, pbVarint(3, 1L)))
+
+        // 6. Battle-mode fork (trajectory_metadata.is_battle_mode_fork = true)
+        val battleFork = pbStr(1, "Battle Fork") +
+            pbVarint(2, 2L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/battle-6") +
+            pbVarint(5, 1L) +
+            pbLen(17, pbVarint(16, 1L))
+
+        // 7. Side question (trajectory_type = 22) and commit-message generation (trajectory_type = 23)
+        val sideQuestion = pbStr(1, "Side Question") +
+            pbVarint(2, 2L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/side-7") +
+            pbVarint(5, 1L) +
+            pbVarint(22, 22L)
+        val commitGen = pbStr(1, "Commit Msg") +
+            pbVarint(2, 1L) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p_devbox/commit-8") +
+            pbVarint(5, 1L) +
+            pbVarint(22, 23L)
+
+        // 8. Visible parent conversations
+        val activeParent = pbStr(1, "Research MCP Progress") +
+            pbVarint(2, 9L) +
+            pbStr(4, parentFullId) +
+            pbVarint(5, 1L) + // Main turn settled IDLE while subagent is still running
+            pbLen(15, pbVarint(8, 1L)) // marked_as_unread = true before rollup
+
+        val idleParent = pbStr(1, "Finished Research") +
+            pbVarint(2, 8L) +
+            pbStr(4, idleParentId) +
+            pbVarint(5, 1L)
+
+        val bgTaskConv = pbStr(1, "Background Worker") +
+            pbVarint(2, 6L) +
+            pbStr(4, bgTaskConvId) +
+            pbVarint(5, 1L) +
+            pbVarint(21, 1L) + // not_fully_idle = true
+            pbVarint(29, 2L) // background_task_count = 2
+
+        val listResp = pbLen(1, runningSubagent) +
+            pbLen(1, finishedSubagent) +
+            pbLen(1, specOnlySubagent) +
+            pbLen(1, sourceOnlySubagent) +
+            pbLen(1, hiddenSourceMeta) +
+            pbLen(1, battleFork) +
+            pbLen(1, sideQuestion) +
+            pbLen(1, commitGen) +
+            pbLen(1, activeParent) +
+            pbLen(1, idleParent) +
+            pbLen(1, bgTaskConv)
+
+        val page = DirectOnePlatformCodec.decodeListConversationsResponse(listResp)
+        assertEquals(
+            listOf(parentFullId, idleParentId, bgTaskConvId),
+            page.summaries.map { it.cascadeId },
+            "All subagent, battle-fork, hidden source_metadata, side-question, and commit-message entries must be excluded",
+        )
+
+        val decodedActiveParent = page.summaries[0]
+        assertTrue(decodedActiveParent.hasRunningSubagents, "Active child subagent must roll up onto matching parent")
+        assertFalse(decodedActiveParent.isUnread, "Running subagent rollup must suppress unread badge")
+        assertTrue(decodedActiveParent.hasAuthoritativeActivityState)
+
+        val decodedIdleParent = page.summaries[1]
+        assertFalse(decodedIdleParent.hasRunningSubagents, "Finished child subagent must not mark parent running")
+
+        val decodedBg = page.summaries[2]
+        assertTrue(decodedBg.notFullyIdle)
+        assertEquals(2, decodedBg.backgroundTaskCount)
+        assertTrue(decodedBg.isBackgroundWorking)
+        assertFalse(decodedBg.isUnread)
+        assertTrue(decodedBg.hasAuthoritativeActivityState)
+
+        // JSON decoder parity: subagentSpec, numeric/enum SUBAGENT source, and nested trajectoryMetadata.sourceMetadata.hideFromConversationList
+        assertNull(
+            JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+                cascadeId = "json-subagent-spec",
+                value = buildJsonObject {
+                    put("summary", "Subagent")
+                    put("stepCount", 2)
+                    put("trajectoryMetadata", buildJsonObject {
+                        put("subagentSpec", buildJsonObject { put("role", "Code Researcher") })
+                    })
+                },
+            ),
+        )
+        assertNull(
+            JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+                cascadeId = "json-subagent-source",
+                value = buildJsonObject {
+                    put("summary", "Subagent")
+                    put("stepCount", 2)
+                    put("source", "CORTEX_TRAJECTORY_SOURCE_SUBAGENT")
+                },
+            ),
+        )
+        assertNull(
+            JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+                cascadeId = "json-nested-hide",
+                value = buildJsonObject {
+                    put("summary", "Hidden")
+                    put("stepCount", 2)
+                    put("trajectoryMetadata", buildJsonObject {
+                        put("sourceMetadata", buildJsonObject { put("hideFromConversationList", true) })
+                    })
+                },
+            ),
+        )
+    }
+
+    @Test
     fun testCloudGetConversation403ThrowsHttpErrorNotUnauthorizedWhile401StillThrowsUnauthorized() = runTest {
         withContext(Dispatchers.Default) {
             var getConvStatus = HttpStatusCode.Forbidden
