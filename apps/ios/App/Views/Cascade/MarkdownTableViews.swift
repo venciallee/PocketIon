@@ -247,6 +247,7 @@ internal struct MarkdownTableCardView: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.antigravityOpenTableFullScreen) private var parentOpenTableFullScreen
     @State private var width: CGFloat = MarkdownTableLayoutCache.lastWidth
     @State private var showsWholeTable = false
     @Namespace private var tableZoomNamespace
@@ -263,11 +264,27 @@ internal struct MarkdownTableCardView: View {
         self.title = title
     }
 
+    private func openFullScreenTable() {
+        let resolvedTitle = title ?? lang.t("Table", "表格")
+        if let parentOpenTableFullScreen {
+            parentOpenTableFullScreen(
+                MarkdownTableFullScreenPresentation(
+                    headers: table.headers,
+                    alignments: table.alignments,
+                    rows: table.rows,
+                    title: resolvedTitle
+                )
+            )
+        } else {
+            showsWholeTable = true
+        }
+    }
+
     var body: some View {
         if table.columnCount > 0 {
             // 360: a phone's reply, until the first table has told its width.
             let layout = MarkdownTableLayoutCache.layout(of: table, width: width > 1 ? width : 360, textSize: textSize)
-            Group {
+            let tableContent = Group {
                 switch layout.shape {
                 case .grid:
                     MarkdownTableGridView(table: table, layout: layout)
@@ -275,7 +292,7 @@ internal struct MarkdownTableCardView: View {
                     MarkdownTableRecordsView(table: table, layout: layout)
                 case .swipe:
                     MarkdownTableSwipeView(table: table, layout: layout, viewport: width > 1 ? width : 360) {
-                        showsWholeTable = true
+                        openFullScreenTable()
                     }
                 }
             }
@@ -297,10 +314,16 @@ internal struct MarkdownTableCardView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("markdown-table-card")
-            .pocketIonZoomTransitionSource(id: Self.tableZoomSourceID, in: tableZoomNamespace)
-            .fullScreenCover(isPresented: $showsWholeTable) {
-                MarkdownTableFullScreenView(table: table, title: title ?? lang.t("Table", "表格"))
-                    .pocketIonZoomTransitionDestination(sourceID: Self.tableZoomSourceID, in: tableZoomNamespace)
+
+            if parentOpenTableFullScreen != nil {
+                tableContent
+            } else {
+                tableContent
+                    .pocketIonZoomTransitionSource(id: Self.tableZoomSourceID, in: tableZoomNamespace)
+                    .fullScreenCover(isPresented: $showsWholeTable) {
+                        MarkdownTableFullScreenView(table: table, title: title ?? lang.t("Table", "表格"))
+                            .pocketIonZoomTransitionDestination(sourceID: Self.tableZoomSourceID, in: tableZoomNamespace)
+                    }
             }
         }
     }
