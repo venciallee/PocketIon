@@ -28,6 +28,8 @@ public object UeSpec {
         public const val ONE: Int = 56
         /** Row, two lines */
         public const val TWO: Int = 72
+        /** The dot in front of a row’s second line */
+        public const val DOT: Int = 7
     }
 
     public object Corner {
@@ -87,6 +89,8 @@ public object UeSpec {
         public const val PINNED_BOTTOM: Int = 24
         /** The list fades out above it over */
         public const val PINNED_FADE: Int = 28
+        /** A grey section title while a list comes, its length */
+        public const val GREY_TITLE: Int = 92
     }
 
     /** The only distances there are. */

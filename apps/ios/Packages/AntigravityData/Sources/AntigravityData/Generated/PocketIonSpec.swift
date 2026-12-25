@@ -29,6 +29,8 @@ public enum PocketIonSpec {
         public static let one: CGFloat = 52
         /// Row, two lines
         public static let two: CGFloat = 60
+        /// The dot in front of a row’s second line
+        public static let dot: CGFloat = 7
     }
 
     public enum Corner {
@@ -88,6 +90,8 @@ public enum PocketIonSpec {
         public static let pinnedBottom: CGFloat = 16
         /// The list fades out above it over
         public static let pinnedFade: CGFloat = 28
+        /// A grey section title while a list comes, its length
+        public static let greyTitle: CGFloat = 92
         /// A list opens as high as its rows up to here, else half. Android: half, from Material
         public static let fittedMax: CGFloat = 440
     }

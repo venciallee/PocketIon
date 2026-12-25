@@ -176,6 +176,7 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Room for a row’s icon | 34 | 40 | `Row.slot` |
 | Row, one line | 52 | 56 | `Row.one` |
 | Row, two lines | 60 | 72 | `Row.two` |
+| The dot in front of a row’s second line | 7 | 7 | `Row.dot` |
 
 | Corner | iPhone | Android | Name |
 |---|---|---|---|
@@ -213,6 +214,7 @@ iPhone `AntigravityBrandMark` · Android `PocketIonBrandMark` · Watch WatchPock
 | Above what stays at the bottom | 8 | 8 | `Sheet.pinnedTop` |
 | Under what stays at the bottom | 16 | 24 | `Sheet.pinnedBottom` |
 | The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
+| A grey section title while a list comes, its length | 92 | 92 | `Sheet.greyTitle` |
 | A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
 
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
