@@ -485,11 +485,14 @@ internal struct EmbedFullScreenModalView: View {
                         .padding(.horizontal, 16)
                 }
             } else if MarkdownEmbedKind.detect(from: src) == .markdown {
-                ScrollView {
-                    AntigravityMarkdownView(markdown: text, store: store)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 24)
-                }
+                AntigravityMarkdownDocumentView(
+                    markdown: text,
+                    variant: .assistant,
+                    store: store,
+                    horizontalPadding: 16,
+                    topInset: 0,
+                    bottomInset: 24
+                )
             } else {
                 source(text, of: resource)
             }
@@ -1180,23 +1183,36 @@ internal enum InlineWebPreviewPrewarmer {
     private static let webViewCount = 2
     private static var hasPrewarmed = false
 
-    static func prewarmIfNeeded(for steps: [CascadeStep], isBusy: @MainActor () -> Bool) async {
-        guard !hasPrewarmed, !steps.isEmpty else { return }
-        let hasWebPreview = await Task.detached(priority: .utility) {
-            steps.contains { $0.plannerResponse?.response.contains("<agent-embed") == true }
+    static func prewarmIfNeeded(for steps: [CascadeStep], isBusy: @escaping @MainActor () -> Bool) async {
+        guard !steps.isEmpty else { return }
+        let (hasWebPreview, hasMermaid) = await Task.detached(priority: .utility) {
+            var web = false
+            var mermaid = false
+            for step in steps {
+                guard let response = step.plannerResponse?.response else { continue }
+                if !web && response.contains("<agent-embed") { web = true }
+                if !mermaid && response.contains("```mermaid") { mermaid = true }
+                if web && mermaid { break }
+            }
+            return (web, mermaid)
         }.value
-        guard hasWebPreview, !hasPrewarmed else { return }
 
-        for _ in 0..<webViewCount {
-            repeat {
-                do {
-                    try await Task.sleep(for: .milliseconds(400))
-                } catch {
-                    return
-                }
-            } while isBusy()
-            hasPrewarmed = true
-            InlineWKWebViewPool.shared.addIdleInlineWebView()
+        if hasWebPreview, !hasPrewarmed {
+            for _ in 0..<webViewCount {
+                repeat {
+                    do {
+                        try await Task.sleep(for: .milliseconds(400))
+                    } catch {
+                        return
+                    }
+                } while isBusy()
+                hasPrewarmed = true
+                InlineWKWebViewPool.shared.addIdleInlineWebView()
+            }
+        }
+
+        if hasMermaid {
+            await MermaidWebViewPrewarmer.prewarmIfNeeded(isBusy: isBusy)
         }
     }
 }

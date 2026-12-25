@@ -76,6 +76,7 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.MarkdownContentView
+import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyList
 import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -1345,6 +1346,35 @@ fun RichArtifactViewerSheet(
             }
         },
     ) { innerPadding ->
+        val isMarkdownArtifact = artifact.kind == ArtifactKind.IMPLEMENTATION_PLAN ||
+            artifact.kind == ArtifactKind.WALKTHROUGH ||
+            artifact.kind == ArtifactKind.TASK_LIST
+        val effectiveMarkdown = if (isMarkdownArtifact) {
+            artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
+        } else {
+            ""
+        }
+
+        if (isMarkdownArtifact && effectiveMarkdown.isNotBlank()) {
+            PocketIonMarkdownDocumentLazyList(
+                markdown = effectiveMarkdown,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = spacing.s20, vertical = spacing.s12),
+                header = {
+                    item(key = "artifact-meta", contentType = "chrome") {
+                        Text(
+                            text = metaCaption,
+                            style = style.typography.secondary,
+                            color = colors.inkSecondary,
+                        )
+                    }
+                },
+            )
+            return@PocketIonDocumentViewerFrame
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()

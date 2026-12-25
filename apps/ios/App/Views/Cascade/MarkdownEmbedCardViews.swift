@@ -33,7 +33,7 @@ internal extension String {
 
 /// Files one after another share a surface: the phone's own list. A row opens its file.
 internal struct MarkdownFileGroupView: View {
-    struct File: Equatable {
+    struct File: Equatable, Sendable {
         let src: String
         let title: String?
         let kind: MarkdownEmbedKind
@@ -260,7 +260,7 @@ internal struct MarkdownAgentEmbedCardView: View {
     }
 
     /// Rows of the phone's own file list. Known from the name, before anything is loaded.
-    static func isFile(src: String, title: String?, kind: MarkdownEmbedKind) -> Bool {
+    nonisolated static func isFile(src: String, title: String?, kind: MarkdownEmbedKind) -> Bool {
         switch kind {
         case .pdf, .document, .markdown, .generic:
             if src.isDataAddress { return true }
