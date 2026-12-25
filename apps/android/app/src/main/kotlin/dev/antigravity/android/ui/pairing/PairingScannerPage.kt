@@ -300,7 +300,7 @@ private fun PairingSteps() {
     val steps = RemoteControlPairingGuide.steps(language)
     PocketIonPageSection(
         title = RemoteControlPairingGuide.stepsTitle(language),
-        titleLines = LINES_OF_LARGE_TEXT,
+        titleMaxLines = LINES_OF_LARGE_TEXT,
     ) {
         PocketIonGroupedCard {
             steps.forEachIndexed { index, step ->
