@@ -508,7 +508,6 @@ public object JsonStepAndSummaryDecoder {
             trajMeta?.get("lastUserViewTime"),
         ).firstNotNullOfOrNull { parseProtoTimestampEpochMs(it) }
 
-
         val explicitUnread = listOf(
             obj.bool("markedAsUnread"),
             obj.bool("marked_as_unread"),

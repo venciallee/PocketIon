@@ -8315,7 +8315,11 @@ public class AntigravityKmpRpcClient(
             map[existingKey] = resolvedIncoming
             return
         }
-        val base = if (resolvedIncoming.stepCount >= existing.stepCount && resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+        // A row without a time is as new as the moment it came. That only decides which one wins, it is never shown.
+        val arrivedAtMs = currentTimeMillis()
+        val incomingAtMs = resolvedIncoming.updatedAtEpochMs.takeIf { it > 0L } ?: arrivedAtMs
+        val existingAtMs = existing.updatedAtEpochMs.takeIf { it > 0L } ?: arrivedAtMs
+        val base = if (resolvedIncoming.stepCount >= existing.stepCount && incomingAtMs >= existingAtMs) {
             resolvedIncoming
         } else {
             existing
@@ -8369,7 +8373,7 @@ public class AntigravityKmpRpcClient(
             resolvedIncoming.stepCount > existing.stepCount -> {
                 if (resolvedIncoming.status == CortexStepStatus.UNSPECIFIED &&
                     (existing.status == CortexStepStatus.WAITING || existing.status == CortexStepStatus.BLOCKED) &&
-                    resolvedIncoming.updatedAtEpochMs <= existing.updatedAtEpochMs
+                    incomingAtMs <= existingAtMs
                 ) {
                     existing.status
                 } else {
@@ -8379,7 +8383,7 @@ public class AntigravityKmpRpcClient(
             existing.stepCount > resolvedIncoming.stepCount -> {
                 if (existing.status == CortexStepStatus.UNSPECIFIED &&
                     (resolvedIncoming.status == CortexStepStatus.WAITING || resolvedIncoming.status == CortexStepStatus.BLOCKED) &&
-                    resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs
+                    incomingAtMs >= existingAtMs
                 ) {
                     resolvedIncoming.status
                 } else {
@@ -8393,7 +8397,7 @@ public class AntigravityKmpRpcClient(
                     pIncoming > pExisting -> {
                         if ((resolvedIncoming.status == CortexStepStatus.IN_PROGRESS ||
                                 resolvedIncoming.status == CortexStepStatus.PENDING) &&
-                            existing.updatedAtEpochMs > resolvedIncoming.updatedAtEpochMs + 2_000L
+                            existingAtMs > incomingAtMs + 2_000L
                         ) {
                             existing.status
                         } else {
@@ -8405,11 +8409,11 @@ public class AntigravityKmpRpcClient(
                                 existing.status == CortexStepStatus.BLOCKED ||
                                 existing.status == CortexStepStatus.IN_PROGRESS ||
                                 existing.status == CortexStepStatus.PENDING) &&
-                            resolvedIncoming.updatedAtEpochMs <= existing.updatedAtEpochMs + 2_000L
+                            incomingAtMs <= existingAtMs + 2_000L
                         ) {
                             existing.status
                         } else {
-                            if (resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+                            if (incomingAtMs >= existingAtMs) {
                                 resolvedIncoming.status
                             } else {
                                 existing.status
@@ -8417,7 +8421,7 @@ public class AntigravityKmpRpcClient(
                         }
                     }
                     else -> {
-                        if (resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+                        if (incomingAtMs >= existingAtMs) {
                             resolvedIncoming.status
                         } else {
                             existing.status
@@ -8476,7 +8480,7 @@ public class AntigravityKmpRpcClient(
             chosenIsTerminalErrorOrCancel -> false
             resolvedIncoming.hasAuthoritativeActivityState && !existing.hasAuthoritativeActivityState -> true
             !resolvedIncoming.hasAuthoritativeActivityState && existing.hasAuthoritativeActivityState -> false
-            else -> resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs
+            else -> incomingAtMs >= existingAtMs
         }
         val mergedNotFullyIdle = when {
             chosenIsTerminalErrorOrCancel -> false
@@ -8507,7 +8511,7 @@ public class AntigravityKmpRpcClient(
                 mergedNotFullyIdle ||
                 mergedHasRunningSubagents ||
                 mergedBackgroundTaskCount > 0 -> false
-            latestViewed != null -> (mergedUpdatedAt - latestViewed) > 500L ||
+            latestViewed != null && mergedUpdatedAt > 0L -> (mergedUpdatedAt - latestViewed) > 500L ||
                 chosenStatus == CortexStepStatus.WAITING ||
                 chosenStatus == CortexStepStatus.BLOCKED
             else -> existing.isUnread || resolvedIncoming.isUnread ||
@@ -22699,7 +22703,7 @@ public class AntigravityKmpRpcClient(
             nextRunText = if (!isEnabled) "Paused" else if (isSchedule) "Scheduled" else "Listening",
             lastRunText = when {
                 lastError != null -> "Error · ${lastError.take(28)}"
-                hasRuntimeError -> "Failed · Needs review"
+                hasRuntimeError -> AutomationRunStatus.FAILED.displayTitle
                 !isEnabled -> "Paused"
                 else -> if (isSchedule) "Scheduled · Ready" else "Active"
             },

@@ -80,10 +80,13 @@ public data class ConversationActivityTask(
         ActivityTaskKind.BACKGROUND -> language.t("Task", "任务详情")
     }
 
-    /** `0:42` while it runs, `42s` when it is over, otherwise the computer's own text. */
+    /**
+     * `42s` when it is over, otherwise the computer's own text. A length measured while it still runs is left out: it would
+     * stand still.
+     */
     public fun durationText(language: AppLanguage): String? {
-        val ms = durationMs?.toLong()?.takeIf { it > 0L } ?: return durationLabel?.trim()?.takeIf { it.isNotEmpty() }
-        return if (isRunning) UeTime.clock(ms / 1_000L) else UeTime.tookOrNull(ms, language)
+        val computersText = durationLabel?.trim()?.takeIf { it.isNotEmpty() }
+        return if (isRunning) computersText else UeTime.tookOrNull(durationMs?.toLong(), language) ?: computersText
     }
 
     public fun subtitleLine(language: AppLanguage): String {
