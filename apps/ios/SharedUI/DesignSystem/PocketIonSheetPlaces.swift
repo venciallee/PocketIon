@@ -63,15 +63,34 @@ public struct PocketIonSheetHeader {
     }
 }
 
-/// The one thing at the right of the header.
+/// The one thing at the right of the header: a word, or a glyph everyone knows.
 public struct PocketIonSheetAction {
     let title: String
+    /// Takes the word's place. The word is still what VoiceOver says.
+    let systemImage: String?
     let isEnabled: Bool
+    /// The ring takes the place of the glyph. Asked by the button itself, so that the rest of the sheet isn't drawn again.
+    let isWorking: () -> Bool
     let run: () -> Void
 
     public init(_ title: String, isEnabled: Bool = true, run: @escaping () -> Void) {
         self.title = title
+        self.systemImage = nil
         self.isEnabled = isEnabled
+        self.isWorking = { false }
+        self.run = run
+    }
+
+    public init(
+        _ title: String,
+        systemImage: String,
+        isWorking: @escaping () -> Bool = { false },
+        run: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.isEnabled = true
+        self.isWorking = isWorking
         self.run = run
     }
 }

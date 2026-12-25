@@ -33,6 +33,8 @@ import kotlin.math.abs
 internal class SheetUnderTest(
     val name: String,
     val kind: SheetKind,
+    /** More rows than half the screen has room for. A shorter list is as high as its rows and has nowhere to go. */
+    val isLong: Boolean = kind == SheetKind.List,
     val content: @Composable (onDismiss: () -> Unit) -> Unit,
 ) {
     override fun toString(): String = name
@@ -48,6 +50,7 @@ internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
     },
     SheetUnderTest("sample-list", SheetKind.List) { SampleBranchesSheet(onDismiss = it) },
     SheetUnderTest("sample-short", SheetKind.Short) { SamplePermissionsSheet(onDismiss = it, onBack = {}) },
+    SheetUnderTest("sample-runs", SheetKind.List, isLong = false) { SampleRunsSheet(onDismiss = it) },
     SheetUnderTest("sample-form", SheetKind.Form) { SampleFormSheet(onDismiss = it) },
 )
 
@@ -137,16 +140,17 @@ class PocketIonSheetFrameTest(private val name: String) {
         open()
         val opened = top()
         assertTrue("$name opens at $opened, higher than half", opened >= ScreenHeight / 2 - 1.dp)
+        assumeTrue(sheet.isLong)
         composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
         composeRule.waitForIdle()
         assertTrue("$name is at ${top()} after a scroll", top() <= FullTop)
     }
 
     @Test
-    fun `only a list has a handle`() {
+    fun `only a form has no handle`() {
         open()
         val handles = composeRule.onAllNodesWithTag("sheet-handle", useUnmergedTree = true).fetchSemanticsNodes().size
-        assertEquals(name, if (sheet.kind == SheetKind.List) 1 else 0, handles)
+        assertEquals(name, if (sheet.kind == SheetKind.Form) 0 else 1, handles)
     }
 
     companion object {

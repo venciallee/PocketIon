@@ -1,5 +1,6 @@
 package dev.antigravity.android.core.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,10 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -37,8 +41,11 @@ enum class SheetKind {
     /** A few fixed things. As tall as its content. */
     Short,
 
-    /** Something to fill in. Full. */
+    /** Something to fill in. Full, and without a handle: there is nothing to pull it to. */
     Form,
+    ;
+
+    internal val hasHandle: Boolean get() = this != Form
 }
 
 /** The first line of a sheet: its title, or the field that searches its list. */
@@ -47,8 +54,14 @@ sealed interface SheetHeader {
     @Immutable
     data class Title(val title: String, val subtitle: String? = null, val onBack: (() -> Unit)? = null) : SheetHeader
 
+    /** @param onBack as with [Title]. It takes the place of the glass. */
     @Immutable
-    data class Search(val query: String, val onQueryChange: (String) -> Unit, val placeholder: String) : SheetHeader
+    data class Search(
+        val query: String,
+        val onQueryChange: (String) -> Unit,
+        val placeholder: String,
+        val onBack: (() -> Unit)? = null,
+    ) : SheetHeader
 }
 
 /** The one thing at the right of the header. Never "Done": a choice applies when it is tapped. */
@@ -120,7 +133,8 @@ data class SheetTags(
  * @param modifier for the content, a test tag for example. Not for its height.
  * @param isDirty something was typed: no swipe and no tap outside closes it any more. Back does, without asking.
  * @param lastRow under the rows, only with [SheetContentState.Content].
- * @param page what was opened inside: it takes the place of header, list and [pinned]. A sheet never opens a sheet.
+ * @param page what was opened inside: it takes the place of header, list and [pinned]. A sheet never opens a sheet. What it
+ *   shows is a [PocketIonSheetPage].
  * @param pinned one button, or one box with a switch: a [PocketIonListRow] with [PocketIonSegmentedPosition.SINGLE]. It stays
  *   at the lower end of what is visible.
  */
@@ -148,7 +162,7 @@ fun PocketIonModalSheet(
     PocketIonSheetFrame(
         onDismiss = onDismiss,
         place = place,
-        showsHandle = kind == SheetKind.List,
+        showsHandle = kind.hasHandle,
         closesByTouch = !isDirty,
         handleTag = tags.handle,
     ) {
@@ -168,43 +182,125 @@ fun PocketIonModalSheet(
                 .then(height.modifier)
                 .then(if (page == null) Modifier.semantics { paneTitle = title } else Modifier),
         ) {
-            SheetPages(page = page) {
-                // What is pinned stays at the bottom when there are fewer rows than room.
-                Column(modifier = height.modifier.fillMaxWidth(), verticalArrangement = Arrangement.SpaceBetween) {
-                    Column(modifier = Modifier.weight(1f, fill = height.bodyFills)) {
-                        SheetHeaderRow(
-                            header = header,
-                            action = action,
-                            hasHandle = kind == SheetKind.List,
-                            tags = tags,
-                            onFieldFocus = { fieldHasFocus = it },
-                            modifier = Modifier.semantics { isTraversalGroup = true },
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = height.bodyFills)
-                                .semantics { isTraversalGroup = true },
-                        ) {
-                            SheetBody(
-                                shown = shown,
-                                listState = listState,
-                                place = place,
-                                skeleton = skeleton,
-                                loadingWhat = skeleton.what ?: header.spokenWhat,
-                                lastRow = lastRow,
-                                hasPinned = pinned != null,
-                                tags = tags,
-                                content = content,
-                            )
-                        }
-                    }
-                    if (pinned != null) SheetPinned(place, tags.pinned, pinned)
+            CompositionLocalProvider(LocalSheetSurroundings provides SheetSurroundings(place, kind.hasHandle)) {
+                SheetPages(page = page) {
+                    SheetParts(
+                        header = header,
+                        action = action,
+                        shown = shown,
+                        listState = listState,
+                        skeleton = skeleton,
+                        lastRow = lastRow,
+                        tags = tags,
+                        bodyFills = height.bodyFills,
+                        onFieldFocus = { fieldHasFocus = it },
+                        pinned = pinned,
+                        modifier = height.modifier,
+                        content = content,
+                    )
                 }
             }
         }
     }
 }
+
+/**
+ * What was opened inside a sheet: its own header with Back, and rows, states and pinned button like the sheet's. Only for
+ * [PocketIonModalSheet]'s `page`. The system's Back does what the header's does.
+ */
+@Composable
+fun PocketIonSheetPage(
+    header: SheetHeader,
+    modifier: Modifier = Modifier,
+    action: SheetAction? = null,
+    state: SheetContentState = SheetContentState.Content,
+    skeleton: SheetSkeleton = SheetSkeleton(),
+    lastRow: SheetLastRow? = null,
+    tags: SheetTags = SheetTags(),
+    pinned: (@Composable () -> Unit)? = null,
+    content: SheetListScope.() -> Unit,
+) {
+    // Here, inside the sheet's own window; outside it Back would never arrive.
+    BackHandler(enabled = header.onBack != null) { header.onBack?.invoke() }
+    val title = header.spokenTitle
+    SheetParts(
+        header = header,
+        action = action,
+        shown = rememberShownState(state),
+        listState = rememberLazyListState(),
+        skeleton = skeleton,
+        lastRow = lastRow,
+        tags = tags,
+        bodyFills = true,
+        onFieldFocus = {},
+        pinned = pinned,
+        modifier = modifier.fillMaxHeight().semantics { paneTitle = title },
+        content = content,
+    )
+}
+
+/** What a page has to know about the sheet it is in. */
+@Immutable
+private data class SheetSurroundings(val place: SheetPlace, val hasHandle: Boolean)
+
+private val LocalSheetSurroundings = staticCompositionLocalOf<SheetSurroundings> { error("A sheet's page is only shown in a sheet") }
+
+/** Header, body and what is pinned. */
+@Composable
+private fun SheetParts(
+    header: SheetHeader,
+    action: SheetAction?,
+    shown: SheetContentState,
+    listState: LazyListState,
+    skeleton: SheetSkeleton,
+    lastRow: SheetLastRow?,
+    tags: SheetTags,
+    bodyFills: Boolean,
+    onFieldFocus: (Boolean) -> Unit,
+    pinned: (@Composable () -> Unit)?,
+    modifier: Modifier,
+    content: SheetListScope.() -> Unit,
+) {
+    val (place, hasHandle) = LocalSheetSurroundings.current
+    // What is pinned stays at the bottom when there are fewer rows than room.
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(modifier = Modifier.weight(1f, fill = bodyFills)) {
+            SheetHeaderRow(
+                header = header,
+                action = action,
+                hasHandle = hasHandle,
+                tags = tags,
+                onFieldFocus = onFieldFocus,
+                modifier = Modifier.semantics { isTraversalGroup = true },
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = bodyFills)
+                    .semantics { isTraversalGroup = true },
+            ) {
+                SheetBody(
+                    shown = shown,
+                    listState = listState,
+                    place = place,
+                    skeleton = skeleton,
+                    loadingWhat = skeleton.what ?: header.spokenWhat,
+                    lastRow = lastRow,
+                    hasPinned = pinned != null,
+                    tags = tags,
+                    content = content,
+                )
+            }
+        }
+        if (pinned != null) SheetPinned(place, tags.pinned, pinned)
+    }
+}
+
+private val SheetHeader.onBack: (() -> Unit)?
+    get() = when (this) {
+        is SheetHeader.Title -> onBack
+        is SheetHeader.Search -> onBack
+    }
 
 private val SheetHeader.spokenTitle: String
     get() = when (this) {
@@ -234,7 +330,8 @@ private class SheetHeight(val modifier: Modifier, val bodyFills: Boolean)
  *
  * A list keeps the full height behind grey rows, a message and a search, so it stands at half, can be pulled up, and
  * doesn't move when one takes the place of the other. With few rows it is only as high as they are, but doesn't fall
- * under the half it stood at. A short sheet shows a message as high as its grey rows were, and at least half the screen.
+ * under the half it stood at, also when a section of it closes. A short sheet shows a message as high as its grey rows
+ * were, and at least half the screen.
  */
 @Composable
 private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: SheetContentState, isFull: Boolean): SheetHeight {
@@ -242,18 +339,20 @@ private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: Sheet
     val fills = isFull || kind == SheetKind.Form ||
         (kind == SheetKind.List && shown !is SheetContentState.Content)
     val memory = remember { SheetHeightMemory() }
-    if (fills) memory.hasFilled = true
+    if (fills) memory.tallest = Int.MAX_VALUE
     val handle = with(LocalDensity.current) { sheetHandleRoom().roundToPx() }
     return when {
         fills -> SheetHeight(Modifier.fillMaxHeight(), bodyFills = true)
         kind == SheetKind.Short && hasMessage -> SheetHeight(
-            Modifier.standsAt(isExact = true) { memory.loadingHeight.coerceAtLeast(place.fullHeight / 2) },
+            Modifier.standsAt(isExact = true) { memory.loadingHeight.coerceAtLeast(place.fullHeight / 2 - handle) },
             bodyFills = true,
         )
         kind == SheetKind.Short && shown is SheetContentState.Loading ->
             SheetHeight(Modifier.onSizeChanged { memory.loadingHeight = it.height }, bodyFills = false)
-        kind == SheetKind.List && memory.hasFilled -> SheetHeight(
-            Modifier.standsAt(isExact = false) { place.fullHeight / 2 - handle },
+        kind == SheetKind.List -> SheetHeight(
+            Modifier.standsAt(isExact = false, onMeasured = { memory.tallest = maxOf(memory.tallest, it) }) {
+                minOf(memory.tallest, place.fullHeight / 2 - handle)
+            },
             bodyFills = false,
         )
         else -> SheetHeight(Modifier, bodyFills = false)
@@ -262,16 +361,22 @@ private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: Sheet
 
 /** Not state: what it remembers only matters for the next height. */
 private class SheetHeightMemory {
-    var hasFilled = false
+    /** A list's. Behind grey rows and in a search it had all there is. */
+    var tallest = 0
     var loadingHeight = 0
 }
 
 /** Read while measuring, because the room a sheet has changes with every frame of the keyboard. */
-private fun Modifier.standsAt(isExact: Boolean, height: () -> Int): Modifier = layout { measurable, constraints ->
+private fun Modifier.standsAt(
+    isExact: Boolean,
+    onMeasured: (Int) -> Unit = {},
+    height: () -> Int,
+): Modifier = layout { measurable, constraints ->
     val least = height().coerceIn(constraints.minHeight, constraints.maxHeight)
     val placeable = measurable.measure(
         constraints.copy(minHeight = least, maxHeight = if (isExact) least else constraints.maxHeight),
     )
+    onMeasured(placeable.height)
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 

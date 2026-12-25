@@ -40,7 +40,8 @@ public struct PocketIonSheetStack<Route: Hashable, Frame: View, Destination: Vie
                         .environment(\.pocketIonSheetPlace, .deeper(height, isNativeSheet: isPresented))
                 }
         }
-        .onChange(of: path.isEmpty) { _, isFirstPage in
+        // Also when it opens on a page deeper inside.
+        .onChange(of: path.isEmpty, initial: true) { _, isFirstPage in
             if !isFirstPage { height.openFully() }
         }
         .modifier(PocketIonSheetPresentation(height: height, kind: height.kind))

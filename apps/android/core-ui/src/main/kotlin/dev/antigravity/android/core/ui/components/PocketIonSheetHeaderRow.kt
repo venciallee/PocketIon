@@ -37,7 +37,7 @@ import dev.antigravity.android.core.ui.theme.wholeLines
 private const val LARGE_TEXT_FROM = 1.3f
 
 @Composable
-internal fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT_FROM
+fun isLargeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT_FROM
 
 /**
  * The first line of a sheet, with the room above it and half of the room under it. The other half is the list's, so that
@@ -136,16 +136,23 @@ private fun SheetSearchField(
                 RoundedCornerShape(PocketIonPopupSpec.fieldHeight / 2),
             )
             // The cross ends as far from the side as the glass starts.
-            .padding(start = spacing.s16, end = if (header.query.isEmpty()) spacing.s16 else spacing.s4),
+            .padding(
+                start = if (header.onBack == null) spacing.s16 else spacing.s4,
+                end = if (header.query.isEmpty()) spacing.s16 else spacing.s4,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s16),
+        horizontalArrangement = Arrangement.spacedBy(if (header.onBack == null) spacing.s16 else spacing.s4),
     ) {
-        Icon(
-            imageVector = LineGlyphs.Search,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(style.iconSizes.androidBar),
-        )
+        if (header.onBack != null) {
+            AntigravityBackButton(onClick = header.onBack, modifier = Modifier.testTag(tags.back))
+        } else {
+            Icon(
+                imageVector = LineGlyphs.Search,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(style.iconSizes.androidBar),
+            )
+        }
         BasicTextField(
             value = header.query,
             onValueChange = header.onQueryChange,

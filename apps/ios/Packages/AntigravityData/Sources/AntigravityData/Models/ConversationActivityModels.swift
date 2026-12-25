@@ -38,7 +38,7 @@ public enum ActivityTaskBadgeSlot: String, Sendable, Equatable, Hashable, CaseIt
     case amber
     case ionBlue
     case coral
-    case emerald
+    case neutral
 }
 
 /// Resolved SF Symbol and semantic accent slot for a Background Tasks list row's leading capsule badge.
@@ -70,6 +70,10 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
     public var subagentId: String?
     public var backgroundTaskId: String?
     public var canStop: Bool
+    /// `nil`: not known.
+    public var startedAt: Date?
+    /// `nil`: not known, or still running.
+    public var finishedAt: Date?
 
     public init(
         id: String,
@@ -86,7 +90,9 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         waitingApprovalTitle: String? = nil,
         subagentId: String? = nil,
         backgroundTaskId: String? = nil,
-        canStop: Bool = false
+        canStop: Bool = false,
+        startedAt: Date? = nil,
+        finishedAt: Date? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -103,6 +109,8 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         self.subagentId = subagentId
         self.backgroundTaskId = backgroundTaskId
         self.canStop = canStop
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
     }
 
     public var isWaiting: Bool {
@@ -115,20 +123,6 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
 
     public var isFinished: Bool {
         !isWaiting && !isRunning
-    }
-
-    /// Semantic capsule icon badge for this task row across waiting, running, error, and completed states.
-    public var leadBadge: ActivityTaskLeadBadge {
-        if isWaiting {
-            return ActivityTaskLeadBadge(systemName: kind.symbolName, slot: .amber)
-        }
-        if isRunning {
-            return ActivityTaskLeadBadge(systemName: kind.symbolName, slot: .ionBlue)
-        }
-        if status == .error {
-            return ActivityTaskLeadBadge(systemName: "xmark", slot: .coral)
-        }
-        return ActivityTaskLeadBadge(systemName: "checkmark", slot: .emerald)
     }
 
     public func kindDisplayTitle(for language: AppLanguage) -> String {
@@ -329,7 +323,9 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             waitingApprovalTitle: (effectiveStatus == .waiting || effectiveStatus == .blocked)
                                 ? step.requestedInteraction?.rawSummary
                                 : nil,
-                            canStop: false
+                            canStop: false,
+                            startedAt: startedAt(step),
+                            finishedAt: finishedAt(step, durationMs: cmd.durationMs)
                         )
                     )
                 }
@@ -364,7 +360,9 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             modelLabel: model.isEmpty ? nil : model,
                             waitingApprovalTitle: (waitingTitle?.isEmpty == false) ? waitingTitle : nil,
                             subagentId: sub.subagentId,
-                            canStop: isActive && supportsStopSubagent
+                            canStop: isActive && supportsStopSubagent,
+                            startedAt: startedAt(step),
+                            finishedAt: finishedAt(step)
                         )
                     )
                 }
@@ -390,7 +388,9 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             outputText: phasesText.isEmpty ? nil : phasesText,
                             durationLabel: "\(wf.completedAgents)/\(max(1, wf.totalAgents))",
                             stepIndex: step.stepIndex,
-                            canStop: false
+                            canStop: false,
+                            startedAt: startedAt(step),
+                            finishedAt: finishedAt(step)
                         )
                     )
                 }
@@ -459,6 +459,18 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
             tasks: ordered,
             swarmBoard: finalBoard
         )
+    }
+
+    /// A step without a time has 0 there.
+    private static func startedAt(_ step: CascadeStep) -> Date? {
+        step.createdAt.timeIntervalSince1970 > 1 ? step.createdAt : nil
+    }
+
+    /// The computer says when a step ended, or how long its command took.
+    private static func finishedAt(_ step: CascadeStep, durationMs: Int? = nil) -> Date? {
+        if let completedAt = step.completedAt, completedAt.timeIntervalSince1970 > 1 { return completedAt }
+        guard let startedAt = startedAt(step), let durationMs, durationMs > 0 else { return nil }
+        return startedAt.addingTimeInterval(Double(durationMs) / 1_000)
     }
 
     private static func resolveCommandStatus(stepStatus: CortexStepStatus, exitCode: Int?) -> CortexStepStatus {

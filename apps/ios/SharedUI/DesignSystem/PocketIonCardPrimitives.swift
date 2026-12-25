@@ -159,6 +159,8 @@ public struct PocketIonListRow<Trailing: View>: View {
     public var subtitleLineLimit: Int
     /// The dot of the state the second line starts with ("Needs review" is amber).
     public var subtitleDot: PocketIonAccentSlot?
+    /// A second line in pieces, each with its own colour. Takes the place of `subtitle`.
+    public var line: SheetRowLine?
     public var trailingValue: String?
     public var trailingValueStyle: PocketIonTypography.Style
     public var showsChevron: Bool
@@ -181,6 +183,7 @@ public struct PocketIonListRow<Trailing: View>: View {
         subtitleIsMonospaced: Bool = false,
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
+        line: SheetRowLine? = nil,
         trailingValue: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
@@ -200,6 +203,7 @@ public struct PocketIonListRow<Trailing: View>: View {
         self.subtitleIsMonospaced = subtitleIsMonospaced
         self.subtitleLineLimit = subtitleLineLimit
         self.subtitleDot = subtitleDot
+        self.line = line
         self.trailingValue = trailingValue
         self.trailingValueStyle = trailingValueStyle
         self.showsChevron = showsChevron
@@ -219,7 +223,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     private var hasSubtitle: Bool {
-        subtitle.map { !$0.isEmpty } ?? false
+        line != nil || !(subtitle ?? "").isEmpty
     }
 
     /// In a sheet nothing is cut off at large text sizes: the lines wrap, and what stood at the right goes below.
@@ -288,7 +292,11 @@ public struct PocketIonListRow<Trailing: View>: View {
                 .multilineTextAlignment(.leading)
                 .truncationMode(.tail)
 
-            if let subtitle, !subtitle.isEmpty {
+            if let line {
+                PocketIonRowLineText(line: line)
+                    .lineLimit(isStacked ? nil : subtitleLineLimit)
+                    .multilineTextAlignment(.leading)
+            } else if let subtitle, !subtitle.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
                     if let subtitleDot {
                         PocketIonStatusDot(slot: subtitleDot, diameter: PocketIonRowDot.diameter)
@@ -372,6 +380,57 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 }
 
+/// A second line in pieces with " · " between them. It is one text, so it is cut off at its end or wraps as a whole.
+public struct PocketIonRowLineText: View {
+    private static let quiet = PocketIonTypography.Style.footnote
+    private static let command = PocketIonTypography.Style.monoSmall
+
+    private let line: SheetRowLine
+
+    @ScaledMetric private var quietSize: CGFloat
+    @ScaledMetric private var commandSize: CGFloat
+
+    public init(line: SheetRowLine) {
+        self.line = line
+        self._quietSize = ScaledMetric(
+            wrappedValue: Self.quiet.basePointSize,
+            relativeTo: Self.quiet.relativeTextStyle
+        )
+        self._commandSize = ScaledMetric(
+            wrappedValue: Self.command.basePointSize,
+            relativeTo: Self.command.relativeTextStyle
+        )
+    }
+
+    public var body: some View {
+        Text(pieces)
+            .lineSpacing(PocketIonSpacing.s2)
+            .truncationMode(.tail)
+    }
+
+    private var pieces: AttributedString {
+        var all = AttributedString()
+        for (index, part) in line.parts.enumerated() {
+            if index > 0 { all += piece(SheetRowLine.separator, .quiet) }
+            all += piece(part.text, part.tone)
+        }
+        return all
+    }
+
+    private func piece(_ text: String, _ tone: SheetRowLine.Tone) -> AttributedString {
+        var piece = AttributedString(text)
+        piece.font = tone == .command
+            ? Self.command.font(scaledSize: commandSize)
+            : Self.quiet.font(scaledSize: quietSize)
+        piece.foregroundColor = switch tone {
+        case .quiet, .command: AntigravityTheme.inkSecondary
+        case .needsYou: PocketIonAccentSlot.amber.textColor
+        case .failed: PocketIonAccentSlot.coral.textColor
+        }
+        return piece
+    }
+}
+
 /// The dot before a second line: `7` across, on the middle of the small letters.
 private enum PocketIonRowDot {
     static let diameter: CGFloat = 7
@@ -408,6 +467,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
         subtitleIsMonospaced: Bool = false,
         subtitleLineLimit: Int = 1,
         subtitleDot: PocketIonAccentSlot? = nil,
+        line: SheetRowLine? = nil,
         trailingValue: String? = nil,
         trailingValueStyle: PocketIonTypography.Style = .subhead,
         showsChevron: Bool = false,
@@ -427,6 +487,7 @@ public extension PocketIonListRow where Trailing == EmptyView {
             subtitleIsMonospaced: subtitleIsMonospaced,
             subtitleLineLimit: subtitleLineLimit,
             subtitleDot: subtitleDot,
+            line: line,
             trailingValue: trailingValue,
             trailingValueStyle: trailingValueStyle,
             showsChevron: showsChevron,

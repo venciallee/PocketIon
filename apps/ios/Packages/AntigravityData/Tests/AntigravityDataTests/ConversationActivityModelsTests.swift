@@ -184,6 +184,8 @@ final class ConversationActivityModelsTests: XCTestCase {
             (.workflow, "arrow.triangle.branch"),
             (.background, "bolt.fill")
         ]
+        let greyCheck = ActivityTaskLeadBadge(systemName: "checkmark", slot: .neutral)
+        let cross = ActivityTaskLeadBadge(systemName: "xmark", slot: .coral)
 
         XCTAssertEqual(expectedSymbols.map(\.0), ActivityTaskKind.allCases)
 
@@ -198,8 +200,12 @@ final class ConversationActivityModelsTests: XCTestCase {
                     status: waitingStatus
                 )
                 XCTAssertEqual(
-                    waitingTask.leadBadge,
+                    waitingTask.leadBadge(isOffline: false),
                     ActivityTaskLeadBadge(systemName: expectedSymbol, slot: .amber)
+                )
+                XCTAssertEqual(
+                    waitingTask.leadBadge(isOffline: true),
+                    ActivityTaskLeadBadge(systemName: expectedSymbol, slot: .neutral)
                 )
             }
 
@@ -211,8 +217,12 @@ final class ConversationActivityModelsTests: XCTestCase {
                     status: runningStatus
                 )
                 XCTAssertEqual(
-                    runningTask.leadBadge,
+                    runningTask.leadBadge(isOffline: false),
                     ActivityTaskLeadBadge(systemName: expectedSymbol, slot: .ionBlue)
+                )
+                XCTAssertEqual(
+                    runningTask.leadBadge(isOffline: true),
+                    ActivityTaskLeadBadge(systemName: expectedSymbol, slot: .neutral)
                 )
             }
 
@@ -222,10 +232,8 @@ final class ConversationActivityModelsTests: XCTestCase {
                 title: "Done task",
                 status: .done
             )
-            XCTAssertEqual(
-                doneTask.leadBadge,
-                ActivityTaskLeadBadge(systemName: "checkmark", slot: .emerald)
-            )
+            XCTAssertEqual(doneTask.leadBadge(isOffline: false), greyCheck, "Green is for what you haven't read")
+            XCTAssertEqual(doneTask.leadBadge(isOffline: true), greyCheck)
 
             let cancelledTask = ConversationActivityTask(
                 id: "cancelled-\(kind.rawValue)",
@@ -233,10 +241,7 @@ final class ConversationActivityModelsTests: XCTestCase {
                 title: "Cancelled task",
                 status: .cancelled
             )
-            XCTAssertEqual(
-                cancelledTask.leadBadge,
-                ActivityTaskLeadBadge(systemName: "checkmark", slot: .emerald)
-            )
+            XCTAssertEqual(cancelledTask.leadBadge(isOffline: false), greyCheck)
 
             let errorTask = ConversationActivityTask(
                 id: "err-\(kind.rawValue)",
@@ -244,10 +249,17 @@ final class ConversationActivityModelsTests: XCTestCase {
                 title: "Error task",
                 status: .error
             )
-            XCTAssertEqual(
-                errorTask.leadBadge,
-                ActivityTaskLeadBadge(systemName: "xmark", slot: .coral)
+            XCTAssertEqual(errorTask.leadBadge(isOffline: false), cross)
+            XCTAssertEqual(errorTask.leadBadge(isOffline: true), cross)
+
+            let failedCommand = ConversationActivityTask(
+                id: "exit-\(kind.rawValue)",
+                kind: kind,
+                title: "Failed command",
+                status: .done,
+                exitCode: 1
             )
+            XCTAssertEqual(failedCommand.leadBadge(isOffline: false), cross, "The exit code tells, not the step")
         }
     }
 }

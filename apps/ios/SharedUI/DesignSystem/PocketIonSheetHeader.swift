@@ -33,17 +33,7 @@ struct PocketIonSheetTitleHeader: View {
             titles
 
             if let action {
-                PocketIonSheetNestedPillButton(
-                    action.title,
-                    foregroundColor: action.isEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted,
-                    textStyle: .calloutSemibold,
-                    maxPointSize: headerButtonMaxPointSize,
-                    height: PocketIonPopupSpec.headerHeight,
-                    accessibilityIdentifier: identifiers.action,
-                    action: action.run
-                )
-                .disabled(!action.isEnabled)
-                .accessibilityShowsLargeContentViewer()
+                PocketIonSheetActionButton(action: action, identifier: identifiers.action)
             }
         }
         .frame(minHeight: PocketIonPopupSpec.headerHeight)
@@ -72,6 +62,41 @@ struct PocketIonSheetTitleHeader: View {
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(1)
             }
+        }
+    }
+}
+
+private struct PocketIonSheetActionButton: View {
+    let action: PocketIonSheetAction
+    let identifier: String
+
+    var body: some View {
+        if let systemImage = action.systemImage {
+            let isWorking = action.isWorking()
+            PocketIonSheetNestedIconButton(
+                systemImage: systemImage,
+                diameter: PocketIonPopupSpec.headerHeight,
+                iconSize: HeaderGlyph.close,
+                iconWeight: HeaderGlyph.weight,
+                isLoading: isWorking,
+                accessibilityLabel: action.title,
+                accessibilityIdentifier: identifier,
+                action: action.run
+            )
+            .disabled(isWorking)
+            .accessibilityShowsLargeContentViewer()
+        } else {
+            PocketIonSheetNestedPillButton(
+                action.title,
+                foregroundColor: action.isEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted,
+                textStyle: .calloutSemibold,
+                maxPointSize: headerButtonMaxPointSize,
+                height: PocketIonPopupSpec.headerHeight,
+                accessibilityIdentifier: identifier,
+                action: action.run
+            )
+            .disabled(!action.isEnabled)
+            .accessibilityShowsLargeContentViewer()
         }
     }
 }
