@@ -161,6 +161,14 @@ public enum DebugSceneFactory {
         return nil
     }
 
+    /// `--ui-language en|zh-Hans`: the app has its own language setting, so `-AppleLanguages` alone doesn't change a scene.
+    public static func launchLanguageOverride(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> AppLanguage? {
+        guard let flag = arguments.firstIndex(of: "--ui-language"), flag + 1 < arguments.count else { return nil }
+        return AppLanguage.fromTag(arguments[flag + 1])
+    }
+
     /// Resolves optional `?appearance=light|dark|system` query item on `antigravity://verify/<case>` deep links.
     public static func resolveDeepLinkAppearance(_ url: URL) -> AppAppearanceMode? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),

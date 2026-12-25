@@ -77,6 +77,9 @@ public struct AntigravityApp: App {
         if let appearanceOverride {
             initialStore.appearancePreferences.appearanceMode = appearanceOverride
         }
+        if launchCase != nil || showcaseCase != nil, let language = DebugSceneFactory.launchLanguageOverride() {
+            initialStore.appearancePreferences.language = language
+        }
         self._store = State(initialValue: initialStore)
         self._activeVerifyCase = State(initialValue: launchCase)
         self._activeShowcaseCase = State(initialValue: showcaseCase)
