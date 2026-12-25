@@ -104,9 +104,29 @@ TOKENS: dict[str, dict[str, tuple[str, ...]]] = {
         "Loading": ("SHOW_DELAY_MS", "MIN_VISIBLE_MS"),
         **{where: ("REDUCED_MOTION_FADE_MS",) for where in _FADES},
     },
+    "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/theme/AntigravityTheme.kt": {
+        "AntigravityExtendedColors": ("composerUserBubble", "surfaceBubble", "surfaceWell")
+        + tuple(f"slot{n}{t}" for n in ("IonBlue", "Amber", "Emerald", "Coral") for t in ("", "Text")),
+        "AntigravityDesignTokens": ("canvasObsidian", "surfaceCard", "surfacePill", "surfaceCodeBlock", "inkReading", "inkLabel", "inkSecondary", "inkMuted")
+        + ("MIN_TOUCH_TARGET_DP", "CardCornerRadius", "SheetCornerRadius"),
+    },
+    "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/theme/AntigravityDesignProfile.kt": {
+        "AntigravityDesignProfile": ("cardCornerRadius", "sheetCornerRadius"),
+    },
+    "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/ChatSyncTransitionPolicy.swift": {
+        "ChatFloatingPillHysteresisPolicy": ("showDelaySeconds", "minVisibleSeconds"),
+    },
+    "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/chat/ChatSyncTransitionPolicy.kt": {
+        "ChatFloatingPillHysteresisPolicy": ("SHOW_DELAY_MS", "MIN_VISIBLE_MS"),
+    },
 }
 # Under Reduce Motion everything takes the same fade: a length typed right after the question is a second one. 0 and 1 ms are no fade.
 OTHER_FADE_RE = re.compile(r"\breduced?Motion\b\)?\s*(?:\?|->|\{)?\s*(?:return\s+)?(?:\.?\w+\(\s*)?(?:\w+\s*[:=]\s*)?(\d+(?:\.\d+)?)")
+# On a page the same, where the length stands in an animation; `!reduceMotion ? …` is the other case.
+PAGE_FADE_RE = re.compile(
+    r"(?<!!)\breduced?Motion\b\)?\s*(?:\?|->|\{)?\s*(?:\w+\(\s*(?:\w+\s*[:=]\s*)?){0,2}(?:\.(?:ease\w+|linear|spring)|\btween)\(\s*(?:\w+\s*[:=]\s*)?" + NUM
+    + r"|\bduration(?:Millis)?\s*[:=]\s*(?:if\s*\(\s*)?(?:\w+\.)?reduced?Motion\b\)?\s*\??\s*" + NUM
+)
 
 
 def _ios_text(size: float, weight: str | None) -> str:
@@ -328,20 +348,39 @@ def check_parts(rel: str, text: str) -> list[Finding]:
     return out
 
 
+def _place(code: str, where: str) -> str:
+    """The enum, object or class of that name up to its last bracket; what comes after it in the file is another place."""
+    start = re.search(r"\b(?:enum|class|object)\s+" + where + r"\b", code)
+    if not start:
+        return ""
+    depth, i = 0, start.end()
+    while i < len(code):
+        if code[i] in "({":
+            depth += 1
+        elif code[i] in ")}":
+            depth -= 1
+            if depth <= 0 and not re.match(r"\s*(?::[^\n{}()]*)?\{", code[i + 1:]):     # `class A(…) {` goes on
+                return code[start.start():i + 1]
+        i += 1
+    return code[start.start():]
+
+
 def _from_data(body: str, name: str) -> tuple[bool, str]:
-    """Does this name take its value from the data, itself or through another name of the same place? And what it says."""
+    """Does this name take its value from the data, everywhere it gets one in this place, itself or through another name? And what it says if not."""
     seen: set[str] = set()
     said = "missing"
     while name not in seen:
         seen.add(name)
-        m = re.search(r"\b(?:let|val)\s+" + name + r"\b[^=\n]*=\s*([^\n]+)", body)
-        if not m:
+        # `val name: Dp = …`, and `name = …` handed to a constructor: once per theme or version of Android
+        values = re.findall(r"(?:\b(?:let|val)\s+|(?m:^)[ \t]*)" + name + r"\b[^=\n]*=(?!=)\s*([^\n]+)", body)
+        if not values:
             return False, said
-        said = m.group(1).rstrip(" ,") if said == "missing" else said
-        if re.search(r"\b(?:PocketIonSpec|UeSpec)\.", m.group(1)):
-            return True, said
-        other = re.match(r"([A-Za-z_]\w*)\s*,?\s*(?://.*)?$", m.group(1))
-        if not other:
+        typed = [v for v in values if not all(re.search(r"\b(?:PocketIonSpec|UeSpec)\.", one) for one in re.split(r"\belse\b", v))]
+        if not typed:
+            return True, values[0].rstrip(" ,")
+        said = typed[0].rstrip(" ,") if said == "missing" else said
+        other = re.match(r"([A-Za-z_]\w*)\s*,?\s*$", typed[0])
+        if not other or len(typed) > 1:
             return False, said
         name = other.group(1)
     return False, said
@@ -350,23 +389,32 @@ def _from_data(body: str, name: str) -> tuple[bool, str]:
 def check_tokens(rel: str, text: str, places: dict[str, tuple[str, ...]]) -> list[Finding]:
     out: list[Finding] = []
     rule = "ios-token" if rel.endswith(".swift") else "android-token"
+    code = "\n".join(_code(line) for line in text.splitlines())
     for where, names in places.items():
-        start = re.search(r"\b(?:enum|class|object)\s+" + where + r"\b", text)
-        body = text[start.start():] if start else ""
+        body = _place(code, where)
         for name in names:
             ok, said = _from_data(body, name)
             if not ok:
                 out.append(Finding(rule, rel, 0, f"{where}.{name} = {said}", "its value in specs/ue/ue-spec.json, through PocketIonSpec or UeSpec"))
-    if "/motion/" in rel or rel.endswith("Motion.swift"):
-        code = "\n".join(_code(line) for line in text.splitlines())
-        for m in OTHER_FADE_RE.finditer(code):
-            if float(m.group(1)) not in (0, 1):
-                out.append(Finding(rule, rel, code.count("\n", 0, m.start(1)) + 1, f"a fade of {m.group(1)} under Reduce Motion", "motion.base.fade, the one fade there is"))
     return out
 
 
+def check_fades(rel: str, text: str) -> list[Finding]:
+    rule = "ios-token" if rel.endswith(".swift") else "android-token"
+    code = "\n".join(_code(line) for line in text.splitlines())
+    rx = OTHER_FADE_RE if "/motion/" in rel or rel.endswith("AntigravityMotion.swift") else PAGE_FADE_RE
+    lengths = [(m.start(), next(g for g in m.groups() if g)) for m in rx.finditer(code)]
+    return [Finding(rule, rel, code.count("\n", 0, at) + 1, f"a fade of {length} under Reduce Motion", "motion.base.fade, the one fade there is")
+            for at, length in lengths if float(length) not in (0, 1)]
+
+
 def scan_tokens(root: Path) -> list[Finding]:
-    return [f for rel, places in TOKENS.items() for f in check_tokens(rel, (root / rel).read_text(encoding="utf-8"), places)]
+    out = [f for rel, places in TOKENS.items() for f in check_tokens(rel, (root / rel).read_text(encoding="utf-8"), places)]
+    for roots, ext in ((IOS_ROOTS, ".swift"), (ANDROID_ROOTS, ".kt")):
+        for base in roots:
+            for path in sorted((root / base).rglob("*" + ext)):
+                out.extend(check_fades(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8")))
+    return out
 
 
 def scan(root: Path) -> list[Finding]:
@@ -481,8 +529,12 @@ def self_test() -> int:
         reduceMotion ? .easeOut(duration: Spec.fade) : .easeOut(duration: 0.18)
         .easeOut(duration: reduceMotion ? Spec.reduceMotionFade : 0.18)
     '''
-    got = [f.value for f in check_tokens("Motion.swift", tokens, {"Radii": ("card", "group", "sheet", "gone"), "Button": ("height",)})]
-    assert got == ["Radii.sheet = 44", "Radii.gone = missing", "a fade of 0.15 under Reduce Motion", "a fade of 0.12 under Reduce Motion"], got
+    got = [f.value for f in check_tokens("x.swift", tokens, {"Radii": ("card", "group", "sheet", "gone", "height"), "Button": ("height",)})]
+    assert got == ["Radii.sheet = 44", "Radii.gone = missing", "Radii.height = missing"], got
+    fades = ["a fade of 0.15 under Reduce Motion", "a fade of 0.12 under Reduce Motion"]
+    for file in ("AntigravityMotion.swift", "Page.swift"):
+        got = [f.value for f in check_fades(file, tokens)]
+        assert got == fades, (file, got)
     tokens = '''
         data class Radii(val card: Dp = UeSpec.Corner.BOX.dp, val sheet: Dp = 28.dp)
         reducedMotion -> tween(REDUCED_MOTION_FADE_MS)
@@ -490,8 +542,53 @@ def self_test() -> int:
         if (reducedMotion) tween(0) else tween(120)
         tween(durationMillis = if (reducedMotion) 100 else 300)
     '''
-    got = [f.value for f in check_tokens("ui/motion/x.kt", tokens.replace(", val", ",\n val"), {"Radii": ("card", "sheet")})]
-    assert got == ["Radii.sheet = 28.dp)", "a fade of 150 under Reduce Motion", "a fade of 100 under Reduce Motion"], got
+    got = [f.value for f in check_tokens("x.kt", tokens.replace(", val", ",\n val"), {"Radii": ("card", "sheet")})]
+    assert got == ["Radii.sheet = 28.dp)"], got
+    for file in ("ui/motion/x.kt", "ui/chat/x.kt"):
+        got = [f.value for f in check_fades(file, tokens)]
+        assert got == ["a fade of 150 under Reduce Motion", "a fade of 100 under Reduce Motion"], (file, got)
+    page = '''
+        enter = if (reducedMotion) {
+            fadeIn(animationSpec = tween(durationMillis = 120))
+        } else { fadeIn(tween(90)) }
+        withAnimation(isOpen && !reduceMotion ? .easeInOut(duration: 0.25) : nil)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isOpen)
+        scale = if (reducedMotion) 0.5f else 1f
+    '''
+    got = [f.value for f in check_fades("ui/chat/x.kt", page)]
+    assert got == ["a fade of 120 under Reduce Motion"], got
+    theme = '''
+        data class Colors(
+            val isDark: Boolean,
+            val canvas: Color,
+            val slot: Color = if (isDark) Color(UeSpec.Palette.AMBER_DARK) else Color(UeSpec.Palette.AMBER_LIGHT),
+            val well: Color = if (isDark) Color(UeSpec.Palette.WELL_DARK) else Color(0xFFEEF0F3),
+        ) {
+            val card = Color(UeSpec.Palette.CARD_DARK)
+        }
+        object Themes {
+            val Dark = Colors(
+                canvas = Color(UeSpec.Palette.CANVAS_DARK),
+                ink = Color(UeSpec.Palette.INK_DARK),
+            )
+            val Light = Colors(
+                canvas = Color(UeSpec.Palette.CANVAS_LIGHT),
+                ink = Color(0xFF0C0D10),
+            )
+        }
+        data class Profile(val corner: Dp = UeSpec.Corner.BOX.dp) {
+            fun of(sdk: Int) = when {
+                sdk >= 36 -> Profile(
+                    corner = UeSpec.Corner.BOX.dp,
+                )
+                else -> Profile(
+                    corner = 18.dp,
+                )
+            }
+        }
+    '''
+    got = [f.value for f in check_tokens("x.kt", theme, {"Colors": ("slot", "well", "card"), "Themes": ("canvas", "ink", "slot"), "Profile": ("corner",)})]
+    assert got == ["Colors.well = if (isDark) Color(UeSpec.Palette.WELL_DARK) else Color(0xFFEEF0F3)", "Themes.ink = Color(0xFF0C0D10)", "Themes.slot = missing", "Profile.corner = 18.dp"], got
     print("verify_ui_standard self-test passed")
     return 0
 

@@ -22,6 +22,18 @@ extension AntigravityInteractiveUITests {
         XCTAssertEqual(agent.minY - notifications.maxY, try XCTUnwrap(distance["section"]), accuracy: 1.5, "Between two sections")
     }
 
+    func testSettingsSubpagesKeepTheGapBetweenSections() throws {
+        let section = try XCTUnwrap(try iPhoneSizes("distance")["section"])
+        let app = launchSettings(textSize: "UICTContentSizeCategoryL")
+
+        app.buttons["row-settings-notifications"].tap()
+        let alerts = app.otherElements["card-notifications-preferences"]
+        XCTAssertTrue(alerts.waitForExistence(timeout: 6), "Notifications must open")
+        attachScreenshot(named: "Settings_Notifications")
+        let title = app.staticTexts["Live progress"].firstMatch.frame
+        XCTAssertEqual(title.minY - alerts.frame.maxY, section, accuracy: 1.5, "Between the alerts and Live progress")
+    }
+
     func testSettingsRowsGrowWithLargeText() throws {
         let row = try iPhoneSizes("row")
         let app = launchSettings(textSize: "UICTContentSizeCategoryAccessibilityXL")

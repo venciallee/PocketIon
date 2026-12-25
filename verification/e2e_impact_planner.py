@@ -69,6 +69,7 @@ ALL_XCUITESTS: list[str] = [
     "testCodeInSentencesStaysInsideTheMargins",
     # AntigravityDesignSizeUITests.swift, another one
     "testSettingsRowsAndSectionsFollowTheData",
+    "testSettingsSubpagesKeepTheGapBetweenSections",
     "testSettingsRowsGrowWithLargeText",
 ]
 
