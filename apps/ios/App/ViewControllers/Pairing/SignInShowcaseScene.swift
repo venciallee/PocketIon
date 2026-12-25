@@ -20,8 +20,8 @@ struct SignInShowcaseScene: View {
         SignInPageFrame(
             stage: stage,
             address: "accounts.google.com",
-            progress: stage == .signedIn ? 0.7 : 0.35,
-            // Also where the line must not show, although something still loads.
+            progress: stage == .signedIn || stage == .signedInContinue ? 0.7 : 0.35,
+            // Also when Google can't be reached, where the line must not show although something still loads.
             isLoading: stage != .page,
             computer: "MacBook Pro",
             failureCode: stage == .unreachable ? "-1001" : nil,

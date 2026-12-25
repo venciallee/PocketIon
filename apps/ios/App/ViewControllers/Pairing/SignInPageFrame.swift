@@ -50,14 +50,14 @@ struct SignInPageFrame<Web: View>: View {
             .ignoresSafeArea(edges: .bottom)
         }
         .background { AntigravityTheme.surfaceSheet.ignoresSafeArea() }
-        .onChange(of: SignInCover.spokenWords(stage, computer: computer, lang), initial: true) { _, words in
+        .onChange(of: CloudRelaySignInWords.announcement(stage, computer: computer, lang), initial: true) { _, words in
             guard let words else { return }
             AccessibilityNotification.Announcement(words).post()
         }
     }
 
     private var showsProgress: Bool {
-        isLoading && stage != .unreachable && stage != .signedInContinue
+        isLoading && stage != .unreachable
     }
 }
 
@@ -83,6 +83,7 @@ private extension Animation {
 
 private struct SignInHeader: View {
     @Environment(\.appLanguage) private var lang
+    @ScaledMetric(relativeTo: .footnote) private var lock = PocketIonSpec.SignIn.lock
 
     let address: String
     let actions: SignInPageActions
@@ -117,8 +118,7 @@ private struct SignInHeader: View {
 
             HStack(spacing: PocketIonSpacing.s4) {
                 Image(systemName: "lock.fill")
-                    // ui-standard-allow: ios-icon-size a sign beside small print, no icon
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: lock, weight: .semibold))
                     .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                 Text(address)
                     .pocketIonFont(.footnote)
@@ -201,19 +201,6 @@ struct SignInCover: View {
     let failureCode: String?
     let actions: SignInPageActions
 
-    /// What VoiceOver says for the words of `stage`, `nil` when there is no cover.
-    static func spokenWords(
-        _ stage: CloudRelaySignInPage.Stage,
-        computer: String?,
-        _ language: AppLanguage
-    ) -> String? {
-        let words = [
-            CloudRelaySignInWords.headline(stage, language),
-            CloudRelaySignInWords.line(stage, computer: computer, language),
-        ].compactMap { $0 }
-        return words.isEmpty ? nil : words.joined(separator: language.t(", ", "，"))
-    }
-
     var body: some View {
         GeometryReader { space in
             ScrollView {
@@ -259,10 +246,12 @@ struct SignInCover: View {
     private var sign: some View {
         ZStack {
             if stage == .unreachable {
+                // 40 is the box of the sign. Its drawing leaves 1.5 of 24 free on each side.
                 Image(systemName: "exclamationmark.triangle.fill")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: PocketIonSpec.SignIn.warning)
+                    .padding(PocketIonSpec.SignIn.warning * 1.5 / 24)
+                    .frame(width: PocketIonSpec.SignIn.warning, height: PocketIonSpec.SignIn.warning)
                     .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                     .transition(.opacity)
             } else {
@@ -297,7 +286,7 @@ struct SignInCover: View {
         }
         .animation(.signInCover, value: stage)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.spokenWords(stage, computer: computer, lang) ?? "")
+        .accessibilityLabel(CloudRelaySignInWords.spoken(stage, computer: computer, lang) ?? "")
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier("signin-words")
     }

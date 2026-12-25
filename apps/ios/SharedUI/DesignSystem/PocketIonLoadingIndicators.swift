@@ -128,13 +128,11 @@ public struct PocketIonRingSpinner: View {
 public struct UsualRingUnderStillMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let size: CGFloat = 26
-
     public init() {}
 
     public var body: some View {
         if reduceMotion {
-            PocketIonRingSpinner(size: Self.size)
+            PocketIonRingSpinner(size: PocketIonSpec.SignIn.ring)
         }
     }
 }

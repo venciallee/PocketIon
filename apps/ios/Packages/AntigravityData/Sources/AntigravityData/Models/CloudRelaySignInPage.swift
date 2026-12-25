@@ -56,7 +56,7 @@ public struct CloudRelaySignInPage: Equatable, Sendable {
     public private(set) var startHost: String
     /// The host of the page that is there, `nil` until the first one.
     public private(set) var pageHost: String?
-    /// The host a load is on its way to.
+    /// The host a load is on its way to, or was when it failed.
     public private(set) var nextHost: String?
     public private(set) var failure: Failure?
     /// Since when the cover says it is opening.
@@ -151,6 +151,7 @@ public struct CloudRelaySignInPage: Equatable, Sendable {
             next.loadedSince = loadedSince ?? now
 
         case .stopped:
+            guard failure == nil else { return self }
             next.nextHost = nil
 
         case .cookies(let areThere):
@@ -164,7 +165,6 @@ public struct CloudRelaySignInPage: Equatable, Sendable {
         case .failed(let code):
             let code = code?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             next.failure = Failure(code: code.isEmpty ? nil : code)
-            next.nextHost = nil
 
         case .retry:
             next = fromTheBeginning(now)
@@ -257,6 +257,29 @@ public enum CloudRelaySignInWords {
     /// At the bottom of the cover when Google can't be reached.
     public static func code(_ code: String, _ language: AppLanguage) -> String {
         language.t("Code \(code)", "错误码 \(code)")
+    }
+
+    /// What VoiceOver reads for the words on the cover, `nil` when there is no cover.
+    public static func spoken(
+        _ stage: CloudRelaySignInPage.Stage,
+        computer: String?,
+        _ language: AppLanguage
+    ) -> String? {
+        joined([headline(stage, language), line(stage, computer: computer, language)], language)
+    }
+
+    /// What VoiceOver says by itself when `stage` begins: the words, and the button that came with it.
+    public static func announcement(
+        _ stage: CloudRelaySignInPage.Stage,
+        computer: String?,
+        _ language: AppLanguage
+    ) -> String? {
+        joined([spoken(stage, computer: computer, language), button(stage, language)], language)
+    }
+
+    private static func joined(_ parts: [String?], _ language: AppLanguage) -> String? {
+        let words = parts.compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: language.t(", ", "，"))
     }
 
     /// "Connecting to MacBook Pro", or to your computer when `computer` is no name.

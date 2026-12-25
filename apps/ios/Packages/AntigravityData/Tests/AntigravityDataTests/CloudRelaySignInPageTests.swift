@@ -167,6 +167,20 @@ struct CloudRelaySignInPageTests {
         #expect(leaving.on(.committed("Login.Example.com"), now: 9.1).address == company)
     }
 
+    @Test func theAddressStaysWhenItCantBeReached() {
+        let failed = after([(0.1, .started(relay)), (0.2, .started(google)), (15, .failed(code: "-1001"))])
+        #expect(failed.address == google)
+        // The load that was given up says so a moment later.
+        #expect(failed.on(.stopped, now: 15.1).address == google)
+        #expect(failed.on(.stopped, now: 15.1).stage(15.1) == .unreachable)
+        // Retry begins with the first address, a load by itself with its own.
+        #expect(failed.on(.retry, now: 20).address == relay)
+        #expect(failed.on(.retry, now: 20).on(.started(google), now: 20.1).address == google)
+        #expect(failed.on(.started(google), now: 20).address == google)
+        // With a page there its address stays, whatever failed.
+        #expect(after(onGoogle + [(9, .started(relay)), (24, .failed(code: "-1001"))]).address == google)
+    }
+
     @Test func everythingButThePageHasACover() {
         #expect(Stage.allCases.filter { !$0.hasCover } == [.page])
     }
@@ -193,6 +207,21 @@ struct CloudRelaySignInPageTests {
             #expect(Words.line(stage, computer: nil, .english) != nil)
             #expect(Words.line(stage, computer: nil, .zhHans) != nil)
         }
+    }
+
+    @Test func voiceOverSaysTheWordsAndTheButtonThatCame() {
+        typealias Words = CloudRelaySignInWords
+        #expect(Words.spoken(.signedInContinue, computer: "MacBook Pro", .english) == "Signed in, Connecting to MacBook Pro")
+        #expect(Words.announcement(.signedIn, computer: "MacBook Pro", .english) == "Signed in, Connecting to MacBook Pro")
+        // The words stay, so the button is what is new.
+        #expect(
+            Words.announcement(.signedInContinue, computer: "MacBook Pro", .english)
+                == "Signed in, Connecting to MacBook Pro, Continue"
+        )
+        #expect(Words.announcement(.signedInContinue, computer: nil, .zhHans) == "已登录，正在连接你的电脑，继续")
+        #expect(Words.announcement(.returning, computer: nil, .english) == "Connecting to your computer")
+        #expect(Words.announcement(.page, computer: "MacBook Pro", .english) == nil)
+        #expect(Words.spoken(.page, computer: "MacBook Pro", .english) == nil)
     }
 
     @Test func theComputerHasItsNameOrIsYours() {
