@@ -1,11 +1,28 @@
 import SwiftUI
 import AntigravityData
 
-/// Where a name starts: where the words it belongs to start.
-enum SidebarNameStart {
-    static let section: CGFloat = PocketIonSpec.Distance.edge
-    /// `16 + 34 + 12`: badges and icons start at 16, the names of pages and projects here.
-    static let project: CGFloat = PocketIonSpec.Distance.edge + PocketIonSpec.Row.slot + PocketIonSpec.Distance.iconGap
+/// A title and what is folded into it. With large text the signals have a line of their own, so that the title keeps its words.
+struct SidebarTitleLine<Title: View>: View {
+    let isLargeText: Bool
+    let signals: SidebarSignalsView?
+    @ViewBuilder let title: Title
+
+    var body: some View {
+        if isLargeText {
+            VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
+                title
+                if let signals {
+                    signals.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        } else {
+            HStack(spacing: PocketIonSpacing.s4) {
+                title
+                Spacer(minLength: PocketIonSpacing.s6)
+                signals
+            }
+        }
+    }
 }
 
 /// What a line hides: amber needs you, coral failed, a still ring for running, green unread.
@@ -97,24 +114,44 @@ struct SidebarPinnedMoreRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(SidebarPinnedRows.moreVoice(hiddenCount: hiddenCount, counts: counts, language))
-        .accessibilityHint(language.t("Shows them all", "全部显示"))
+        .accessibilityHint(PocketIonWords.showAll(language))
         .accessibilityIdentifier("sidebar-pinned-more")
     }
 }
 
-/// Points right when closed and down when open, everywhere in the drawer.
+extension View {
+    /// The ring is drawn on the line of its box, half of the stroke outside. In the sidebar it ends where the rest does.
+    func sidebarRingEndsOnTheEdge(size: CGFloat) -> some View {
+        padding(.trailing, AntigravityRunningArcIndicatorView.lineWidth(size: size) / 2)
+    }
+}
+
+/// `+` of a project and of Recents.
+struct SidebarAddGlyph: View {
+    /// The symbol is narrower than its box.
+    private static let sideBearing: CGFloat = 2
+
+    var body: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .padding(.trailing, -Self.sideBearing)
+    }
+}
+
+/// Points right when closed and down when open, everywhere in the drawer. It turns with the list, see `disclose`.
 struct SidebarDisclosureChevron: View {
     let isCollapsed: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Pointing right it is narrower than its box, pointing down it fills it.
+    private static let sideBearing: CGFloat = 1.5
 
     var body: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCollapsed)
-            // As wide as it is when it points down, so that it ends on the edge then too.
             .frame(width: PocketIonSpacing.s12, height: PocketIonSpacing.s12)
+            .offset(x: isCollapsed ? Self.sideBearing : 0)
     }
 }
 

@@ -223,6 +223,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case globalSearch = "UE01C_GLOBAL_SEARCH"
     case sidebarPinned = "UE01E_SIDEBAR_PINNED"
     case sidebarOffline = "UE01F_SIDEBAR_OFFLINE"
+    case sidebarFolded = "UE01G_SIDEBAR_FOLDED"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
@@ -248,6 +249,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sidebarPinned
         case "ue01f", "sidebar-offline":
             return .sidebarOffline
+        case "ue01g", "sidebar-folded":
+            return .sidebarFolded
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
         case "ue09b", "model-usage", "usage":

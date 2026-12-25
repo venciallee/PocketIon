@@ -448,7 +448,7 @@ public struct AntigravityRootContainerView: View {
         Group {
             if isExpandedWorkbench {
                 NavigationSplitView(columnVisibility: $splitColumnVisibility) {
-                    sidebarPanelView(isDocked: true)
+                    sidebarPanelView(isDocked: true, isVisible: splitColumnVisibility != .detailOnly)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 276)
                         .toolbar(.hidden, for: .navigationBar)
                 } detail: {
@@ -1583,7 +1583,7 @@ public struct AntigravityRootContainerView: View {
             AntigravityWelcomeView(store: store, initialShowConnectSheet: true)
         case .globalSearch:
             AgentsHomeViewController(store: store, initialShowGlobalSearch: true)
-        case .sidebarPinned, .sidebarOffline:
+        case .sidebarPinned, .sidebarOffline, .sidebarFolded:
             AgentsSidebarDrawerView(store: store, showWelcomeBackdrop: true)
         case .conversationOverview:
             ConversationOverviewSheetView(store: store)

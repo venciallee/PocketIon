@@ -5,7 +5,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -32,7 +35,6 @@ import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.SidebarPinnedRows
@@ -46,18 +48,52 @@ import java.util.TimeZone
 
 /** Where a name starts, from the drawer's edge: where the words it belongs to start. */
 internal object DrawerNameStart {
-    /** Under Pinned, Recents and Conversations. */
-    val Section = 28.dp
+    /** Pinned, Recents and Conversations, and the names under them. */
+    val Section = UeSpec.NameStart.SECTION.dp
 
-    /** Under a project: `28 + 24 + 12`. */
-    val Project = 64.dp
+    /** A project, and the names under it. */
+    val Project = UeSpec.NameStart.PROJECT.dp
 }
 
-/** Android has no "accessibility sizes": from here on a name gets a second line. */
-private const val LARGE_TEXT_SCALE = 1.5f
+/** Android has no "accessibility sizes", the standard says from where on text is large. */
+@Composable
+internal fun isDrawerTextLarge(): Boolean = LocalDensity.current.fontScale * PERCENT >= UeSpec.Limit.LARGE_TEXT
+
+private const val PERCENT = 100
 
 @Composable
-internal fun drawerNameMaxLines(): Int = if (LocalDensity.current.fontScale >= LARGE_TEXT_SCALE) 2 else 1
+internal fun drawerNameMaxLines(): Int = if (isDrawerTextLarge()) 2 else 1
+
+/**
+ * A title and what is folded into it. With large text [count] and [signals] have a line of their own, so that the
+ * title keeps its words; the signals still end on the right.
+ */
+@Composable
+internal fun DrawerTitleLine(
+    signals: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    count: @Composable () -> Unit = {},
+    title: @Composable RowScope.() -> Unit,
+) {
+    if (isDrawerTextLarge()) {
+        Column(modifier = modifier) {
+            Row(verticalAlignment = Alignment.CenterVertically, content = title)
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                count()
+                Spacer(modifier = Modifier.weight(1f))
+                signals()
+            }
+        }
+    } else {
+        Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                title()
+                count()
+            }
+            signals()
+        }
+    }
+}
 
 /** The clock of the list, a new one each minute at most. Made-up data has its own, so that "1h" is the same on every picture. */
 @Composable
@@ -157,7 +193,7 @@ internal fun DrawerPinnedMoreRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = tr("Show them all", "全部显示"), role = Role.Button, onClick = onClick)
+            .clickable(onClickLabel = UeWords.showAll(language), role = Role.Button, onClick = onClick)
             .testTag("sidebar-pinned-more")
             .heightIn(min = UeSpec.Row.CONVERSATION.dp)
             .padding(start = DrawerNameStart.Section, end = chevronEnd)

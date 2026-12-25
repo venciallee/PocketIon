@@ -33,6 +33,13 @@ public enum PocketIonSpec {
         public static let conversation: CGFloat = 44
     }
 
+    public enum NameStart {
+        /// A name in the sidebar, under a section title
+        public static let section: CGFloat = 16
+        /// A project in the sidebar, and a name under it
+        public static let project: CGFloat = 62
+    }
+
     public enum Corner {
         /// A box
         public static let box: CGFloat = 22
@@ -95,10 +102,12 @@ public enum PocketIonSpec {
     /// The only distances there are.
     public static let steps: [CGFloat] = [2, 4, 6, 8, 12, 16, 20, 24, 32]
 
-    /// How many a list shows before the rest
+    /// From here on a list or a row looks different
     public enum Limit {
         /// Pinned conversations in the sidebar, then “9 more”. One more than this shows all
         public static let pinned: Int = 5
+        /// Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes
+        public static let largeText: Int = 150
     }
 
     /// 0xRRGGBB
@@ -460,6 +469,8 @@ public enum PocketIonWords {
     public static func delayed(_ language: AppLanguage) -> String { language.t("Delayed", "同步延迟") }
     /// It was there a moment ago, the app tries again. Not: Connecting again
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
+    /// What a tap on “9 more” does, read aloud. Not: Expand, Load more
+    public static func showAll(_ language: AppLanguage) -> String { language.t("Show them all", "全部显示") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }

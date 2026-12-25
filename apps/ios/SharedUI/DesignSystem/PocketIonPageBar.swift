@@ -126,18 +126,21 @@ public struct PocketIonHostLabel: View {
     private let name: String
     private let slot: PocketIonAccentSlot
     private let isMenu: Bool
+    private let maxPointSize: CGFloat?
 
-    public init(_ name: String, slot: PocketIonAccentSlot = .emerald, isMenu: Bool = false) {
+    /// `maxPointSize`: nil where the row it stands in grows with the text.
+    public init(_ name: String, slot: PocketIonAccentSlot = .emerald, isMenu: Bool = false, maxPointSize: CGFloat? = 16) {
         self.name = name
         self.slot = slot
         self.isMenu = isMenu
+        self.maxPointSize = maxPointSize
     }
 
     public var body: some View {
         HStack(spacing: PocketIonSpacing.s6) {
             PocketIonStatusDot(slot: slot, diameter: 7)
             Text(name)
-                .pocketIonFont(.footnote, maxPointSize: 16)
+                .pocketIonFont(.footnote, maxPointSize: maxPointSize)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)

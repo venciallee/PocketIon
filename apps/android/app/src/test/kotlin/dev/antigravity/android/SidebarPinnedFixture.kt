@@ -31,6 +31,7 @@ internal object SidebarPinnedFixture {
     private val others = listOf(
         row("rate-limiter", "Rate limiter for transfers", 60_000L, CortexStepStatus.IN_PROGRESS),
         row("flaky-settlement", "Fix the flaky settlement test", 600_000L, isUnread = true),
+        row("statement-import", "Import of bank statements", 1_800_000L, CortexStepStatus.ERROR, isUnread = true),
         row("upgrade-go", "Upgrade to Go 1.25", HOUR),
         row("webhook-docs", "Webhook signatures and docs", HOUR + 60_000L),
         row("shell-setup", "Shell setup on a new computer", 3 * HOUR, project = null),
@@ -51,6 +52,16 @@ internal object SidebarPinnedFixture {
             projects = EsddVerificationFixtures.projects,
             // The rows carry their age until here.
             summaries = (pinnedRows(pinnedCount) + others).map { it.copy(updatedAtEpochMs = nowMs - it.updatedAtEpochMs) },
+        )
+    }
+
+    /** Another name on the made-up project, its conversations stay. */
+    fun renameProject(coordinator: AntigravityCoreCoordinator, id: String, name: String) {
+        val state = coordinator.conversationSyncStore.state.value
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = EsddVerificationFixtures.workspaces,
+            projects = EsddVerificationFixtures.projects.map { if (it.id == id) it.copy(name = name) else it },
+            summaries = state.summaries,
         )
     }
 

@@ -58,9 +58,74 @@ final class AntigravitySidebarUITests: XCTestCase {
 
         app.swipeUp()
         XCTAssertTrue(text("Shell setup on a new computer", app).waitForExistence(timeout: 4))
-        // Without a number next to it the word is the whole button, not a text of its own.
-        XCTAssertEqual(app.buttons["Recents"].firstMatch.frame.minX, edge, accuracy: 0.5)
+        XCTAssertEqual(app.staticTexts["sidebar-recents-title"].firstMatch.frame.minX, edge, accuracy: 0.5)
         XCTAssertEqual(text("Shell setup on a new computer", app).frame.minX, edge, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testEverythingOnTheRightEndsOnOneLine() throws {
+        let app = launchSidebar("sidebar-pinned")
+        let more = app.buttons["sidebar-pinned-more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        XCTAssertEqual(text("2h", app).frame.maxX, Self.rightLine, accuracy: 0.5)
+        XCTAssertEqual(text("Yesterday", app).frame.maxX, Self.rightLine, accuracy: 0.5)
+
+        // Of a glyph the drawn line counts, not its box: read it from the screen.
+        let fold = app.buttons["btn-toggle-pinned"]
+        let glyphs: [(String, XCUIElement)] = [
+            ("ring", row("token-bucket", app)), ("dot", row("ledger-export", app)), ("open title", fold), ("9 more", more),
+            ("new project", app.buttons["btn-new-project"]), ("+ of a project", app.buttons["btn-add-conv-ledger-svc"]),
+        ]
+        try assertInkEndsOnTheLine(glyphs, app)
+        fold.tap()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 4))
+        // The arrow has turned.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        try assertInkEndsOnTheLine([("closed title", fold)], app)
+    }
+
+    @MainActor
+    func testAFailedConversationIsSaidInItsRowAndInTheFoldedProject() {
+        let app = launchSidebar("sidebar-pinned")
+        XCTAssertTrue(app.buttons["sidebar-pinned-more"].waitForExistence(timeout: 10))
+        XCTAssertTrue(row("ledger-export", app).label.contains("Needs approval"))
+        app.swipeUp()
+        let failed = row("statement-import", app)
+        XCTAssertTrue(failed.waitForExistence(timeout: 4))
+        XCTAssertTrue(failed.label.contains("Failed"), failed.label)
+
+        app.buttons["btn-toggle-project-ledger-svc"].tap()
+        XCTAssertTrue(failed.waitForNonExistence(timeout: 4))
+        let title = app.buttons["project-header-ledger-svc"].label
+        for signal in ["1 failed", "1 running", "1 unread"] { XCTAssertTrue(title.contains(signal), title) }
+    }
+
+    @MainActor
+    func testLargeTextKeepsTheWordsOfANameAndPutsTheTimeUnderIt() {
+        let app = launchSidebar("sidebar-pinned", isLargeText: true)
+        let name = text("Move the settings to one page", app)
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        // Three words on the first line: what is left is shorter and fits on the second.
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityLarge)
+        let font = UIFontMetrics(forTextStyle: .callout).scaledFont(for: .systemFont(ofSize: 16), compatibleWith: traits)
+        let firstLine = ("Move the settings" as NSString).size(withAttributes: [.font: font]).width
+        XCTAssertGreaterThan(name.frame.width, firstLine - 4, "The name is not cut")
+        let time = text("Yesterday", app)
+        XCTAssertGreaterThanOrEqual(time.frame.minY, name.frame.maxY - 1)
+        XCTAssertEqual(time.frame.minX, name.frame.minX, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testLargeTextGivesTheNumberAndTheSignalsOfAFoldedProjectTheirOwnLine() {
+        let app = launchSidebar("sidebar-folded", isLargeText: true)
+        let title = app.buttons["project-header-ledger-svc"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        let name = text("ledger-svc", app)
+        let count = app.staticTexts["project-collapsed-count-ledger-svc"].firstMatch
+        XCTAssertEqual(count.label, "5")
+        XCTAssertGreaterThanOrEqual(count.frame.minY, name.frame.maxY - 1)
+        XCTAssertEqual(count.frame.minX, name.frame.minX, accuracy: 0.5)
+        XCTAssertTrue(title.label.contains("1 failed"), title.label)
     }
 
     @MainActor
@@ -127,10 +192,64 @@ final class AntigravitySidebarUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 5), "Closing the sidebar closes the rest again")
     }
 
+    /// The sidebar is 320 wide, everything in it ends 16 before that.
+    private static let rightLine: CGFloat = 304
+
+    /// `glyphs`: what it is, and the button it is the last thing in.
     @MainActor
-    private func launchSidebar(_ scene: String) -> XCUIApplication {
+    private func assertInkEndsOnTheLine(_ glyphs: [(String, XCUIElement)], _ app: XCUIApplication) throws {
+        let screenshot = XCUIScreen.main.screenshot()
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        for (what, element) in glyphs {
+            let end = try inkEnd(in: element.frame.insetBy(dx: 0, dy: 8), of: image, scale: scale)
+            if abs(end - Self.rightLine) > 0.7 {
+                let attachment = XCTAttachment(screenshot: screenshot)
+                attachment.name = what
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            XCTAssertEqual(end, Self.rightLine, accuracy: 0.7, what)
+        }
+    }
+
+    /// Where the last drawn point of a row is, searched from the sidebar's edge to the left.
+    private func inkEnd(in frame: CGRect, of image: CGImage, scale: CGFloat) throws -> CGFloat {
+        let searched = CGRect(x: Self.rightLine - 40, y: frame.minY, width: 52, height: frame.height)
+        let part = searched.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        let crop = try XCTUnwrap(image.cropping(to: part), "It must be on the screen")
+        let width = crop.width, height = crop.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(isDrawn, "Could not read the screen")
+
+        func color(_ x: Int, _ y: Int) -> [Int] { (0..<3).map { Int(bytes[(y * width + x) * 4 + $0]) } }
+        let page = color(width - 1, height / 2)
+        let last = (0..<width).reversed().first { x in
+            (0..<height).contains { y in zip(color(x, y), page).reduce(0) { $0 + abs($1.0 - $1.1) } > 120 }
+        }
+        return (part.minX + CGFloat(try XCTUnwrap(last, "Nothing is drawn here") + 1)) / scale
+    }
+
+    @MainActor
+    private func launchSidebar(_ scene: String, isLargeText: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-showcase", scene]
+        if isLargeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
+        }
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
         app.launch()
         return app

@@ -178,6 +178,11 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Row, two lines | 60 | 72 | `Row.two` |
 | A conversation in the sidebar | 44 | 48 | `Row.conversation` |
 
+| NameStart | iPhone | Android | Name |
+|---|---|---|---|
+| A name in the sidebar, under a section title | 16 | 28 | `NameStart.section` |
+| A project in the sidebar, and a name under it | 62 | 64 | `NameStart.project` |
+
 | Corner | iPhone | Android | Name |
 |---|---|---|---|
 | A box | 22 | 20 | `Corner.box` |
@@ -218,6 +223,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.
 
 Pinned conversations in the sidebar, then “9 more”. One more than this shows all: 5 (`Limit.pinned`).
+Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes: 150 (`Limit.largeText`).
 
 ## Colours
 
@@ -472,6 +478,7 @@ That is iPhone. Android has the ripple.
 | Syncing | 正在同步 | Reached, getting what is new, for more than 2 s | Loading, Refreshing |
 | Delayed | 同步延迟 | Behind for 10 s, and the last check failed | Sync delayed, Degraded, Stale |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
+| Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |

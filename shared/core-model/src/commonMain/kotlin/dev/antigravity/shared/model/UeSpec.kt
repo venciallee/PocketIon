@@ -32,6 +32,13 @@ public object UeSpec {
         public const val CONVERSATION: Int = 48
     }
 
+    public object NameStart {
+        /** A name in the sidebar, under a section title */
+        public const val SECTION: Int = 28
+        /** A project in the sidebar, and a name under it */
+        public const val PROJECT: Int = 64
+    }
+
     public object Corner {
         /** A box */
         public const val BOX: Int = 20
@@ -94,10 +101,12 @@ public object UeSpec {
     /** The only distances there are. */
     public val steps: List<Int> = listOf(2, 4, 6, 8, 12, 16, 20, 24, 32)
 
-    /** How many a list shows before the rest */
+    /** From here on a list or a row looks different */
     public object Limit {
         /** Pinned conversations in the sidebar, then “9 more”. One more than this shows all */
         public const val PINNED: Int = 5
+        /** Text size in per cent from which a name in the sidebar has two lines, and its time or its number a line of its own. On iPhone the accessibility sizes */
+        public const val LARGE_TEXT: Int = 150
     }
 
     /** 0xAARRGGBB */
@@ -439,6 +448,8 @@ public object UeWords {
     public fun delayed(language: AppLanguage): String = language.t("Delayed", "同步延迟")
     /** It was there a moment ago, the app tries again. Not: Connecting again */
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
+    /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
+    public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")

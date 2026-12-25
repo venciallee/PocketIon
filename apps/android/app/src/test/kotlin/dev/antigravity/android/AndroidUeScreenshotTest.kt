@@ -15,6 +15,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import org.junit.Assert.assertTrue
@@ -127,6 +128,22 @@ class AndroidUeScreenshotTest {
     fun capture_UE01E_SIDEBAR_PINNED_TEXT_200() {
         RuntimeEnvironment.setFontScale(2f)
         captureSidebarPinned("UE01E_SIDEBAR_PINNED_TEXT_200", darkTheme = false)
+    }
+
+    /** The titles and the project closed: their numbers and signals. */
+    @Test
+    fun capture_UE01G_SIDEBAR_FOLDED() = captureSidebarPinned("UE01G_SIDEBAR_FOLDED", darkTheme = false, ::foldAll)
+
+    @Test
+    fun capture_UE01G_SIDEBAR_FOLDED_TEXT_200() {
+        RuntimeEnvironment.setFontScale(2f)
+        captureSidebarPinned("UE01G_SIDEBAR_FOLDED_TEXT_200", darkTheme = true, ::foldAll)
+    }
+
+    private fun foldAll(coordinator: AntigravityCoreCoordinator) = with(coordinator.workspaceStore) {
+        togglePinnedSectionCollapsed(persist = false)
+        toggleProjectExpanded("ledger-svc", persist = false)
+        toggleProjectExpanded(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, persist = false)
     }
 
     private fun captureSidebarPinned(

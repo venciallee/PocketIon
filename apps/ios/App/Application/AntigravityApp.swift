@@ -35,8 +35,11 @@ public struct AntigravityApp: App {
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
-            case .sidebarPinned, .sidebarOffline:
-                initialStore = AntigravitySessionStore.makeSidebarVerificationStore(isOffline: showcaseCase == .sidebarOffline)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                initialStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             }
@@ -438,8 +441,11 @@ public struct AntigravityApp: App {
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
             case .stepsRailWaiting:
                 showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
-            case .sidebarPinned, .sidebarOffline:
-                showcaseStore = AntigravitySessionStore.makeSidebarVerificationStore(isOffline: showcaseCase == .sidebarOffline)
+            case .sidebarPinned, .sidebarOffline, .sidebarFolded:
+                showcaseStore = AntigravitySessionStore.makeSidebarVerificationStore(
+                    isOffline: showcaseCase == .sidebarOffline,
+                    isFolded: showcaseCase == .sidebarFolded
+                )
             default:
                 showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
             }

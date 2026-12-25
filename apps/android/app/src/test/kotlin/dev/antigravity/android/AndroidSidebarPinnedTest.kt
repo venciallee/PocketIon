@@ -177,6 +177,42 @@ class AndroidSidebarPinnedTest {
         assertEquals("time", line, right(text("2h")).value, HALF)
         assertEquals("time", line, right(text("4d")).value, HALF)
         assertEquals("ring", line, right(marked("token-bucket", "Running")).value, HALF)
+        assertEquals("needs you", line, right(marked("ledger-export", "Needs approval")).value, HALF)
+
+        // Of a glyph the drawn line counts, not its box or its button.
+        assertEquals("open title", line, inkEnd("btn-toggle-pinned", CHEVRON_DOWN_END, 18), GLYPH)
+        val more = composeRule.onNodeWithTag("sidebar-pinned-more").getUnclippedBoundsInRoot()
+        assertEquals("9 more", line, (more.right - 24.dp).value - 18f + CHEVRON_DOWN_END / GRID * 18f, GLYPH)
+        assertEquals("new project", line, inkEnd("btn-create-project", 22f, 22), GLYPH)
+        assertEquals("+ of a project", line, inkEnd("project-add-ledger-svc", 20f, 20), GLYPH)
+
+        composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
+        assertEquals("closed title", line, inkEnd("btn-toggle-pinned", CHEVRON_RIGHT_END, 18), GLYPH)
+    }
+
+    @Test
+    fun aFailedConversationIsCoralInItsRowAndInTheFoldedTitle() {
+        show(SidebarPinnedFixture.coordinator(pinnedCount = 5))
+        scrollTo("conversation-row-statement-import")
+        marked("statement-import", "Failed").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("project-toggle-ledger-svc").performClick()
+        composeRule.waitForIdle()
+        assertSignal("project-collapsed-failed-ledger-svc", "1")
+        assertSignal("project-collapsed-running-ledger-svc", "1")
+        assertSignal("project-collapsed-done-ledger-svc", "1")
+    }
+
+    @Test
+    fun aLongNameOfAFoldedProjectKeepsAwayFromItsSignals() {
+        val coordinator = SidebarPinnedFixture.coordinator(pinnedCount = 5)
+        SidebarPinnedFixture.renameProject(coordinator, "ledger-svc", "settlement-and-ledger-services")
+        coordinator.workspaceStore.toggleProjectExpanded("ledger-svc", persist = false)
+        show(coordinator)
+        val count = composeRule.onNodeWithTag("project-collapsed-count-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val first = composeRule.onNodeWithTag("project-collapsed-failed-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("${count.right} ends before ${first.left}", count.right <= first.left - 7.5.dp)
     }
 
     @Test
@@ -272,9 +308,38 @@ class AndroidSidebarPinnedTest {
         assertTrue("signals stay inside the row", signal.top >= more.top && signal.bottom <= more.bottom && signal.right < more.right)
         assertTrue("signals stay on the right", label.right <= signal.left)
 
-        val settings = mutableListOf<TextLayoutResult>()
-        text("Settings").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(settings) }
-        assertFalse("Settings in the footer isn't cut", settings.single().multiParagraph.didExceedMaxLines)
+        assertWhole("Settings")
+        assertWhole("New conversation")
+    }
+
+    @Test
+    fun largeTextPutsTheTimeUnderTheNameSoThatNoWordIsLost() {
+        show(SidebarPinnedFixture.coordinator(pinnedCount = 14), fontScale = 2f)
+        assertWhole("Move the settings to one page")
+        val name = text("Move the settings to one page").getUnclippedBoundsInRoot()
+        val time = text("Yesterday").getUnclippedBoundsInRoot()
+        assertTrue("the time is under the name", time.top >= name.bottom - 1.dp)
+        assertEquals(name.left.value, time.left.value, HALF)
+        // What has a mark keeps it on the right.
+        assertEquals((drawerWidth - 28.dp).value, right(marked("ledger-export", "Needs approval")).value, HALF)
+    }
+
+    @Test
+    fun largeTextGivesTheSignalsOfAFoldedProjectTheirOwnLine() {
+        val coordinator = SidebarPinnedFixture.coordinator(pinnedCount = 0)
+        SidebarPinnedFixture.renameProject(coordinator, "ledger-svc", "ledger-services")
+        coordinator.workspaceStore.toggleProjectExpanded("ledger-svc", persist = false)
+        show(coordinator, fontScale = 2f)
+        assertWhole("ledger-services", inside = "project-header-ledger-svc")
+        val name = text("ledger-services", inside = "project-header-ledger-svc").getUnclippedBoundsInRoot()
+        val count = composeRule.onNodeWithTag("project-collapsed-count-ledger-svc", useUnmergedTree = true)
+            .assertTextEquals("5")
+            .getUnclippedBoundsInRoot()
+        val last = composeRule.onNodeWithTag("project-collapsed-done-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("the number is under the name", count.top >= name.bottom - 1.dp)
+        assertEquals("both on one line", (count.top + count.bottom).value / 2, (last.top + last.bottom).value / 2, 4f)
+        val arrow = composeRule.onNodeWithTag("project-toggle-ledger-svc").getUnclippedBoundsInRoot()
+        assertTrue("the signals end next to the arrow", last.right <= arrow.left + 6.5.dp && last.right >= arrow.left)
     }
 
     @Test
@@ -402,6 +467,21 @@ class AndroidSidebarPinnedTest {
         composeRule.onNodeWithTag(tag).assertExists()
     }
 
+    /** The text shows all of its words. */
+    private fun assertWhole(value: String, inside: String? = null) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        text(value, inside).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        val isCut = layout.didOverflowHeight || (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+        assertFalse("$value isn't cut", isCut)
+    }
+
+    /** Where the drawn line of a button's glyph ends. [end] is on the grid of 24 it is drawn on, [size] how big it is shown. */
+    private fun inkEnd(tag: String, end: Float, size: Int): Float {
+        val button = composeRule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        return (button.left + button.right).value / 2 + (end - GRID / 2) / GRID * size
+    }
+
     private fun left(node: SemanticsNodeInteraction): Dp = node.getUnclippedBoundsInRoot().left
 
     private fun right(node: SemanticsNodeInteraction): Dp = node.getUnclippedBoundsInRoot().right
@@ -410,5 +490,13 @@ class AndroidSidebarPinnedTest {
 
     private companion object {
         const val HALF = 0.5f
+
+        /** Glyphs are drawn on whole dp of their own grid, so they can't do better. */
+        const val GLYPH = 0.75f
+        const val GRID = 24f
+
+        /** `LineGlyphs.ChevronDown` and `ChevronRight`: their last point and half of the stroke of 2.2. */
+        const val CHEVRON_DOWN_END = 19.1f
+        const val CHEVRON_RIGHT_END = 16.1f
     }
 }

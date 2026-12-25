@@ -2,7 +2,9 @@ package dev.antigravity.shared.model
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Same cases as the Swift copy, `SidebarPinnedRowsTests`. */
 class SidebarPinnedRowsTest {
@@ -65,6 +67,46 @@ class SidebarPinnedRowsTest {
         // These can't get old.
         assertEquals(SidebarQuickStatusFilter.UNREAD_DONE, mark(CortexStepStatus.DONE, isUnread = true))
         assertEquals(SidebarQuickStatusFilter.FAILED, mark(CortexStepStatus.IN_PROGRESS, hasFailedSend = true))
+    }
+
+    @Test
+    fun aConversationThatFailedIsCoralUntilItIsOpened() {
+        fun mark(isUnread: Boolean, isConnected: Boolean = true) = SidebarTaskStatusHelper.classifyConversation(
+            status = CortexStepStatus.ERROR,
+            isUnread = isUnread,
+            isConnected = isConnected,
+        )
+        assertEquals(SidebarQuickStatusFilter.FAILED, mark(isUnread = true))
+        // It can't get old.
+        assertEquals(SidebarQuickStatusFilter.FAILED, mark(isUnread = true, isConnected = false))
+        assertNull(mark(isUnread = false))
+    }
+
+    @Test
+    fun homeKeepsWhatFailedAmongTheUnread() {
+        val failed = row("chat-failed", CortexStepStatus.ERROR, isUnread = true)
+        assertTrue(SidebarTaskStatusHelper.isUnreadConversation(failed))
+        assertTrue(SidebarTaskStatusHelper.isUnreadConversation(row("chat-done", CortexStepStatus.DONE, isUnread = true)))
+        assertFalse(SidebarTaskStatusHelper.isUnreadConversation(row("chat-read", CortexStepStatus.ERROR)))
+        assertFalse(SidebarTaskStatusHelper.isUnreadConversation(row("chat-running", CortexStepStatus.IN_PROGRESS, isUnread = true)))
+        // A message that was not sent has its own place on Home.
+        assertFalse(SidebarTaskStatusHelper.isUnreadConversation(failed, hasFailedSend = true))
+        assertFalse(SidebarTaskStatusHelper.isUnreadConversation(failed, isRetryingSend = true))
+    }
+
+    @Test
+    fun countsKnowEveryKindOfRunningAndFailed() {
+        val rows = listOf(
+            row("chat-background", CortexStepStatus.DONE).copy(backgroundTaskCount = 1),
+            row("chat-subagents", CortexStepStatus.DONE).copy(hasRunningSubagents = true),
+            row("chat-failed", CortexStepStatus.ERROR, isUnread = true),
+            row("chat-not-sent", CortexStepStatus.DONE),
+            row("chat-read", CortexStepStatus.ERROR),
+        )
+        assertEquals(
+            SidebarTaskStatusCounts(runningCount = 2, failedCount = 2),
+            SidebarTaskStatusHelper.countStatuses(rows, failedCascadeIds = setOf("chat-not-sent")),
+        )
     }
 
     @Test

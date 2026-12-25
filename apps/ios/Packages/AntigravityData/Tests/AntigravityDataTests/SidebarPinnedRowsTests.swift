@@ -53,16 +53,56 @@ final class SidebarPinnedRowsTests: XCTestCase {
         XCTAssertEqual(mark(.inProgress, hasFailedSend: true), .failed)
     }
 
+    func testAConversationThatFailedIsCoralUntilItIsOpened() {
+        func mark(isUnread: Bool, isConnected: Bool = true) -> SidebarQuickStatusFilter? {
+            SidebarTaskStatusHelper.classifyConversation(
+                status: .error, hasPendingInteraction: false, isUnread: isUnread, isConnected: isConnected
+            )
+        }
+        XCTAssertEqual(mark(isUnread: true), .failed)
+        // It can't get old.
+        XCTAssertEqual(mark(isUnread: true, isConnected: false), .failed)
+        XCTAssertNil(mark(isUnread: false))
+    }
+
+    func testHomeKeepsWhatFailedAmongTheUnread() {
+        let failed = row("chat-failed", .error, isUnread: true)
+        XCTAssertTrue(SidebarTaskStatusHelper.isUnreadConversation(failed))
+        XCTAssertTrue(SidebarTaskStatusHelper.isUnreadConversation(row("chat-done", .done, isUnread: true)))
+        XCTAssertFalse(SidebarTaskStatusHelper.isUnreadConversation(row("chat-read", .error)))
+        XCTAssertFalse(SidebarTaskStatusHelper.isUnreadConversation(row("chat-running", .inProgress, isUnread: true)))
+        // A message that was not sent has its own place on Home.
+        XCTAssertFalse(SidebarTaskStatusHelper.isUnreadConversation(failed, hasFailedSend: true))
+        XCTAssertFalse(SidebarTaskStatusHelper.isUnreadConversation(failed, isRetryingSend: true))
+    }
+
+    func testCountsKnowEveryKindOfRunningAndFailed() {
+        var background = row("chat-background", .done)
+        background.backgroundTaskCount = 1
+        var subagents = row("chat-subagents", .done)
+        subagents.hasRunningSubagents = true
+        let rows = [
+            background, subagents, row("chat-failed", .error, isUnread: true), row("chat-not-sent", .done), row("chat-read", .error),
+        ]
+        XCTAssertEqual(
+            SidebarTaskStatusHelper.countStatuses(rows, failedCascadeIds: ["chat-not-sent"]),
+            SidebarTaskStatusCounts(runningCount: 2, failedCount: 2)
+        )
+    }
+
     func testCountsLeaveOutWhatIsNotLive() {
         let rows = [row("chat-running", .inProgress), row("chat-waiting", .waiting), row("chat-unread", .done, isUnread: true)]
         XCTAssertEqual(
             SidebarTaskStatusHelper.countStatuses(rows),
             SidebarTaskStatusCounts(runningCount: 1, waitingCount: 1, unreadDoneCount: 1)
         )
-        XCTAssertEqual(
-            SidebarTaskStatusHelper.countStatuses(rows, notLiveCascadeIds: ["chat-running", "chat-waiting"]),
-            SidebarTaskStatusCounts(unreadDoneCount: 1)
-        )
+        // The sidebar's rows know their computer; they are counted by the marks they show.
+        let marks = rows.map {
+            SidebarTaskStatusHelper.classifyConversation(
+                status: $0.status, hasPendingInteraction: false, isUnread: $0.isUnread, isConnected: false
+            )
+        }
+        XCTAssertEqual(SidebarTaskStatusHelper.counts(of: marks), SidebarTaskStatusCounts(unreadDoneCount: 1))
     }
 
     private func row(_ id: String, _ status: CortexStepStatus, isUnread: Bool = false) -> CascadeSummary {

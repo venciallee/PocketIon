@@ -2,8 +2,8 @@ import Foundation
 
 /// Made-up sidebar with fourteen pinned conversations. Nine of them are behind "9 more".
 extension AntigravitySessionStore {
-    /// `isOffline`: the computer was lost while conversations ran on it.
-    public static func makeSidebarVerificationStore(isOffline: Bool = false) -> AntigravitySessionStore {
+    /// `isOffline`: the computer was lost while conversations ran on it. `isFolded`: Pinned, the project and Recents are closed.
+    public static func makeSidebarVerificationStore(isOffline: Bool = false, isFolded: Bool = false) -> AntigravitySessionStore {
         let store = makeESDDVerificationStore()
         store.hasPairedBackend = true
         store.isSidebarPresented = true
@@ -27,6 +27,7 @@ extension AntigravitySessionStore {
         let others: [CascadeSummary] = [
             row("rate-limiter", "Rate limiter for transfers", .inProgress, age: 60),
             row("flaky-settlement", "Fix the flaky settlement test", age: 600, isUnread: true),
+            row("statement-import", "Import of bank statements", .error, age: 1_800, isUnread: true),
             row("upgrade-go", "Upgrade to Go 1.25", age: hour),
             row("webhook-docs", "Webhook signatures and docs", age: hour + 60),
             row("shell-setup", "Shell setup on a new computer", project: "outside-of-project", age: 3 * hour),
@@ -38,6 +39,11 @@ extension AntigravitySessionStore {
             lost.status = .unspecified
             lost.wasRunningWhenHostWasLost = true
             return lost
+        }
+        if isFolded {
+            store.appearancePreferences.collapsedProjectIds = [
+                pinnedSectionCollapseId, "ledger-svc", AntigravityCloudDetector.noProjectDisplayName,
+            ]
         }
         return store
     }
