@@ -65,7 +65,8 @@ import dev.antigravity.android.core.ui.components.MarkdownContentView
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.ui.review.PocketIonDocumentViewerFrame
+import dev.antigravity.android.core.ui.components.PocketIonDocumentViewerFrame
+import dev.antigravity.android.core.ui.components.PocketIonFullScreenZoomContainer
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LongTextCard
 import dev.antigravity.shared.model.LongTextLayout
@@ -356,31 +357,6 @@ fun LongTextViewerOverlay(
 
     val card = presentation.card
     var didCopy by remember(presentation.sourceId) { mutableStateOf(false) }
-    var isClosing by remember(presentation.sourceId) { mutableStateOf(false) }
-    val progress = remember(presentation.sourceId) { Animatable(0f) }
-
-    val durationMs = if (style.reducedMotion) 200 else 300
-
-    LaunchedEffect(presentation.sourceId) {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-        )
-    }
-
-    fun dismissWithTransition() {
-        if (isClosing) return
-        isClosing = true
-        scope.launch {
-            progress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-            )
-            onDismiss()
-        }
-    }
-
-    BackHandler(enabled = true) { dismissWithTransition() }
 
     val chunks = remember(card.text, card.layout) {
         when (card.layout) {
@@ -414,31 +390,16 @@ fun LongTextViewerOverlay(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val p = progress.value
-                alpha = p
-                if (!style.reducedMotion) {
-                    val scale = 0.92f + 0.08f * p
-                    scaleX = scale
-                    scaleY = scale
-                    val bounds = presentation.sourceBoundsInRoot
-                    if (bounds != null && size.width > 0f && size.height > 0f) {
-                        val px = (bounds.center.x / size.width).coerceIn(0.15f, 0.85f)
-                        val py = (bounds.center.y / size.height).coerceIn(0.15f, 0.85f)
-                        transformOrigin = TransformOrigin(px, py)
-                    } else {
-                        transformOrigin = TransformOrigin.Center
-                    }
-                }
-            },
-    ) {
+    PocketIonFullScreenZoomContainer(
+        transitionKey = presentation.sourceId,
+        onDismiss = onDismiss,
+        modifier = modifier,
+        sourceBoundsInRoot = presentation.sourceBoundsInRoot,
+    ) { dismissWithTransition ->
         PocketIonDocumentViewerFrame(
             title = card.title,
             subtitle = subtitle,
-            onDismiss = ::dismissWithTransition,
+            onDismiss = dismissWithTransition,
             didCopy = didCopy,
             onCopy = ::copyExactText,
             onShare = ::shareExactText,
