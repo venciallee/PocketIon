@@ -71,6 +71,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CloudRelaySignInWords
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /**
  * PocketIon v2 Android Welcome & Onboarding Screen (UE Boards 012, 013, 014, 015):
@@ -263,7 +264,7 @@ fun WelcomeAndPairingScreen(
                     )
 
                     PocketIonTextActionButton(
-                        text = tr("Cancel", "取消"),
+                        text = UeWords.cancel(lang),
                         onClick = onCancelConnecting,
                         size = PocketIonButtonSize.SMALL_40,
                         tint = colors.inkReading,

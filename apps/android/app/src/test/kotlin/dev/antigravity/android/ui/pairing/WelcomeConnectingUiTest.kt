@@ -5,6 +5,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -132,6 +133,12 @@ class WelcomeConnectingUiTest {
         composeRule.mainClock.advanceTimeByFrame()
     }
 
+    /** With the clock stopped nobody else says that the state has changed. */
+    private fun turn(on: Boolean) = composeRule.runOnUiThread {
+        isTurning = on
+        Snapshot.sendApplyNotifications()
+    }
+
     private fun angles(ms: Int): List<Float> = List(ms / 16) {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.runOnUiThread { angle() }
@@ -141,16 +148,27 @@ class WelcomeConnectingUiTest {
     fun theRingTurnsRoundAfterRoundAndComposesNothing() {
         showRing(reducedMotion = false)
         val before = compositions
-        val seen = angles(2 * UeSpec.Motion.SignIn.ROUND)
+        val seen = angles(2 * UeSpec.Motion.SignIn.ROUND + 200)
         assertTrue("nearly all the way round: ${seen.max()}", seen.max() > 350f)
         val starts = seen.zipWithNext().count { (earlier, later) -> later < earlier }
         assertEquals("it starts again after each round", 2, starts)
         assertEquals("composed for the turning", before, compositions)
+    }
 
-        composeRule.runOnUiThread { isTurning = false }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.mainClock.advanceTimeByFrame()
-        assertEquals(listOf(0f), angles(320).distinct())
+    @Test
+    fun theRingGoesOnToTheEndOfItsRound() {
+        showRing(reducedMotion = false)
+        val last = angles(UeSpec.Motion.SignIn.ROUND + 200).last()
+        assertTrue("on its way: $last", last > 0f)
+        turn(on = false)
+        val rest = angles(UeSpec.Motion.SignIn.ROUND + 200)
+        val way = rest.takeWhile { it > 0f }
+        assertTrue("it never goes back: $way", way.isNotEmpty() && (listOf(last) + way).zipWithNext().all { (a, b) -> b > a })
+        assertTrue("nearly all the way round: ${way.last()}", way.last() > 350f)
+        assertEquals("then it rests", listOf(0f), rest.drop(way.size).distinct())
+
+        turn(on = true)
+        assertTrue("it turns again", angles(320).last() > 0f)
     }
 
     @Test

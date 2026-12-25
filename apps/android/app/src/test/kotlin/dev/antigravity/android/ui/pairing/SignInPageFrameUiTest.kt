@@ -180,9 +180,9 @@ class SignInPageFrameUiTest {
     private fun assertDp(what: String, expected: Dp, actual: Dp, tolerance: Float = 1f) =
         assertEquals(what, expected.value, actual.value, tolerance)
 
-    /** The words of the cover are one thing for TalkBack, one line after the other. */
-    private fun assertWords(headline: String?, line: String) {
-        val said = listOfNotNull(headline, line).joinToString("\n")
+    /** The words of the cover are one thing for TalkBack, one line after the other, and the button that came with them. */
+    private fun assertWords(headline: String?, line: String, button: String? = null) {
+        val said = listOfNotNull(headline, line, button).joinToString("\n")
         composeRule.onNodeWithText(said).assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
@@ -226,12 +226,12 @@ class SignInPageFrameUiTest {
         assertGone("btn-relay-use-session", "btn-relay-signin-retry", "signin-error-code")
 
         turnTo(Stage.SIGNED_IN_CONTINUE)
-        assertWords("Signed in", "Connecting to MacBook Pro")
+        assertWords("Signed in", "Connecting to MacBook Pro", "Continue")
         composeRule.onNodeWithTag("btn-relay-use-session").assertIsDisplayed().assert(hasTextExactly("Continue"))
         assertGone("btn-relay-signin-retry", "signin-error-code")
 
         turnTo(Stage.UNREACHABLE)
-        assertWords("Google can’t be reached", "Check your network or your VPN. It tries again by itself when the network is back.")
+        assertWords("Google can’t be reached", "Check your network or your VPN. It tries again by itself when the network is back.", "Retry")
         composeRule.onNodeWithTag("btn-relay-signin-retry").assertIsDisplayed().assert(hasTextExactly("Retry"))
         composeRule.onNodeWithTag("signin-error-code").assertTextEquals("Code -2")
         assertGone("btn-relay-use-session")
@@ -256,12 +256,26 @@ class SignInPageFrameUiTest {
         turnTo(Stage.RETURNING)
         assertWords(null, "正在连接 MacBook Pro")
         turnTo(Stage.SIGNED_IN_CONTINUE)
-        assertWords("已登录", "正在连接 MacBook Pro")
+        assertWords("已登录", "正在连接 MacBook Pro", "继续")
         composeRule.onNodeWithTag("btn-relay-use-session").assert(hasTextExactly("继续"))
         turnTo(Stage.UNREACHABLE)
-        assertWords("无法打开 Google", "请检查网络或 VPN，网络恢复后会自动重试")
+        assertWords("无法打开 Google", "请检查网络或 VPN，网络恢复后会自动重试", "重试")
         composeRule.onNodeWithTag("btn-relay-signin-retry").assert(hasTextExactly("重试"))
         composeRule.onNodeWithTag("signin-error-code").assertTextEquals("错误码 -2")
+    }
+
+    /** TalkBack reads the words again when they change where they are. Of a button that comes it says nothing. */
+    @Test
+    fun continueIsReadOutWhenItComes() {
+        show()
+        fun words() = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).fetchSemanticsNode()
+        fun SemanticsNode.said() = config[SemanticsProperties.Text].single().text
+        turnTo(Stage.SIGNED_IN)
+        val before = words()
+        assertEquals("Signed in\nConnecting to MacBook Pro", before.said())
+        turnTo(Stage.SIGNED_IN_CONTINUE)
+        assertEquals("Signed in\nConnecting to MacBook Pro\nContinue", words().said())
+        assertEquals("the same thing", before.id, words().id)
     }
 
     @Test
@@ -322,6 +336,21 @@ class SignInPageFrameUiTest {
         assertTrue(line.right <= bounds("btn-relay-signin-menu").left)
     }
 
+    /** Anybody can put a known name in front of their own host. Whose page it is stands at the end. */
+    @Test
+    fun aLongAddressKeepsItsEnd() {
+        show()
+        fun drawn(host: String): List<Int> {
+            composeRule.runOnIdle { address = host }
+            composeRule.waitForIdle()
+            return picture().lineAt(bounds("signin-address"))
+        }
+        val middle = ".sign-in.of-a-company-with-a-very-long-name.and-many-departments"
+        val one = drawn("first$middle.example.com")
+        assertTrue("only what is cut off differs", one == drawn("another$middle.example.com"))
+        assertFalse("the end can be read", one == drawn("first$middle.example.net"))
+    }
+
     @Test
     fun theMenuHasTwoEntries() {
         show()
@@ -351,14 +380,12 @@ class SignInPageFrameUiTest {
         assertDp("how high", UeSpec.SignIn.LINE.dp, line.bottom - line.top, 0.1f)
         assertDp("at the lower edge of the bar", bounds("page").top, line.bottom, 0.1f)
 
-        listOf(Stage.STILL_OPENING, Stage.RETURNING, Stage.SIGNED_IN, Stage.PAGE).forEach {
+        Stage.entries.filter { it != Stage.UNREACHABLE }.forEach {
             turnTo(it)
             composeRule.onNodeWithTag("signin-progress").assertExists("$it")
         }
-        listOf(Stage.UNREACHABLE, Stage.SIGNED_IN_CONTINUE).forEach {
-            turnTo(it)
-            assertGone("signin-progress")
-        }
+        turnTo(Stage.UNREACHABLE)
+        assertGone("signin-progress")
         turnTo(Stage.PAGE)
         composeRule.runOnIdle { isLoading = false }
         composeRule.waitForIdle()
@@ -505,7 +532,7 @@ class SignInPageFrameUiTest {
         assertDp("high", 56.dp, button.bottom - button.top, 0.1f)
         assertDp("beside the text", UeSpec.SignIn.BUTTON_SIDES.dp, label.left - button.left)
         assertDp("in the middle", 206.dp, (button.left + button.right) / 2)
-        val words = words("Signed in\nConnecting to MacBook Pro")
+        val words = words("Signed in\nConnecting to MacBook Pro\nContinue")
         assertDp("under the words", UeSpec.SignIn.UNDER_MARK.dp, button.top - words.bottom)
         val cover = bounds("signin-cover")
         val top = words.top - (UeSpec.SignIn.UNDER_MARK + UeSpec.SignIn.MARK).dp
@@ -514,7 +541,7 @@ class SignInPageFrameUiTest {
         turnTo(Stage.UNREACHABLE)
         val code = bounds("signin-error-code")
         assertDp("the code", cover.bottom - UeSpec.SignIn.BOTTOM.dp, code.bottom)
-        val error = words("Google can’t be reached\nCheck your network or your VPN. It tries again by itself when the network is back.")
+        val error = words("Google can’t be reached\nCheck your network or your VPN. It tries again by itself when the network is back.\nRetry")
         val sign = ring(error)
         assertTrue("the triangle: ${sign.width()}", sign.width() in 30..UeSpec.SignIn.WARNING)
     }
@@ -649,6 +676,27 @@ class SignInPageFrameUiTest {
 
     @Test
     fun theKeyboardCountsOnce() = assertDp("bottom", (915 - 300).dp, pageBottom(tappable = 48, keyboard = 300))
+
+    // Held sideways
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun theCameraAndTheThreeButtonsHaveTheirRoomAtTheSides() {
+        stage = Stage.PAGE
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(40, 0, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 48, 0))
+            .build()
+        show(insets = insets)
+        val page = bounds("page")
+        assertDp("the camera", 40.dp, page.left)
+        assertDp("the buttons", (915 - 48).dp, page.right)
+        assertTrue(bounds("btn-relay-signin-cancel").left >= 40.dp)
+        assertTrue(bounds("btn-relay-signin-menu").right <= (915 - 48).dp)
+        val canvas = AntigravityDesignTokens.extendedColors(darkTheme = true).canvasObsidian.toArgb()
+        val picture = picture()
+        listOf(5, 910).forEach { assertEquals("beside the page", canvas, picture.getPixel(it, 200)) }
+    }
 
     // From start to end, driven by events
 

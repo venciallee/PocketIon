@@ -1,5 +1,6 @@
 package dev.antigravity.android.ui.pairing
 
+import android.graphics.Color
 import android.net.Uri
 import android.os.Looper
 import android.view.View
@@ -10,6 +11,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -17,10 +20,16 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -117,7 +126,11 @@ class SignInPageE2eTest {
         }
     }
 
-    private fun addCookie() = CookieManager.getInstance().setCookie(RELAY_URL, "SAPISID=made-up-for-this-test")
+    private fun addCookie(url: String = RELAY_URL) =
+        CookieManager.getInstance().setCookie(url, "SAPISID=made-up-for-this-test")
+
+    private fun assertAddress(host: String) =
+        composeRule.onNodeWithTag("signin-address").assertContentDescriptionEquals("Address $host")
 
     @Test
     fun theCoverFollowsWhatTheWebViewReports() {
@@ -177,11 +190,106 @@ class SignInPageE2eTest {
         after(6)
         waitForTag("btn-relay-use-session")
         composeRule.onNodeWithTag("btn-relay-use-session").performClick()
+        waitForTheCapture()
+    }
+
+    private fun waitForTheCapture() {
         composeRule.waitUntil(WAIT_MS) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)) // it asks the page first, for a moment
             signedIn.isNotEmpty()
         }
         assertEquals("SAPISID=made-up-for-this-test", signedIn.single().cookieHeader)
+    }
+
+    /** The relay has more than one host. */
+    @Test
+    fun anotherHostOfTheRelaySaysSignedInToo() {
+        open()
+        addCookie(OTHER_RELAY_URL)
+        starts(OTHER_RELAY_URL)
+        isSeen(OTHER_RELAY_URL)
+        waitForText("Signed in")
+        after(6)
+        waitForTag("btn-relay-use-session")
+        composeRule.onNodeWithTag("btn-relay-use-session").performClick()
+        waitForTheCapture()
+    }
+
+    @Test
+    fun cookiesThatComeAfterTheLoadSaySignedIn() {
+        open()
+        starts(RELAY_URL)
+        isSeen(RELAY_URL)
+        finishes(RELAY_URL)
+        waitForText("Opening Google")
+        addCookie()
+        composeRule.waitUntil(WAIT_MS) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            composeRule.onAllNodesWithText("Signed in", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Without them the relay's page would show 3 seconds after its load.
+        after(3)
+        assertCovered(true)
+        waitForText("Signed in")
+    }
+
+    /** New web views report the start of a load only when its page comes, and until then Google's page is still there. */
+    @Test
+    fun theWayBackIsCoveredFromTheMomentThePageAsksForIt() {
+        open()
+        starts(GOOGLE_URL)
+        isSeen(GOOGLE_URL)
+        fun asksFor(url: String, isPage: Boolean) = composeRule.runOnIdle {
+            assertFalse("the web view loads it itself", client.shouldOverrideUrlLoading(web, request(url, isPage)))
+        }
+        asksFor(RELAY_URL, isPage = false)
+        assertCovered(false)
+        asksFor("https://accounts.google.com/next", isPage = true)
+        assertCovered(false)
+        asksFor(RELAY_URL, isPage = true)
+        waitForText("Connecting to MacBook Pro")
+        assertCovered(true)
+        assertAddress("accounts.google.com")
+    }
+
+    @Test
+    fun theWayBackThroughAnAppLinkIsCoveredToo() {
+        open()
+        starts(GOOGLE_URL)
+        isSeen(GOOGLE_URL)
+        val link = "intent://antigravity.google.com/#Intent;scheme=https;S.browser_fallback_url=${Uri.encode(RELAY_URL)};end"
+        composeRule.runOnIdle { assertTrue(client.shouldOverrideUrlLoading(web, request(link, isPage = true))) }
+        waitForText("Connecting to MacBook Pro")
+        assertCovered(true)
+        composeRule.runOnIdle { assertTrue(shadowOf(web).lastLoadedUrl.startsWith(RELAY_URL)) }
+    }
+
+    @Test
+    fun theAddressStaysThatOfThePageThatFailed() {
+        open()
+        starts(GOOGLE_URL)
+        val error = MadeUpWebError(WebViewClient.ERROR_CONNECT, "net::ERR_CONNECTION_REFUSED")
+        composeRule.runOnIdle { client.onReceivedError(web, request(GOOGLE_URL, isPage = true), error) }
+        waitForText("Google can’t be reached")
+        assertAddress("accounts.google.com")
+        composeRule.onNodeWithTag("btn-relay-signin-retry").performClick()
+        waitForText("Opening Google")
+        assertAddress("accounts.google.com")
+        composeRule.runOnIdle { assertEquals(GOOGLE_URL, shadowOf(web).lastLoadedUrl) }
+    }
+
+    /** White would flash in the dark, but a page without a background of its own counts on it. */
+    @Test
+    fun theWebViewIsWhiteOnlyFromTheFirstPageOn() {
+        open()
+        val canvas = AntigravityDesignTokens.extendedColors(darkTheme = true).canvasObsidian.toArgb()
+        fun assertBehindThePage(color: Int) = composeRule.runOnIdle { assertEquals(color, shadowOf(web).backgroundColor) }
+        assertBehindThePage(canvas)
+        starts(GOOGLE_URL)
+        isSeen("about:blank")
+        assertBehindThePage(canvas)
+        isSeen(GOOGLE_URL)
+        assertBehindThePage(Color.WHITE)
     }
 
     @Test
@@ -240,6 +348,16 @@ class SignInPageE2eTest {
         assertEquals(1, cancelled)
     }
 
+    @Test
+    fun aSwipeDoesNotCloseIt() {
+        open()
+        composeRule.onNodeWithText("Sign in with Google")
+            .performTouchInput { swipe(center, center + Offset(0f, 700.dp.toPx()), durationMillis = 200) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cloud-relay-signin-screen").assertIsDisplayed()
+        assertEquals(0, cancelled)
+    }
+
     private fun request(url: String, isPage: Boolean) = object : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(url)
         override fun isForMainFrame(): Boolean = isPage
@@ -251,6 +369,7 @@ class SignInPageE2eTest {
 
     private companion object {
         const val RELAY_URL = "https://antigravity.google.com"
+        const val OTHER_RELAY_URL = "https://antigravity.dev/r/made-up"
         const val GOOGLE_URL = "https://accounts.google.com/signin"
         const val WAIT_MS = 10_000L
     }

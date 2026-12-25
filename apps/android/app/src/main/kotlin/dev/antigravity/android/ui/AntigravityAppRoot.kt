@@ -153,6 +153,8 @@ import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.domain.EsddVerificationFixtures
+import dev.antigravity.shared.domain.connectingComputerName
+import dev.antigravity.shared.domain.signInComputerName
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.CascadeSummary
@@ -1806,8 +1808,6 @@ private fun AntigravityAppShell(
                             ?: connectionState.activeHost?.endpointUrl?.takeIf { it.startsWith("https://") }
                         val canDirectRetry = (!connectionState.errorText.isNullOrBlank() || isWelcomeSessionExpired) &&
                             !retryTargetUrl.isNullOrBlank()
-                        val pairingHostName = connectionState.activeHost?.hostname
-                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
                         WelcomeAndPairingScreen(
                             onScanQr = { showRemoteLinkDialog = true },
                             onCloudRelaySignIn = {
@@ -1875,19 +1875,14 @@ private fun AntigravityAppShell(
                                 null
                             },
                             initialShowConnectSheet = initialShowcaseScene == AndroidShowcaseScene.CONNECT_HOST,
-                            hostName = pairingHostName,
+                            hostName = connectionState.connectingComputerName,
                         )
                     }
 
                     is AppRoute.CloudRelaySignIn -> {
-                        val signInHostName = connectionState.activeHost?.hostname
-                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
-                            ?: RemoteHostInstance.parseRemoteControlTarget(route.targetRelayUrl)
-                                ?.instanceId
-                                ?.takeIf { it.isNotBlank() }
                         CloudRelaySignInScreen(
                             targetRelayUrl = route.targetRelayUrl,
-                            hostName = signInHostName,
+                            hostName = connectionState.signInComputerName(route.targetRelayUrl),
                             onAuthenticated = { captured ->
                                 val effectiveUrl = RemoteHostInstance.resolveEffectiveRelayTarget(
                                     scannedInput = route.targetRelayUrl,

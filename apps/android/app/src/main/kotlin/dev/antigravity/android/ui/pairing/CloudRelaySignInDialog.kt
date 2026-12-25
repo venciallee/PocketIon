@@ -32,7 +32,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.android.core.platform.AndroidHeadlessCookieRenewer
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -59,14 +60,15 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
-import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CloudRelaySignInPage
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
 import dev.antigravity.shared.model.RemoteControlPairingGuide
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.delay
 
 /**
  * Result captured from an authenticated Google Cloud Relay WebView session on Android.
@@ -104,7 +106,6 @@ fun CloudRelaySignInScreen(
     modifier: Modifier = Modifier,
 ) {
     val canvasColor = LocalPocketIonStyle.current.colors.canvasObsidian.toArgb()
-    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val normalizedUrl = remember(targetRelayUrl) { normalizeRelayStartUrl(targetRelayUrl) }
@@ -126,6 +127,11 @@ fun CloudRelaySignInScreen(
     fun tell(event: CloudRelaySignInPage.Event) {
         page = page.on(event, SystemClock.elapsedRealtime())
     }
+    // Before the web view says so: new ones report the start of a load only when its page comes.
+    fun tellStarted(url: String?) {
+        val host = hostOf(url)
+        if (host != null && loadErrorMeta == null) tell(CloudRelaySignInPage.Event.Started(host))
+    }
     fun tellFailure(meta: WebViewLoadErrorMeta) =
         tell(CloudRelaySignInPage.Event.Failed(cloudRelayErrorCode(meta.errorCode, meta.rawDescription)))
 
@@ -136,12 +142,8 @@ fun CloudRelaySignInScreen(
     val stateHolder = remember(targetHost) {
         CloudRelayWebCaptureState(
             targetHost = targetHost,
-            onStatus = {}, // The cover says what goes on, in its own words.
             onAuthenticated = onAuthenticated,
         )
-    }
-    SideEffect {
-        stateHolder.appLanguage = lang
     }
 
     fun cancelPendingAutoRetry() {
@@ -193,7 +195,8 @@ fun CloudRelaySignInScreen(
             ?.takeIf { it.isNotBlank() }
             ?: targetHost
         // New web views report the start of a load only when its page comes, so it is said here.
-        tell(if (hadFailed) CloudRelaySignInPage.Event.Retry else CloudRelaySignInPage.Event.Started(reloadHost))
+        if (hadFailed) tell(CloudRelaySignInPage.Event.Retry)
+        tell(CloudRelaySignInPage.Event.Started(reloadHost))
         scheduleLoadStallWatchdog(reloadHost)
         // Abort any stalled pre-VPN request before starting a fresh navigation over the new route.
         runCatching { webViewRef?.stopLoading() }
@@ -230,11 +233,18 @@ fun CloudRelaySignInScreen(
         mainHandler.postDelayed(runnable, AUTO_RETRY_SETTLE_DELAY_MS)
     }
 
-    // Another look at the cookies, only for the cover. The capture looks for itself.
-    fun lookForCookies(liveHost: String) {
-        stateHolder.lookForCookies(liveHost, mainHandler) { areThere ->
-            // The answer can come when the page has already gone on to Google.
-            if (isRelayHostUrl(currentUrl)) tell(CloudRelaySignInPage.Event.Cookies(areThere))
+    // Only for the cover: the capture looks for itself. A web view doesn't say when a cookie comes, so while one is
+    // missing the cover looks again.
+    LaunchedEffect(lifecycleOwner, page.isAtRelay, page.pageHost, page.loadedSinceMs) {
+        if (!page.isAtRelay) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                stateHolder.lookForCookies(page.nextHost ?: page.pageHost ?: targetHost, mainHandler) { areThere ->
+                    // The answer can come when the page has already gone on to Google.
+                    if (page.isAtRelay) tell(CloudRelaySignInPage.Event.Cookies(areThere))
+                }
+                do delay(COOKIE_LOOK_INTERVAL_MS) while (page.hasCookies)
+            }
         }
     }
 
@@ -460,7 +470,10 @@ fun CloudRelaySignInScreen(
                                     isMainFrame = isMainFrame,
                                 )
                             ) {
-                                CloudRelayWebNavigationPolicy.Decision.Allow -> false
+                                CloudRelayWebNavigationPolicy.Decision.Allow -> {
+                                    if (isMainFrame) tellStarted(rawUrl)
+                                    false
+                                }
                                 CloudRelayWebNavigationPolicy.Decision.Block -> {
                                     Log.i(
                                         CLOUD_RELAY_SIGNIN_LOG_TAG,
@@ -475,6 +488,7 @@ fun CloudRelaySignInScreen(
                                             CLOUD_RELAY_SIGNIN_LOG_TAG,
                                             "Redirecting Android intent:// handoff to browser fallback inside WebView",
                                         )
+                                        tellStarted(decision.url)
                                         view?.loadUrl(decision.url)
                                     }
                                     true
@@ -505,7 +519,6 @@ fun CloudRelaySignInScreen(
                                     webView = view,
                                     handler = mainHandler,
                                 )
-                                lookForCookies(liveHost)
                             } else {
                                 stateHolder.cancelPendingTimers(mainHandler)
                             }
@@ -564,7 +577,6 @@ fun CloudRelaySignInScreen(
                                     webView = view,
                                     handler = mainHandler,
                                 )
-                                lookForCookies(liveHost)
                             }
                         }
 
@@ -719,76 +731,6 @@ internal fun signInEventsAfterLoad(
 private fun hostOf(url: String?): String? =
     runCatching { Uri.parse(url.orEmpty()).host }.getOrNull()?.takeIf { it.isNotBlank() }
 
-internal fun formatCloudRelayWebViewError(
-    errorCode: Int?,
-    rawDescription: String?,
-    lang: AppLanguage,
-): String {
-    val cleanedDesc = rawDescription?.trim().orEmpty()
-    val upperDesc = cleanedDesc.uppercase()
-    val codeSuffix = cloudRelayErrorCode(errorCode, rawDescription)
-
-    val isOfflineOrBlocked = upperDesc.contains("INTERNET_DISCONNECTED") ||
-        upperDesc.contains("NETWORK_ACCESS_DENIED") ||
-        upperDesc.contains("DATA_NOT_ALLOWED")
-    if (isOfflineOrBlocked) {
-        return lang.t(
-            "Network unavailable ($codeSuffix). Check app network permission and your VPN/proxy connection.",
-            "当前无法联网（$codeSuffix）。请检查应用的联网权限及 VPN / 代理连接。",
-        )
-    }
-
-    val isReachabilityOrTimeout = errorCode == WebViewClient.ERROR_HOST_LOOKUP ||
-        errorCode == WebViewClient.ERROR_CONNECT ||
-        errorCode == WebViewClient.ERROR_TIMEOUT ||
-        errorCode == WebViewClient.ERROR_PROXY_AUTHENTICATION ||
-        errorCode == WebViewClient.ERROR_IO ||
-        upperDesc.contains("ERR_NAME_NOT_RESOLVED") ||
-        upperDesc.contains("ERR_CONNECTION_") ||
-        upperDesc.contains("ERR_TIMED_OUT") ||
-        upperDesc.contains("ERR_ADDRESS_UNREACHABLE") ||
-        upperDesc.contains("ERR_PROXY_")
-    if (isReachabilityOrTimeout) {
-        return lang.t(
-            "Cannot reach Google Sign-In ($codeSuffix). Check your VPN/proxy route and tap Retry.",
-            "无法连接 Google 登录服务（$codeSuffix）。请检查 VPN / 代理线路是否可达后点击重试。",
-        )
-    }
-
-    val isTlsError = errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE ||
-        upperDesc.contains("ERR_SSL_") ||
-        upperDesc.contains("ERR_CERT_")
-    if (isTlsError) {
-        return lang.t(
-            "Secure connection to Google failed ($codeSuffix). Check VPN/proxy TLS settings or system time.",
-            "Google 安全连接验证失败（$codeSuffix）。请检查 VPN / 代理证书设置或系统时间。",
-        )
-    }
-
-    val detail = cleanedDesc.ifEmpty { lang.t("Network error", "网络错误") }
-    return if (errorCode != null) {
-        lang.t(
-            "Failed to load sign-in page ($errorCode): $detail",
-            "登录页面加载失败（$errorCode）：$detail",
-        )
-    } else {
-        lang.t(
-            "Failed to load sign-in page: $detail",
-            "登录页面加载失败：$detail",
-        )
-    }
-}
-
-internal fun shouldShowCloudRelayTransientStatus(
-    isLoading: Boolean,
-    loadErrorText: String?,
-    statusHintText: String?,
-): Boolean {
-    if (statusHintText.isNullOrBlank()) return false
-    if (!isLoading && !loadErrorText.isNullOrBlank()) return false
-    return true
-}
-
 /**
  * Bounded, loop-free auto-retry state machine mirroring iOS `CloudRelaySignInUXPolicy.AutoRetryGate`.
  */
@@ -932,7 +874,6 @@ internal fun parseEvaluateJsStringResult(raw: String?): String? {
 
 private class CloudRelayWebCaptureState(
     private val targetHost: String,
-    private val onStatus: (String) -> Unit,
     private val onAuthenticated: (CloudRelayCapturedSession) -> Unit,
 ) {
     private enum class TimerMode {
@@ -943,7 +884,6 @@ private class CloudRelayWebCaptureState(
         API_KEY_VERIFY_GRACE,
     }
 
-    var appLanguage: AppLanguage = AppLanguage.ENGLISH
     private var didComplete: Boolean = false
     val hasCompleted: Boolean
         get() = didComplete
@@ -1084,12 +1024,6 @@ private class CloudRelayWebCaptureState(
                     candidateApiKey = cleanKey
                 }
                 cancelPendingTimers(handler)
-                onStatus(
-                    appLanguage.t(
-                        "Google session verified — pairing host...",
-                        "Google 登录态已验证 — 正在配对主机…",
-                    ),
-                )
                 val flushRunnable = Runnable {
                     tryAutoCaptureIfSignedIn(
                         liveHost = liveHost,
@@ -1117,12 +1051,6 @@ private class CloudRelayWebCaptureState(
                         reason = "apiServiceKeyAfterVerified",
                     )
                 } else {
-                    onStatus(
-                        appLanguage.t(
-                            "Google session detected — verifying Cloud Relay key...",
-                            "已检测到 Google 登录态 — 正在验证配对密钥…",
-                        ),
-                    )
                     scheduleCaptureTimer(
                         mode = TimerMode.API_KEY_VERIFY_GRACE,
                         delayMs = API_KEY_VERIFY_GRACE_DELAY_MS,
@@ -1198,14 +1126,6 @@ private class CloudRelayWebCaptureState(
                 return@extractSessionCookieAsync
             }
             val hasCookies = !cookieHeader.isNullOrBlank()
-            if (hasCookies) {
-                onStatus(
-                    appLanguage.t(
-                        "Google session detected — capturing Cloud Relay API key...",
-                        "已检测到 Google 登录态 — 正在获取配对密钥…",
-                    ),
-                )
-            }
             if (verifiedApiKey != null) {
                 scheduleCaptureTimer(
                     mode = TimerMode.API_KEY_VERIFY_GRACE,
@@ -1311,12 +1231,6 @@ private class CloudRelayWebCaptureState(
             } else if (allowImmediateWithoutKey) {
                 completeCaptureWithDomInspection(cookieHeader, webView, reason, handler)
             } else {
-                onStatus(
-                    appLanguage.t(
-                        "Google session detected — capturing Cloud Relay API key...",
-                        "已检测到 Google 登录态 — 正在获取配对密钥…",
-                    ),
-                )
                 scheduleCaptureTimer(
                     mode = TimerMode.POST_LOAD_GRACE,
                     delayMs = POST_LOAD_FALLBACK_CAPTURE_DELAY_MS,
@@ -1436,12 +1350,6 @@ private class CloudRelayWebCaptureState(
             CLOUD_RELAY_SIGNIN_LOG_TAG,
             "Capture complete reason=$reason authUser=${capturedAuthUser ?: "auto"} key=$keyDesc ck=$ckSummary",
         )
-        onStatus(
-            appLanguage.t(
-                "Google session verified — pairing host...",
-                "Google 登录态已验证 — 正在配对主机…",
-            ),
-        )
         onAuthenticated(
             CloudRelayCapturedSession(
                 cookieHeader = cookieHeader,
@@ -1465,6 +1373,9 @@ private class CloudRelayWebCaptureState(
 }
 
 private const val AUTO_RETRY_SETTLE_DELAY_MS = 350L
+
+/** Six looks before the cover gives up on a relay page that has loaded, the last one a moment before that. */
+private const val COOKIE_LOOK_INTERVAL_MS = (UeSpec.Motion.SignIn.STUCK - 100L) / 5
 
 /** What a web view reports when a page has loaded. */
 private const val FULL_PROGRESS = 100

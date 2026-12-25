@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -164,12 +166,16 @@ internal fun SignInPageFrame(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvasObsidian)
+            // Held sideways, the camera and the three buttons are at the sides.
+            .windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+            )
             .testTag("cloud-relay-signin-screen"),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             SignInBar(address = address, actions = actions)
             HorizontalDivider(color = colors.subtleDivider, modifier = Modifier.align(Alignment.BottomCenter))
-            if (isLoading && stage != Stage.UNREACHABLE && stage != Stage.SIGNED_IN_CONTINUE) {
+            if (isLoading && stage != Stage.UNREACHABLE) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -271,7 +277,7 @@ private fun SignInAddress(address: String) {
             imageVector = Icons.Rounded.Lock,
             contentDescription = null,
             tint = style.colors.slotEmeraldText,
-            modifier = Modifier.size(with(LocalDensity.current) { LockSize.toDp() }),
+            modifier = Modifier.size(with(LocalDensity.current) { UeSpec.SignIn.LOCK.sp.toDp() }),
         )
         Text(
             text = address,
@@ -316,6 +322,7 @@ internal fun SignInCover(
                     CoverWords(
                         headline = CloudRelaySignInWords.headline(stage, lang),
                         line = CloudRelaySignInWords.line(stage, computer, lang),
+                        button = CloudRelaySignInWords.button(stage, lang),
                         modifier = Modifier.padding(top = UeSpec.SignIn.UNDER_MARK.dp),
                     )
                     ChangeOver(value = CloudRelaySignInWords.button(stage, lang)?.let { it to stage }) { button, isCurrent ->
@@ -393,11 +400,14 @@ private fun CoverWarning() {
     )
 }
 
-/** Both lines are one thing for TalkBack. It stays the same thing when the words change, so the change is read out. */
+/**
+ * Both lines are one thing for TalkBack. It stays the same thing when the words change, so the change is read out. A
+ * [button] that comes isn't read out by itself, so its label is said here too.
+ */
 @Composable
-private fun CoverWords(headline: String?, line: String?, modifier: Modifier = Modifier) {
+private fun CoverWords(headline: String?, line: String?, button: String?, modifier: Modifier = Modifier) {
     val style = LocalPocketIonStyle.current
-    val said = listOfNotNull(headline, line).joinToString("\n")
+    val said = listOfNotNull(headline, line, button).joinToString("\n")
     ChangeOver(
         value = headline to line,
         modifier = modifier.clearAndSetSemantics {
@@ -515,6 +525,3 @@ private fun TextStyle.evenLines(): TextStyle = wholeLines().copy(lineBreak = Lin
 private val SilentForTalkBack = Modifier.clearAndSetSemantics {}
 private val CoverFade = TweenSpec<Float>(UeSpec.Motion.SignIn.COVER, easing = LinearEasing)
 private val NoteLine = 18.sp
-
-/** Grows with the address beside it. */
-private val LockSize = 11.sp
