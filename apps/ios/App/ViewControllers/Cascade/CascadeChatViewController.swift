@@ -5705,6 +5705,9 @@ private struct CascadeComposerDockSection<Header: View>: View {
             }
         }
         .onChange(of: store.composerDraftText) { _, newValue in
+            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+            // above, would come back.
+            guard newValue == store.composerDraftText else { return }
             if draftSyncTask == nil && draftState.draftText != newValue {
                 draftState.draftText = newValue
             }

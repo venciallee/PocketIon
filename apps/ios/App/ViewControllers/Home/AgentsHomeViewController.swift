@@ -6258,6 +6258,9 @@ private struct HomeComposerDockSection: View {
             }
         }
         .onChange(of: store.homeDraftText) { _, newValue in
+            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+            // above, would come back.
+            guard newValue == store.homeDraftText else { return }
             if draftSyncTask == nil && draftState.draftText != newValue {
                 draftState.draftText = newValue
             }

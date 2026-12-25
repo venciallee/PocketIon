@@ -4746,7 +4746,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 5), "\(page): a draft must offer Send")
         XCTAssertEqual(send.frame.midX, closedMic.midX, accuracy: 1, "\(page): Send must be where the microphone was")
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Retry budget".count))
-        XCTAssertTrue(mic.waitForExistence(timeout: 5), "\(page): without a draft the microphone must come back")
+        XCTAssertTrue(
+            mic.waitForExistence(timeout: 5),
+            "\(page): without a draft the microphone must come back (left in the box: \(String(describing: input.value)))"
+        )
 
         if keyboard.exists {
             // At the edge of the screen: the page beside the box, then down past the top corners of the keyboard.
