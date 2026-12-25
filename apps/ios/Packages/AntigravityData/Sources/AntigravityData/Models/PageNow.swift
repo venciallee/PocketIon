@@ -1,9 +1,6 @@
 import Combine
 import Foundation
 import Observation
-#if canImport(UIKit) && !os(watchOS)
-import UIKit
-#endif
 
 /// The time now for one page, so that "5m ago" counts on without a sync. The page has this one timer and its rows
 /// have none. It stands still until `start()` and after `stop()`: a page runs it only while it is in front.
@@ -40,11 +37,17 @@ public final class PageNow {
                 self.read()
             }
         }
-        clockChanges = Self.clockChangeNames.map { name in
+        clockChanges = [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange].map { name in
             NotificationCenter.default.publisher(for: name)
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in self?.read() }
         }
+    }
+
+    /// The phone says that a new day has begun or that its clock was set. A page that is away reads the time in `start()`.
+    public func clockChanged() {
+        guard minutes != nil else { return }
+        read()
     }
 
     public func stop() {
@@ -63,13 +66,5 @@ public final class PageNow {
     private func read() {
         now = clock()
         timeZone = currentTimeZone()
-    }
-
-    private static var clockChangeNames: [Notification.Name] {
-        #if canImport(UIKit) && !os(watchOS)
-        [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange]
-        #else
-        [.NSSystemClockDidChange, .NSSystemTimeZoneDidChange]
-        #endif
     }
 }

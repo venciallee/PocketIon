@@ -324,6 +324,21 @@ struct PageNowTests {
         page.stop()
     }
 
+    @Test("A new day is used at once, but not by a page that is away")
+    func followsANewDay() async {
+        let clock = HandClock()
+        let page = clock.makePage()
+        let updated = clock.date
+        page.start()
+        clock.date += 2 * 86_400
+        page.clockChanged()
+        #expect(page.ago(updated, .row, .english) == "2d")
+        page.stop()
+        clock.date += 86_400
+        page.clockChanged()
+        #expect(page.ago(updated, .row, .english) == "2d")
+    }
+
     @Test("The phone's own notice about a new time zone is used at once")
     func followsTheNotice() async throws {
         let clock = HandClock()

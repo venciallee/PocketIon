@@ -41,6 +41,9 @@ private struct PageNowModifier: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 isAppInFront = false
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                own.clockChanged()
+            }
             #endif
             .onChange(of: usesOwn && isOnScreen && isShown && isAppInFront, initial: true) { _, runs in
                 if runs { own.start() } else { own.stop() }
