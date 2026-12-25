@@ -535,19 +535,24 @@ public enum PocketIonTime {
         return s >= 3_600 ? "\(s / 3_600):\(two(s / 60 % 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
     }
 
-    /// How long it took: 42s, 6m, 1h 4m
-    public static func took(_ seconds: Int, _ language: AppLanguage) -> String {
+    /// How long it took: 42s, 6m, 1h 4m. `.voice` says it in full: 1 hour 4 minutes
+    public static func took(_ seconds: Int, style: Style = .row, _ language: AppLanguage) -> String {
+        func unit(_ n: Int, _ short: String, _ long: String, _ han: String) -> String {
+            language.t(style == .voice ? "\(n) \(long)\(n == 1 ? "" : "s")" : "\(n)\(short)", "\(n) \(han)")
+        }
         let s = max(0, seconds)
-        if s < 60 { return language.t("\(s)s", "\(s) 秒") }
-        if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
+        if s < 60 { return unit(s, "s", "second", "秒") }
         let h = s / 3_600, m = s / 60 % 60
-        return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+        let minutes = unit(m, "m", "minute", "分钟")
+        if h == 0 { return minutes }
+        let hours = unit(h, "h", "hour", "小时")
+        return m == 0 ? hours : "\(hours) \(minutes)"
     }
 
     /// `took` for milliseconds: whole seconds, at least one. nil when nobody measured it.
-    public static func tookOrNil(milliseconds: Int?, _ language: AppLanguage) -> String? {
+    public static func tookOrNil(milliseconds: Int?, style: Style = .row, _ language: AppLanguage) -> String? {
         guard let milliseconds, milliseconds > 0 else { return nil }
-        return took(max(1, milliseconds / 1_000), language)
+        return took(max(1, milliseconds / 1_000), style: style, language)
     }
 
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

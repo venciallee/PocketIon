@@ -476,6 +476,7 @@ That is iPhone. Android has the ripple.
 | Read aloud | just now · 5 minutes ago · 3 hours ago · yesterday · 4 days ago · December 19 | the same |
 | While it runs | 0:42 · 6:12 · 1:04:09 | the same |
 | How long it took | 42s · 6m · 1h 4m | 42 秒 · 6 分钟 · 1 小时 4 分钟 |
+| Both of these, read aloud | 42 seconds · 6 minutes · 1 hour 4 minutes | the same |
 | Counts | 4/7 · 99+ · +128 −14 | the same |
 
 Hours while it is the same day or less than 12 hours ago. Yesterday is the day before today, not 24 hours. From the 7th day on it is a date, with the year if it isn’t this one. Made when it is shown, from the time itself, so it never gets old.

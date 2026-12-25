@@ -80,16 +80,21 @@ def clock(seconds: int) -> str:
     return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60}:{s % 60:02}"
 
 
-def took(seconds: int, zh: bool) -> str:
+def took(seconds: int, zh: bool, style: str = "row") -> str:
+    def unit(n: int, short: str, long: str, han: str) -> str:
+        if zh:
+            return f"{n} {han}"
+        return f"{n} {long}{'' if n == 1 else 's'}" if style == "voice" else f"{n}{short}"
+
     s = max(0, seconds)
     if s < 60:
-        return f"{s} 秒" if zh else f"{s}s"
-    if s < 3600:
-        return f"{s // 60} 分钟" if zh else f"{s // 60}m"
+        return unit(s, "s", "second", "秒")
     h, m = s // 3600, s // 60 % 60
-    if m == 0:
-        return f"{h} 小时" if zh else f"{h}h"
-    return f"{h} 小时 {m} 分钟" if zh else f"{h}h {m}m"
+    minutes = unit(m, "m", "minute", "分钟")
+    if h == 0:
+        return minutes
+    hours = unit(h, "h", "hour", "小时")
+    return hours if m == 0 else f"{hours} {minutes}"
 
 
 def at(text: str) -> int:
@@ -106,7 +111,7 @@ AGO_CASES = [
     ("2026-03-08 17:00:00", NOW, 8), ("2026-03-08 15:00:00", NOW, 8), ("2026-03-09 03:00:00", NOW, -7),
 ]
 CLOCK_CASES = [0, 42, 372, 3599, 3849]
-TOOK_CASES = [0, 42, 60, 372, 3600, 3849, 7200]
+TOOK_CASES = [0, 1, 42, 60, 372, 3600, 3849, 7200]
 TOOK_MS_CASES = [None, -1, 0, 450, 2400, 59999, 372000]
 # then: missing, 1970, one minute ahead, a second more, yesterday 23:50 at 00:10, a row that said now, a minute later
 KNOWN_CASES = [(0, NOW), (-86400, NOW), ("2026-03-10 09:31:00", NOW), ("2026-03-10 09:31:01", NOW), ("2026-03-09 23:50:00", "2026-03-10 00:10:00"),
@@ -290,19 +295,24 @@ public enum PocketIonTime {
         return s >= 3_600 ? "\(s / 3_600):\(two(s / 60 % 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
     }
 
-    /// How long it took: 42s, 6m, 1h 4m
-    public static func took(_ seconds: Int, _ language: AppLanguage) -> String {
+    /// How long it took: 42s, 6m, 1h 4m. `.voice` says it in full: 1 hour 4 minutes
+    public static func took(_ seconds: Int, style: Style = .row, _ language: AppLanguage) -> String {
+        func unit(_ n: Int, _ short: String, _ long: String, _ han: String) -> String {
+            language.t(style == .voice ? "\(n) \(long)\(n == 1 ? "" : "s")" : "\(n)\(short)", "\(n) \(han)")
+        }
         let s = max(0, seconds)
-        if s < 60 { return language.t("\(s)s", "\(s) 秒") }
-        if s < 3_600 { return language.t("\(s / 60)m", "\(s / 60) 分钟") }
+        if s < 60 { return unit(s, "s", "second", "秒") }
         let h = s / 3_600, m = s / 60 % 60
-        return m == 0 ? language.t("\(h)h", "\(h) 小时") : language.t("\(h)h \(m)m", "\(h) 小时 \(m) 分钟")
+        let minutes = unit(m, "m", "minute", "分钟")
+        if h == 0 { return minutes }
+        let hours = unit(h, "h", "hour", "小时")
+        return m == 0 ? hours : "\(hours) \(minutes)"
     }
 
     /// `took` for milliseconds: whole seconds, at least one. nil when nobody measured it.
-    public static func tookOrNil(milliseconds: Int?, _ language: AppLanguage) -> String? {
+    public static func tookOrNil(milliseconds: Int?, style: Style = .row, _ language: AppLanguage) -> String? {
         guard let milliseconds, milliseconds > 0 else { return nil }
-        return took(max(1, milliseconds / 1_000), language)
+        return took(max(1, milliseconds / 1_000), style: style, language)
     }
 
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -463,22 +473,23 @@ public object UeTime {
         return if (s >= 3_600L) "${s / 3_600L}:${two(s / 60L % 60L)}:${two(s % 60L)}" else "${s / 60L}:${two(s % 60L)}"
     }
 
-    /** How long it took: 42s, 6m, 1h 4m */
-    public fun took(seconds: Long, language: AppLanguage): String {
+    /** How long it took: 42s, 6m, 1h 4m. [Style.VOICE] says it in full: 1 hour 4 minutes */
+    public fun took(seconds: Long, language: AppLanguage, style: Style = Style.ROW): String {
+        fun unit(n: Long, short: String, long: String, han: String): String =
+            language.t(if (style == Style.VOICE) "$n $long${if (n == 1L) "" else "s"}" else "$n$short", "$n $han")
         val s = seconds.coerceAtLeast(0L)
+        if (s < 60L) return unit(s, "s", "second", "秒")
         val h = s / 3_600L
         val m = s / 60L % 60L
-        return when {
-            s < 60L -> language.t("${s}s", "$s 秒")
-            s < 3_600L -> language.t("${m}m", "$m 分钟")
-            m == 0L -> language.t("${h}h", "$h 小时")
-            else -> language.t("${h}h ${m}m", "$h 小时 $m 分钟")
-        }
+        val minutes = unit(m, "m", "minute", "分钟")
+        if (h == 0L) return minutes
+        val hours = unit(h, "h", "hour", "小时")
+        return if (m == 0L) hours else "$hours $minutes"
     }
 
     /** [took] for milliseconds: whole seconds, at least one. `null` when nobody measured it. */
-    public fun tookOrNull(milliseconds: Long?, language: AppLanguage): String? =
-        milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language) }
+    public fun tookOrNull(milliseconds: Long?, language: AppLanguage, style: Style = Style.ROW): String? =
+        milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language, style) }
 
     private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val monthsFull = listOf(
@@ -520,6 +531,7 @@ def swift_test(d: dict) -> str:
     o += [f"        XCTAssertEqual(PocketIonTime.clock({s}), {sq(clock(s))})" for s in CLOCK_CASES]
     for s in TOOK_CASES:
         o += [f"        XCTAssertEqual(PocketIonTime.took({s}, .english), {sq(took(s, False))})", f"        XCTAssertEqual(PocketIonTime.took({s}, .zhHans), {sq(took(s, True))})"]
+        o += [f"        XCTAssertEqual(PocketIonTime.took({s}, style: .voice, .{lang}), {sq(took(s, zh, 'voice'))})" for lang, zh in (("english", False), ("zhHans", True))]
     o += ["    }", "", "    func testATimeThatIsMissingOrInTheFutureShowsNothing() {",
           "        func shown(_ then: Int, _ now: Int, _ style: PocketIonTime.Style) -> String? {",
           "            PocketIonTime.agoOrNil(Date(timeIntervalSince1970: Double(then)), now: Date(timeIntervalSince1970: Double(now)), timeZone: TimeZone(secondsFromGMT: 0)!, style: style, .english)",
@@ -552,6 +564,7 @@ def kotlin_test(d: dict) -> str:
     o += [f"        assertEquals({q(clock(s))}, UeTime.clock({s}L))" for s in CLOCK_CASES]
     for s in TOOK_CASES:
         o += [f"        assertEquals({q(took(s, False))}, UeTime.took({s}L, AppLanguage.ENGLISH))", f"        assertEquals({q(took(s, True))}, UeTime.took({s}L, AppLanguage.ZH_HANS))"]
+        o += [f"        assertEquals({q(took(s, zh, 'voice'))}, UeTime.took({s}L, AppLanguage.{lang}, UeTime.Style.VOICE))" for lang, zh in (("ENGLISH", False), ("ZH_HANS", True))]
     o += ["    }", "", "    @Test", "    fun aTimeThatIsMissingOrInTheFutureShowsNothing() {",
           "        fun shown(then: Long, now: Long): String? = UeTime.agoOrNull(then * 1_000L, now * 1_000L, 0, AppLanguage.ENGLISH, UeTime.Style.LINE)",
           "        assertEquals(null, UeTime.agoOrNull(null, 1L, 0, AppLanguage.ENGLISH))"]

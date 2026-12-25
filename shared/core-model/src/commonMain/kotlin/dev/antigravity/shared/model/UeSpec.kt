@@ -505,22 +505,23 @@ public object UeTime {
         return if (s >= 3_600L) "${s / 3_600L}:${two(s / 60L % 60L)}:${two(s % 60L)}" else "${s / 60L}:${two(s % 60L)}"
     }
 
-    /** How long it took: 42s, 6m, 1h 4m */
-    public fun took(seconds: Long, language: AppLanguage): String {
+    /** How long it took: 42s, 6m, 1h 4m. [Style.VOICE] says it in full: 1 hour 4 minutes */
+    public fun took(seconds: Long, language: AppLanguage, style: Style = Style.ROW): String {
+        fun unit(n: Long, short: String, long: String, han: String): String =
+            language.t(if (style == Style.VOICE) "$n $long${if (n == 1L) "" else "s"}" else "$n$short", "$n $han")
         val s = seconds.coerceAtLeast(0L)
+        if (s < 60L) return unit(s, "s", "second", "秒")
         val h = s / 3_600L
         val m = s / 60L % 60L
-        return when {
-            s < 60L -> language.t("${s}s", "$s 秒")
-            s < 3_600L -> language.t("${m}m", "$m 分钟")
-            m == 0L -> language.t("${h}h", "$h 小时")
-            else -> language.t("${h}h ${m}m", "$h 小时 $m 分钟")
-        }
+        val minutes = unit(m, "m", "minute", "分钟")
+        if (h == 0L) return minutes
+        val hours = unit(h, "h", "hour", "小时")
+        return if (m == 0L) hours else "$hours $minutes"
     }
 
     /** [took] for milliseconds: whole seconds, at least one. `null` when nobody measured it. */
-    public fun tookOrNull(milliseconds: Long?, language: AppLanguage): String? =
-        milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language) }
+    public fun tookOrNull(milliseconds: Long?, language: AppLanguage, style: Style = Style.ROW): String? =
+        milliseconds?.takeIf { it > 0L }?.let { took((it / 1_000L).coerceAtLeast(1L), language, style) }
 
     private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val monthsFull = listOf(
