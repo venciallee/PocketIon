@@ -248,10 +248,9 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         )
         let row = built.first(where: { $0.id == "conv:cas-sub-1" })
         XCTAssertEqual(row?.subtitle, "ledger-svc")
-        let now = Date(timeIntervalSince1970: 1_773_135_000)
-        XCTAssertEqual(row?.subtitleText(now: now, .english), "ledger-svc · 2h ago")
-        XCTAssertEqual(row?.subtitleText(now: now, .zhHans), "ledger-svc · 2 小时前")
-        XCTAssertEqual(row?.subtitleText(now: now, style: .voice, .english), "ledger-svc · 2 hours ago")
+        XCTAssertEqual(row?.updatedAt, conv.updatedAt)
+        XCTAssertEqual(row?.subtitleText(ago: "2h ago"), "ledger-svc · 2h ago")
+        XCTAssertEqual(row?.subtitleText(ago: nil), "ledger-svc")
     }
 
     func testMentionJsonAndProtobufRoundTripAndCloudOnePlatformEncoding() {

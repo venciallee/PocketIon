@@ -1360,7 +1360,7 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.version = try container.decodeIfPresent(Int.self, forKey: .version) ?? Self.schemaVersion
-        self.generatedAt = try container.decodeIfPresent(Date.self, forKey: .generatedAt) ?? Date()
+        self.generatedAt = try container.decodeIfPresent(Date.self, forKey: .generatedAt) ?? Date(timeIntervalSince1970: 0)
         self.activeDeviceId = try container.decode(String.self, forKey: .activeDeviceId)
         self.activeDeviceName = try container.decode(String.self, forKey: .activeDeviceName)
         self.activeDeviceKind = try container.decodeIfPresent(WatchDeviceKind.self, forKey: .activeDeviceKind) ?? .laptop
@@ -2695,7 +2695,6 @@ public enum WatchCompanionProjector {
                     kind: kind,
                     isOnline: online,
                     runningCount: online ? store.runningCount(for: scope) : 0,
-                    lastSeenLabel: online ? nil : "seen recently",
                     isSelected: isSelected
                 )
             )
@@ -2719,7 +2718,6 @@ public enum WatchCompanionProjector {
                     kind: .cloud,
                     isOnline: cloudOnline,
                     runningCount: cloudOnline ? cloudRunning : 0,
-                    lastSeenLabel: cloudOnline ? nil : "offline",
                     isSelected: cloudSelected
                 )
             )
@@ -2754,7 +2752,6 @@ public enum WatchCompanionProjector {
                 kind: .allHosts,
                 isOnline: anyOnline,
                 runningCount: anyOnline ? store.runningCount(for: .allHosts) : 0,
-                lastSeenLabel: anyOnline ? nil : "offline",
                 isSelected: selectedScope == .allHosts
             )
             devices.insert(allHostsDevice, at: 0)

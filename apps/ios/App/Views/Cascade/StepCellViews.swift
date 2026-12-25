@@ -1692,7 +1692,8 @@ private struct StepsRailSentenceLineView: View {
                     startedAt: liveClockStartedAt,
                     fallbackDurationSeconds: liveClockFallbackSeconds,
                     shouldAnimateLive: shouldAnimateLive,
-                    fontSize: type.pointSize
+                    fontSize: type.pointSize,
+                    lang: lang
                 )
                 .fixedSize(horizontal: true, vertical: false)
             }
@@ -1713,16 +1714,15 @@ private struct LiveTurnClockLabelOnlyView: View {
     let fallbackDurationSeconds: Int?
     let shouldAnimateLive: Bool
     let fontSize: CGFloat
+    let lang: AppLanguage
 
-    @ViewBuilder
-    private func clockText(_ label: String?) -> some View {
-        if let label, !label.isEmpty {
-            Text("  \(label)")
-                .font(.system(size: fontSize, weight: .regular))
-                .monospacedDigit()
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .lineLimit(1)
-        }
+    private func clockText(_ seconds: Int) -> some View {
+        Text("  \(PocketIonTime.clock(seconds))")
+            .font(.system(size: fontSize, weight: .regular))
+            .monospacedDigit()
+            .foregroundStyle(AntigravityTheme.inkMuted)
+            .lineLimit(1)
+            .accessibilityLabel(PocketIonTime.took(seconds, style: .voice, lang))
     }
 
     var body: some View {
@@ -1730,14 +1730,14 @@ private struct LiveTurnClockLabelOnlyView: View {
             if shouldAnimateLive {
                 TimelineView(.periodic(from: .now, by: 1.0)) { context in
                     let elapsed = max(1, Int(context.date.timeIntervalSince(startedAt)))
-                    clockText(PocketIonTime.clock(elapsed))
+                    clockText(elapsed)
                 }
             } else {
                 let elapsed = fallbackDurationSeconds ?? max(1, Int(Date().timeIntervalSince(startedAt)))
-                clockText(PocketIonTime.clock(elapsed))
+                clockText(elapsed)
             }
         } else if let fallbackDurationSeconds, fallbackDurationSeconds > 0 {
-            clockText(PocketIonTime.clock(fallbackDurationSeconds))
+            clockText(fallbackDurationSeconds)
         }
     }
 }
@@ -2437,13 +2437,8 @@ public struct CommandOutputFullScreenSheetView: View {
     }
 
     private var resolvedSubtitle: String? {
-        if isRunning {
-            if let durationMs, durationMs > 0 {
-                let clock = PocketIonTime.clock(durationMs / 1_000)
-                return lang.t("Running · \(clock)", "运行中 · \(clock)")
-            }
-            return lang.t("Running…", "运行中…")
-        }
+        // The sheet shows the command as it was when it opened, so a clock here would stand still.
+        if isRunning { return lang.t("Running…", "运行中…") }
         if let durationLabel = PocketIonTime.tookOrNil(milliseconds: durationMs, lang) {
             if let code = exitCode, code != 0 {
                 return lang.t("Finished in \(durationLabel) · exit \(code)", "用时 \(durationLabel) · 退出码 \(code)")

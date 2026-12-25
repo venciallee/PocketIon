@@ -609,8 +609,8 @@ public struct AutomationDetailView: View {
                         }
                     } preview: {
                         CompactContextPreviewCard(
-                            title: header.string(),
-                            subtitle: summaryText,
+                            title: header,
+                            subtitle: TimedText([summaryText], nil, lang),
                             systemImage: "exclamationmark.triangle.fill",
                             accentSlot: .coral
                         )

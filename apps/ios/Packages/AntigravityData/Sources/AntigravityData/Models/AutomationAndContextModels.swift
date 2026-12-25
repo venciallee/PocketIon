@@ -254,8 +254,9 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         let decodedSection = try c.decodeIfPresent(AutomationSectionKind.self, forKey: .section) ?? .scheduled
         self.section = decodedSection
         self.nextRunText = try c.decodeIfPresent(String.self, forKey: .nextRunText) ?? ""
-        self.lastRunText = try c.decodeIfPresent(String.self, forKey: .lastRunText) ?? ""
+        let decodedLastRunText = try c.decodeIfPresent(String.self, forKey: .lastRunText) ?? ""
         self.lastRunAt = try c.decodeIfPresent(Date.self, forKey: .lastRunAt)
+        self.lastRunText = lastRunAt == nil ? Self.withoutOldTime(decodedLastRunText) : decodedLastRunText
         self.needsReview = try c.decodeIfPresent(Bool.self, forKey: .needsReview) ?? false
         self.isRunningNow = try c.decodeIfPresent(Bool.self, forKey: .isRunningNow) ?? false
         self.descriptionText = try c.decodeIfPresent(String.self, forKey: .descriptionText) ?? ""
@@ -276,6 +277,11 @@ public struct AutomationItem: Codable, Sendable, Equatable, Identifiable {
         self.optionId = try c.decodeIfPresent(String.self, forKey: .optionId)
         self.credentialExpirationTimeEpochMs = try c.decodeIfPresent(Int64.self, forKey: .credentialExpirationTimeEpochMs)
         self.modelArg = try c.decodeIfPresent(String.self, forKey: .modelArg)
+    }
+
+    /// Older versions wrote the time into the text, `Failed · 22h ago`. Stored like that it never counts on.
+    private static func withoutOldTime(_ text: String) -> String {
+        text.replacing(#/ · (just now|now|recently|yesterday|\d+[smhdw]( ago)?)?$| just now$/#, with: "")
     }
 
     public var category: AutomationSectionKind {
@@ -1213,13 +1219,10 @@ public struct ContextCandidateItem: Codable, Sendable, Equatable, Identifiable {
         self.updatedAt = updatedAt
     }
 
-    /// The second line: the project and how long ago, `ledger-svc · 2h ago`. Made when it is shown.
-    public func subtitleText(
-        now: Date, timeZone: TimeZone = .current, style: PocketIonTime.Style = .line, _ language: AppLanguage
-    ) -> String {
+    /// The second line: the project and how long ago, `ledger-svc · 2h ago`. The page that shows it says how long ago.
+    public func subtitleText(ago: String?) -> String {
         let place = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let time = PocketIonTime.agoOrNil(updatedAt, now: now, timeZone: timeZone, style: style, language)
-        return [place.isEmpty ? nil : place, time].compactMap { $0 }.joined(separator: " · ")
+        return [place.isEmpty ? nil : place, ago].compactMap { $0 }.joined(separator: " · ")
     }
 
     public var attachmentKind: ComposerAttachmentChip.Kind {

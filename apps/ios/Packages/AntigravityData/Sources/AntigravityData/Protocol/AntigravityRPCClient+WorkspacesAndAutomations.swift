@@ -1142,7 +1142,7 @@ extension AntigravityRPCClient {
                 return ("Error · \(String(lastError.prefix(28)))", nil)
             }
             if statusNorm == "ERRORED" || statusNorm == "BACKOFF" {
-                return ("Failed · Needs review", nil)
+                return (AutomationRunStatus.failed.rawValue, nil)
             }
             if section == .paused {
                 return ("Paused", nil)

@@ -207,17 +207,24 @@ public extension AutomationRunStatus {
 }
 
 public extension AutomationItem {
-    /// `lastRunText` in the app's language. A reason or another text of the computer stays as it is.
+    /// `lastRunText` in the app's language. A reason or another text of the computer stays as it is: `错误 · timed out`.
     func localizedLastRunText(for language: AppLanguage) -> String {
-        switch lastRunText {
+        lastRunText.components(separatedBy: " · ").map { Self.localizedRunWord($0, language) }.joined(separator: " · ")
+    }
+
+    private static func localizedRunWord(_ word: String, _ language: AppLanguage) -> String {
+        switch word {
         case "Ran": return language.t("Ran", "已运行")
         case "Paused": return language.t("Paused", "已暂停")
         case "Created": return language.t("Created", "已创建")
         case "Resumed": return language.t("Resumed", "已恢复")
-        case Self.awaitingRunReportText: return language.t("Triggered", "已触发")
+        case "Error": return language.t("Error", "错误")
+        case "Starting...": return language.t("Starting…", "正在启动…")
+        case "Restarting...": return language.t("Restarting…", "正在重启…")
+        case awaitingRunReportText: return language.t("Triggered", "已触发")
         default:
-            let status = AutomationRunStatus.allCases.first { $0.rawValue == lastRunText }
-            return status?.localizedTitle(for: language) ?? lastRunText
+            let status = AutomationRunStatus.allCases.first { $0.rawValue == word }
+            return status?.localizedTitle(for: language) ?? word
         }
     }
 }

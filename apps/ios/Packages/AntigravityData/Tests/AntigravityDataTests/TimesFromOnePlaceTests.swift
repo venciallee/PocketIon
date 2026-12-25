@@ -42,6 +42,16 @@ struct StoredTimesTests {
         #expect(try stored(item) == item)
         #expect(try stored(item, without: ["lastRunAt"]).lastRunAt == nil)
 
+        // The time was inside the text. Without its own date it is cut, a reason after the dot is not.
+        let old = [
+            "Failed · 22h ago", "Triggered · just now", "Ran · recently", "Needs review · 2h", "Paused · now",
+            "Succeeded · ", "Created just now", "Error · timed out after 2h", "Scheduled · Ready"
+        ]
+        #expect(try old.map { try stored(item, without: ["lastRunAt"], with: ["lastRunText": $0]).lastRunText } == [
+            "Failed", "Triggered", "Ran", "Needs review", "Paused",
+            "Succeeded", "Created", "Error · timed out after 2h", "Scheduled · Ready"
+        ])
+
         var approval = WatchVerificationFixtures.makePendingApproval()
         approval.relativeTimeLabel = "2m ago"
         #expect(try stored(approval) == approval)
@@ -57,15 +67,45 @@ struct StoredTimesTests {
         }
     }
 
-    @Test("A row that comes without a time keeps the time that is known")
-    func keepsKnownTime() {
-        var row = summary(at: epoch)
-        row.keepTime(of: summary(at: now))
-        #expect(row.updatedAt == now)
+    @Test("A row that comes without a time keeps the time that is known", arguments: [true, false])
+    func mergedRowKeepsKnownTime(isTimedFirst: Bool) {
+        let timed = summary(at: now)
+        var timeless = summary(at: epoch)
+        timeless.stepCount = 4
+        var rows: [String: CascadeSummary] = [:]
+        for row in isTimedFirst ? [timed, timeless] : [timeless, timed] {
+            AntigravityRPCClient.mergeSummaryEntry(row, into: &rows, cloudProjectsById: [:])
+        }
+        #expect(rows.count == 1)
+        #expect(rows["c1"]?.updatedAt == now)
+        #expect(rows["c1"]?.stepCount == 4)
+    }
 
-        var newer = summary(at: now)
-        newer.keepTime(of: summary(at: now.addingTimeInterval(-60)))
-        #expect(newer.updatedAt == now)
+    @Test("Without a time a row still says that its run is over, and is not new again at each sync")
+    @MainActor
+    func timelessRowInTheList() throws {
+        var running = summary(at: now)
+        running.status = .inProgress
+        running.hasExplicitStatus = true
+        var done = summary(at: epoch)
+        done.hasExplicitStatus = true
+        #expect(done.isLater(than: running))
+
+        var rows = ["c1": running]
+        AntigravityRPCClient.mergeSummaryEntry(done, into: &rows, cloudProjectsById: [:])
+        let merged = try #require(rows["c1"])
+        #expect(merged.status == .done)
+        #expect(merged.updatedAt == now)
+
+        #expect(!done.isLater(than: merged))
+        #expect(!summary(at: now).isLater(than: summary(at: epoch)))
+        #expect(summary(at: now).isLater(than: summary(at: now.addingTimeInterval(-60))))
+
+        done.lastUserViewTime = now
+        rows = ["c1": done]
+        AntigravityRPCClient.mergeSummaryEntry(done, into: &rows, cloudProjectsById: [:])
+        #expect(rows["c1"]?.updatedAt == epoch)
+        #expect(rows["c1"]?.isUnread == false)
     }
 
     @Test("A Cloud conversation without a time doesn't decide how far a page goes back")
@@ -118,6 +158,8 @@ struct StoredTimesTests {
         #expect(["Ran", "Paused", "Created", "Resumed", "Triggered", "Succeeded", "Failed"].map { words($0, .zhHans) }
             == ["已运行", "已暂停", "已创建", "已恢复", "已触发", "成功", "失败"])
         #expect(words("Succeeded", .english) == "Succeeded")
+        #expect(words("Error · timed out", .zhHans) == "错误 · timed out")
+        #expect(words("Failed · Needs review", .zhHans) == "失败 · 待审核")
         #expect(words("Sidecar is disabled", .zhHans) == "Sidecar is disabled")
     }
 }
@@ -132,7 +174,9 @@ struct DurationTextTests {
 
     @Test("A task counts while it runs and says how long it took when it is over")
     func tasks() {
-        #expect(task(.inProgress, ms: 42_300).durationText(for: .english) == "0:42")
+        // Measured while it runs, it would stand still. The clock counts from the start instead.
+        #expect(task(.inProgress, ms: 42_300).durationText(for: .english) == nil)
+        #expect(task(.inProgress, ms: 42_300).subtitleLine(for: .english) == "Shell · Running")
         #expect(task(.done, ms: 42_300).durationText(for: .english) == "42s")
         #expect(task(.done, ms: 42_300).durationText(for: .zhHans) == "42 秒")
         #expect(task(.done, ms: 3_840_000).durationText(for: .english) == "1h 4m")
@@ -172,6 +216,16 @@ struct DurationTextTests {
             ]
         ).stoppingClocks(at: now)
         #expect(card.formattedElapsed == "1:04:09")
+
+        // Nobody knows when this run began, so its card has no clock, also not after the ask is allowed.
+        let unknown = AntigravityActivityAttributes.ContentState(
+            statusRaw: "CORTEX_STEP_STATUS_WAITING", currentStepIndex: 0, totalSteps: 0, activeToolAction: "swift test",
+            elapsedSeconds: 0
+        )
+        for state in [unknown, unknown.applyingUserAction(.approve, isChinese: false, rpcSucceeded: true)] {
+            #expect(state.startedAt == nil)
+            #expect(state.stoppingClocks(at: now).formattedElapsed == nil)
+        }
         #expect(card.topAgents?.first?.trailingLabel == "1:04:09")
     }
 
@@ -180,7 +234,7 @@ struct DurationTextTests {
         func line(_ project: String, _ date: Date?) -> String {
             ContextCandidateItem(
                 id: "conv:c1", category: .mentions, title: "Add a test", subtitle: project, chipLabel: "Add a test", updatedAt: date
-            ).subtitleText(now: now, timeZone: utc, .english)
+            ).subtitleText(ago: PocketIonTime.agoOrNil(date, now: now, timeZone: utc, style: .line, .english))
         }
         let twoHoursAgo = now.addingTimeInterval(-7_200)
         #expect(line("ledger-svc", twoHoursAgo) == "ledger-svc · 2h ago")
@@ -217,14 +271,30 @@ struct WidgetTimeTests {
     }
 
     @Test("The Watch says how old its data is")
-    func watchAge() {
+    func watchAge() throws {
         let snapshot = WatchVerificationFixtures.makeSnapshot(for: .sessions, ageMinutes: 8, now: now)
         #expect(snapshot.cachedAgeLabel(now: now, timeZone: utc) == "8m ago")
         #expect(snapshot.cachedAgeLabel(now: now.addingTimeInterval(60), timeZone: utc) == "9m ago")
         #expect(snapshot.cachedAgeLabel(now: now, timeZone: utc, style: .voice) == "8 minutes ago")
-        var unknown = snapshot
-        unknown.generatedAt = epoch
+        let unknown = try stored(snapshot, without: ["generatedAt"])
         #expect(unknown.cachedAgeLabel(now: now, timeZone: utc) == nil)
+    }
+
+    @Test("A widget says since when a computer is offline only when the app heard from it just before")
+    func offlineSince() {
+        func since(online: Bool = false, wasOnline: Bool = true, known: Date? = nil, heard: Date?) -> Date? {
+            WidgetTime.offlineSince(isOnline: online, wasOnline: wasOnline, knownSince: known, lastHeardAt: heard, now: now)
+        }
+        let halfMinuteAgo = now.addingTimeInterval(-30)
+        let hourAgo = now.addingTimeInterval(-3_600)
+        #expect(since(heard: halfMinuteAgo) == halfMinuteAgo)
+        // The app was away for an hour, or has just started: nobody saw when the computer went.
+        #expect(since(heard: hourAgo) == nil)
+        #expect(since(heard: nil) == nil)
+        // What is known stays until the computer is back, also over a restart of the app.
+        #expect(since(wasOnline: false, known: hourAgo, heard: nil) == hourAgo)
+        #expect(since(wasOnline: false, known: nil, heard: halfMinuteAgo) == nil)
+        #expect(since(online: true, wasOnline: false, known: hourAgo, heard: halfMinuteAgo) == nil)
     }
 }
 

@@ -228,7 +228,7 @@ public struct PocketIonAgentsWidgetEntry: TimelineEntry {
         let offline = language.t("offline", "离线")
         return WidgetTime.line(
             namesHost ? "\(snapshot.activeHostName) \(offline)" : offline,
-            since: snapshot.hostOfflineSince ?? snapshot.generatedAt,
+            since: snapshot.hostOfflineSince,
             at: date,
             style: style,
             language
@@ -713,8 +713,10 @@ private struct PocketIonAgentsWidgetView: View {
             Image(uiImage: PocketIonInlineMarkImageCache.templateMark14)
                 .renderingMode(.template)
         }
+        .accessibilityLabel(lockScreenInlineText(.voice))
         #else
         Label(inlineLabelText, systemImage: "terminal")
+            .accessibilityLabel(lockScreenInlineText(.voice))
         #endif
     }
 

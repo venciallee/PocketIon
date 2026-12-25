@@ -298,6 +298,8 @@ internal enum CommandRiskAnalyzer {
 /// zero card fill, zero border, zero icon badge, and zero per-step clock.
 private struct ProcessPlainSentenceRow: View {
     let text: String
+    /// The time in `text`, which is never cut.
+    var time: String?
     var textColor: Color = AntigravityTheme.inkSecondary
     var showsChevron: Bool = true
     var isChevronExpanded: Bool = false
@@ -307,6 +309,7 @@ private struct ProcessPlainSentenceRow: View {
             Text(text)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(textColor)
+                .keepsTime(time, in: text)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -655,6 +658,7 @@ public struct ProcessAskHistoryRowView: View {
         let row = AtPageNow { page in
             ProcessPlainSentenceRow(
                 text: sentence.string(at: page),
+                time: sentence.time(at: page),
                 textColor: textColor,
                 showsChevron: false
             )

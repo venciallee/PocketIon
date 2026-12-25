@@ -325,10 +325,12 @@ private struct HomeApprovalSubtitle: View {
         AtPageNow { page in
             let isThrough = approval?.mark == .through
             let through = HomeListActionLabel.through(language: language)
-            Text(isThrough ? through : text.string(at: page))
+            let shown = isThrough ? through : text.string(at: page)
+            Text(shown)
                 .foregroundStyle(isThrough ? PocketIonAccentSlot.emerald.textColor : color)
                 .contentTransition(.opacity)
                 .animation(HomeListMotion.change, value: isThrough)
+                .keepsTime(text.time(at: page), in: shown)
                 .accessibilityLabel(isThrough ? through : text.string(at: page, .voice))
         }
     }

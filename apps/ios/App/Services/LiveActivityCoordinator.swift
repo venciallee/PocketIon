@@ -49,9 +49,10 @@ public final class LiveActivityCoordinator {
     private weak var attachedStore: AntigravitySessionStore?
     private var activeCascadeId: String? = nil
     private var isAppInForeground: Bool = true
+    /// Only starts that are known. Without one a card shows no clock.
     private var runStartTimes: [String: Date] = [:]
     private var lastAlertedWaitingKey: String? = nil
-    private var hostOfflineSince: Date? = nil
+    private var lastWidgetSnapshot: PocketIonWidgetSnapshot? = PocketIonWidgetSnapshotStore.load()
     private var lastWidgetReloadAt: Date? = nil
     private var lastWidgetUrgencySignature: String? = nil
 
@@ -399,13 +400,7 @@ public final class LiveActivityCoordinator {
 
         let startTime: Date? = {
             guard focusItem.group == .needsYou || focusItem.group == .running else { return nil }
-            if let tracked = runStartTimes[focusItem.cascadeId] {
-                return tracked
-            }
-            let fallback = focusSummary?.updatedAt ?? focusItem.updatedAt
-            let resolved = PocketIonTime.isKnown(fallback, now: now) ? fallback : now
-            runStartTimes[focusItem.cascadeId] = resolved
-            return resolved
+            return runStart(of: focusItem.cascadeId, in: store)
         }()
 
         let focusWorkspace = resolveWorkspaceLabel(item: focusItem, summary: focusSummary)
@@ -471,6 +466,7 @@ public final class LiveActivityCoordinator {
 
                 let subtitle: String
                 let trailingLabel: String
+                let started = item.group == .running ? runStart(of: item.cascadeId, in: store) : nil
                 let finishedAt: Date?
                 switch item.group {
                 case .needsYou:
@@ -491,8 +487,7 @@ public final class LiveActivityCoordinator {
                     } else {
                         subtitle = isZh ? "\(itemHost) · 运行中" : "\(itemHost) · running"
                     }
-                    let started = runStartTimes[item.cascadeId] ?? knownUpdatedAt ?? now
-                    trailingLabel = PocketIonTime.clock(max(1, Int(now.timeIntervalSince(started))))
+                    trailingLabel = started.map { PocketIonTime.clock(max(1, Int(now.timeIntervalSince($0)))) } ?? ""
                     finishedAt = nil
                 case .failed:
                     subtitle = isZh ? "\(itemHost) · 失败" : "\(itemHost) · failed"
@@ -514,7 +509,7 @@ public final class LiveActivityCoordinator {
                     totalSteps: itemProgress.total,
                     isCloud: item.isCloud,
                     hostName: itemHost,
-                    startedAt: item.group == .running ? runStartTimes[item.cascadeId] : nil,
+                    startedAt: started,
                     finishedAt: finishedAt,
                     isJustRead: rowJustRead ? true : nil,
                     shownAt: queue.shownAt ?? now
@@ -1269,11 +1264,14 @@ public final class LiveActivityCoordinator {
         let isLocalHostOnline = store.isDeviceNetworkReachable
             && store.activeHost.isOnline
             && store.isHostOnline(forInstanceUuid: store.activeHost.instanceId)
-        if isLocalHostOnline {
-            hostOfflineSince = nil
-        } else if hostOfflineSince == nil {
-            hostOfflineSince = now
-        }
+        let before = lastWidgetSnapshot.flatMap { $0.activeHostName == activeHostName ? $0 : nil }
+        let hostOfflineSince = WidgetTime.offlineSince(
+            isOnline: isLocalHostOnline,
+            wasOnline: before?.isHostOnline ?? true,
+            knownSince: before?.hostOfflineSince,
+            lastHeardAt: store.hostSyncHealthTracker.snapshot(hostId: store.activeHost.instanceId).lastHeardAt,
+            now: now
+        )
 
         let nonArchived = store.summaries.filter {
             !$0.isArchived && !store.isUnsentLocalNewConversation($0.cascadeId)
@@ -1369,6 +1367,7 @@ public final class LiveActivityCoordinator {
             destinations: destinations,
             preferredLanguageCode: store.appearancePreferences.language.rawValue
         )
+        lastWidgetSnapshot = snapshot
         PocketIonWidgetSnapshotStore.save(snapshot)
 
         #if canImport(WidgetKit) && os(iOS)
@@ -1555,8 +1554,7 @@ public final class LiveActivityCoordinator {
             let endedState = currentTargetState.applyingUserAction(
                 action,
                 isChinese: isZh,
-                rpcSucceeded: true,
-                now: now
+                rpcSucceeded: true
             )
             programmaticallyEndedActivityIds.insert(targetId)
             lastBroadcasts[targetId] = nil
@@ -1573,8 +1571,7 @@ public final class LiveActivityCoordinator {
         let updatedState = currentTargetState.applyingUserAction(
             action,
             isChinese: isZh,
-            rpcSucceeded: true,
-            now: now
+            rpcSucceeded: true
         )
         let shouldAutoEnd = (action == .stop || action == .deny)
             && updatedState.effectiveRunningCount == 0
@@ -1775,14 +1772,25 @@ public final class LiveActivityCoordinator {
         lastActivityOpTask = next
     }
 
+    /// The start of the turn, or the one a card already shows: after a restart the messages may not be loaded yet.
+    private func runStart(of cascadeId: String, in store: AntigravitySessionStore?) -> Date? {
+        if let start = store?.turnStartedAt(forCascadeId: cascadeId) ?? runStartTimes[cascadeId] { return start }
+        #if canImport(ActivityKit) && os(iOS)
+        for state in Activity<AntigravityActivityAttributes>.activities.map(\.content.state) {
+            let row = state.topAgents?.first { $0.id == cascadeId }
+            if let start = row?.startedAt ?? (state.focusCascadeId == cascadeId ? state.startedAt : nil) { return start }
+        }
+        #endif
+        return nil
+    }
+
     private func refreshRunStartTimes(from store: AntigravitySessionStore) {
-        let now = Date()
         var activeNowIds = Set<String>()
         for summary in store.summaries where !summary.isArchived && !store.isUnsentLocalNewConversation(summary.cascadeId) && store.isHostOnline(for: summary) {
             if summary.status == .waiting || summary.status == .blocked || summary.isEffectivelyRunning {
                 activeNowIds.insert(summary.cascadeId)
-                if runStartTimes[summary.cascadeId] == nil {
-                    runStartTimes[summary.cascadeId] = now
+                if let start = store.turnStartedAt(forCascadeId: summary.cascadeId) {
+                    runStartTimes[summary.cascadeId] = start
                 }
             }
         }

@@ -66,6 +66,8 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
     /// The computer's own text, `4/7` or `2m`. What we measured is `durationMs`.
     public var durationLabel: String?
     public var durationMs: Int?
+    /// Where the clock of a running task counts from. nil when that isn't known.
+    public var startedAt: Date?
     public var stepIndex: Int?
     public var modelLabel: String?
     public var waitingApprovalTitle: String?
@@ -84,6 +86,7 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         exitCode: Int? = nil,
         durationLabel: String? = nil,
         durationMs: Int? = nil,
+        startedAt: Date? = nil,
         stepIndex: Int? = nil,
         modelLabel: String? = nil,
         waitingApprovalTitle: String? = nil,
@@ -101,6 +104,7 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         self.exitCode = exitCode
         self.durationLabel = durationLabel
         self.durationMs = durationMs
+        self.startedAt = startedAt
         self.stepIndex = stepIndex
         self.modelLabel = modelLabel
         self.waitingApprovalTitle = waitingApprovalTitle
@@ -161,15 +165,12 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
         }
     }
 
-    /// `0:42` while it runs, `42s` when it is over, otherwise the computer's own text.
+    /// `42s` when it is over, otherwise the computer's own text. A length measured while it still runs would stand
+    /// still, so there the clock counts from `startedAt`.
     public func durationText(for language: AppLanguage) -> String? {
-        guard let durationMs, durationMs > 0 else {
-            let label = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return label.isEmpty ? nil : label
-        }
-        return isRunning
-            ? PocketIonTime.clock(durationMs / 1_000)
-            : PocketIonTime.tookOrNil(milliseconds: durationMs, language)
+        if !isRunning, let took = PocketIonTime.tookOrNil(milliseconds: durationMs, language) { return took }
+        let label = durationLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return label.isEmpty ? nil : label
     }
 
     public func subtitleLine(for language: AppLanguage) -> String {
@@ -340,6 +341,9 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
                             cwd: trimmedCwd.isEmpty ? nil : trimmedCwd,
                             exitCode: cmd.exitCode,
                             durationMs: cmd.durationMs,
+                            // A command that had to be allowed first began later, and nobody says when.
+                            startedAt: step.requestedInteraction == nil && PocketIonTime.isKnown(step.createdAt)
+                                ? step.createdAt : nil,
                             stepIndex: step.stepIndex,
                             waitingApprovalTitle: (effectiveStatus == .waiting || effectiveStatus == .blocked)
                                 ? step.requestedInteraction?.rawSummary

@@ -646,8 +646,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public func applyingUserAction(
             _ action: UserActionKind,
             isChinese: Bool,
-            rpcSucceeded: Bool,
-            now: Date = Date()
+            rpcSucceeded: Bool
         ) -> ContentState {
             var next = self
             let currentWaiting = effectiveWaitingCount
@@ -668,7 +667,6 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.isJustAllowed = rpcSucceeded
                 next.isJustRead = false
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
-                next.startedAt = next.startedAt ?? now
                 let label = rpcSucceeded
                     ? action.confirmationLabel(isChinese: isChinese)
                     : (isChinese ? "已排队确认 · 打开 App 同步" : "Approval queued · Open app to sync")
@@ -727,8 +725,9 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return next
         }
 
-        public var formattedElapsed: String {
-            PocketIonTime.clock(elapsedSeconds)
+        /// nil when nobody knows when the run began. The card then shows no clock.
+        public var formattedElapsed: String? {
+            elapsedSeconds > 0 ? PocketIonTime.clock(elapsedSeconds) : nil
         }
 
         /// Sets the clocks that count up by themselves to the time they show at `now`. A paused card draws

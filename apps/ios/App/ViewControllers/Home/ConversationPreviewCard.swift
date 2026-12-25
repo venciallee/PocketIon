@@ -48,6 +48,8 @@ struct ConversationContextPreviewCardView: View {
         .background(AntigravityTheme.surfaceCard)
         .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous))
         .accessibilityIdentifier("context-preview-card")
+        // It is lifted out of the page, and its sheet has no clock.
+        .pageNow()
     }
 
     @ViewBuilder

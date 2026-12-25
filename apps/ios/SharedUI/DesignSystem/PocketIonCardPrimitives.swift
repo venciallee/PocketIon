@@ -189,7 +189,7 @@ public struct PocketIonListRow<Trailing: View>: View {
     }
 
     public var body: some View {
-        let hasSubtitle = !(timedSubtitle?.string() ?? subtitle ?? "").isEmpty
+        let hasSubtitle = !(timedSubtitle?.isEmpty ?? (subtitle ?? "").isEmpty)
         let resolvedMinHeight = minHeight ?? (
             hasSubtitle
                 ? PocketIonSpacing.listRowHeightSubtitle

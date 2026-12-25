@@ -803,8 +803,8 @@ public struct AutomationsViewController: View {
             }
         } preview: {
             CompactContextPreviewCard(
-                title: item.title,
-                subtitle: compactScheduleSubtitle(for: item).string(),
+                title: TimedText([item.title], nil, lang),
+                subtitle: compactScheduleSubtitle(for: item),
                 systemImage: "clock.fill",
                 accentSlot: .violet
             )
@@ -847,8 +847,8 @@ public struct AutomationsViewController: View {
             }
         } preview: {
             CompactContextPreviewCard(
-                title: item.title,
-                subtitle: compactScheduleSubtitle(for: item).string(),
+                title: TimedText([item.title], nil, lang),
+                subtitle: compactScheduleSubtitle(for: item),
                 systemImage: "bolt.fill",
                 accentSlot: item.needsReview ? .amber : .emerald
             )
@@ -891,8 +891,8 @@ public struct AutomationsViewController: View {
             }
         } preview: {
             CompactContextPreviewCard(
-                title: item.title,
-                subtitle: compactScheduleSubtitle(for: item).string(),
+                title: TimedText([item.title], nil, lang),
+                subtitle: compactScheduleSubtitle(for: item),
                 systemImage: "clock.fill",
                 accentSlot: .neutral
             )

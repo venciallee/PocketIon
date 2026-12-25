@@ -40,7 +40,7 @@ public enum WatchVerificationFixtures {
                 kind: .desktop,
                 isOnline: false,
                 runningCount: 0,
-                lastSeenLabel: "seen 3h ago",
+                lastSeenLabel: nil,
                 isSelected: false
             ),
         ]

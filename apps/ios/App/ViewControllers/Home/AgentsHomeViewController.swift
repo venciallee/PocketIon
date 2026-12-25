@@ -1369,13 +1369,7 @@ public struct AgentsHomeViewController: View {
             rowState.subtitle(relativeTime: ago ?? "", language: lang) ?? work
         }
 
-        let start: Date? = {
-            guard rowState.showsElapsedTime,
-                  let turn = store.stepsByCascadeId[summary.cascadeId]?.last(where: { $0.type == .userInput }),
-                  !turn.isOptimisticLocal, !turn.isQueuedInOutbox,
-                  turn.createdAt.timeIntervalSince1970 > 1_000_000_000, turn.createdAt <= Date.now else { return nil }
-            return turn.createdAt
-        }()
+        let start = rowState.showsElapsedTime ? store.turnStartedAt(forCascadeId: summary.cascadeId) : nil
 
         return Button {
             AntigravityHaptics.selection()
@@ -1545,6 +1539,7 @@ public struct AgentsHomeViewController: View {
             if new.isEmpty { activeHomeSheet = nil }
             else if new != homeListOrder { homeListOrder = new }
         }
+        .pageNow()
         .pocketIonModalSheetPresentation(preset: .custom([.height(preferredSheetHeight), .large]))
     }
 
@@ -5531,7 +5526,8 @@ private struct GlobalConversationSearchSheet: View {
                 AntigravityHaptics.selection()
                 onSelectConversation(summary.cascadeId)
             } label: {
-                HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
+                // Without a time the mark is alone at the end of the row and stands in its middle.
+                HStack(alignment: PocketIonTime.isKnown(summary.updatedAt) ? .top : .center, spacing: PocketIonSpacing.s12) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(store.displayTitle(for: summary))
                             .pocketIonFont(.calloutSemibold, maxPointSize: 20)
