@@ -856,77 +856,7 @@ public struct PocketIonCollapsedCodeFadePill: View {
     }
 }
 
-// MARK: - 6. Offline Banner & State Cards (Board 049 & Board 109)
-
-/// Floating Liquid Glass offline / reconnecting banner matching Board 049 (`049_iOS_主机离线`):
-/// `r=20pt`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
-/// and compact secondary `Retry` pill.
-public struct PocketIonOfflineBanner: View {
-    public var title: String
-    public var subtitle: String
-    public var isReconnecting: Bool
-    public var retryTitle: String?
-    public var onRetry: (() -> Void)?
-
-    public init(
-        title: String,
-        subtitle: String,
-        isReconnecting: Bool = true,
-        retryTitle: String? = "Retry",
-        onRetry: (() -> Void)? = nil
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.isReconnecting = isReconnecting
-        self.retryTitle = retryTitle
-        self.onRetry = onRetry
-    }
-
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        HStack(spacing: PocketIonSpacing.s10) {
-            if isReconnecting {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: true,
-                    size: PocketIonMetrics.Progress.inlineRingSize
-                )
-            } else {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                    .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
-                    .accessibilityHidden(true)
-            }
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(title)
-                    .pocketIonFont(.chrome, maxPointSize: 17)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .pocketIonFont(.caption1, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let retryTitle, let onRetry {
-                PocketIonCapsuleButton(
-                    retryTitle,
-                    role: .secondary,
-                    size: .compact,
-                    accessibilityIdentifier: "btn-offline-banner-retry",
-                    action: onRetry
-                )
-            }
-        }
-        .padding(.leading, PocketIonSpacing.s14)
-        .padding(.trailing, PocketIonSpacing.s12)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .antigravityLiquidGlass(in: shape, isInteractive: false)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("banner-host-offline")
-    }
-}
+// MARK: - 6. State Cards (Board 109)
 
 /// Centered error / empty state grouped card matching Board 109 (`109_iOS_Diff_加载_失败_空`):
 /// `18pt` solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.

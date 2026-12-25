@@ -2116,7 +2116,9 @@ public struct CascadeChatViewController: View {
         // reuse never allocates/tears down `UITextInteraction` + gesture trees.
         .environment(\.antigravityInlineTextSelectionEnabled, false)
         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
-        // environment, so forward the Duo profile for the 720pt readable measure.
+        // environment, so forward the Duo profile for the 720pt readable measure,
+        // and the store whose toast a table or a diagram shows on its own screen.
+        .environment(\.pocketIonToastStore, store)
         .antigravityReadableContentWidth()
         .environment(\.antigravityDuoLayoutProfile, duoLayout)
     }
@@ -5717,6 +5719,8 @@ private struct CascadeAutocompleteOverlay: View {
     let topChromeHeight: CGFloat
     let lang: AppLanguage
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var activeChatSlashCommands: [SlashCommandItem] {
         guard !store.isSlashPopupDismissedManually else { return [] }
         if draftState.isSlashPopupForced {
@@ -5747,12 +5751,10 @@ private struct CascadeAutocompleteOverlay: View {
         store.composerDraftText = updated
     }
 
-    private var isAwaitingChatSlashMatches: Bool {
-        !store.isSlashPopupDismissedManually && store.isAwaitingSlashMatches(
-            draft: draftState.draftText,
-            hasMatches: false,
-            isRemoteAgent: isActiveSessionCloud
-        )
+    /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
+    private var typedSlashQuery: String? {
+        guard !store.isSlashPopupDismissedManually else { return nil }
+        return draftState.isSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: draftState.draftText)
     }
 
     private func activeChatMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
@@ -5775,7 +5777,7 @@ private struct CascadeAutocompleteOverlay: View {
 
     var body: some View {
         let chatSlashMatches = activeChatSlashCommands
-        let isSlashPopupVisible = !chatSlashMatches.isEmpty || isAwaitingChatSlashMatches
+        let isSlashPopupVisible = typedSlashQuery != nil
         let chatMentionContext = activeChatMentionContext(isSlashPopupVisible: isSlashPopupVisible)
         let isPopupVisible = isSlashPopupVisible || chatMentionContext != nil
         let effectiveTopChrome = max(topChromeHeight, 56)
@@ -5806,16 +5808,6 @@ private struct CascadeAutocompleteOverlay: View {
             }
 
             if isSlashPopupVisible {
-                let workspaceShortName: String? = {
-                    let trimmed = workspaceUri
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .replacingOccurrences(of: "file://", with: "")
-                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    let last = trimmed.split(separator: "/").last.map(String.init)
-                    return (last?.isEmpty ?? true) ? nil : last
-                }()
-                let hasActiveSlashQuery = !draftState.isSlashPopupForced
-                    && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
                 let showSlashRetry = !isActiveSessionCloud && store.canRetrySlashCommandsDiscovery
                 let wsUrisForRetry = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
                 let cidForRetry: String? = {
@@ -5825,10 +5817,9 @@ private struct CascadeAutocompleteOverlay: View {
                 }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
-                    workspaceName: workspaceShortName,
+                    query: typedSlashQuery ?? "",
                     language: lang,
                     maxHeight: popupMaxHeight,
-                    hasActiveQuery: hasActiveSlashQuery,
                     isLoading: !isActiveSessionCloud && store.isRefreshingSlashCommands,
                     onRetry: showSlashRetry ? {
                         Task { @MainActor in
@@ -5860,7 +5851,7 @@ private struct CascadeAutocompleteOverlay: View {
                 )
                 .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             } else if let mentionContext = chatMentionContext {
                 ComposerMentionAutocompleteHostView(
                     store: store,
@@ -5902,12 +5893,12 @@ private struct CascadeAutocompleteOverlay: View {
                 )
                 .padding(.horizontal, PocketIonSpacing.pageMargin)
                 .padding(.bottom, bottomOffset)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
             }
         }
         // Only animate popup show/hide transitions; animating on every filtered match ID change
         // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
-        .animation(.easeOut(duration: 0.16), value: isPopupVisible)
+        .animation(PocketIonRise.animation, value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if visible {
                 if abs(draftState.chatBodyHeight - draftState.latestChatBodyHeight) > 1 {

@@ -307,77 +307,6 @@ internal enum MarkdownHostNotice {
 
 // MARK: - Full screen
 
-/// Close at the left, what it is in the middle, share at the right: a table, a page or a diagram on its own screen.
-internal struct MarkdownFullScreenFrame<Extra: View, Content: View>: View {
-    let title: String
-    let subtitle: String
-    let closeIdentifier: String
-    let shareIdentifier: String
-    let onShare: (() -> Void)?
-    /// A second button beside Share, if the content has one.
-    @ViewBuilder let extra: Extra
-    @ViewBuilder let content: Content
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.appLanguage) private var lang
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                AntigravityGlassIconButton(
-                    systemImage: "xmark",
-                    diameter: 44,
-                    iconSize: 17,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: closeIdentifier
-                ) {
-                    dismiss()
-                }
-                Spacer(minLength: 0)
-                AntigravityGlassEffectGroup(spacing: 8) {
-                    HStack(spacing: 8) {
-                        extra
-                        if let onShare {
-                            AntigravityGlassIconButton(
-                                systemImage: "square.and.arrow.up",
-                                diameter: 44,
-                                iconSize: 17,
-                                accessibilityLabel: lang.t("Share", "分享"),
-                                accessibilityIdentifier: shareIdentifier,
-                                action: onShare
-                            )
-                        }
-                    }
-                }
-            }
-            .overlay {
-                VStack(spacing: 0) {
-                    Text(verbatim: title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    if !subtitle.isEmpty {
-                        Text(verbatim: subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                }
-                .lineLimit(1)
-                .truncationMode(.middle)
-                // Two buttons at the right at most; the title stays in the middle.
-                .padding(.horizontal, 104)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-    }
-}
-
 /// The system share sheet.
 internal struct MarkdownShareSheet: UIViewControllerRepresentable {
     let items: [Any]
@@ -387,4 +316,15 @@ internal struct MarkdownShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+internal extension View {
+    /// Opens the system share sheet with a text.
+    func sharesText(_ text: Binding<String?>) -> some View {
+        sheet(isPresented: Binding(get: { text.wrappedValue != nil }, set: { if !$0 { text.wrappedValue = nil } })) {
+            if let shared = text.wrappedValue {
+                MarkdownShareSheet(items: [shared]).ignoresSafeArea()
+            }
+        }
+    }
 }

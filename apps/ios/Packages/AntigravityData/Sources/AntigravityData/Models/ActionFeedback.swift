@@ -316,6 +316,36 @@ public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
         )
     }
 
+    /// - Parameter en, zh: what was copied, if the page has more than one thing to copy.
+    public static func copied(
+        id: String = UUID().uuidString,
+        en: String = "Copied",
+        zh: String = "已复制"
+    ) -> ActionFeedback {
+        ActionFeedback(id: id, kind: .copyID, textEn: en, textZh: zh, tone: .success)
+    }
+
+    /// Something failed that isn't on the screen, so no row can say it. Its button does the same again.
+    public static func failed(
+        id: String = UUID().uuidString,
+        en: String,
+        zh: String,
+        retryActionId: String
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .general,
+            textEn: en,
+            textZh: zh,
+            action: ActionFeedbackAction(
+                id: retryActionId,
+                labelEn: PocketIonWords.retry(.english),
+                labelZh: PocketIonWords.retry(.zhHans)
+            ),
+            tone: .error
+        )
+    }
+
     public static func feedbackPosted(
         id: String = UUID().uuidString,
         issueNumber: Int,

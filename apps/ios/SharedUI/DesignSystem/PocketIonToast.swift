@@ -1,123 +1,247 @@
 import SwiftUI
 import AntigravityData
+#if canImport(UIKit)
+import UIKit
+#endif
 
-/// App-level transient result toast rendered in Liquid Glass.
-/// 40pt height, 15pt leading glyph (or spinner for `.progress`), 14/600 text,
-/// optional hairline + action button. Supports swipe-down dismissal.
+/// Says in one line that something is done, or that it failed: a sign, the words and one button at most.
+/// With one line it is a capsule; with more lines its corner stays, so it becomes a box and no letter is cut.
 public struct PocketIonToast: View {
     public let feedback: ActionFeedback
-    public let isChinese: Bool
+    public let language: AppLanguage
+    /// With VoiceOver a toast that has a button stays, so it needs a way to be closed.
+    public let showsClose: Bool
     public let onAction: () -> Void
     public let onDismiss: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var dragOffsetY: CGFloat = 0
 
     public init(
         feedback: ActionFeedback,
-        isChinese: Bool,
+        language: AppLanguage,
+        showsClose: Bool = false,
         onAction: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self.feedback = feedback
-        self.isChinese = isChinese
+        self.language = language
+        self.showsClose = showsClose
         self.onAction = onAction
         self.onDismiss = onDismiss
     }
 
-    private var glyphColor: Color {
-        switch feedback.tone {
-        case .error:
-            return AntigravityTheme.statusError
-        case .progress, .success, .neutral:
-            return AntigravityTheme.inkReading
-        }
+    private var lineLimit: Int {
+        dynamicTypeSize.isAccessibilitySize
+            ? PocketIonSpec.Limit.toastLinesLargeText
+            : PocketIonSpec.Limit.toastLines
     }
 
-    public var body: some View {
-        HStack(spacing: 8) {
-            if feedback.tone == .progress {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(AntigravityTheme.inkReading)
-                    .frame(width: 15, height: 15)
-            } else {
-                Image(systemName: feedback.sfSymbolName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(glyphColor)
-                    .accessibilityHidden(true)
-            }
+    private var isChinese: Bool { language == .zhHans }
 
+    public var body: some View {
+        HStack(spacing: PocketIonSpec.Distance.inline) {
+            sign
             Text(feedback.localizedText(isChinese: isChinese))
-                .font(.system(size: 14, weight: .semibold))
+                .pocketIonFont(.chrome, maxPointSize: Self.largestText)
                 .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(2)
+                .lineLimit(lineLimit)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 6)
+                .padding(.vertical, PocketIonSpacing.s10)
 
             if let action = feedback.action {
-                Rectangle()
-                    .fill(AntigravityTheme.glassHairline)
-                    .frame(width: 1, height: 18)
-                    .accessibilityHidden(true)
-
-                Button {
-                    onAction()
-                } label: {
-                    Text(action.localizedLabel(isChinese: isChinese))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("pocketion-action-toast-button")
+                button(action)
+            }
+            if showsClose {
+                closeButton
             }
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 40)
-        .background(toastBackground)
-        .overlay(
-            Capsule()
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
+        .padding(.leading, PocketIonSpacing.s14)
+        .padding(.trailing, showsClose ? 0 : PocketIonSpacing.s14)
+        .frame(minHeight: Self.height)
+        .background { surface }
+        .overlay { shape.strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1) }
         .shadow(color: AntigravityTheme.glassShadow, radius: 14, x: 0, y: 6)
         .offset(y: max(0, dragOffsetY))
-        .gesture(
-            DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    if value.translation.height > 0 {
-                        dragOffsetY = value.translation.height
-                    }
-                }
-                .onEnded { value in
-                    if value.translation.height > 18 || value.predictedEndTranslation.height > 44 {
-                        onDismiss()
-                    }
-                    dragOffsetY = 0
-                }
-        )
+        .gesture(swipeDown)
         .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape, onDismiss)
         .accessibilityIdentifier("pocketion-action-toast")
     }
 
+    /// One line is this high, and the corner of a box is a little more than half of it.
+    private static let height: CGFloat = 40
+    /// Twice the usual size. Larger, one word would fill a line.
+    private static let largestText: CGFloat = 28
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
+    }
+
     @ViewBuilder
-    private var toastBackground: some View {
+    private var sign: some View {
+        if feedback.tone == .progress {
+            ProgressView()
+                .controlSize(.small)
+                .tint(AntigravityTheme.inkReading)
+                .frame(width: PocketIonSpec.Icon.badge, height: PocketIonSpec.Icon.badge)
+        } else {
+            Image(systemName: feedback.sfSymbolName)
+                .font(.system(size: PocketIonSpec.Icon.badge, weight: .semibold))
+                .foregroundStyle(feedback.tone == .error ? AntigravityTheme.statusError : AntigravityTheme.inkReading)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func button(_ action: ActionFeedbackAction) -> some View {
+        HStack(spacing: PocketIonSpec.Distance.inline) {
+            Rectangle()
+                .fill(AntigravityTheme.glassHairline)
+                .frame(width: 1, height: 18)
+                .accessibilityHidden(true)
+            Button(action: onAction) {
+                Text(action.localizedLabel(isChinese: isChinese))
+                    .pocketIonFont(.chrome, maxPointSize: Self.largestText)
+                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: PocketIonSpec.Button.row)
+                    // Its own height stays; the finger may miss it by a little above and below.
+                    .contentShape(Rectangle().inset(by: (PocketIonSpec.Button.row - PocketIonSpec.Button.bar) / 2))
+            }
+            .buttonStyle(AntigravityTactileButtonStyle())
+            .accessibilityIdentifier("pocketion-action-toast-button")
+        }
+    }
+
+    private var closeButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: PocketIonSpec.Icon.inline, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .frame(width: PocketIonSpec.Button.bar, height: PocketIonSpec.Button.bar)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle())
+        .accessibilityLabel(PocketIonWords.close(language))
+        .accessibilityIdentifier("pocketion-action-toast-close")
+    }
+
+    private var swipeDown: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if value.translation.height > 0 {
+                    dragOffsetY = value.translation.height
+                }
+            }
+            .onEnded { value in
+                if value.translation.height > 18 || value.predictedEndTranslation.height > 44 {
+                    onDismiss()
+                }
+                dragOffsetY = 0
+            }
+    }
+
+    @ViewBuilder
+    private var surface: some View {
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            Capsule()
+            shape
                 .fill(.clear)
-                .glassEffect(.regular, in: .capsule)
+                .glassEffect(.regular, in: shape)
         } else {
-            ZStack {
-                Capsule().fill(.ultraThinMaterial)
-                Capsule().fill(AntigravityTheme.surfacePopover.opacity(0.88))
-            }
+            frosted
         }
         #else
-        ZStack {
-            Capsule().fill(.ultraThinMaterial)
-            Capsule().fill(AntigravityTheme.surfacePopover.opacity(0.88))
-        }
+        frosted
         #endif
+    }
+
+    private var frosted: some View {
+        ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(AntigravityTheme.surfacePopover.opacity(0.88))
+        }
+    }
+}
+
+/// The app's one toast, wherever it has to be drawn: over the pages, and in a view that covers the whole screen and with
+/// it the pages. Both show the same one from the store.
+public struct PocketIonToastLayer: View {
+    private let store: AntigravitySessionStore
+    private let bottomPadding: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Over a page without a composer, and over a full-screen view.
+    public static let restingBottomPadding: CGFloat = 18
+
+    public init(store: AntigravitySessionStore, bottomPadding: CGFloat = PocketIonToastLayer.restingBottomPadding) {
+        self.store = store
+        self.bottomPadding = bottomPadding
+    }
+
+    public var body: some View {
+        // Under a sheet nobody would see it: it waits, and comes up when the sheet is closed.
+        let feedback = store.isActionFeedbackHeld ? nil : store.currentActionFeedback
+        let language = store.appearancePreferences.language
+        ZStack(alignment: .bottom) {
+            if let feedback {
+                PocketIonToast(
+                    feedback: feedback,
+                    language: language,
+                    showsClose: store.isScreenReaderOn && feedback.action != nil,
+                    onAction: { store.invokeCurrentActionFeedbackAction() },
+                    onDismiss: {
+                        withAnimation(PocketIonRise.animation) {
+                            store.dismissActionFeedback(id: feedback.id)
+                        }
+                    }
+                )
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
+                .padding(.bottom, bottomPadding)
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion))
+            }
+        }
+        .animation(PocketIonRise.animation, value: feedback?.id)
+        // A moment later, so it isn't cut off by the button that was just pressed, and not at all while a sheet is
+        // found to be in front.
+        .task(id: feedback) {
+            guard let feedback else { return }
+            try? await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
+            guard !Task.isCancelled else { return }
+            PocketIonToastAnnouncer.announce(feedback, language: language)
+        }
+    }
+}
+
+/// Reads a toast aloud once, also when two layers show it.
+@MainActor
+enum PocketIonToastAnnouncer {
+    private static var lastId: String?
+
+    static func announce(_ feedback: ActionFeedback, language: AppLanguage) {
+        guard lastId != feedback.id else { return }
+        lastId = feedback.id
+        #if canImport(UIKit)
+        UIAccessibility.post(
+            notification: .announcement,
+            argument: feedback.localizedText(isChinese: language == .zhHans)
+        )
+        #endif
+    }
+}
+
+private struct PocketIonToastStoreKey: EnvironmentKey {
+    static let defaultValue: AntigravitySessionStore? = nil
+}
+
+public extension EnvironmentValues {
+    /// The store whose toast a full-screen view shows. Set for the whole app, and again for the cells of the chat,
+    /// which don't inherit it.
+    var pocketIonToastStore: AntigravitySessionStore? {
+        get { self[PocketIonToastStoreKey.self] }
+        set { self[PocketIonToastStoreKey.self] = newValue }
     }
 }

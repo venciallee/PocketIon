@@ -590,6 +590,27 @@ final class ActionFeedbackTests: XCTestCase {
         )
     }
 
+    func testCopiedSaysWhatWasCopiedAndHasNoButton() {
+        XCTAssertEqual(ActionFeedback.copied().localizedText(isChinese: false), "Copied")
+        XCTAssertEqual(ActionFeedback.copied().localizedText(isChinese: true), "已复制")
+        let path = ActionFeedback.copied(en: "Path copied", zh: "已复制路径")
+        XCTAssertEqual(path.localizedText(isChinese: true), "已复制路径")
+        XCTAssertNil(path.action)
+        XCTAssertEqual(path.autoDismissMilliseconds, PocketIonSpec.Toast.plain)
+    }
+
+    func testWhatFailedOffTheScreenOffersToDoItAgain() {
+        let failed = ActionFeedback.failed(
+            en: "Couldn’t share the diagram",
+            zh: "无法分享这张图表",
+            retryActionId: "retry_share_diagram"
+        )
+        XCTAssertEqual(failed.tone, .error)
+        XCTAssertEqual(failed.action?.localizedLabel(isChinese: false), "Retry")
+        XCTAssertEqual(failed.action?.localizedLabel(isChinese: true), "重试")
+        XCTAssertEqual(failed.autoDismissMilliseconds, PocketIonSpec.Toast.withAction)
+    }
+
     func testWithAScreenReaderAToastWithAButtonStays() async throws {
         let store = makeInMemoryStore()
         store.setScreenReaderOn(true)

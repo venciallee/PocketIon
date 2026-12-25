@@ -2,7 +2,6 @@ package dev.antigravity.android.ui.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,18 +9,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,21 +27,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonBannerAction
+import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.DesktopCompatibilityAction
 import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
 import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
 
 private val CompatAmber = Color(0xFFF59E0B)
-private val CompatCoral = Color(0xFFEF5350)
 private val CompatEmerald = Color(0xFF10B981)
 
 /**
@@ -64,20 +60,8 @@ fun DesktopCompatBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalPocketIonStyle.current.colors
-    val isZh = lang == AppLanguage.ZH_HANS
-    fun tr(en: String, zh: String): String = if (isZh) zh else en
+    fun tr(en: String, zh: String): String = lang.t(en, zh)
     val host = hostName.ifBlank { "PC" }
-
-    val dotColor = when (val action = assessment.action) {
-        is DesktopCompatibilityAction.RecommendDesktopUpgrade -> CompatAmber
-        is DesktopCompatibilityAction.RequireDesktopUpgrade ->
-            if (assessment.activeProtocolError != null) CompatCoral else CompatAmber
-        is DesktopCompatibilityAction.RecommendMobileUpgrade -> colors.slotIonBlue
-        is DesktopCompatibilityAction.VerifyBothSides,
-        is DesktopCompatibilityAction.Compatible,
-        -> colors.inkSecondary
-    }
 
     val headline = when (val action = assessment.action) {
         is DesktopCompatibilityAction.RecommendDesktopUpgrade -> {
@@ -126,116 +110,43 @@ fun DesktopCompatBanner(
         is DesktopCompatibilityAction.Compatible -> null
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("banner-desktop-version-compat"),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 4.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 5.dp)
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = headline,
-                    color = colors.inkReading,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = subtitle,
-                        color = colors.inkSecondary,
-                        fontSize = 12.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    when (assessment.action) {
-                        is DesktopCompatibilityAction.RecommendDesktopUpgrade,
-                        is DesktopCompatibilityAction.RequireDesktopUpgrade,
-                        -> {
-                            Row(
-                                modifier = Modifier.clickable(onClick = onOpenGuide),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = tr("How to update", "查看升级步骤"),
-                                    color = colors.inkReading,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Icon(
-                                    imageVector = LineGlyphs.ChevronRight,
-                                    contentDescription = null,
-                                    tint = colors.inkReading,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-                        is DesktopCompatibilityAction.RecommendMobileUpgrade -> {
-                            Text(
-                                text = tr("Update PocketIon ›", "更新 PocketIon ›"),
-                                color = colors.slotIonBlue,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable(onClick = onOpenGuide),
-                            )
-                        }
-                        is DesktopCompatibilityAction.VerifyBothSides -> {
-                            Text(
-                                text = tr("Retry", "重试"),
-                                color = colors.inkReading,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable(onClick = onRetry),
-                            )
-                            Text(
-                                text = tr("Copy diagnostics", "复制诊断信息"),
-                                color = colors.inkSecondary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.clickable(onClick = onCopyDiagnostics),
-                            )
-                        }
-                        is DesktopCompatibilityAction.Compatible -> Unit
-                    }
-                }
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(28.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = tr("Dismiss version notice", "关闭版本提示"),
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-    }
+    PocketIonStatusBanner(
+        title = headline,
+        subtitle = subtitle,
+        tone = desktopCompatTone(assessment),
+        actionText = when (assessment.action) {
+            is DesktopCompatibilityAction.RecommendDesktopUpgrade,
+            is DesktopCompatibilityAction.RequireDesktopUpgrade,
+            -> tr("How to update", "查看升级步骤")
+            is DesktopCompatibilityAction.RecommendMobileUpgrade -> tr("Update PocketIon", "更新 PocketIon")
+            is DesktopCompatibilityAction.VerifyBothSides -> UeWords.retry(lang)
+            is DesktopCompatibilityAction.Compatible -> null
+        },
+        actionTestTag = "btn-compat-banner-action",
+        onActionClick = if (assessment.action is DesktopCompatibilityAction.VerifyBothSides) onRetry else onOpenGuide,
+        onDismiss = onDismiss,
+        dismissTestTag = "btn-compat-banner-dismiss",
+        dismissLabel = tr("Dismiss version notice", "关闭版本提示"),
+        holdAction = PocketIonBannerAction(
+            label = tr("Copy diagnostics", "复制诊断信息"),
+            testTag = "btn-compat-banner-copy-diagnostics",
+            onClick = onCopyDiagnostics,
+        ),
+        modifier = modifier.testTag("banner-desktop-version-compat"),
+    )
 }
+
+/** Only a request that failed is an error; an older or newer computer still works. */
+private fun desktopCompatTone(assessment: DesktopCompatibilityAssessment): PocketIonBannerTone =
+    when (assessment.action) {
+        is DesktopCompatibilityAction.RecommendDesktopUpgrade -> PocketIonBannerTone.WARNING
+        is DesktopCompatibilityAction.RequireDesktopUpgrade ->
+            if (assessment.activeProtocolError != null) PocketIonBannerTone.ERROR else PocketIonBannerTone.WARNING
+        is DesktopCompatibilityAction.RecommendMobileUpgrade -> PocketIonBannerTone.INFO
+        is DesktopCompatibilityAction.VerifyBothSides,
+        is DesktopCompatibilityAction.Compatible,
+        -> PocketIonBannerTone.OFFLINE
+    }
 
 /**
  * Compact "How to update" / "Versions" sheet built on [PocketIonModalSheet]

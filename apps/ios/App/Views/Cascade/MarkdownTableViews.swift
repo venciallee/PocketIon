@@ -711,7 +711,7 @@ internal struct MarkdownTableFullScreenView: View {
     }
 
     var body: some View {
-        MarkdownFullScreenFrame(
+        PocketIonFullScreenFrame(
             title: title,
             subtitle: lang.t(
                 "\(table.columnCount) columns, \(table.rows.count) rows",
@@ -720,7 +720,6 @@ internal struct MarkdownTableFullScreenView: View {
             closeIdentifier: "markdown-table-close",
             shareIdentifier: "markdown-table-share",
             onShare: { sharedText = table.plainText },
-            extra: {},
             content: {
                 ZStack {
                     Color.clear
@@ -738,18 +737,20 @@ internal struct MarkdownTableFullScreenView: View {
                     guard width > 1 else { return }
                     plan = makePlan()
                 }
-                .padding(.top, 12)
+                .padding(.top, ProcessInfo.processInfo.arguments.contains("--nopad") ? 0 : 12)
             }
         )
-        .sheet(isPresented: Binding(get: { sharedText != nil }, set: { if !$0 { sharedText = nil } })) {
-            if let sharedText {
-                MarkdownShareSheet(items: [sharedText]).ignoresSafeArea()
+        .sharesText($sharedText)
+        .overlay(alignment: .bottom) { // TEMPDEBUG
+            if ProcessInfo.processInfo.arguments.contains("--dbg") {
+                Text(verbatim: "w=\(width) plan=\(plan.map { $0.widths.map { Int($0) }.description } ?? "nil") rows=\(table.rows.count)")
+                    .font(.system(size: 12)).foregroundStyle(.red).padding(40)
             }
         }
     }
 
     private func sheet(_ plan: Plan) -> some View {
-        ScrollView([.horizontal, .vertical]) {
+        ScrollView(ProcessInfo.processInfo.arguments.contains("--vert") ? [.vertical] : [.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 Section {
                     ForEach(table.rows.indices, id: \.self) { row in
@@ -788,7 +789,7 @@ internal struct MarkdownTableFullScreenView: View {
             }
             .frame(width: plan.widths.reduce(0, +) + Self.sideMargin * 2, alignment: .leading)
         }
-        .defaultScrollAnchor(.topLeading)
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("--noanchor") ? nil : .topLeading)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 0.5
         } action: { _, more in

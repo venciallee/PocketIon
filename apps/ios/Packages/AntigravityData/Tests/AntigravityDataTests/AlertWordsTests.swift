@@ -95,4 +95,51 @@ struct AlertWordsTests {
             }
         }
     }
+
+    // MARK: The same words wherever an act is started
+
+    private static let sources = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+
+    private func source(_ path: String) throws -> String {
+        try String(contentsOf: Self.sources.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    @Test(arguments: [
+        ("App/ViewControllers/Home/HomeConversationRowMenu.swift", ".deleteConversation("),
+        ("App/ViewControllers/Home/AgentsHomeViewController.swift", ".deleteConversation("),
+        ("App/ViewControllers/Home/ConversationContextPreviewMenu.swift", ".deleteConversation("),
+        ("App/ViewControllers/Cascade/CascadeChatViewController.swift", ".deleteConversation("),
+        ("App/ViewControllers/Automations/AutomationsViewController.swift", ".deleteAutomation("),
+        ("App/ViewControllers/Automations/AutomationDetailAndEditViews.swift", ".deleteAutomation("),
+        ("App/ViewControllers/Pairing/RemotePairingViewController.swift", ".removeComputer("),
+        ("App/ViewControllers/Inspector/TurnDiffReviewViewController.swift", ".revertFile("),
+        ("App/Views/Cascade/StepCellViews.swift", ".revertConversation("),
+        ("App/ViewControllers/Cascade/CascadeChatViewController.swift", ".revertConversation("),
+    ])
+    func everyPlaceTakesItsWordsFromHere(path: String, words: String) throws {
+        #expect(try source(path).contains(words), "\(path) must ask with AlertWords\(words)…)")
+    }
+
+    @Test func noPlaceHasWordsOfItsOwn() throws {
+        let folders = ["App", "SharedUI"].map(Self.sources.appendingPathComponent)
+        let files = folders.flatMap { folder in
+            FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?
+                .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        }
+        #expect(files.count > 100, "The sources of the app must be found, or this proves nothing")
+
+        let ownWords = [
+            "\"Delete Task", "Delete Conversation?", "Delete conversation?", "Delete Automation?", "Delete automation?",
+            "Confirm Undo", "确认回退", "Revert file changes?", "Revert conversation to this message?",
+            "pocketIonConfirmDialog", "删除此对话？", "删除此自动化？",
+        ]
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for words in ownWords where text.contains(words) {
+                Issue.record("\(file.lastPathComponent) says “\(words)” itself instead of taking it from AlertWords")
+            }
+        }
+    }
 }

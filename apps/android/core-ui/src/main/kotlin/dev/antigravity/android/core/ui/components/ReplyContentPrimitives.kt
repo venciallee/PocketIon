@@ -12,13 +12,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -46,7 +43,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -426,78 +422,5 @@ internal fun ReplyActionMenu(actions: List<ReplyHoldAction>, onDismiss: () -> Un
                 modifier = if (action.tag != null) Modifier.testTag(action.tag) else Modifier,
             )
         }
-    }
-}
-
-/** The bar of everything opened full screen: close, what it is, and what can be done with it. */
-@Composable
-internal fun ReplyFullScreenBar(
-    title: String,
-    subtitle: String,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    closeTag: String = "reply-full-screen-close",
-    actions: @Composable RowScope.() -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .defaultMinSize(minHeight = 64.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ReplyBarButton(
-            icon = ReplyGlyphs.Close,
-            label = tr("Close", "关闭"),
-            onClick = onClose,
-            iconSize = 24.dp,
-            modifier = Modifier.testTag(closeTag),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = style.reply.barTitle,
-                color = colors.inkReading,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = subtitle,
-                style = style.reply.barSubtitle,
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        actions()
-    }
-}
-
-@Composable
-internal fun ReplyBarButton(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    iconSize: Dp = 22.dp,
-) {
-    Box(
-        modifier = modifier
-            .size(ReplyContentMetrics.TouchTarget)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = LocalPocketIonStyle.current.colors.inkReading,
-            modifier = Modifier.size(iconSize),
-        )
     }
 }

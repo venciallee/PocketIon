@@ -100,11 +100,6 @@ private enum class ArtifactsSheetFilterTab(val tag: String) {
     PULL_REQUESTS("pullRequests"),
 }
 
-private sealed interface ArtifactsSheetDrilldown {
-    data class Artifact(val artifact: ArtifactSnapshot) : ArtifactsSheetDrilldown
-    data class FileDiff(val filePath: String) : ArtifactsSheetDrilldown
-}
-
 /**
  * Board 111 (`v2-and-artifacts.png`) Android Artifacts Modal Bottom Sheet:
  * - Material 3 partial-height bottom sheet (`r28` top corners, drag handle, `surfaceSheetContainer`)
@@ -178,7 +173,8 @@ fun ArtifactsSheet(
     // The cached list can be partial, so its size is shown only once the live refresh has finished.
     var hasSettledItemCount by remember(activeCascadeId) { mutableStateOf(isVerify) }
     var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsSheetFilterTab.ALL) }
-    var drilldownTarget by remember(activeCascadeId) { mutableStateOf<ArtifactsSheetDrilldown?>(null) }
+    var openedArtifact by remember(activeCascadeId) { mutableStateOf<ArtifactSnapshot?>(null) }
+    var openedDiffPath by remember(activeCascadeId) { mutableStateOf<String?>(null) }
 
     val diffs = remember(reviewState.diffs, activeSteps, isVerify) {
         if (reviewState.diffs.isNotEmpty() || isVerify) {
@@ -262,8 +258,8 @@ fun ArtifactsSheet(
         }.joinToString(" · ")
     }
 
-    BackHandler(enabled = drilldownTarget != null) {
-        drilldownTarget = null
+    BackHandler(enabled = openedDiffPath != null) {
+        openedDiffPath = null
     }
 
     AntigravityMaterialSheetContainer(
@@ -272,13 +268,13 @@ fun ArtifactsSheet(
         sheetModifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.92f),
-        enableBackHandler = drilldownTarget == null,
-        showDragHandle = drilldownTarget == null,
+        enableBackHandler = openedDiffPath == null,
+        showDragHandle = openedDiffPath == null,
         containerColor = colors.surfaceSheetContainer,
         shadowElevation = 0.dp,
     ) {
         AnimatedContent(
-            targetState = drilldownTarget,
+            targetState = openedDiffPath,
             transitionSpec = {
                 if (targetState != null) {
                     (slideInHorizontally { it / 3 } + fadeIn()) togetherWith
@@ -292,32 +288,8 @@ fun ArtifactsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-        ) { target ->
-            when (target) {
-                is ArtifactsSheetDrilldown.Artifact -> {
-                    RichArtifactViewerSheet(
-                        artifact = target.artifact,
-                        conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
-                        onDismiss = { drilldownTarget = null },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                is ArtifactsSheetDrilldown.FileDiff -> {
-                    SingleFileDiffSheet(
-                        coordinator = coordinator,
-                        filePath = target.filePath,
-                        stepIndex = null,
-                        onDismiss = { drilldownTarget = null },
-                        onOpenFullReview = {
-                            drilldownTarget = null
-                            onDismiss()
-                            onOpenDiffReview()
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
+        ) { diffPath ->
+            when (diffPath) {
                 null -> {
                     Column(
                         modifier = Modifier
@@ -436,7 +408,7 @@ fun ArtifactsSheet(
                                                         onClick = {
                                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                             coordinator.reviewStore.selectArtifact(artifact.artifactPath)
-                                                            drilldownTarget = ArtifactsSheetDrilldown.Artifact(artifact)
+                                                            openedArtifact = artifact
                                                         },
                                                     )
                                                 }
@@ -494,7 +466,7 @@ fun ArtifactsSheet(
                                                         position = PocketIonSegmentedPosition.forIndex(index, changedFilePaths.size),
                                                         onClick = {
                                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            drilldownTarget = ArtifactsSheetDrilldown.FileDiff(filePath)
+                                                            openedDiffPath = filePath
                                                         },
                                                     )
                                                 }
@@ -522,7 +494,7 @@ fun ArtifactsSheet(
                                                         onClick = {
                                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                             coordinator.reviewStore.selectArtifact(artifact.artifactPath)
-                                                            drilldownTarget = ArtifactsSheetDrilldown.Artifact(artifact)
+                                                            openedArtifact = artifact
                                                         },
                                                     )
                                                 }
@@ -675,8 +647,31 @@ fun ArtifactsSheet(
                         }
                     }
                 }
+
+                else -> {
+                    SingleFileDiffSheet(
+                        coordinator = coordinator,
+                        filePath = diffPath,
+                        stepIndex = null,
+                        onDismiss = { openedDiffPath = null },
+                        onOpenFullReview = {
+                            openedDiffPath = null
+                            onDismiss()
+                            onOpenDiffReview()
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
+    }
+
+    openedArtifact?.let { artifact ->
+        RichArtifactViewerSheet(
+            artifact = artifact,
+            conversationTitle = conversationTitle.takeIf { it.isNotBlank() },
+            onDismiss = { openedArtifact = null },
+        )
     }
 }
 

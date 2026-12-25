@@ -26,18 +26,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmActions
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
-import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ConversationMenuDropdown
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
@@ -184,14 +183,7 @@ internal fun ConversationRowMenuDialogs(coordinator: AntigravityCoreCoordinator,
     }
     state.deleting?.let { target ->
         PocketIonConfirmDialog(
-            title = tr("Delete conversation?", "删除此会话？"),
-            message = tr(
-                "This conversation will be permanently deleted.",
-                "此会话将被永久删除，无法恢复。",
-            ),
-            confirmText = tr("Delete", "删除"),
-            cancelText = tr("Cancel", "取消"),
-            isDestructive = true,
+            words = AlertWords.deleteConversation(LocalAppLanguage.current),
             onDismiss = state::closeQuestion,
             onConfirm = {
                 coordinator.deleteConversation(target.cascadeId)
@@ -212,13 +204,12 @@ private fun RenameConversationDialog(currentTitle: String, onDismiss: () -> Unit
         onDismiss = onDismiss,
         dialogTestTag = "dialog-home-rename-conversation",
         actions = {
-            PocketIonTextActionButton(text = tr("Cancel", "取消"), onClick = onDismiss)
-            PocketIonPrimaryButton(
-                text = tr("Save", "保存"),
-                enabled = trimmed.isNotEmpty(),
-                size = PocketIonButtonSize.SMALL_40,
-                onClick = { onSave(trimmed) },
-                modifier = Modifier.testTag("rename-dialog-save"),
+            PocketIonConfirmActions(
+                confirmText = tr("Save", "保存"),
+                isConfirmEnabled = trimmed.isNotEmpty(),
+                onConfirm = { onSave(trimmed) },
+                onDismiss = onDismiss,
+                confirmTestTag = "rename-dialog-save",
             )
         },
     ) {

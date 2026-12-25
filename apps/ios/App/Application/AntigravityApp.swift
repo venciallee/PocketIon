@@ -140,6 +140,7 @@ public struct AntigravityApp: App {
             )
                 .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
                 .environment(\.appLanguage, store.appearancePreferences.language)
+                .environment(\.pocketIonToastStore, store)
                 .environment(\.locale, Locale(identifier: store.appearancePreferences.language.localeIdentifier))
                 .preferredColorScheme(resolvedColorScheme)
                 .onAppear {

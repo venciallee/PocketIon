@@ -319,6 +319,16 @@ final class ComposerLazyLoadingTests: XCTestCase {
         XCTAssertFalse(awaiting("hello"))
     }
 
+    func testTheListOfCommandsStaysAsLongAsACommandIsBeingTyped() {
+        XCTAssertEqual(SlashCommandItem.typedQuery(in: "/"), "")
+        XCTAssertEqual(SlashCommandItem.typedQuery(in: "/zzz"), "zzz", "Nothing matches it, and the list says so")
+        XCTAssertEqual(SlashCommandItem.typedQuery(in: "please run /My-Skill"), "My-Skill", "Just as it was typed")
+        XCTAssertNil(SlashCommandItem.typedQuery(in: ""))
+        XCTAssertNil(SlashCommandItem.typedQuery(in: "hello"))
+        XCTAssertNil(SlashCommandItem.typedQuery(in: "/plan "), "A command that was picked is no longer being typed")
+        XCTAssertNil(SlashCommandItem.typedQuery(in: "/Users/dev"), "That is a path")
+    }
+
     // MARK: - Slash refresh
 
     func testRefreshAddsPartialResultsAndOnlyTheFinishedCatalogRemovesRows() async {

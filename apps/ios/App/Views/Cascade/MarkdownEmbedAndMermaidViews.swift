@@ -336,7 +336,7 @@ internal struct EmbedFullScreenModalView: View {
                 store: store
             )
         } else {
-            MarkdownFullScreenFrame(
+            PocketIonFullScreenFrame(
                 title: title,
                 subtitle: subtitle,
                 closeIdentifier: "embed-fullscreen-done",

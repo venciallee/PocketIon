@@ -1,4 +1,5 @@
 import SwiftUI
+import AntigravityData
 
 /// Groups sibling Liquid Glass controls inside iOS 26 `GlassEffectContainer` so optical lensing
 /// and spacing harmonize natively, falling back transparently on iOS 18–25.
@@ -502,14 +503,11 @@ private struct SearchFieldSurface: ViewModifier {
 /// underlying switches or cards never bleed through menu rows.
 public struct AntigravityLiquidGlassPopoverModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
-    public var cornerRadius: CGFloat
 
-    public init(cornerRadius: CGFloat = 24) {
-        self.cornerRadius = cornerRadius
-    }
+    public init() {}
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
         let popoverTint: Color? = colorScheme == .dark
             ? AntigravityTheme.surfaceFloatingSheet.opacity(0.84)
             : Color.white.opacity(0.65)
@@ -552,8 +550,9 @@ public extension View {
     }
 
     /// Applies floating Liquid Glass styling for anchored popovers and autocomplete menus.
-    func antigravityLiquidGlassPopover(cornerRadius: CGFloat = 24) -> some View {
-        modifier(AntigravityLiquidGlassPopoverModifier(cornerRadius: cornerRadius))
+    /// Everything that floats has the same corner.
+    func antigravityLiquidGlassPopover() -> some View {
+        modifier(AntigravityLiquidGlassPopoverModifier())
     }
 
     /// Applies native iOS 26 Liquid Glass (`glassEffect`) with a crisp zero-shadow frosted fallback

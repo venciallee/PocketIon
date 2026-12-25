@@ -542,7 +542,7 @@ public struct AntigravityWelcomeView: View {
 
     private var connectRemoteHostCard: some View {
         let showGoogleSignInFirst = isSessionExpired || hasRelayRetryAction
-        let cardShape = RoundedRectangle(cornerRadius: PocketIonRadii.compactSheet, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.box, style: .continuous)
         let errorCardTitle: String = isSessionExpired
             ? lang.t(
                 "Google sign-in for \(expiredHostDisplayName) expired",
@@ -665,7 +665,7 @@ public struct AntigravityWelcomeView: View {
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity)
-        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.compactSheet)
+        .antigravityLiquidGlassPopover()
         .clipShape(cardShape)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)

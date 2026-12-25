@@ -2,7 +2,6 @@ package dev.antigravity.android.ui.automations
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,18 +21,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,8 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -68,6 +61,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
+import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
@@ -82,6 +77,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonSwitch
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
@@ -97,18 +93,19 @@ import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -146,16 +143,6 @@ fun AutomationsScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    LaunchedEffect(workspaceState.cloudTriggerAuthNotice, workspaceState.cloudTriggerAuthNoticeIsError) {
-        val notice = workspaceState.cloudTriggerAuthNotice
-        if (!notice.isNullOrEmpty() && !workspaceState.cloudTriggerAuthNoticeIsError) {
-            delay(6_000L)
-            if (coordinator.workspaceStore.state.value.cloudTriggerAuthNotice == notice) {
-                coordinator.clearCloudTriggerAuthNotice()
-            }
         }
     }
 
@@ -407,44 +394,19 @@ fun AutomationsScreen(
                             )
                         }
                         if (!loadErr.isNullOrBlank()) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("automations-error-banner"),
-                                shape = RoundedCornerShape(radii.lg16),
-                                color = colors.slotCoral.copy(alpha = 0.12f),
-                                border = BorderStroke(style.metrics.dividerThickness, colors.slotCoral.copy(alpha = 0.30f)),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = spacing.s12, vertical = spacing.s10),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WarningAmber,
-                                        contentDescription = null,
-                                        tint = colors.slotCoralText,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = loadErr,
-                                        style = style.typography.secondary,
-                                        color = colors.inkReading,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    PocketIonTextActionButton(
-                                        text = tr("Retry", "重试"),
-                                        onClick = {
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                coordinator.refreshAutomations(silent = false)
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("btn-retry-automations"),
-                                    )
-                                }
-                            }
+                            PocketIonStatusBanner(
+                                title = loadErr,
+                                tone = PocketIonBannerTone.ERROR,
+                                actionText = UeWords.retry(LocalAppLanguage.current),
+                                actionTestTag = "btn-retry-automations",
+                                isActionWorking = workspaceState.isLoadingAutomations,
+                                onActionClick = {
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        coordinator.refreshAutomations(silent = false)
+                                    }
+                                },
+                                modifier = Modifier.testTag("automations-error-banner"),
+                            )
                         }
 
                         workspaceState.automationSetupIssue?.let { issue ->
@@ -452,10 +414,11 @@ fun AutomationsScreen(
                         }
 
                         val authNotice = workspaceState.cloudTriggerAuthNotice
-                        if (!authNotice.isNullOrEmpty()) {
+                        if (authNotice == CREDENTIALS_REFRESHED_NOTICE) {
+                            CredentialsRefreshedToast(onShown = { coordinator.clearCloudTriggerAuthNotice() })
+                        } else if (!authNotice.isNullOrEmpty()) {
                             CloudTriggerAuthNoticeBanner(
                                 notice = authNotice,
-                                isError = workspaceState.cloudTriggerAuthNoticeIsError,
                                 onDismiss = { coordinator.clearCloudTriggerAuthNotice() },
                             )
                         }
@@ -584,7 +547,6 @@ fun AutomationsScreen(
         if (pendingDelete != null) {
             DeleteAutomationConfirmDialog(
                 title = pendingDelete.title,
-                animated = !coordinator.isVerificationMode,
                 onDismiss = { deletingAutomation = null },
                 onConfirm = {
                     val targetId = pendingDelete.id
@@ -693,10 +655,20 @@ internal fun AutomationsEmptyState(
     }
 }
 
+/** What the store says when it worked. That is a toast; only what didn't work stays in the page. */
+private const val CREDENTIALS_REFRESHED_NOTICE = "Refreshed credentials for all automations."
+
+@Composable
+private fun CredentialsRefreshedToast(onShown: () -> Unit) {
+    val toast = LocalPocketIonToast.current
+    LaunchedEffect(Unit) {
+        toast.showDone(textEn = CREDENTIALS_REFRESHED_NOTICE, textZh = "已刷新全部自动化任务的凭证。")
+        onShown()
+    }
+}
+
 @Composable
 private fun localizedCloudTriggerNotice(raw: String): String = when (raw) {
-    "Refreshed credentials for all automations." ->
-        tr("Refreshed credentials for all automations.", "已刷新全部自动化任务的凭证。")
     "Account connection was not completed." ->
         tr("Account connection was not completed.", "账号关联尚未完成。")
     "Failed to refresh credentials" ->
@@ -715,9 +687,6 @@ private fun CloudTriggerOAuthConsentBanner(
     isBusy: Boolean,
     onConnect: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
     val message = if (pendingOptionNames.isNotEmpty()) {
         val enNames = pendingOptionNames.joinToString(", ")
         val zhNames = pendingOptionNames.joinToString("、")
@@ -731,43 +700,15 @@ private fun CloudTriggerOAuthConsentBanner(
             "关联账号，以便在你离线时运行云端自动化任务。",
         )
     }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("banner-cloud-trigger-oauth-consent"),
-        shape = RoundedCornerShape(style.radii.lg16),
-        color = colors.slotAmber.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
-        border = BorderStroke(style.metrics.dividerThickness, colors.slotAmber.copy(alpha = 0.30f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s12, vertical = spacing.s10),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = colors.slotAmberText,
-                modifier = Modifier.size(style.iconSizes.row),
-            )
-            Text(
-                text = message,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkReading,
-                modifier = Modifier.weight(1f),
-            )
-            PocketIonSecondaryButton(
-                text = if (isBusy) tr("Refreshing…", "正在关联…") else tr("Connect", "关联"),
-                onClick = onConnect,
-                enabled = !isBusy,
-                isLoading = isBusy,
-                size = PocketIonButtonSize.SMALL_40,
-                modifier = Modifier.testTag("btn-cloud-trigger-oauth-connect"),
-            )
-        }
-    }
+    PocketIonStatusBanner(
+        title = message,
+        tone = PocketIonBannerTone.INFO,
+        actionText = tr("Connect", "关联"),
+        actionTestTag = "btn-cloud-trigger-oauth-connect",
+        onActionClick = onConnect,
+        isActionWorking = isBusy,
+        modifier = Modifier.testTag("banner-cloud-trigger-oauth-consent"),
+    )
 }
 
 @Composable
@@ -776,168 +717,45 @@ private fun CloudTriggerCredentialExpiryBanner(
     isBusy: Boolean,
     onRefresh: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
     val isExpired = status == TriggerCredentialExpiryStatus.EXPIRED
-    val accent = if (isExpired) colors.slotCoral else colors.slotAmber
-    val accentText = if (isExpired) colors.slotCoralText else colors.slotAmberText
-    val message = if (isExpired) {
-        tr(
-            "Credentials for one or more automations have expired.",
-            "一个或多个云端自动化任务的凭证已过期。",
-        )
-    } else {
-        tr(
-            "Credentials for one or more automations expire in less than a week.",
-            "一个或多个云端自动化任务的凭证将在一周内过期。",
-        )
-    }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("banner-cloud-trigger-credential-expiry"),
-        shape = RoundedCornerShape(style.radii.lg16),
-        color = accent.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
-        border = BorderStroke(style.metrics.dividerThickness, accent.copy(alpha = 0.30f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s12, vertical = spacing.s10),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = accentText,
-                modifier = Modifier.size(style.iconSizes.row),
+    PocketIonStatusBanner(
+        title = if (isExpired) {
+            tr("Credentials for one or more automations have expired.", "一个或多个云端自动化任务的凭证已过期。")
+        } else {
+            tr(
+                "Credentials for one or more automations expire in less than a week.",
+                "一个或多个云端自动化任务的凭证将在一周内过期。",
             )
-            Text(
-                text = message,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkReading,
-                modifier = Modifier.weight(1f),
-            )
-            PocketIonSecondaryButton(
-                text = if (isBusy) tr("Refreshing…", "刷新中…") else tr("Refresh", "刷新凭证"),
-                onClick = onRefresh,
-                enabled = !isBusy,
-                isLoading = isBusy,
-                size = PocketIonButtonSize.SMALL_40,
-                modifier = Modifier.testTag("btn-cloud-trigger-renew-credentials"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun CloudTriggerAuthNoticeBanner(
-    notice: String,
-    isError: Boolean,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalPocketIonStyle.current.colors
-    val isSuccess = notice == "Refreshed credentials for all automations."
-    val accent = when {
-        isError -> colors.slotCoral
-        isSuccess -> colors.slotEmerald
-        else -> colors.slotAmber
-    }
-    val accentText = when {
-        isError -> colors.slotCoralText
-        isSuccess -> colors.slotEmeraldText
-        else -> colors.slotAmberText
-    }
-    val icon = when {
-        isError -> Icons.Rounded.WarningAmber
-        isSuccess -> Icons.Rounded.CheckCircle
-        else -> Icons.Rounded.Info
-    }
-    DismissibleNotice(
-        text = localizedCloudTriggerNotice(notice),
-        icon = icon,
-        accent = accent,
-        accentText = accentText,
-        testTag = "banner-cloud-trigger-auth-notice",
-        onDismiss = onDismiss,
+        },
+        tone = if (isExpired) PocketIonBannerTone.ERROR else PocketIonBannerTone.WARNING,
+        actionText = tr("Refresh", "刷新凭证"),
+        actionTestTag = "btn-cloud-trigger-renew-credentials",
+        onActionClick = onRefresh,
+        isActionWorking = isBusy,
+        modifier = Modifier.testTag("banner-cloud-trigger-credential-expiry"),
     )
 }
 
-/** A line in the list that the user can close. */
+/** What didn't work while an account was connected or credentials were refreshed. */
 @Composable
-internal fun DismissibleNotice(
-    text: String,
-    icon: ImageVector,
-    accent: Color,
-    accentText: Color,
-    testTag: String,
-    onDismiss: () -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(testTag),
-        shape = RoundedCornerShape(style.radii.lg16),
-        color = accent.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
-        border = BorderStroke(style.metrics.dividerThickness, accent.copy(alpha = 0.30f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.s12, vertical = spacing.s10),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accentText,
-                modifier = Modifier.size(style.iconSizes.row),
-            )
-            Text(
-                text = text,
-                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkReading,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(spacing.s28),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = tr("Dismiss", "关闭"),
-                    tint = colors.inkMuted,
-                    modifier = Modifier.size(style.iconSizes.badge),
-                )
-            }
-        }
-    }
+private fun CloudTriggerAuthNoticeBanner(notice: String, onDismiss: () -> Unit) {
+    PocketIonStatusBanner(
+        title = localizedCloudTriggerNotice(notice),
+        tone = PocketIonBannerTone.ERROR,
+        onDismiss = onDismiss,
+        dismissTestTag = "btn-cloud-trigger-auth-notice-dismiss",
+        modifier = Modifier.testTag("banner-cloud-trigger-auth-notice"),
+    )
 }
 
 @Composable
 internal fun DeleteAutomationConfirmDialog(
     title: String,
-    animated: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     PocketIonConfirmDialog(
-        title = tr("Delete automation", "删除自动化"),
-        message = tr(
-            "Are you sure you want to delete \"$title\"? Existing conversation history will remain intact.",
-            "确定要删除“$title”吗？已有对话记录将保留。",
-        ),
-        confirmText = tr("Delete", "删除"),
-        cancelText = tr("Cancel", "取消"),
-        icon = Icons.Rounded.DeleteOutline,
-        isDestructive = true,
-        animated = animated,
+        words = AlertWords.deleteAutomation(title, LocalAppLanguage.current),
         dialogTestTag = "dialog-delete-automation",
         cancelTestTag = "btn-cancel-delete-automation",
         confirmTestTag = "btn-confirm-delete-automation",
@@ -1507,7 +1325,6 @@ fun AutomationDetailScreen(
         if (showDetailDeleteConfirm) {
             DeleteAutomationConfirmDialog(
                 title = automation.title,
-                animated = !coordinator.isVerificationMode,
                 onDismiss = { showDetailDeleteConfirm = false },
                 onConfirm = {
                     showDetailDeleteConfirm = false

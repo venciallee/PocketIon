@@ -1,23 +1,22 @@
 package dev.antigravity.android.ui.automations
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import dev.antigravity.android.core.ui.components.PocketIonBannerTone
+import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AutomationSetupIssue
 
 /** Says what a new automation is still missing. It stays until that is settled or the user closes it. */
 @Composable
 internal fun AutomationSetupNotice(issue: AutomationSetupIssue, onDismiss: () -> Unit) {
-    val colors = LocalPocketIonStyle.current.colors
-    DismissibleNotice(
-        text = automationSetupMessage(issue, LocalAppLanguage.current::t),
-        icon = Icons.Rounded.WarningAmber,
-        accent = colors.slotCoral,
-        accentText = colors.slotCoralText,
-        testTag = "banner-automation-setup-issue",
+    PocketIonStatusBanner(
+        title = automationSetupMessage(issue, LocalAppLanguage.current::t),
+        tone = PocketIonBannerTone.WARNING,
         onDismiss = onDismiss,
+        dismissTestTag = "btn-automation-setup-issue-dismiss",
+        modifier = Modifier.testTag("banner-automation-setup-issue"),
     )
 }
 

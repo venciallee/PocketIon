@@ -17,11 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,8 +42,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -527,166 +520,6 @@ fun PocketIonStreamingCaret(
             .graphicsLayer { alpha = if (visible) 1f else 0f }
             .background(color),
     )
-}
-
-/**
- * Semantic tone for [PocketIonStatusBanner] (Boards 065 & 116).
- */
-enum class PocketIonBannerTone {
-    /** Reconnecting / syncing with brand ring spinner on tonal elevated surface. */
-    SYNCING,
-
-    /** Offline host banner with brand ring spinner + Retry action (Board 065). */
-    OFFLINE,
-
-    /** Fallback / informational inline notice (Board 116 FALLBACK). */
-    INFO,
-
-    /** Stale / warning notice with 10% amber tint + amber warning icon (Board 116 STALE). */
-    WARNING,
-
-    /** Error / auth-rejected notice with coral tint + error icon. */
-    ERROR,
-}
-
-/**
- * Centralized inline status / offline / syncing / stale / fallback / error banner (Boards 065 & 116):
- * - `16dp` corner radius, single-source padding, leading brand ring spinner or semantic icon
- * - Primary message + optional subtitle, optional trailing `"Retry"` pill CTA (`S 40` / compact).
- */
-@Composable
-fun PocketIonStatusBanner(
-    title: String,
-    tone: PocketIonBannerTone,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    actionText: String? = null,
-    actionTestTag: String? = null,
-    onActionClick: (() -> Unit)? = null,
-    animated: Boolean = true,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-
-    val bgColor = when (tone) {
-        PocketIonBannerTone.SYNCING,
-        PocketIonBannerTone.INFO -> colors.surfaceElevated
-        PocketIonBannerTone.OFFLINE -> colors.surfacePopover
-        PocketIonBannerTone.WARNING -> colors.slotAmber.copy(alpha = if (colors.isDark) 0.12f else 0.10f)
-        PocketIonBannerTone.ERROR -> colors.surfaceErrorCardTint
-    }
-    val borderColor = when (tone) {
-        PocketIonBannerTone.WARNING -> colors.slotAmber.copy(alpha = 0.28f)
-        PocketIonBannerTone.ERROR -> colors.borderErrorCard
-        else -> colors.cardBorder
-    }
-    val titleColor = when (tone) {
-        PocketIonBannerTone.WARNING -> colors.slotAmberText
-        PocketIonBannerTone.ERROR -> colors.slotCoralText
-        else -> colors.inkReading
-    }
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.lg16),
-        color = bgColor,
-        border = BorderStroke(style.metrics.dividerThickness, borderColor),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = spacing.s16,
-                    end = if (actionText != null) spacing.s10 else spacing.s16,
-                    top = spacing.s12,
-                    bottom = spacing.s12,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-        ) {
-            when (tone) {
-                PocketIonBannerTone.SYNCING,
-                PocketIonBannerTone.OFFLINE -> {
-                    PocketIonBrandRingSpinner(
-                        size = style.metrics.progressRingInlineSize,
-                        animated = animated,
-                    )
-                }
-
-                PocketIonBannerTone.INFO -> {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = null,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.badge),
-                    )
-                }
-
-                PocketIonBannerTone.WARNING -> {
-                    Icon(
-                        imageVector = Icons.Rounded.Warning,
-                        contentDescription = null,
-                        tint = colors.slotAmber,
-                        modifier = Modifier.size(style.iconSizes.badge),
-                    )
-                }
-
-                PocketIonBannerTone.ERROR -> {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = colors.slotCoral,
-                        modifier = Modifier.size(style.iconSizes.badge),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.s2),
-            ) {
-                Text(
-                    text = title,
-                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = titleColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = style.typography.secondary,
-                        color = colors.inkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if (!actionText.isNullOrBlank() && onActionClick != null) {
-                val actionModifier = if (actionTestTag != null) {
-                    Modifier.testTag(actionTestTag)
-                } else {
-                    Modifier
-                }
-                if (tone == PocketIonBannerTone.OFFLINE) {
-                    PocketIonTextActionButton(
-                        text = actionText,
-                        onClick = onActionClick,
-                        modifier = actionModifier,
-                    )
-                } else {
-                    PocketIonSecondaryButton(
-                        text = actionText,
-                        onClick = onActionClick,
-                        modifier = actionModifier,
-                        size = PocketIonButtonSize.SMALL_40,
-                    )
-                }
-            }
-        }
-    }
 }
 
 /**

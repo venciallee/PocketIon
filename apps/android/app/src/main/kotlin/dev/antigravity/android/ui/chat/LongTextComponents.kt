@@ -3,11 +3,6 @@ package dev.antigravity.android.ui.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,11 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -61,11 +50,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.MarkdownContentView
+import dev.antigravity.android.core.ui.components.PocketIonFrameButton
+import dev.antigravity.android.core.ui.components.PocketIonFrameCopyButton
+import dev.antigravity.android.core.ui.components.PocketIonFullScreenFrame
+import dev.antigravity.android.core.ui.components.shareText
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
-import dev.antigravity.android.ui.review.PocketIonDocumentViewerFrame
+import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LongTextCard
 import dev.antigravity.shared.model.LongTextLayout
@@ -108,7 +102,6 @@ object LongTextDeviceThreshold {
 data class LongTextViewerPresentation(
     val sourceId: String,
     val card: LongTextCard,
-    val sourceBoundsInRoot: Rect? = null,
 )
 
 val LocalOpenLongTextViewer = staticCompositionLocalOf<((LongTextViewerPresentation) -> Unit)?> { null }
@@ -133,14 +126,12 @@ fun LongTextMessageCard(
     alpha: Float = 1f,
     borderOverride: BorderStroke? = null,
     onLongClick: (() -> Unit)? = null,
-    onClick: (Rect?) -> Unit,
+    onClick: () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val isChinese = lang.isChinese
-
-    var boundsInRoot by remember(sourceId) { mutableStateOf<Rect?>(null) }
 
     val sizeLabel = remember(card.size, isChinese) { card.size.formatted(isChinese = isChinese) }
     val subtitleText = remember(card.size, isChinese) { card.size.subtitle(isChinese = isChinese) }
@@ -161,17 +152,16 @@ fun LongTextMessageCard(
         modifier = modifier
             .alpha(alpha)
             .widthIn(max = 264.dp)
-            .onGloballyPositioned { coords -> boundsInRoot = coords.boundsInRoot() }
             .clip(LongTextCardShape)
             .combinedClickable(
-                onClick = { onClick(boundsInRoot) },
+                onClick = onClick,
                 onLongClick = onLongClick,
             )
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = a11yDescription
                 onClick(label = clickActionLabel) {
-                    onClick(boundsInRoot)
+                    onClick()
                     true
                 }
             }
@@ -333,14 +323,7 @@ internal object LongTextViewerChunker {
     }
 }
 
-/**
- * Full-screen reading page overlay for a long user message, sharing [PocketIonDocumentViewerFrame]
- * with [dev.antigravity.android.ui.review.RichArtifactViewerSheet].
- *
- * Uses a 300 ms container-style scale+fade transition from the tapped card's bounds (or 200 ms fade
- * when Reduce Motion is active), supports predictive back via [BackHandler], and keeps the
- * underlying chat [LazyColumn] mounted so closing returns to the exact scroll position.
- */
+/** A long message to read, full screen. The conversation behind it stays where it was. */
 @Composable
 fun LongTextViewerOverlay(
     presentation: LongTextViewerPresentation,
@@ -353,34 +336,10 @@ fun LongTextViewerOverlay(
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val toast = LocalPocketIonToast.current
 
     val card = presentation.card
     var didCopy by remember(presentation.sourceId) { mutableStateOf(false) }
-    var isClosing by remember(presentation.sourceId) { mutableStateOf(false) }
-    val progress = remember(presentation.sourceId) { Animatable(0f) }
-
-    val durationMs = if (style.reducedMotion) 200 else 300
-
-    LaunchedEffect(presentation.sourceId) {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-        )
-    }
-
-    fun dismissWithTransition() {
-        if (isClosing) return
-        isClosing = true
-        scope.launch {
-            progress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-            )
-            onDismiss()
-        }
-    }
-
-    BackHandler(enabled = true) { dismissWithTransition() }
 
     val chunks = remember(card.text, card.layout) {
         when (card.layout) {
@@ -402,98 +361,77 @@ fun LongTextViewerOverlay(
         }
     }
 
-    fun shareExactText() {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, card.title)
-            putExtra(Intent.EXTRA_TEXT, card.text)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching {
-            context.startActivity(Intent.createChooser(intent, card.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+    fun shareExactText() = toast.attempt(whatEn = "share this text", whatZh = "分享这段文本") {
+        shareText(context, card.text, chooserTitle = card.title, subject = card.title)
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val p = progress.value
-                alpha = p
-                if (!style.reducedMotion) {
-                    val scale = 0.92f + 0.08f * p
-                    scaleX = scale
-                    scaleY = scale
-                    val bounds = presentation.sourceBoundsInRoot
-                    if (bounds != null && size.width > 0f && size.height > 0f) {
-                        val px = (bounds.center.x / size.width).coerceIn(0.15f, 0.85f)
-                        val py = (bounds.center.y / size.height).coerceIn(0.15f, 0.85f)
-                        transformOrigin = TransformOrigin(px, py)
-                    } else {
-                        transformOrigin = TransformOrigin.Center
-                    }
-                }
-            },
-    ) {
-        PocketIonDocumentViewerFrame(
-            title = card.title,
-            subtitle = subtitle,
-            onDismiss = ::dismissWithTransition,
-            didCopy = didCopy,
-            onCopy = ::copyExactText,
-            onShare = ::shareExactText,
-            containerTestTag = "sheet-long-text-viewer",
-            closeTestTag = "btn-long-text-close",
-            copyTestTag = "btn-long-text-copy",
-            shareTestTag = "btn-long-text-share",
-            onEdit = onEdit?.let { editAction ->
-                {
-                    onDismiss()
-                    editAction()
-                }
-            },
-            editTestTag = "btn-long-text-edit",
-        ) { innerPadding ->
-            SelectionContainer {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .testTag("long-text-viewer-list"),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(
-                        if (card.layout == LongTextLayout.MARKDOWN) 12.dp else 0.dp,
-                    ),
-                ) {
-                    items(items = chunks, key = { it.id }) { chunk ->
-                        when (card.layout) {
-                            LongTextLayout.MARKDOWN -> {
-                                MarkdownContentView(
-                                    markdown = chunk.text,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+    PocketIonFullScreenFrame(
+        title = card.title,
+        subtitle = subtitle,
+        onClose = onDismiss,
+        closeTag = "btn-long-text-close",
+        containerTag = "sheet-long-text-viewer",
+        onShare = ::shareExactText,
+        shareTag = "btn-long-text-share",
+        modifier = modifier,
+        bottomBar = {
+            if (onEdit != null) {
+                PocketIonFrameButton(
+                    icon = LineGlyphs.Edit,
+                    label = tr("Edit", "编辑"),
+                    onClick = {
+                        onDismiss()
+                        onEdit()
+                    },
+                    modifier = Modifier.testTag("btn-long-text-edit"),
+                )
+            }
+            PocketIonFrameCopyButton(
+                didCopy = didCopy,
+                onClick = ::copyExactText,
+                modifier = Modifier.testTag("btn-long-text-copy"),
+            )
+        },
+    ) { innerPadding ->
+        SelectionContainer {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .testTag("long-text-viewer-list"),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(
+                    if (card.layout == LongTextLayout.MARKDOWN) 12.dp else 0.dp,
+                ),
+            ) {
+                items(items = chunks, key = { it.id }) { chunk ->
+                    when (card.layout) {
+                        LongTextLayout.MARKDOWN -> {
+                            MarkdownContentView(
+                                markdown = chunk.text,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
-                            LongTextLayout.MONO -> {
-                                Text(
-                                    text = chunk.text,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.5.sp,
-                                    color = colors.inkReading,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                        LongTextLayout.MONO -> {
+                            Text(
+                                text = chunk.text,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.5.sp,
+                                color = colors.inkReading,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
-                            LongTextLayout.PROSE -> {
-                                Text(
-                                    text = chunk.text,
-                                    fontSize = 16.sp,
-                                    lineHeight = 24.sp,
-                                    color = colors.inkReading,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                        LongTextLayout.PROSE -> {
+                            Text(
+                                text = chunk.text,
+                                fontSize = 16.sp,
+                                lineHeight = 24.sp,
+                                color = colors.inkReading,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }

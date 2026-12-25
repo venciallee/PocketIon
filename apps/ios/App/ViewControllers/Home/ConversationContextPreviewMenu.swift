@@ -148,7 +148,7 @@ public struct ConversationContextPreviewMenu: View {
             }
         }
         .frame(width: 250)
-        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.popover)
+        .antigravityLiquidGlassPopover()
         .contextMenu {
             ConversationMenuView(
                 groups: menuGroups,

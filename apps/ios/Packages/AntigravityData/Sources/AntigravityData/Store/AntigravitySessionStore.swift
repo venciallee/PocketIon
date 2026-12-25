@@ -1730,10 +1730,11 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var actionFeedbackDismissTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingActionFeedbackTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var actionFeedbackPendingDelayNanoseconds: UInt64 = ActionFeedback.pendingSpinnerDelayMilliseconds * 1_000_000
-    @ObservationIgnored internal var actionFeedbackAutoDismissEnabled: Bool = true
+    @ObservationIgnored public var actionFeedbackAutoDismissEnabled: Bool = true
     /// Observed, because the toast shows its Close button with it.
     public internal(set) var isScreenReaderOn: Bool = false
-    @ObservationIgnored internal var isActionFeedbackHeld: Bool = false
+    /// Observed, because a toast that waits for a sheet to close isn't drawn.
+    public internal(set) var isActionFeedbackHeld: Bool = false
     @ObservationIgnored internal var lastProactiveCloudRenewalCheckAt: Date = .distantPast
     internal var pendingPinOverrideByCascadeId: [String: PendingPinOverride] = [:]
     internal var pendingArchiveOverrideByCascadeId: [String: PendingArchiveOverride] = [:]

@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
@@ -70,9 +69,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
@@ -820,48 +816,42 @@ internal fun ReplyTableFullScreen(
     onLinkClick: (String, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
     val context = LocalContext.current
     val columns = model.columnCount
     val rows = model.rowCount
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        Column(
+    val toast = LocalPocketIonToast.current
+    val chooser = tr("Share table", "分享表格")
+    PocketIonFullScreenFrame(
+        title = title,
+        subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
+        onClose = onDismiss,
+        closeTag = "markdown-table-close",
+        containerTag = "markdown-table-full-screen",
+        onShare = {
+            toast.attempt(whatEn = "share this table", whatZh = "分享这个表格") {
+                shareText(context, model.plainText(), chooser)
+            }
+        },
+        shareTag = "markdown-table-share",
+    ) { innerPadding ->
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colors.canvasObsidian)
-                .testTag("markdown-table-full-screen"),
+                .padding(top = innerPadding.calculateTopPadding() + 12.dp),
         ) {
-            ReplyFullScreenBar(
-                title = title,
-                subtitle = tr("$columns columns, $rows ${if (rows == 1) "row" else "rows"}", "$columns 列，$rows 行"),
-                onClose = onDismiss,
-                closeTag = "markdown-table-close",
-            ) {
-                val chooser = tr("Share table", "分享表格")
-                ReplyBarButton(
-                    icon = ReplyGlyphs.Share,
-                    label = tr("Share", "分享"),
-                    onClick = { shareText(context, model.plainText(), chooser) },
-                    modifier = Modifier.testTag("markdown-table-share"),
-                )
-            }
-            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
-                WideTable(model, maxWidth, onLinkClick)
-            }
+            WideTable(model, maxWidth, onLinkClick)
         }
     }
 }
 
-internal fun shareText(context: Context, text: String, chooserTitle: String) {
+/** Hands text to another app. False when there is none to hand it to. */
+fun shareText(context: Context, text: String, chooserTitle: String, subject: String? = null): Boolean {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    if (subject != null) send.putExtra(Intent.EXTRA_SUBJECT, subject)
     val chooser = Intent.createChooser(send, chooserTitle)
     val activity = context.findActivity()
     if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { (activity ?: context).startActivity(chooser) }
+    return runCatching { (activity ?: context).startActivity(chooser) }.isSuccess
 }
 
 @Composable

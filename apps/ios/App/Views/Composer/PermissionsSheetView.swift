@@ -652,7 +652,7 @@ public struct PermissionsPresetPopoverView: View {
                     .accessibilityIdentifier("preset-settings-footer")
                 }
                 .frame(maxWidth: PocketIonSpacing.drawerWidthPt)
-                .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.popover)
+                .antigravityLiquidGlassPopover()
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, PocketIonSpacing.s14)
                 .accessibilityElement(children: .contain)
@@ -767,7 +767,7 @@ public struct SlashCommandMenuOverlayView: View {
                         .frame(maxHeight: 460)
                     }
                 }
-                .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.menu)
+                .antigravityLiquidGlassPopover()
                 .padding(.horizontal, PocketIonSpacing.s14)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("slash-menu-card")

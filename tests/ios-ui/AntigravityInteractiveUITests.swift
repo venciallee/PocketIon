@@ -3116,7 +3116,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "04_Live_Composed_And_Streamed_Reply")
 
-        // Verify long-pressing the user bubble exposes Rewind and presents the Confirm Undo sheet
+        // Verify long-pressing the user bubble exposes Rewind and opens the sheet that asks before reverting
         // Target the bubble container: the nav title carries the same label as the prompt text.
         let sentUserBubble = app.descendants(matching: .any)["step-user-0"].firstMatch
         XCTAssertTrue(sentUserBubble.waitForExistence(timeout: 5))
@@ -3133,7 +3133,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Long-pressing a user bubble must expose Rewind in the context menu"
         )
         // The menu item exists while the context menu is still springing in, and a tap in that window
-        // is dropped: Batch #67 tapped Rewind, the menu stayed up and no Confirm Undo sheet appeared.
+        // is dropped: Batch #67 tapped Rewind, the menu stayed up and no sheet appeared.
         // Wait for the item to stop moving, then tap. If the menu is still showing afterwards the tap
         // never reached it (a delivered tap closes the menu), so tap it once more.
         var lastRewindFrame = CGRect.null
@@ -3151,17 +3151,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         XCTAssertTrue(
             revertConfirmBtn.waitForExistence(timeout: 5),
-            "Tapping Revert must present the Confirm Undo sheet with destructive Revert action"
+            "Tapping Revert must open the sheet that asks, with destructive Revert action"
         )
         let revertCancelBtn = app.buttons["btn-cancel-user-revert"].firstMatch
         let revertFilesToggle = app.switches["toggle-revert-files"].firstMatch
-        XCTAssertTrue(revertCancelBtn.exists, "Confirm Undo sheet must include Cancel action")
-        XCTAssertTrue(revertFilesToggle.waitForExistence(timeout: 3), "Confirm Undo sheet must include Revert file changes toggle")
+        XCTAssertTrue(revertCancelBtn.exists, "The sheet must include Cancel action")
+        XCTAssertTrue(revertFilesToggle.waitForExistence(timeout: 3), "The sheet must include the Revert file changes toggle")
+        XCTAssertTrue(
+            app.staticTexts["Revert conversation to this message?"].exists,
+            "The sheet must ask with the same words as every other place"
+        )
         attachScreenshot(named: "04c_Live_Revert_Confirmation_Sheet")
         revertCancelBtn.tap()
         XCTAssertTrue(
             waitForNonExistence(revertConfirmBtn, timeout: 5),
-            "Tapping Cancel must dismiss the Confirm Undo sheet"
+            "Tapping Cancel must close the sheet"
         )
     }
 

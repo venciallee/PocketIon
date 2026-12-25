@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
-import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -39,22 +37,17 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomOutMap
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -88,9 +81,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import dev.antigravity.android.core.ui.icons.ReplyGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
@@ -112,7 +104,6 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -986,13 +977,15 @@ internal fun MarkdownInlineImageCard(
             val interactionSource = remember { MutableInteractionSource() }
             val description = tr("Preview image $caption", "预览图片 $caption")
             var showsMenu by remember { mutableStateOf(false) }
-            val copyFailed = tr("Couldn't copy this picture", "无法复制这张图片")
+            val toast = LocalPocketIonToast.current
             val holdActions = listOf(
                 ReplyHoldAction(tr("Copy picture", "复制图片")) {
-                    scope.launch { copyPicture(context, previewItem, bitmap, name, copyFailed, resolveEmbed) }
+                    toast.attempt(whatEn = "copy this picture", whatZh = "复制这张图片") {
+                        copyPicture(context, previewItem, bitmap, name, resolveEmbed)
+                    }
                 },
                 ReplyHoldAction(tr("Share", "分享")) {
-                    scope.launch {
+                    toast.sharePicture {
                         val full = AntigravityAndroidImageCache.loadFullImageBitmap(previewItem, resolveEmbed) ?: bitmap
                         shareImagePreview(context, full, rawBytes = null, fileName = name, mimeType = "image/png")
                     }
@@ -1078,16 +1071,21 @@ private fun pictureFileName(src: String, caption: String): String {
     return src.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').ifBlank { caption }.ifBlank { "picture" }
 }
 
-/** The picture goes to the clipboard as a file other apps can read; the system lets them while it is there. */
+private fun PocketIonToast.sharePicture(share: suspend () -> Boolean) =
+    attempt(whatEn = "share this picture", whatZh = "分享这张图片", action = share)
+
+/**
+ * The picture goes to the clipboard as a file other apps can read; the system lets them while it is there.
+ * False when that didn't work.
+ */
 private suspend fun copyPicture(
     context: Context,
     item: ImagePreviewItem,
     shown: ImageBitmap,
     name: String,
-    failed: String,
     resolveEmbedResource: (suspend (String) -> ResolvedEmbedResource?)?,
-) {
-    try {
+): Boolean {
+    return try {
         val bitmap = AntigravityAndroidImageCache.loadFullImageBitmap(item, resolveEmbedResource) ?: shown
         val uri = withContext(Dispatchers.IO) {
             val out = ByteArrayOutputStream()
@@ -1101,19 +1099,17 @@ private suspend fun copyPicture(
         }
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newUri(context.contentResolver, name, uri))
+        clipboard != null
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        Toast.makeText(context, failed, Toast.LENGTH_SHORT).show()
+        false
     }
 }
 
 /**
- * PocketIon v2 full-screen image lightbox (Board 064):
- * - Pure black `#000000` canvas with vertical swipe-down-to-close gesture & smooth background fade.
- * - Top `64dp` M3 app bar (`←` Back | filename | Share | More `⋮`).
- * - Centered bottom caption with live pixel dimensions (`W × H`), optional step attribution,
- *   gesture hint (`pinch to zoom, swipe down to close`), and `7dp` pager dots for multi-image sets.
+ * Pictures full screen: white on black in either theme, with the name in the bar and below the picture, how big it is,
+ * and a dot for each when there are several. Pinching zooms; pulling the picture or the bar down closes it.
  */
 @Composable
 fun FullScreenImagePreviewDialog(
@@ -1122,325 +1118,219 @@ fun FullScreenImagePreviewDialog(
     onDismiss: () -> Unit,
 ) {
     if (items.isEmpty()) return
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val safeInitial = initialIndex.coerceIn(0, items.lastIndex)
-    val resolveEmbed = LocalEmbedResourceResolver.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val toast = LocalPocketIonToast.current
+    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, items.lastIndex)) { items.size }
+    val page = pagerState.currentPage
+    val activeItem = items.getOrNull(page) ?: items.first()
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        CompositionLocalProvider(LocalEmbedResourceResolver provides resolveEmbed) {
-            val pagerState = rememberPagerState(initialPage = safeInitial) { items.size }
-            val activeItem = items.getOrNull(pagerState.currentPage) ?: items.first()
+    var activeBitmap by remember(page) { mutableStateOf<ImageBitmap?>(null) }
+    var resetZoomNonce by remember(page) { mutableIntStateOf(0) }
+    var reloadNonce by remember(page) { mutableIntStateOf(0) }
+    var pulledDown by remember { mutableFloatStateOf(0f) }
+    val title = activeItem.title.ifBlank { tr("Image Preview", "图片预览") }
 
-            var activeBitmapSize by remember(pagerState.currentPage) { mutableStateOf<IntSize?>(null) }
-            var activeLoadedBitmap by remember(pagerState.currentPage) { mutableStateOf<ImageBitmap?>(null) }
-            var resetZoomNonce by remember(pagerState.currentPage) { mutableIntStateOf(0) }
-            var reloadNonce by remember(pagerState.currentPage) { mutableIntStateOf(0) }
-            var showMoreMenu by remember { mutableStateOf(false) }
-            var dragDismissFraction by remember { mutableFloatStateOf(0f) }
-
-            val bgAlpha = (1f - dragDismissFraction * 0.55f).coerceIn(0.35f, 1f)
-            val lightboxInk = Color.White
-            val lightboxSecondary = Color.White.copy(alpha = 0.62f)
-            val lightboxMutedDot = Color.White.copy(alpha = 0.44f)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = bgAlpha))
-                    .testTag("image-preview-lightbox"),
-            ) {
-                if (items.size > 1) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("image-preview-pager"),
-                    ) { page ->
-                        val isCurrent = pagerState.currentPage == page
-                        ZoomableImagePreviewPage(
-                            item = items[page],
-                            isActivePage = isCurrent,
-                            externalResetZoomNonce = if (isCurrent) resetZoomNonce else 0,
-                            externalReloadNonce = if (isCurrent) reloadNonce else 0,
-                            onBitmapAvailable = { bmp ->
-                                if (isCurrent) {
-                                    activeLoadedBitmap = bmp
-                                    activeBitmapSize = bmp?.let { IntSize(it.width, it.height) }
-                                }
-                            },
-                            onVerticalDismissDrag = { fraction ->
-                                if (isCurrent) dragDismissFraction = fraction
-                            },
-                            onSwipeDownDismiss = onDismiss,
-                        )
-                    }
-                } else {
-                    ZoomableImagePreviewPage(
-                        item = items.first(),
-                        isActivePage = true,
-                        externalResetZoomNonce = resetZoomNonce,
-                        externalReloadNonce = reloadNonce,
-                        onBitmapAvailable = { bmp ->
-                            activeLoadedBitmap = bmp
-                            activeBitmapSize = bmp?.let { IntSize(it.width, it.height) }
-                        },
-                        onVerticalDismissDrag = { fraction -> dragDismissFraction = fraction },
-                        onSwipeDownDismiss = onDismiss,
-                    )
-                }
-
-                // Top App Bar (`64dp`: Back | filename | Share | More)
-                Row(
+    PocketIonFullScreenFrame(
+        title = title,
+        titleTag = "image-preview-title",
+        onClose = onDismiss,
+        closeTag = "image-preview-close",
+        containerTag = "image-preview-lightbox",
+        dark = true,
+        containerColor = Color.Black.copy(alpha = (1f - pulledDown * 0.55f).coerceIn(0.35f, 1f)),
+        onShare = {
+            val bitmap = activeBitmap
+            toast.sharePicture {
+                shareImagePreview(
+                    context = context,
+                    bitmap = bitmap,
+                    rawBytes = activeItem.binaryData,
+                    fileName = activeItem.title.ifBlank { "image.png" },
+                    mimeType = activeItem.mimeType,
+                )
+            }
+        },
+        shareTag = "image-preview-share",
+        isShareEnabled = activeBitmap != null || activeItem.binaryData != null,
+        menu = {
+            PictureMenu(
+                item = activeItem,
+                onResetZoom = { resetZoomNonce += 1 },
+                onReload = { reloadNonce += 1 },
+            )
+        },
+    ) { innerPadding ->
+        // Without a pager a single picture has no edge to swipe over.
+        val picture: @Composable (Int) -> Unit = { index ->
+            val isActive = index == page
+            ZoomableImagePreviewPage(
+                item = items[index],
+                topRoom = innerPadding.calculateTopPadding(),
+                isActivePage = isActive,
+                externalResetZoomNonce = if (isActive) resetZoomNonce else 0,
+                externalReloadNonce = if (isActive) reloadNonce else 0,
+                onBitmapAvailable = { if (isActive) activeBitmap = it },
+                onVerticalDismissDrag = { if (isActive) pulledDown = it },
+                onSwipeDownDismiss = onDismiss,
+            )
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (items.size > 1) {
+                HorizontalPager(
+                    state = pagerState,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(style.metrics.minTouchTarget + spacing.s16)
-                        .padding(horizontal = spacing.s4)
-                        .align(Alignment.TopCenter),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PocketIonTopBarIconButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = tr("Close preview", "关闭预览"),
-                        onClick = onDismiss,
-                        tint = lightboxInk,
-                        iconSize = style.iconSizes.androidBar,
-                        modifier = Modifier.testTag("image-preview-close"),
-                    )
+                        .fillMaxSize()
+                        .testTag("image-preview-pager"),
+                ) { picture(it) }
+            } else {
+                picture(0)
+            }
+            PictureCaption(
+                title = title,
+                item = activeItem,
+                size = activeBitmap?.let { IntSize(it.width, it.height) },
+                page = page,
+                pageCount = items.size,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
 
-                    Text(
-                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
-                        style = style.typography.titleLarge.copy(
-                            fontSize = style.typography.headline.fontSize,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        color = lightboxInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = spacing.s4)
-                            .testTag("image-preview-title"),
-                    )
-
-                    PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Share,
-                        contentDescription = tr("Share image", "分享图片"),
-                        enabled = activeLoadedBitmap != null || activeItem.binaryData != null,
-                        tint = lightboxInk,
-                        iconSize = style.iconSizes.composer,
-                        onClick = {
-                            val bmp = activeLoadedBitmap
-                            val rawBytes = activeItem.binaryData
-                            val fileName = activeItem.title.ifBlank { "image.png" }
-                            scope.launch {
-                                shareImagePreview(
-                                    context = context,
-                                    bitmap = bmp,
-                                    rawBytes = rawBytes,
-                                    fileName = fileName,
-                                    mimeType = activeItem.mimeType,
-                                )
-                            }
-                        },
-                        modifier = Modifier.testTag("image-preview-share"),
-                    )
-
-                    Box {
-                        PocketIonTopBarIconButton(
-                            icon = Icons.Rounded.MoreVert,
-                            contentDescription = tr("More options", "更多选项"),
-                            tint = lightboxInk,
-                            iconSize = style.iconSizes.composer,
-                            onClick = { showMoreMenu = true },
-                            modifier = Modifier.testTag("image-preview-more"),
-                        )
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
-                            containerColor = colors.surfaceMenu,
-                            shape = RoundedCornerShape(style.radii.lg16),
-                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = tr("Reset zoom", "重置缩放"),
-                                        style = style.typography.bodyMedium,
-                                        color = colors.inkReading,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ZoomOutMap,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.row),
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    resetZoomNonce += 1
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = tr("Copy filename", "复制文件名"),
-                                        style = style.typography.bodyMedium,
-                                        color = colors.inkReading,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.row),
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    mgr?.setPrimaryClip(
-                                        ClipData.newPlainText("Image", activeItem.title.ifBlank { activeItem.uri.orEmpty() }),
-                                    )
-                                },
-                            )
-                            if (!activeItem.uri.isNullOrBlank()) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = tr("Reload full image", "重新加载原图"),
-                                            style = style.typography.bodyMedium,
-                                            color = colors.inkReading,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
-                                        )
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        reloadNonce += 1
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Bottom Centered Caption + Dimensions + Pager Dots (Board 064)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = spacing.s16, vertical = spacing.s24),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(spacing.s6),
-                ) {
-                    Text(
-                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
-                        style = style.typography.bodyEmphasis,
-                        color = lightboxInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-
-                    val metaParts = buildList {
-                        activeBitmapSize?.let { sz ->
-                            if (sz.width > 0 && sz.height > 0) {
-                                add("${sz.width} × ${sz.height}")
-                            }
-                        }
-                        activeItem.sourceStepNumber?.takeIf { it > 0 }?.let { stepNum ->
-                            add(tr("from step $stepNum", "来自第 $stepNum 步"))
-                        }
-                        add(tr("pinch to zoom, swipe down to close", "双指缩放，下滑关闭"))
-                    }
-                    Text(
-                        text = metaParts.joinToString(" · "),
-                        style = style.typography.secondary,
-                        color = lightboxSecondary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    if (items.size > 1) {
-                        Row(
-                            modifier = Modifier.padding(top = spacing.s4),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.s6)) {
-                                items.indices.forEach { dotIdx ->
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (dotIdx == pagerState.currentPage) lightboxInk else lightboxMutedDot,
-                                            ),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "${pagerState.currentPage + 1} / ${items.size}",
-                                style = style.typography.monoCompact,
-                                color = lightboxSecondary,
-                                modifier = Modifier.testTag("image-preview-counter"),
-                            )
-                        }
-                    }
-                }
+@Composable
+private fun PictureMenu(item: ImagePreviewItem, onResetZoom: () -> Unit, onReload: () -> Unit) {
+    val context = LocalContext.current
+    var isOpen by remember { mutableStateOf(false) }
+    Box {
+        PocketIonFrameButton(
+            icon = ReplyGlyphs.More,
+            label = tr("More options", "更多选项"),
+            onClick = { isOpen = true },
+            modifier = Modifier.testTag("image-preview-more"),
+        )
+        PocketIonDropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
+            PocketIonMenuItem(
+                label = tr("Reset zoom", "重置缩放"),
+                icon = Icons.Rounded.ZoomOutMap,
+                onClick = {
+                    isOpen = false
+                    onResetZoom()
+                },
+            )
+            PocketIonMenuItem(
+                label = tr("Copy filename", "复制文件名"),
+                icon = Icons.Rounded.ContentCopy,
+                onClick = {
+                    isOpen = false
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Image", item.title.ifBlank { item.uri.orEmpty() }))
+                },
+            )
+            if (!item.uri.isNullOrBlank()) {
+                PocketIonMenuItem(
+                    label = tr("Reload full image", "重新加载原图"),
+                    icon = Icons.Rounded.Refresh,
+                    onClick = {
+                        isOpen = false
+                        onReload()
+                    },
+                )
             }
         }
     }
 }
 
+/** Below the picture: its name, what is known about it, and which one of several it is. */
+@Composable
+private fun PictureCaption(
+    title: String,
+    item: ImagePreviewItem,
+    size: IntSize?,
+    page: Int,
+    pageCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+    val quiet = Color.White.copy(alpha = 0.62f)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = spacing.s16, vertical = spacing.s24),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(spacing.s6),
+    ) {
+        Text(
+            text = title,
+            style = style.typography.bodyEmphasis,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        val about = buildList {
+            if (size != null && size.width > 0 && size.height > 0) add("${size.width} × ${size.height}")
+            item.sourceStepNumber?.takeIf { it > 0 }?.let { add(tr("from step $it", "来自第 $it 步")) }
+            add(tr("pinch to zoom, swipe down to close", "双指缩放，下滑关闭"))
+        }
+        Text(
+            text = about.joinToString(" · "),
+            style = style.typography.secondary,
+            color = quiet,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (pageCount > 1) {
+            Row(
+                modifier = Modifier.padding(top = spacing.s4),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                PageDots(page = page, pageCount = pageCount)
+                Text(
+                    text = "${page + 1} / $pageCount",
+                    style = style.typography.monoCompact,
+                    color = quiet,
+                    modifier = Modifier.testTag("image-preview-counter"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageDots(page: Int, pageCount: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(pageCount) { index ->
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (index == page) Color.White else Color.White.copy(alpha = 0.44f)),
+            )
+        }
+    }
+}
+
+/** Hands the picture to another app. False when that didn't work. */
 private suspend fun shareImagePreview(
     context: Context,
     bitmap: ImageBitmap?,
     rawBytes: ByteArray?,
     fileName: String,
     mimeType: String,
-) {
-    val bytes = withContext(Dispatchers.IO) {
-        if (rawBytes != null && rawBytes.isNotEmpty()) {
-            rawBytes
-        } else if (bitmap != null) {
-            runCatching {
-                val out = ByteArrayOutputStream()
-                bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
-                out.toByteArray()
-            }.getOrNull()
-        } else {
-            null
-        }
-    } ?: return
-
-    runCatching {
+): Boolean {
+    return try {
         val safeName = if (fileName.contains('.')) fileName else "$fileName.png"
         val file = withContext(Dispatchers.IO) {
-            ArtifactPreviewFileProvider.writeShareableFile(context, safeName, bytes)
-        }
+            val bytes = rawBytes?.takeIf { it.isNotEmpty() } ?: bitmap?.let {
+                val out = ByteArrayOutputStream()
+                it.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.toByteArray()
+            }
+            bytes?.let { ArtifactPreviewFileProvider.writeShareableFile(context, safeName, it) }
+        } ?: return false
         val uri = FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
         val shareIntent = Intent(Intent.ACTION_SEND)
             .setType(mimeType.ifBlank { "image/*" })
@@ -1448,6 +1338,11 @@ private suspend fun shareImagePreview(
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(Intent.createChooser(shareIntent, fileName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 }
 
@@ -1460,6 +1355,7 @@ private enum class ImagePreviewLoadPhase {
 @Composable
 private fun ZoomableImagePreviewPage(
     item: ImagePreviewItem,
+    topRoom: Dp,
     isActivePage: Boolean = true,
     externalResetZoomNonce: Int = 0,
     externalReloadNonce: Int = 0,
@@ -1693,7 +1589,7 @@ private fun ZoomableImagePreviewPage(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 64.dp, bottom = 104.dp)
+                        .padding(top = topRoom, bottom = 104.dp)
                         .graphicsLayer {
                             scaleX = animatedScale
                             scaleY = animatedScale

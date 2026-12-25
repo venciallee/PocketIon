@@ -136,6 +136,7 @@ fun AntigravityMaterialSheetContainer(
     BackHandler(enabled = enableBackHandler) {
         onDismiss()
     }
+    PocketIonToastCover()
 
     val resolvedScrimColor = scrimColor ?: glass.sheetScrimColor
     val sheetRadius = profile.sheetCornerRadius

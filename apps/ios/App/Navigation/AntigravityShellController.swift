@@ -529,20 +529,10 @@ public struct AntigravityRootContainerView: View {
             )
             #endif
         }
-        .overlay(alignment: .top) {
-            ShellCompatibilityNoticeOverlay(
-                store: store,
-                lang: lang,
-                reduceMotion: reduceMotion
-            )
-        }
         .overlay(alignment: .bottom) {
-            ShellActionFeedbackOverlay(
-                store: store,
-                lang: lang,
-                reduceMotion: reduceMotion
-            )
+            ShellActionFeedbackOverlay(store: store)
         }
+        .background { ShellFullScreenCover(store: store) }
         .onAppear {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -619,7 +609,7 @@ public struct AntigravityRootContainerView: View {
         .background {
             Color.clear
                 .frame(width: 0, height: 0)
-                .sheet(item: $store.presentedSheet) { modal in
+                .sheet(item: store.presentation(coveringTheScreen: false)) { modal in
                     switch modal {
                     case .conversationOverview:
                         ConversationOverviewSheetView(store: store, isPresentedAsNativeSheet: true)
@@ -640,25 +630,9 @@ public struct AntigravityRootContainerView: View {
                         RichArtifactViewerSheet(store: store, artifactPath: artifactPath)
                     case .fileDiffPreview(let filePath, let stepIndex):
                         SingleFileDiffSheetView(store: store, filePath: filePath, stepIndex: stepIndex)
-                    case .commandOutput(
-                        let commandLine,
-                        let output,
-                        let exitCode,
-                        let durationMs,
-                        let hostLabel,
-                        let isRunning
-                    ):
-                        CommandOutputFullScreenSheetView(
-                            commandLine: commandLine,
-                            output: output,
-                            exitCode: exitCode,
-                            durationMs: durationMs,
-                            hostLabel: hostLabel,
-                            isRunning: isRunning,
-                            lang: store.appearancePreferences.language,
-                            onDismiss: { store.presentedSheet = nil }
-                        )
-                        .pocketIonModalSheetPresentation(preset: .largeOnly)
+                    case .commandOutput:
+                        // `ShellFullScreenCover` shows it.
+                        EmptyView()
                     case .customizationsSettings:
                         CustomizationsSettingsView(store: store, scope: .global)
                     case .feedbackIssue(let initialTitle):
@@ -1591,6 +1565,8 @@ public struct AntigravityRootContainerView: View {
             LiveActivityShowcaseScene(store: store)
         case .richMediaStress, .stepsRailRunning, .stepsRailDone, .stepsRailOpen, .stepsRailWaiting:
             CascadeChatViewController(store: store)
+        case .popups:
+            PopupShowcaseScene(store: store)
         }
     }
 }
@@ -2308,111 +2284,109 @@ private struct SidebarDrawerPresentationObserverView: View {
     }
 }
 
-/// Isolated top notice overlay so `store.isSidebarPresented` and `store.compatibilityNoticeText`
-/// changes only invalidate the banner overlay instead of the root shell container.
-private struct ShellCompatibilityNoticeOverlay: View {
-    let store: AntigravitySessionStore
-    let lang: AppLanguage
-    let reduceMotion: Bool
+private extension AntigravityModalSheet {
+    /// To look at one thing closely, which a sheet is too small for.
+    var coversTheScreen: Bool {
+        if case .commandOutput = self { return true }
+        return false
+    }
+}
 
-    var body: some View {
-        let trimmedNotice = store.compatibilityNoticeText?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let visibleNotice = (!store.isVerificationMode && !store.isSidebarPresented && trimmedNotice?.isEmpty == false)
-            ? trimmedNotice
-            : nil
-
-        ZStack(alignment: .top) {
-            if let notice = visibleNotice {
-                AntigravityTopNoticeBanner(
-                    message: notice,
-                    revision: store.compatibilityNoticeRevision,
-                    dismissAccessibilityLabel: lang.t("Dismiss notice", "关闭提示"),
-                    onDismiss: {
-                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                            store.dismissCompatibilityNotice()
-                        }
-                    },
-                    onAutoDismiss: { finishedRevision in
-                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                            store.dismissCompatibilityNotice(matchingRevision: finishedRevision)
-                        }
-                    }
-                )
-                .padding(.horizontal, 14)
-                .padding(.top, AntigravityTopNoticeBanner.defaultTopBarClearancePt)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .move(edge: .top).combined(with: .opacity)
-                )
+private extension AntigravitySessionStore {
+    /// `presentedSheet` for the sheet or for the cover. Each sees only what it shows, and closing one leaves alone what the
+    /// other has just opened.
+    func presentation(coveringTheScreen covers: Bool) -> Binding<AntigravityModalSheet?> {
+        Binding(
+            get: { [self] in presentedSheet.flatMap { $0.coversTheScreen == covers ? $0 : nil } },
+            set: { [self] shown in
+                if shown != nil || presentedSheet?.coversTheScreen == covers { presentedSheet = shown }
             }
-        }
-        .animation(
-            AntigravityMotion.disclosure(reduceMotion: reduceMotion),
-            value: visibleNotice != nil
         )
     }
 }
 
-/// Isolated app-level result toast overlay rendered in Liquid Glass.
-/// Positioned centered 10pt above the composer in chat, and above the bottom safe area elsewhere.
+/// What `presentedSheet` opens over the whole screen.
+private struct ShellFullScreenCover: View {
+    let store: AntigravitySessionStore
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .fullScreenCover(item: store.presentation(coveringTheScreen: true)) { modal in
+                if case .commandOutput(let commandLine, let output, let exitCode, let durationMs, let hostLabel, let isRunning) = modal {
+                    CommandOutputFullScreenSheetView(
+                        commandLine: commandLine,
+                        output: output,
+                        exitCode: exitCode,
+                        durationMs: durationMs,
+                        hostLabel: hostLabel,
+                        isRunning: isRunning,
+                        lang: store.appearancePreferences.language,
+                        onDismiss: { store.presentedSheet = nil }
+                    )
+                }
+            }
+    }
+}
+
+/// The app's one toast over the pages, isolated so that a new one doesn't draw the shell again.
+/// It also tells the store what a toast has to wait for: a sheet that covers it, and VoiceOver.
 private struct ShellActionFeedbackOverlay: View {
     let store: AntigravitySessionStore
-    let lang: AppLanguage
-    let reduceMotion: Bool
 
     private var isInChat: Bool {
-        if case .cascadeChat = store.activeRoute {
-            return true
-        }
+        if case .cascadeChat = store.activeRoute { return true }
         return false
     }
 
-    private var bottomPadding: CGFloat {
-        // 10pt above the floating composer in chat; clean clearance above bottom safe area elsewhere.
-        isInChat ? 84 : 18
+    var body: some View {
+        // In a chat it stands above the composer.
+        PocketIonToastLayer(
+            store: store,
+            bottomPadding: isInChat ? 84 : PocketIonToastLayer.restingBottomPadding
+        )
+        #if canImport(UIKit)
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)
+        ) { _ in
+            store.setScreenReaderOn(UIAccessibility.isVoiceOverRunning)
+        }
+        .onAppear { store.setScreenReaderOn(UIAccessibility.isVoiceOverRunning) }
+        .task(id: store.currentActionFeedback?.id) { await watchSheets() }
+        #endif
     }
 
-    var body: some View {
-        let feedback = store.currentActionFeedback
-        ZStack(alignment: .bottom) {
-            if let feedback {
-                PocketIonToast(
-                    feedback: feedback,
-                    isChinese: lang == .zhHans,
-                    onAction: {
-                        store.invokeCurrentActionFeedbackAction()
-                    },
-                    onDismiss: {
-                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                            store.dismissActionFeedback(id: feedback.id)
-                        }
-                    }
-                )
-                .padding(.horizontal, 16)
-                .padding(.bottom, bottomPadding)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .move(edge: .bottom).combined(with: .opacity)
-                )
-            }
+    #if canImport(UIKit)
+    /// Sheets open from many places, so this looks at what is in front instead of asking each of them, and only while
+    /// there is a toast.
+    private func watchSheets() async {
+        while !Task.isCancelled, store.currentActionFeedback != nil {
+            store.setActionFeedbackHeld(PocketIonFrontView.isSheetInFront)
+            try? await Task.sleep(for: .milliseconds(200))
         }
-        .animation(
-            AntigravityMotion.disclosure(reduceMotion: reduceMotion),
-            value: feedback?.id
-        )
-        .onChange(of: feedback?.id) { _, _ in
-            #if canImport(UIKit)
-            if let current = store.currentActionFeedback {
-                let announcement = current.localizedText(isChinese: lang == .zhHans)
-                UIAccessibility.post(notification: .announcement, argument: announcement)
-            }
-            #endif
+        guard !Task.isCancelled else { return }
+        store.setActionFeedbackHeld(false)
+    }
+    #endif
+}
+
+#if canImport(UIKit)
+@MainActor
+private enum PocketIonFrontView {
+    /// Whether a sheet covers the pages. An alert above it changes nothing. A view that covers the whole screen is no
+    /// sheet: it shows the toast itself.
+    static var isSheetInFront: Bool {
+        guard var front = UIApplication.shared.connectedScenes
+            .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController })
+            .first else { return false }
+        while let next = front.presentedViewController, !next.isBeingDismissed, !(next is UIAlertController) {
+            front = next
         }
+        guard front.presentingViewController != nil else { return false }
+        return front.presentationController is UISheetPresentationController
     }
 }
+#endif
 
 #if canImport(UIKit)
 @MainActor

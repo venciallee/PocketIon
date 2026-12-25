@@ -322,14 +322,13 @@ public struct ChatComposerView: View {
         return "\(activeMentionWorkspaceUri)|\(activeMentionInstanceUuidOverride ?? "")"
     }
 
-    private var isInlineSlashPopupVisible: Bool {
-        guard presentsInlineSlashPopup, !store.isSlashPopupDismissedManually else { return false }
-        return !activeSlashCommands.isEmpty || store.isAwaitingSlashMatches(
-            draft: currentDraftText,
-            hasMatches: false,
-            isRemoteAgent: resolvedIsRemoteSession
-        )
+    /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
+    private var typedSlashQuery: String? {
+        guard presentsInlineSlashPopup, !store.isSlashPopupDismissedManually else { return nil }
+        return isStandaloneSlashPopupForced ? "" : SlashCommandItem.typedQuery(in: currentDraftText)
     }
+
+    private var isInlineSlashPopupVisible: Bool { typedSlashQuery != nil }
 
     private var activeQueuedMessages: [QueuedMessageItem] {
         guard showsQueuedMessagesPill, !isHomeComposer, !store.activeCascadeId.isEmpty else { return [] }
@@ -387,16 +386,6 @@ public struct ChatComposerView: View {
 
     private var isMidTurnStreaming: Bool {
         !isHomeComposer && !isWaitingForUserDecision && store.isMidTurnStreamingForComposerDisplay
-    }
-
-    private var activeWorkspaceShortName: String? {
-        let uri = activeMentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !uri.isEmpty else { return nil }
-        let stripped = uri
-            .replacingOccurrences(of: "file://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let last = stripped.split(separator: "/").last.map(String.init)
-        return (last?.isEmpty ?? true) ? nil : last
     }
 
     private var canSendDraft: Bool {
@@ -538,14 +527,11 @@ public struct ChatComposerView: View {
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             // Contextual Slash Command Popup (fallback when embedded standalone without a parent floating host)
             if isInlineSlashPopupVisible {
-                let hasActiveSlashQuery = !isStandaloneSlashPopupForced
-                    && !(SlashCommandItem.activeSlashContext(in: currentDraftText)?.query.isEmpty ?? true)
                 SlashCommandAutocompletePopupView(
                     commands: activeSlashCommands,
-                    workspaceName: activeWorkspaceShortName,
+                    query: typedSlashQuery ?? "",
                     language: lang,
                     maxHeight: 360,
-                    hasActiveQuery: hasActiveSlashQuery,
                     isLoading: !resolvedIsRemoteSession && store.isRefreshingSlashCommands,
                     onSelect: { cmd in
                         handleSlashCommandSelection(cmd)
@@ -558,6 +544,7 @@ public struct ChatComposerView: View {
                         isStandaloneSlashPopupForced = false
                     }
                 )
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion).animation(PocketIonRise.animation))
                 .layoutPriority(2)
             }
 
@@ -607,6 +594,7 @@ public struct ChatComposerView: View {
                         isMentionPopupDismissed = true
                     }
                 )
+                .transition(PocketIonRise.transition(reduceMotion: reduceMotion).animation(PocketIonRise.animation))
                 .layoutPriority(2)
             }
 

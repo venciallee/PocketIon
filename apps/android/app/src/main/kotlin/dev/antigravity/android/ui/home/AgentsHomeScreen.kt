@@ -771,17 +771,11 @@ fun AgentsHomeScreen(
         }
     }
 
-    // Also stays open, with a loading line, while a typed `/query` waits for skills that are still loading.
-    val isHomeSlashPopupOpen = homeSlashMatches.isNotEmpty() || (
-        composerDraftOverride == null &&
-            !isSlashPopupDismissed &&
-            settingsState.isRefreshingSlashCommands &&
-            coordinator.isAwaitingSlashMatches(
-                draft = draftText,
-                hasMatches = false,
-                isRemoteAgent = isSelectedProjectCloud,
-            )
-        )
+    // Stays open while a `/query` is typed on, also when nothing matches it.
+    val homeSlashQuery = if (isSlashPopupForced) "" else SlashCommandItem.activeSlashContext(draftText)?.query.orEmpty()
+    val isHomeSlashPopupOpen = composerDraftOverride == null &&
+        !isSlashPopupDismissed &&
+        (homeSlashMatches.isNotEmpty() || homeSlashQuery.isNotEmpty())
     LaunchedEffect(
         isHomeSlashPopupOpen,
         isSelectedProjectCloud,
@@ -1903,9 +1897,7 @@ fun AgentsHomeScreen(
                                 .pullToRefresh(
                                     isRefreshing = isHomePullRefreshing,
                                     state = homePullRefreshState,
-                                    enabled = isHomePullToRefreshEnabled &&
-                                        homeSlashMatches.isEmpty() &&
-                                        homeMentionContext == null,
+                                    enabled = isHomePullToRefreshEnabled && !isHomeAutocompleteOpen,
                                     onRefresh = ::triggerHomePullRefresh,
                                 )
                                 .testTag("home-pull-refresh"),
@@ -1917,7 +1909,7 @@ fun AgentsHomeScreen(
                                     .fillMaxSize()
                                     .verticalScroll(homeScrollState)
                                     .antigravityDismissKeyboardOnTap(
-                                        enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
+                                        enabled = !isHomeAutocompleteOpen,
                                     ),
                             ) {
                                 HomeCanvas(
@@ -2101,7 +2093,7 @@ fun AgentsHomeScreen(
                                     }
                                     },
                                     lists = {
-                                        if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
+                                        if (!isHomeAutocompleteOpen && showNeedsApprovalBanner) {
                                             key(homeSettleKey) {
                                                 HomeFoldingColumn(
                                                     items = homeSections,
@@ -3196,8 +3188,6 @@ fun AgentsHomeScreen(
                         )
 
                         if (isHomeSlashPopupOpen) {
-                            val hasActiveHomeSlashQuery = !isSlashPopupForced &&
-                                !SlashCommandItem.activeSlashContext(draftText)?.query.isNullOrEmpty()
                             val canRetryHomeSlash = !isSelectedProjectCloud &&
                                 !coordinator.isVerificationMode &&
                                 connectionState.isConnected &&
@@ -3206,7 +3196,7 @@ fun AgentsHomeScreen(
                             SlashCommandAutocompletePopup(
                                 commands = homeSlashMatches,
                                 maxHeight = homePopupMaxHeight,
-                                hasActiveQuery = hasActiveHomeSlashQuery,
+                                query = homeSlashQuery,
                                 isLoading = !isSelectedProjectCloud && settingsState.isRefreshingSlashCommands,
                                 onRetry = if (canRetryHomeSlash) {
                                     {

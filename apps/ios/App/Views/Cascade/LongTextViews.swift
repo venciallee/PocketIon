@@ -325,8 +325,8 @@ internal enum LongTextViewerChunker {
 
 // MARK: - Dedicated Long-Text Reading Page (`LongTextViewerView`)
 
-/// Dedicated reading page for a long user message, sharing `PocketIonDocumentViewerFrame`
-/// with `RichArtifactViewerSheet`. Never passes text through `activeArtifacts` or disk files.
+/// The page for reading a long message of yours, in the same frame as everything else that has a whole screen. The text
+/// never goes through `activeArtifacts` or a file.
 public struct LongTextViewerView: View {
     public let card: LongTextCard
     public let store: AntigravitySessionStore?
@@ -335,6 +335,7 @@ public struct LongTextViewerView: View {
 
     @Environment(\.appLanguage) private var lang
     @State private var didCopy: Bool = false
+    @State private var sharedText: String?
     @State private var copyResetTask: Task<Void, Never>? = nil
 
     public init(
@@ -352,32 +353,28 @@ public struct LongTextViewerView: View {
     private var isChinese: Bool { lang == .zhHans }
 
     public var body: some View {
-        PocketIonDocumentViewerFrame(
+        PocketIonFullScreenFrame(
             title: card.title,
             subtitle: card.size.subtitle(isChinese: isChinese),
-            closeAccessibilityLabel: lang.t("Close", "关闭"),
-            closeAccessibilityIdentifier: "btn-long-text-close",
+            closeIdentifier: "btn-long-text-close",
+            shareIdentifier: "btn-long-text-share",
+            accessibilityIdentifier: "sheet-long-text-viewer",
             onClose: onClose,
-            shareText: card.text,
-            shareAccessibilityLabel: lang.t("Share", "分享"),
-            shareAccessibilityIdentifier: "btn-long-text-share",
-            showsCopyDock: true,
-            didCopy: didCopy,
-            copyAccessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
-            copyAccessibilityIdentifier: "btn-long-text-copy",
-            onCopy: copyExactText,
-            editAccessibilityLabel: lang.t("Edit", "编辑"),
-            editAccessibilityIdentifier: "btn-long-text-edit",
-            onEdit: onEdit,
-            containerAccessibilityIdentifier: "sheet-long-text-viewer"
-        ) {
-            // Clears the floating top bar and the bottom action pill, like the artifact viewer.
-            ScrollView {
-                bodyContent
-                    .padding(.top, 56)
-                    .padding(.bottom, 88)
+            onShare: { sharedText = card.text },
+            bottomBar: {
+                PocketIonFullScreenTextActions(
+                    language: lang,
+                    didCopy: didCopy,
+                    copyIdentifier: "btn-long-text-copy",
+                    onCopy: copyExactText,
+                    editIdentifier: "btn-long-text-edit",
+                    onEdit: onEdit
+                )
             }
+        ) {
+            ScrollView { bodyContent }
         }
+        .sharesText($sharedText)
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil

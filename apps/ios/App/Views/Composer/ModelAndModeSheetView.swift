@@ -1184,33 +1184,24 @@ private struct ModelPickerSyncStatusBanner: View {
     let lang: AppLanguage
 
     var body: some View {
-        if !store.hasLiveModelCatalog {
-            PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.card) {
-                HStack(spacing: PocketIonSpacing.s10) {
-                    if store.isRefreshingModels || store.isConnectingToBackend {
-                        AntigravityRunningArcIndicatorView(
-                            isAnimated: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize,
-                            tint: AntigravityTheme.inkReading
-                        )
-                        Text(lang.t("Syncing your account's model list...", "正在同步当前账号的模型列表…"))
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    } else {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(lang.t("Showing default catalog · Connect a host and tap Refresh to sync account models", "当前为默认列表 · 连接在线主机后点击刷新以同步账号模型"))
-                            .pocketIonFont(.footnote, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                    Spacer(minLength: PocketIonSpacing.s4)
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.vertical, PocketIonSpacing.s10)
+        let isSyncing = store.isRefreshingModels || store.isConnectingToBackend
+        Group {
+            if !store.hasLiveModelCatalog {
+                PocketIonStatusBanner(
+                    title: isSyncing
+                        ? lang.t("Syncing your account’s model list…", "正在同步当前账号的模型列表…")
+                        : lang.t(
+                            "Showing default catalog · Connect a host and tap Refresh to sync account models",
+                            "当前为默认列表 · 连接在线主机后点击刷新以同步账号模型"
+                        ),
+                    tone: isSyncing ? .syncing : .info,
+                    language: lang,
+                    accessibilityIdentifier: "model-sync-status-banner"
+                )
+                .transition(.opacity)
             }
-            .accessibilityIdentifier("model-sync-status-banner")
         }
+        .animation(PocketIonRise.animation, value: store.hasLiveModelCatalog)
     }
 }
 
