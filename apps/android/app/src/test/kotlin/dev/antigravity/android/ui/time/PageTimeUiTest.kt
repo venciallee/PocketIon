@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getAlignmentLinePosition
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -418,6 +420,22 @@ class PageTimeUiTest {
         composeRule.waitForIdle()
         clock.assertDoesNotExist()
         composeRule.onNodeWithText("Shell · Running").assertIsDisplayed()
+    }
+
+    @Test
+    fun theClockStandsOnTheLineOfTheChineseWordsBesideIt() {
+        val task = ConversationActivityTask(
+            id = "c1", kind = ActivityTaskKind.SHELL, title = "swift test", status = CortexStepStatus.IN_PROGRESS,
+            startedAtEpochMs = startMs - 42_000,
+        )
+        show(AppLanguage.ZH_HANS) { RunningTaskSubtitle(task, rememberPageSeconds(), AppLanguage.ZH_HANS) }
+        fun baseline(node: SemanticsNodeInteraction): Float =
+            (node.getUnclippedBoundsInRoot().top + node.getAlignmentLinePosition(FirstBaseline)).value
+        assertEquals(
+            baseline(composeRule.onNodeWithText("Shell · 运行中 ·")),
+            baseline(composeRule.onNodeWithTag("activity-task-clock-c1")),
+            0.5f,
+        )
     }
 
     @Test

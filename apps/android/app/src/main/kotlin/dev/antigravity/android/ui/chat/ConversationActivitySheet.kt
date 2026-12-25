@@ -1058,10 +1058,13 @@ internal fun RunningTaskSubtitle(task: ConversationActivityTask, seconds: PageSe
             color = style.colors.inkSecondary,
             maxLines = if (showsClock) 1 else 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
         )
         if (showsClock) {
-            RunningClock(task.startedAtEpochMs, seconds, Modifier.testTag("activity-task-clock-${task.id}"), textStyle)
+            // Chinese words are taller than digits: on one baseline they still read as one line.
+            RunningClock(
+                task.startedAtEpochMs, seconds, Modifier.alignByBaseline().testTag("activity-task-clock-${task.id}"), textStyle,
+            )
         }
     }
 }
