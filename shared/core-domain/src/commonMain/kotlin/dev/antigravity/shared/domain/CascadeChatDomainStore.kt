@@ -712,6 +712,9 @@ public class CascadeChatDomainStore(
     private val stepReadsByCascadeId = MutableStateFlow<Map<String, StepReads>>(emptyMap())
     private val lastSyncGeneration = MutableStateFlow(0L)
 
+    /** Held while steps are shown before their read has claimed the chat, so that no newer answer comes in between. */
+    private val earlyStepsMutex = Mutex()
+
     private fun stepReads(cascadeId: String): StepReads = stepReadsByCascadeId.value[cascadeId] ?: StepReads()
 
     /**
@@ -725,8 +728,19 @@ public class CascadeChatDomainStore(
             val reads = all[cascadeId] ?: return false
             if (reads.isSuperseded(generation)) return false
             val claimed = all + (cascadeId to reads.copy(lastAnswered = generation))
-            if (stepReadsByCascadeId.compareAndSet(all, claimed)) return true
+            if (earlyStepsMutex.withLock { stepReadsByCascadeId.compareAndSet(all, claimed) }) return true
         }
+    }
+
+    /**
+     * Whether the read of [generation] may show steps before it has claimed the chat. Beside the newest read,
+     * an older one may as long as the chat is empty: the newer one can take long or hang, and until it ends
+     * the user would see nothing although the host has answered.
+     */
+    private fun mayShowStepsEarly(cascadeId: String, generation: Long): Boolean {
+        val reads = stepReads(cascadeId)
+        return reads.isCurrent(generation) ||
+            (!reads.isSuperseded(generation) && _state.value.stepsByCascadeId[cascadeId].isNullOrEmpty())
     }
 
     private fun endStepRead(cascadeId: String, generation: Long) {
@@ -4461,23 +4475,31 @@ public class CascadeChatDomainStore(
                 val syncHostKey = instanceUuidOverride?.takeIf { it.isNotBlank() } ?: activeClient.host.instanceId
                 val handlePartial: suspend (List<CascadeStep>) -> Unit = { partial ->
                     if (partial.isNotEmpty()) {
-                        if (!stepReads(cascadeId).isCurrent(generation)) {
-                            activeClient.operationTrace.recordStaleResponseDropped()
-                        } else {
-                            val hasReadable = partial.any { it.hasReadableConversationText }
-                            val hasRenderable = partial.any { it.hasRenderableChatContent }
-                            val isSparseUserOnlyTail = (partial.firstOrNull()?.stepIndex ?: 0) > 0 &&
-                                partial.all { it.type == CortexStepType.USER_INPUT }
-                            val stillLoadingOlderPrefix = (!hasReadable && !hasRenderable) ||
-                                isSparseUserOnlyTail ||
-                                (CascadeStep.hasUnansweredLatestUserTurn(partial) && !hasActiveOptimisticSend)
-                            applyLiveSteps(
-                                cascadeId = cascadeId,
-                                steps = partial,
-                                keepLoadingWhileBackfillingOlder = stillLoadingOlderPrefix,
-                            )
+                        val isShown = earlyStepsMutex.withLock {
+                            val mayShow = mayShowStepsEarly(cascadeId, generation)
+                            if (mayShow) {
+                                val hasReadable = partial.any { it.hasReadableConversationText }
+                                val hasRenderable = partial.any { it.hasRenderableChatContent }
+                                val isSparseUserOnlyTail = (partial.firstOrNull()?.stepIndex ?: 0) > 0 &&
+                                    partial.all { it.type == CortexStepType.USER_INPUT }
+                                val stillLoadingOlderPrefix = (!hasReadable && !hasRenderable) ||
+                                    isSparseUserOnlyTail ||
+                                    (CascadeStep.hasUnansweredLatestUserTurn(partial) && !hasActiveOptimisticSend)
+                                applyLiveSteps(
+                                    cascadeId = cascadeId,
+                                    steps = partial,
+                                    // The marks belong to the newer read when there is one.
+                                    keepLoadingWhileBackfillingOlder = stillLoadingOlderPrefix ||
+                                        !stepReads(cascadeId).isCurrent(generation),
+                                )
+                            }
+                            mayShow
+                        }
+                        if (isShown) {
                             val mergedPartial = _state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { partial }
                             onPartialSteps?.invoke(mergedPartial)
+                        } else {
+                            activeClient.operationTrace.recordStaleResponseDropped()
                         }
                     }
                 }
@@ -4527,6 +4549,9 @@ public class CascadeChatDomainStore(
                         onPartialSteps = { partial -> emitPartial(partial) },
                         onPartialStatus = onPartialStatus,
                     )
+                }
+                if (stepReads(cascadeId).hasNewerRunning(generation) && mayShowStepsEarly(cascadeId, generation)) {
+                    handlePartial(remoteSteps)
                 }
                 // Guard against stale/superseded responses overwriting newer displayed messages (P0-1).
                 if (!claimStepAnswer(cascadeId, generation)) {
