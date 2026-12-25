@@ -3339,6 +3339,8 @@ extension AntigravityRPCClient {
         cascadeId: String? = nil,
         instanceUuidOverride: String? = nil,
         userInitiated: Bool = false,
+        modelId: String? = nil,
+        isModelAlias: Bool = false,
         onPartialCommands: (@Sendable ([SlashCommandItem]) -> Void)? = nil
     ) async throws -> SlashCommandDiscoveryResult {
         let startedAt = Date()
@@ -3359,15 +3361,18 @@ extension AntigravityRPCClient {
             return raw
         }()
 
-        var slashReqBody: [String: JSONValue] = [
-            "cascadeConfig": .object([
-                "plannerConfig": .object([
-                    "conversational": .object([
-                        "plannerMode": .string("CONVERSATIONAL_PLANNER_MODE_DEFAULT"),
-                        "agenticMode": .bool(true)
-                    ])
-                ])
+        var plannerConfig: [String: JSONValue] = [
+            "conversational": .object([
+                "plannerMode": .string("CONVERSATIONAL_PLANNER_MODE_DEFAULT"),
+                "agenticMode": .bool(true)
             ])
+        ]
+        if let modelId = modelId?.trimmingCharacters(in: .whitespacesAndNewlines), !modelId.isEmpty {
+            // Without a model the computer answers with "plan model not specified".
+            plannerConfig["requestedModel"] = Self.requestedModelJSON(modelId: modelId, isModelAlias: isModelAlias)
+        }
+        var slashReqBody: [String: JSONValue] = [
+            "cascadeConfig": .object(["plannerConfig": .object(plannerConfig)])
         ]
         if let cleanCascadeId {
             slashReqBody["cascadeId"] = .string(cleanCascadeId)
@@ -3438,49 +3443,25 @@ extension AntigravityRPCClient {
             }
         }
 
-        func formatErrTag(_ error: Error) -> String {
-            if let rpcErr = error as? AntigravityRPCError {
-                switch rpcErr {
-                case .httpError(let code, _): return "http\(code)"
-                case .decodingError: return "decode"
-                case .unauthorized: return "unauth"
-                default: return "rpcErr"
-                }
-            }
-            return String(describing: type(of: error))
-        }
-
         let acc = PartialAccumulator()
 
-        async let slashResult: [SlashCommandItem]? = {
-            do {
-                let resp = try await callUnaryJSON(
-                    method: "GetSlashCommands",
-                    body: slashReqBody,
-                    instanceUuidOverride: instanceUuidOverride,
-                    allowCrossHostFailover: false,
-                    timeoutInterval: 10.0,
-                    bypassMetadataShedding: userInitiated
-                )
-                let parsed = Self.parseGetSlashCommandsResponse(resp)
-                acc.update(onPartial: onPartialCommands) {
-                    $0.slash = parsed
-                    $0.slashDiag = "ok(\(parsed.count))"
+        // The light list has everything `/` shows. `GetAllSkills` also sends the full text of every skill, over ten
+        // times as much, so it is only asked for when the computer has no usable light list.
+        async let skillsResult: LightSlashList = {
+            let light = try await loadLightSlashList(
+                body: slashReqBody,
+                instanceUuidOverride: instanceUuidOverride,
+                userInitiated: userInitiated
+            )
+            acc.update(onPartial: onPartialCommands) {
+                $0.slash = light.commands
+                $0.slashDiag = light.diagnostic
+                if light.commands != nil && !light.needsFullList {
+                    $0.skills = []
+                    $0.skillsDiag = "light"
                 }
-                return parsed
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch let auth as AntigravityRPCError {
-                if case .unauthorized = auth { throw auth }
-                acc.update(onPartial: nil) { $0.slashDiag = formatErrTag(auth) }
-                return nil
-            } catch {
-                acc.update(onPartial: nil) { $0.slashDiag = formatErrTag(error) }
-                return nil
             }
-        }()
-
-        async let skillsResult: [SlashCommandItem]? = {
+            guard light.needsFullList else { return light }
             do {
                 let resp = try await callUnaryJSON(
                     method: "GetAllSkills",
@@ -3495,17 +3476,15 @@ extension AntigravityRPCClient {
                     $0.skills = parsed
                     $0.skillsDiag = "ok(\(parsed.count))"
                 }
-                return parsed
             } catch is CancellationError {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
-                acc.update(onPartial: nil) { $0.skillsDiag = formatErrTag(auth) }
-                return nil
+                acc.update(onPartial: nil) { $0.skillsDiag = Self.slashDiagnosticTag(auth) }
             } catch {
-                acc.update(onPartial: nil) { $0.skillsDiag = formatErrTag(error) }
-                return nil
+                acc.update(onPartial: nil) { $0.skillsDiag = Self.slashDiagnosticTag(error) }
             }
+            return light
         }()
 
         async let workflowsResult: [SlashCommandItem]? = {
@@ -3528,10 +3507,10 @@ extension AntigravityRPCClient {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
-                acc.update(onPartial: nil) { $0.workflowsDiag = formatErrTag(auth) }
+                acc.update(onPartial: nil) { $0.workflowsDiag = Self.slashDiagnosticTag(auth) }
                 return nil
             } catch {
-                acc.update(onPartial: nil) { $0.workflowsDiag = formatErrTag(error) }
+                acc.update(onPartial: nil) { $0.workflowsDiag = Self.slashDiagnosticTag(error) }
                 return nil
             }
         }()
@@ -3556,20 +3535,21 @@ extension AntigravityRPCClient {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
-                acc.update(onPartial: nil) { $0.mcpDiag = formatErrTag(auth) }
+                acc.update(onPartial: nil) { $0.mcpDiag = Self.slashDiagnosticTag(auth) }
                 return nil
             } catch {
-                acc.update(onPartial: nil) { $0.mcpDiag = formatErrTag(error) }
+                acc.update(onPartial: nil) { $0.mcpDiag = Self.slashDiagnosticTag(error) }
                 return nil
             }
         }()
 
-        let (slash, skills, workflows, mcp) = try await (slashResult, skillsResult, workflowsResult, mcpResult)
+        let (light, workflows, mcp) = try await (skillsResult, workflowsResult, mcpResult)
+        let (slash, skills) = (acc.summary().slash, acc.summary().skills)
 
         var pluginFallbackSkills: [SlashCommandItem]? = nil
         let hasSkillFromPrimary = ((slash ?? []) + (skills ?? [])).contains(where: \.isSkillSection)
         let allowPluginFallback = userInitiated || !isMetadataSheddingActive()
-        if skills == nil && !hasSkillFromPrimary && allowPluginFallback {
+        if light.needsFullList && skills == nil && !hasSkillFromPrimary && allowPluginFallback {
             do {
                 let pluginsResp = try await callUnaryJSON(
                     method: "GetAllPlugins",
@@ -3590,9 +3570,9 @@ extension AntigravityRPCClient {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
-                acc.update(onPartial: nil) { $0.pluginDiag = formatErrTag(auth) }
+                acc.update(onPartial: nil) { $0.pluginDiag = Self.slashDiagnosticTag(auth) }
             } catch {
-                acc.update(onPartial: nil) { $0.pluginDiag = formatErrTag(error) }
+                acc.update(onPartial: nil) { $0.pluginDiag = Self.slashDiagnosticTag(error) }
             }
         }
 
@@ -3622,6 +3602,73 @@ extension AntigravityRPCClient {
             commands: merged,
             hasPartialPrimaryFailure: hasPartialPrimaryFailure
         )
+    }
+
+    /// The answer to `GetSlashCommands`. `needsFullList`: the computer has no usable light list, so the big one is worth it.
+    private struct LightSlashList: Sendable {
+        let commands: [SlashCommandItem]?
+        let needsFullList: Bool
+        let diagnostic: String
+    }
+
+    private func loadLightSlashList(
+        body: [String: JSONValue],
+        instanceUuidOverride: String?,
+        userInitiated: Bool
+    ) async throws -> LightSlashList {
+        do {
+            let answer = try await callUnaryJSON(
+                method: "GetSlashCommands",
+                body: body,
+                instanceUuidOverride: instanceUuidOverride,
+                allowCrossHostFailover: false,
+                timeoutInterval: 10.0,
+                bypassMetadataShedding: userInitiated
+            )
+            let commands = Self.parseGetSlashCommandsResponse(answer)
+            return LightSlashList(
+                commands: commands,
+                needsFullList: !commands.contains(where: \.isSkillSection),
+                diagnostic: "ok(\(commands.count))"
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if case AntigravityRPCError.unauthorized = error { throw error }
+            return LightSlashList(
+                commands: nil,
+                needsFullList: Self.isTurnedDownByHost(error),
+                diagnostic: Self.slashDiagnosticTag(error)
+            )
+        }
+    }
+
+    /// The relay can report a connection that broke on the way to the computer as error 500 with one of these texts.
+    private static let lostConnectionTexts = [
+        "deadline exceeded", "deadline_exceeded", "connection reset", "broken pipe", "eof", "connection refused",
+        "connection closed", "context canceled"
+    ]
+
+    /// True when the computer got the request and refused it. A lost or slow connection says nothing about that.
+    private static func isTurnedDownByHost(_ error: Error) -> Bool {
+        if case AntigravityRPCError.decodingError = error { return true }
+        guard case let AntigravityRPCError.httpError(code, body) = error else { return false }
+        let isConnectionProblem = OperationDeadlineBudget.isTunnelUnavailableError(error)
+            || OperationDeadlineBudget.isCircuitOpenError(error)
+            || OperationDeadlineBudget.isTimeoutLikeError(error)
+            || lostConnectionTexts.contains { body.localizedCaseInsensitiveContains($0) }
+        guard !isConnectionProblem else { return false }
+        return ProtocolCompatibilityEngine.isMethodUnimplementedError(error) || code == 400 || code == 500
+    }
+
+    private static func slashDiagnosticTag(_ error: Error) -> String {
+        guard let rpcError = error as? AntigravityRPCError else { return String(describing: type(of: error)) }
+        switch rpcError {
+        case .httpError(let code, _): return "http\(code)"
+        case .decodingError: return "decode"
+        case .unauthorized: return "unauth"
+        default: return "rpcErr"
+        }
     }
 
     public static func parseGetSlashCommandsResponse(_ res: [String: JSONValue]) -> [SlashCommandItem] {

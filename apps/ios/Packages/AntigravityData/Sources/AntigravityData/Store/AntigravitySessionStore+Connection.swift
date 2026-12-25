@@ -1054,8 +1054,7 @@ extension AntigravitySessionStore {
                 handshake: handshake
             )
             Task { [weak self] in
-                await self?.refreshCustomizations()
-                await self?.prefetchSlashCommandsForVisibleComposer()
+                await self?.refreshCustomizations(skillRead: .savedOnly)
             }
             startKmpSummarySubscriptionIfNeeded()
             let savedCredentials = SavedBackendCredentials(
@@ -2966,8 +2965,15 @@ extension AntigravitySessionStore {
         return (code == -1 || code == 408 || (500...599).contains(code)) && body.hasPrefix("ListInstances ")
     }
 
+    // Matches KMP HttpError.isPhonePathFailure and isLocalCircuitOpen: neither one heard from the Desktop host.
+    internal static func isFailureWithoutHostEvidence(_ error: Error) -> Bool {
+        guard case let AntigravityRPCError.httpError(code, body) = error else { return false }
+        return (code == 504 && body.contains("no answer on the phone network path"))
+            || (code == 503 && body.hasPrefix("CIRCUIT_OPEN:"))
+    }
+
     internal static func isBackendOfflineError(_ error: Error) -> Bool {
-        if isRelayDiscoveryFailure(error) { return false }
+        if isRelayDiscoveryFailure(error) || isFailureWithoutHostEvidence(error) { return false }
         if error is CancellationError {
             return false
         }
@@ -3024,7 +3030,7 @@ extension AntigravitySessionStore {
             return true
         }
         if case let AntigravityRPCError.httpError(statusCode, _) = error {
-            return statusCode == 503
+            return statusCode == 503 || OutboxWaitPolicy.isNotSent(error)
         }
         return false
     }
@@ -3566,9 +3572,6 @@ extension AntigravitySessionStore {
                 }
                 if self?.userDisplayName == nil {
                     await self?.refreshUserProfile()
-                }
-                if self?.liveSlashCommands?.isEmpty != false {
-                    await self?.prefetchSlashCommandsForVisibleComposer()
                 }
             }
         }
@@ -5059,9 +5062,6 @@ extension AntigravitySessionStore {
                     }
                     group.addTask { [weak self] in
                         await self?.refreshModelCatalog()
-                    }
-                    group.addTask { [weak self] in
-                        await self?.prefetchSlashCommandsForVisibleComposer()
                     }
                     if shouldLaunchDeferredAutomations {
                         group.addTask { [weak self] in

@@ -8147,7 +8147,12 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-slash-item-go-testing").assertIsDisplayed()
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/hidden")
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("composer-slash-popup").assertDoesNotExist()
+            composeRule.onNodeWithTag("composer-slash-item-hidden-skill").assertDoesNotExist()
+            // Typing `/` starts the list request; until it ends, a query without a match shows one loading line.
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("composer-slash-item-hidden-skill").assertDoesNotExist()
 
             // 2. Email address must NOT trigger `@` popup
             composeRule.onNodeWithTag("home-composer-input").performTextReplacement("contact dev@example.com")
