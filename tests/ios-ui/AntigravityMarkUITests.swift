@@ -32,7 +32,7 @@ extension AntigravityInteractiveUITests {
 
     func testActivitySheetMarksSayWhichAgentNeedsYou() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-showcase", "UE07I_ACTIVITY_SWARM", "--ui-appearance", "dark"]
+        app.launchArguments = ["--ui-showcase", "UE07J_ACTIVITY_SWARM", "--ui-appearance", "dark"]
         app.launch()
         let first = app.buttons["swarm-member-android"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 20), "The activity sheet must show its agents")
