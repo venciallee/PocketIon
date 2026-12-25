@@ -45,7 +45,7 @@ class AutomationWordsTest {
         val twoDays = now.nowMs - 2 * 86_400_000L
         assertEquals("Needs review · 2d ago", automationLastRun(item("Needs review", twoDays), now, AppLanguage.ENGLISH))
         assertEquals("待审核 · 2 天前", automationLastRun(item("Needs review", twoDays), now, AppLanguage.ZH_HANS))
-        assertEquals("Error · no such file", automationLastRun(item("Error · no such file", 0L), now, AppLanguage.ZH_HANS))
+        assertEquals("错误 · no such file", automationLastRun(item("Error · no such file", 0L), now, AppLanguage.ZH_HANS))
         assertEquals("", automationLastRun(item("", 0L), now, AppLanguage.ZH_HANS))
     }
 
@@ -61,5 +61,15 @@ class AutomationWordsTest {
         }
         assertEquals(AutomationRunStatus.entries.map { it.displayTitle }.toSet() - chinese.keys, emptySet<String>())
         assertEquals("Exited with 1", automationWord("Exited with 1", AppLanguage.ZH_HANS))
+    }
+
+    /** The same lines as `TimesFromOnePlaceTests.lastRunWords` on iPhone. */
+    @Test
+    fun theWordsOnBothSidesOfADotAreTranslatedAndAReasonStaysAsItCame() {
+        assertEquals("Error · timed out", automationWord("Error · timed out", AppLanguage.ENGLISH))
+        assertEquals("错误 · timed out", automationWord("Error · timed out", AppLanguage.ZH_HANS))
+        assertEquals("失败 · 待审核", automationWord("Failed · Needs review", AppLanguage.ZH_HANS))
+        assertEquals("Sidecar is disabled", automationWord("Sidecar is disabled", AppLanguage.ZH_HANS))
+        assertEquals("正在重启…", automationWord("Restarting...", AppLanguage.ZH_HANS))
     }
 }

@@ -204,6 +204,15 @@ public extension AutomationRunStatus {
         case .running: return language.t("Running", "运行中")
         }
     }
+
+    /// What the form says about approvals. It names the state as the list does.
+    static func deniedApprovalNote(for language: AppLanguage) -> String {
+        let state = AutomationRunStatus.needsReview.localizedTitle(for: language)
+        return language.t(
+            "Anything that needs approval is denied and marked \(state).",
+            "需要确认的操作会被拒绝，并标记为“\(state)”。"
+        )
+    }
 }
 
 public extension AutomationItem {

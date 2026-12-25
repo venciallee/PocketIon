@@ -8,8 +8,13 @@ import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.localizedTitle
 
-/** What the computer says about a run, in the app's language. A word that isn't known here is shown as it came. */
-internal fun automationWord(word: String, language: AppLanguage): String {
+/** What the computer says about a run, in the app's language. A reason or another text of it stays as it came: `错误 · timed out`. */
+internal fun automationWord(text: String, language: AppLanguage): String =
+    text.split(DOT).joinToString(DOT) { runWord(it, language) }
+
+private const val DOT = " · "
+
+private fun runWord(word: String, language: AppLanguage): String {
     val name = word.trim()
     AutomationRunStatus.entries.firstOrNull { it.displayTitle == name }?.let { return it.localizedTitle(language) }
     return when (name) {
@@ -17,7 +22,10 @@ internal fun automationWord(word: String, language: AppLanguage): String {
         "Paused" -> language.t("Paused", "已暂停")
         "Created" -> language.t("Created", "已创建")
         "Resumed" -> language.t("Resumed", "已恢复")
-        "Triggered" -> language.t("Triggered", "已触发")
+        "Error" -> language.t("Error", "错误")
+        "Starting..." -> language.t("Starting…", "正在启动…")
+        "Restarting..." -> language.t("Restarting…", "正在重启…")
+        AutomationItem.AWAITING_RUN_REPORT_TEXT -> language.t("Triggered", "已触发")
         else -> word
     }
 }

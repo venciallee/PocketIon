@@ -1966,9 +1966,13 @@ public class ConversationSyncStore(
         val cameWithoutTime = incoming.updatedAtEpochMs <= 0L
         // A row that came without a time keeps the time that is known.
         val incomingUpdatedAtMs = if (cameWithoutTime) existing.updatedAtEpochMs else incoming.updatedAtEpochMs
-        val hasNewActivity = incoming.stepCount > existing.stepCount ||
-            (incomingUpdatedAtMs - existing.updatedAtEpochMs) > 500L ||
-            (cameWithoutTime && existing.isRunningStatus && incoming.hasExplicitStatus && !incoming.isRunningStatus)
+        // A row that only gets its time is the same row. Without two times to compare, only the end of a run is news.
+        val isLater = if (cameWithoutTime || existing.updatedAtEpochMs <= 0L) {
+            existing.isRunningStatus && incoming.hasExplicitStatus && !incoming.isRunningStatus
+        } else {
+            incomingUpdatedAtMs - existing.updatedAtEpochMs > 500L
+        }
+        val hasNewActivity = incoming.stepCount > existing.stepCount || isLater
         val latestViewed = listOfNotNull(existing.lastUserViewTimeEpochMs, incoming.lastUserViewTimeEpochMs).maxOrNull()
         val trackedByCoordinator = approvalSyncCoordinator?.hasPendingApproval(
             cascadeId = incoming.cascadeId,

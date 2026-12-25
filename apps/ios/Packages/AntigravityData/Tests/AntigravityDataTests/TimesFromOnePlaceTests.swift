@@ -162,6 +162,13 @@ struct StoredTimesTests {
         #expect(words("Failed · Needs review", .zhHans) == "失败 · 待审核")
         #expect(words("Sidecar is disabled", .zhHans) == "Sidecar is disabled")
     }
+
+    @Test("The form names the state of a denied approval as the list does")
+    func deniedApprovalNote() {
+        #expect(AutomationRunStatus.deniedApprovalNote(for: .english)
+            == "Anything that needs approval is denied and marked Needs review.")
+        #expect(AutomationRunStatus.deniedApprovalNote(for: .zhHans) == "需要确认的操作会被拒绝，并标记为“待审核”。")
+    }
 }
 
 @Suite("Clocks and durations are written the same way everywhere")

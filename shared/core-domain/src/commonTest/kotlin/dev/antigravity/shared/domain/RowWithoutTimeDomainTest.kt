@@ -55,6 +55,18 @@ class RowWithoutTimeDomainTest {
     }
 
     @Test
+    fun aReadRowThatOnlyGetsItsTimeStaysRead() = runTest {
+        val read = row(CortexStepStatus.DONE, 0L, viewedAtMs = knownMs + 5_000L)
+        val timed = store().mergeIncomingSummary(read, row(CortexStepStatus.DONE, knownMs, isUnread = true))
+        assertEquals(knownMs, timed.updatedAtEpochMs)
+        assertFalse(timed.isUnread, "it was read after that time")
+
+        val running = row(CortexStepStatus.IN_PROGRESS, 0L, viewedAtMs = knownMs + 5_000L)
+        val ended = store().mergeIncomingSummary(running, row(CortexStepStatus.DONE, knownMs, isUnread = true))
+        assertTrue(ended.isUnread, "its answer is new")
+    }
+
+    @Test
     fun aConversationMadeFromItsStepsTakesTheirLastKnownTimeOrNone() = runTest {
         val untimed = listOf(step(0, CortexStepType.USER_INPUT, 0L), step(1, CortexStepType.PLANNER_RESPONSE, 0L))
         val earlier = listOf(step(0, CortexStepType.USER_INPUT, knownMs), step(1, CortexStepType.PLANNER_RESPONSE, 0L))
