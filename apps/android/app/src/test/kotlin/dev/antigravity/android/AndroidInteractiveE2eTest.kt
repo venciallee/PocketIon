@@ -55,6 +55,7 @@ import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelPillParts
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.HostShown
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.AppLanguage
@@ -7012,6 +7013,8 @@ class AndroidInteractiveE2eTest {
             preserveCloudOnline = false,
         )
         coordinator.isVerificationMode = false
+        // The computer was shown as offline before, so the ring stands for another try and not for the first one.
+        composeRule.waitUntil(5_000L) { coordinator.hostStatuses.value["all"]?.state == HostShown.OFFLINE }
 
         val connectThread = Thread {
             kotlinx.coroutines.runBlocking {
@@ -7050,7 +7053,7 @@ class AndroidInteractiveE2eTest {
             // Single inline spinner inside the top host switcher pill, zero duplicate 'Connecting to ...' banner
             composeRule.onNodeWithTag("host-switcher-pill")
                 .assertIsDisplayed()
-                .assert(hasStateDescription("Connecting"))
+                .assert(hasStateDescription("Reconnecting"))
             assertEquals(
                 1,
                 composeRule.onAllNodesWithTag("host-switcher-loading-indicator", useUnmergedTree = true)

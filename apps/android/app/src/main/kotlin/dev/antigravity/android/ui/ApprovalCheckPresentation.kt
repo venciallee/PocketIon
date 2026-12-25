@@ -36,7 +36,7 @@ internal fun HostBusinessSyncState.connectionLostText(
 ): String? = when {
     !isConnectionLost -> null
     !connection.isDeviceNetworkReachable -> UeWords.noNetwork(lang)
-    connection.isSignInNeeded(health) -> lang.t("Sign in needed", "需要重新登录")
+    connection.isSignInNeeded(health) -> UeWords.signInNeeded(lang)
     this == HostBusinessSyncState.RECONNECTING -> UeWords.reconnecting(lang)
     else -> lang.t("Host offline", "主机离线")
 }

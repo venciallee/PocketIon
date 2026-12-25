@@ -29,9 +29,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +49,8 @@ import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.UeSpec
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * `● MacBook Pro · Syncing ⌄`: which computer, and how it is. Name and [word] are two texts: the name never
@@ -59,6 +66,8 @@ fun PocketIonHostPill(
     mark: PocketIonHostMark,
     slot: PocketIonAccentSlot,
     modifier: Modifier = Modifier,
+    /** Which computer it is, read aloud, while something else is drawn in place of [name]. */
+    spokenName: String = name,
     steadyWords: List<String> = emptyList(),
     /** What the arrow does, read aloud. Null: there is nothing to pick from, and no arrow. */
     switchLabel: String? = null,
@@ -84,14 +93,7 @@ fun PocketIonHostPill(
             ) {
                 PocketIonHostMark(mark = mark, slot = slot, allowsHalo = allowsHalo, animated = animated)
                 Row(modifier = Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = name,
-                        style = textStyle,
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+                    HostName(name, spokenName, textStyle, colors.inkReading, Modifier.weight(1f, fill = false))
                     HostWord(word, steadyWords, textStyle, colors.inkReading, animated)
                 }
                 if (switchLabel != null) {
@@ -107,6 +109,33 @@ fun PocketIonHostPill(
     }
 }
 
+/** A name that is cut takes only the room of what is left of it, so that the word follows without a hole. */
+@Composable
+private fun HostName(name: String, spokenName: String, style: TextStyle, color: Color, modifier: Modifier) {
+    val line = remember { DrawnLine() }
+    Text(
+        text = name,
+        style = style,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { text ->
+            line.left = floor(text.getLineLeft(0)).toInt()
+            line.right = ceil(text.getLineRight(0)).toInt()
+        },
+        modifier = modifier
+            .layout { text, constraints ->
+                val placeable = text.measure(constraints)
+                val width = (line.right - line.left).coerceIn(0, placeable.width)
+                layout(width, placeable.height) { placeable.place(-line.left, 0) }
+            }
+            .then(if (spokenName == name) Modifier else Modifier.semantics { contentDescription = spokenName }),
+    )
+}
+
+/** Written while the text is measured and read right after that, so nothing has to follow it. */
+private class DrawnLine(var left: Int = 0, var right: Int = 0)
+
 @Composable
 private fun HostWord(word: String?, steadyWords: List<String>, style: TextStyle, color: Color, animated: Boolean) {
     val density = LocalDensity.current
@@ -119,6 +148,10 @@ private fun HostWord(word: String?, steadyWords: List<String>, style: TextStyle,
     AnimatedContent(
         targetState = word,
         transitionSpec = { if (animated) wordChange(rise, moves) else ContentTransform(fadeIn(snap()), fadeOut(snap()), sizeTransform = null) },
+        // While the width follows, the arrow is where this room ends and never on the word.
+        modifier = Modifier.drawWithContent {
+            clipRect(top = -rise.toFloat(), bottom = size.height + rise) { this@drawWithContent.drawContent() }
+        },
         contentAlignment = Alignment.CenterStart,
         label = "hostWord",
     ) { shown ->
@@ -165,7 +198,10 @@ private fun fittingStyle(base: TextStyle, words: List<String>, room: Dp): TextSt
         val text = with(density) { (room - fixed).toPx() }
         val needed = words.maxOfOrNull { measurer.measure(ShortestName + withDot(it), base).size.width } ?: 0
         val share = if (needed == 0) 1f else (text / needed).coerceIn(SmallestShare, 1f)
-        base.copy(fontSize = base.fontSize * share, lineHeight = base.lineHeight * share)
+        // In pixels: large text sizes don't grow in step with their number.
+        if (share == 1f) base else with(density) {
+            base.copy(fontSize = (base.fontSize.toPx() * share).toSp(), lineHeight = (base.lineHeight.toPx() * share).toSp())
+        }
     }
 }
 

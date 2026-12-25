@@ -68,20 +68,33 @@ internal fun PocketIonHostMark(
     // Nobody sees the dot while the ring turns: it keeps its colour on the way out and has the new one when it comes back.
     val dotSlot = remember { HeldSlot(slot) }
     if (mark != PocketIonHostMark.RING) dotSlot.value = slot
-    val color = animateColorAsState(
-        targetValue = dotSlot.value.fillColor(style.colors),
-        animationSpec = if (animated && !shape.isRingDrawn) tween(if (moves) Motion.COLOUR else UeSpec.Motion.Base.FADE) else snap(),
-        label = "hostDotColour",
-    )
+    // The halo goes in the colour it was there for, whatever the dot turns into meanwhile.
+    val haloSlot = remember { HeldSlot(slot) }
+    if (mark == PocketIonHostMark.HALO) haloSlot.value = slot
     // A computer that can't be reached gets its dot at once. Only a connection that was made closes the ring.
     val isConnected = slot != PocketIonAccentSlot.CORAL
+    val fade = when {
+        !moves -> UeSpec.Motion.Base.FADE
+        isConnected -> Motion.COLOUR
+        else -> Motion.COLOUR_LOST
+    }
+    val color = animateColorAsState(
+        targetValue = dotSlot.value.fillColor(style.colors),
+        animationSpec = if (animated && !shape.isRingDrawn) tween(fade) else snap(),
+        label = "hostDotColour",
+    )
     val closesRing by rememberUpdatedState(isConnected)
     LaunchedEffect(mark == PocketIonHostMark.RING, moves, animated) {
         shape.become(isRing = mark == PocketIonHostMark.RING, closesRing, moves, animated)
     }
 
     Box(modifier = modifier.size(UeSpec.Computer.MARK.dp), contentAlignment = Alignment.Center) {
-        HostHalo(isWanted = mark == PocketIonHostMark.HALO && moves && allowsHalo, mayFinish = mark == PocketIonHostMark.DOT && isConnected, color = color)
+        HostHalo(
+            isWanted = mark == PocketIonHostMark.HALO && moves && allowsHalo,
+            mayFinish = mark == PocketIonHostMark.DOT && isConnected,
+            isDotAway = { shape.isRingDrawn },
+            color = haloSlot.value.fillColor(style.colors),
+        )
         if (mark == PocketIonHostMark.RING || shape.isRingDrawn) {
             HostRing(shape = shape, connectedColor = color, moves = moves, pulses = animated)
         }
@@ -215,7 +228,7 @@ private fun HostRing(shape: MarkShape, connectedColor: State<Color>, moves: Bool
  * [UeSpec.Motion.Computer.HALO_MOST] breaths and starts again when the app comes back.
  */
 @Composable
-private fun HostHalo(isWanted: Boolean, mayFinish: Boolean, color: State<Color>) {
+private fun HostHalo(isWanted: Boolean, mayFinish: Boolean, isDotAway: () -> Boolean, color: Color) {
     var starts by remember { mutableIntStateOf(0) }
     LifecycleStartEffect(Unit) {
         starts++
@@ -230,14 +243,16 @@ private fun HostHalo(isWanted: Boolean, mayFinish: Boolean, color: State<Color>)
         }
     }
     val presence = remember { Animatable(0f) }
-    val finishes by rememberUpdatedState(mayFinish)
     var shownAtMs by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(isWanted && !isOver) {
+    // A computer that is lost or tried again meanwhile doesn't wait for the breath to end.
+    LaunchedEffect(isWanted && !isOver, mayFinish) {
         if (isWanted && !isOver) {
+            // After a ring it comes with the dot.
+            if (shownAtMs == null && isDotAway()) delay(Motion.RING_GROW.toLong())
             shownAtMs = shownAtMs ?: withFrameMillis { it }
             presence.animateTo(1f, tween(Motion.HALO_CLOSE))
         } else {
-            shownAtMs?.let { since -> if (finishes) delay(since + Motion.HALO_LEAST * BreathMs - withFrameMillis { it }) }
+            shownAtMs?.let { since -> if (mayFinish) delay(since + Motion.HALO_LEAST * BreathMs - withFrameMillis { it }) }
             presence.animateTo(0f, tween(Motion.HALO_CLOSE))
             shownAtMs = null
         }
@@ -264,9 +279,9 @@ private fun HostHalo(isWanted: Boolean, mayFinish: Boolean, color: State<Color>)
     ) {
         drawCircle(
             Brush.radialGradient(
-                Motion.HALO_INNER to color.value.copy(alpha = Motion.HALO_INNER_LIGHT),
-                Motion.HALO_MIDDLE to color.value.copy(alpha = Motion.HALO_MIDDLE_LIGHT),
-                1f to color.value.copy(alpha = 0f),
+                Motion.HALO_INNER to color.copy(alpha = Motion.HALO_INNER_LIGHT),
+                Motion.HALO_MIDDLE to color.copy(alpha = Motion.HALO_MIDDLE_LIGHT),
+                1f to color.copy(alpha = 0f),
             ),
         )
     }

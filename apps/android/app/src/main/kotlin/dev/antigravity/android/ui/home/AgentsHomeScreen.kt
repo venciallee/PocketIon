@@ -1472,6 +1472,7 @@ fun AgentsHomeScreen(
                         ) {
                             PocketIonHostPill(
                                 name = if (shownStatus.reason == HostStatusReason.NO_NETWORK) UeWords.noNetwork(lang) else hostName,
+                                spokenName = hostName,
                                 word = shownStatus.hostPillWord(lang),
                                 mark = shownStatus.hostPillMark,
                                 slot = shownStatus.hostStatusSlot(
@@ -5345,8 +5346,7 @@ fun AgentsSidebarDrawerContent(
             AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud Only", "仅云端") else tr("All Hosts", "全部主机")
         }
         // Online is the normal case and needs no word; anything else is said next to the name.
-        val drawerHostProblem =
-            if (drawerStatus.reason == HostStatusReason.NO_NETWORK) UeWords.noNetwork(lang) else drawerStatus.hostStatusWord(lang)
+        val drawerHostProblem = drawerStatus.hostStatusWord(lang)?.let { drawerStatus.selectedHostStatusText(lang) }
         val drawerHostSlot = drawerStatus.hostStatusSlot(drawerCloud)
         Row(
             modifier = Modifier

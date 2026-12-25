@@ -2290,7 +2290,6 @@ fun CascadeChatScreen(
                         selectableProjects = draftSelectableProjects,
                         pairedLocalHosts = pairedLocalHosts,
                         activeHostDisplayName = cleanHostLabel,
-                        isTargetHostOnline = !isPendingDraftSendBlocked,
                         hostStatus = { id, name -> shownHostStatus(AgentsHostFilterScope.LocalHost(id, name)) },
                         fallbackId = connectionState.activeHost?.instanceId.orEmpty(),
                         onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
@@ -7057,7 +7056,6 @@ private fun DraftTargetSelectorBar(
     selectableProjects: List<ProjectWorkspace>,
     pairedLocalHosts: List<RemoteHostInstance>,
     activeHostDisplayName: String,
-    isTargetHostOnline: Boolean,
     hostStatus: (String, String) -> HostStatusShown,
     fallbackId: String,
     onSelectProject: (String) -> Unit,
@@ -7150,7 +7148,9 @@ private fun DraftTargetSelectorBar(
         Spacer(modifier = Modifier.weight(1f))
 
         val canSwitchHosts = pairedLocalHosts.size > 1
-        val dotColor = hostStatus(draft.originInstanceUuid ?: fallbackId, activeHostDisplayName).hostStatusSlot().fillColor(colors)
+        val shownHost = hostStatus(draft.originInstanceUuid ?: fallbackId, activeHostDisplayName)
+        val isTargetHostOnline = shownHost.state != HostShown.OFFLINE
+        val dotColor = shownHost.hostStatusSlot().fillColor(colors)
         Box {
             Surface(
                 onClick = {

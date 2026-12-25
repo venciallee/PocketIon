@@ -15,13 +15,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -70,6 +77,7 @@ class PocketIonHostPillTest {
             mark = shown.hostPillMark,
             slot = shown.hostStatusSlot(),
             modifier = modifier,
+            spokenName = name,
             steadyWords = steadyHostPillWords(lang),
             switchLabel = "Switch host",
             allowsHalo = allowsHalo,
@@ -89,8 +97,8 @@ class PocketIonHostPillTest {
         advance(1_000)
     }
 
-    private fun show(state: HostShown) {
-        shown = HostStatusShown(state)
+    private fun show(state: HostShown, reason: HostStatusReason = HostStatusReason.NONE) {
+        shown = HostStatusShown(state, reason)
         // Compose hears of a value that a test writes only when it is idle, and the clock stands still for that.
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeByFrame()
@@ -137,9 +145,10 @@ class PocketIonHostPillTest {
         assertTrue(has(Ring) && !has(Word))
 
         show(HostShown.CATCHING_UP)
-        advance(UeSpec.Motion.Computer.RING_GROW)
-        assertTrue("the arc is still closing", has(Ring))
-        assertTrue("the halo is there at once, the word isn't", has(Halo) && !has(Word))
+        advance(UeSpec.Motion.Computer.RING_GROW - 60)
+        assertTrue("the arc is still closing, and no light around it yet", has(Ring) && !has(Halo))
+        advance(120)
+        assertTrue("the halo comes with the dot, the word doesn't", has(Ring) && has(Halo) && !has(Word))
         advance(UeSpec.Motion.Computer.RING_SHRINK + 60)
         assertFalse(has(Ring))
 
@@ -176,6 +185,30 @@ class PocketIonHostPillTest {
         show(HostShown.OFFLINE)
         advance(UeSpec.Motion.Computer.HALO_CLOSE + 60)
         assertFalse(has(Halo))
+    }
+
+    @Test
+    fun aLastBreathEndsAtOnceWhenTheComputerIsLostOrTriedAgain() {
+        for (state in listOf(HostShown.OFFLINE, HostShown.TRYING)) {
+            if (state == HostShown.OFFLINE) setPill(HostShown.ONLINE) else show(HostShown.ONLINE)
+            advance(1_000)
+            show(HostShown.CATCHING_UP)
+            advance(500)
+            show(HostShown.ONLINE)
+            advance(UeSpec.Motion.Computer.HALO_CLOSE + 100)
+            assertTrue("the breath goes on while all is well", has(Halo))
+            show(state)
+            advance(UeSpec.Motion.Computer.HALO_CLOSE + 60)
+            assertFalse("no light around a computer that is $state", has(Halo))
+        }
+    }
+
+    @Test
+    fun withoutNetworkTheNameOfTheComputerIsStillReadAloud() {
+        setPill(HostShown.ONLINE)
+        composeRule.onNodeWithText("MacBook Pro", useUnmergedTree = true).assert(hasContentDescription("MacBook Pro").not())
+        show(HostShown.OFFLINE, HostStatusReason.NO_NETWORK)
+        composeRule.onNodeWithText(UeWords.noNetwork(AppLanguage.ENGLISH), useUnmergedTree = true).assert(hasContentDescription("MacBook Pro"))
     }
 
     @Test
@@ -219,15 +252,37 @@ class PocketIonHostPillTest {
     @Test
     fun aLongNameGetsShorterAndTheWordNeverDoes() {
         setPill(HostShown.DELAYED, name = LongName)
-        for (size in listOf(1f, 1.3f, 2f)) {
-            textSize = size
-            advance(1_000)
-            val pill = bounds("pill")
-            assertTrue("text at $size: ${pillWidth()}", pillWidth() <= RoomBetweenTheButtons + 0.5.dp)
-            val arrowAndInset = (UeSpec.Distance.INSET + UeSpec.Distance.INLINE + UeSpec.Computer.MARK).dp
-            assertEquals("the whole word fits, text at $size", (pill.right - arrowAndInset).value, bounds(Word).right.value, 1f)
-            assertTrue("something of the name is left, text at $size", nameBounds(LongName).let { it.right - it.left } >= 24.dp)
+        for ((state, reason) in listOf(HostShown.DELAYED to HostStatusReason.NONE, HostShown.OFFLINE to HostStatusReason.SIGN_IN)) {
+            for (size in listOf(1f, 1.3f, 2f)) {
+                textSize = size
+                show(state, reason)
+                advance(1_000)
+                val at = "$state, text at $size"
+                val pill = bounds("pill")
+                assertTrue("$at: ${pillWidth()}", pillWidth() <= RoomBetweenTheButtons + 0.5.dp)
+                val arrowAndInset = (UeSpec.Distance.INSET + UeSpec.Distance.INLINE + UeSpec.Computer.MARK).dp
+                assertEquals("$at: the word ends where the arrow starts", (pill.right - arrowAndInset).value, bounds(Word).right.value, 1f)
+
+                val word = drawnText(Word)
+                val wordWidth = with(composeRule.density) { bounds(Word).let { it.right - it.left }.toPx() }
+                assertFalse("$at: the whole word fits", word.hasVisualOverflow)
+                assertTrue("$at: ${word.getLineRight(0)} in $wordWidth", word.getLineRight(0) <= wordWidth + 1f)
+
+                val name = drawnText(LongName)
+                val nameWidth = with(composeRule.density) { nameBounds(LongName).let { it.right - it.left }.toPx() }
+                assertTrue("$at: the name is cut", name.isLineEllipsized(0))
+                assertTrue("$at: something of the name is left", nameWidth >= with(composeRule.density) { 24.dp.toPx() })
+                assertEquals("$at: no hole after a cut name", name.getLineRight(0), nameWidth, 1.5f)
+            }
         }
+    }
+
+    /** What was laid out for the text with this tag, or with this text. */
+    private fun drawnText(tagOrText: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        val node = composeRule.onNode(hasTestTag(tagOrText) or hasText(tagOrText), useUnmergedTree = true).fetchSemanticsNode()
+        checkNotNull(node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action).invoke(results)
+        return results.single()
     }
 
     private fun capture(fileName: String, dark: Boolean, textSize: Float = 1f, reducedMotion: Boolean = false) {
@@ -293,6 +348,7 @@ class PocketIonHostPillTest {
             HostStatusShown(HostShown.TRYING),
             HostStatusShown(HostShown.OFFLINE),
             HostStatusShown(HostShown.OFFLINE, HostStatusReason.NO_NETWORK),
+            HostStatusShown(HostShown.OFFLINE, HostStatusReason.SIGN_IN),
         )
     }
 }

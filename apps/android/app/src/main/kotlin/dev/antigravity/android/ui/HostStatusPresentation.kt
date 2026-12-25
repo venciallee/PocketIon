@@ -61,7 +61,7 @@ internal fun HostStatusShown.hostStatusWord(lang: AppLanguage): String? =
 /** What TalkBack says about the selected computer. */
 internal fun HostStatusShown.selectedHostStatusText(lang: AppLanguage): String = when (reason) {
     HostStatusReason.NO_NETWORK -> UeWords.noNetwork(lang)
-    HostStatusReason.SIGN_IN -> lang.t("Sign in needed", "需要重新登录")
+    HostStatusReason.SIGN_IN -> UeWords.signInNeeded(lang)
     HostStatusReason.NONE, HostStatusReason.RECONNECTING -> hostStatusText(lang)
 }
 
