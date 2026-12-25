@@ -20,8 +20,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +27,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -68,6 +68,7 @@ class PocketIonHostPillTest {
     private var shown by mutableStateOf(HostStatusShown(HostShown.ONLINE))
     private var allowsHalo by mutableStateOf(true)
     private var textSize by mutableStateOf(1f)
+    private lateinit var measurer: TextMeasurer
 
     @Composable
     private fun Pill(shown: HostStatusShown, name: String, lang: AppLanguage = AppLanguage.ENGLISH, modifier: Modifier = Modifier) {
@@ -90,6 +91,7 @@ class PocketIonHostPillTest {
         composeRule.setContent {
             AntigravityTheme(darkTheme = false, reducedMotionOverride = reducedMotion) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textSize)) {
+                    measurer = rememberTextMeasurer()
                     Box(Modifier.width(RoomBetweenTheButtons)) { Pill(shown, name, modifier = Modifier.testTag("pill")) }
                 }
             }
@@ -263,12 +265,12 @@ class PocketIonHostPillTest {
                 val arrowAndInset = (UeSpec.Distance.INSET + UeSpec.Distance.INLINE + UeSpec.Computer.MARK).dp
                 assertEquals("$at: the word ends where the arrow starts", (pill.right - arrowAndInset).value, bounds(Word).right.value, 1f)
 
-                val word = drawnText(Word)
+                val name = drawnName()
+                // The word has the style of the name, and says nothing about itself to TalkBack or to a test.
+                val wholeWord = measurer.measure(" · ${shown.hostPillWord(AppLanguage.ENGLISH)}", name.layoutInput.style).size.width
                 val wordWidth = with(composeRule.density) { bounds(Word).let { it.right - it.left }.toPx() }
-                assertFalse("$at: the whole word fits", word.hasVisualOverflow)
-                assertTrue("$at: ${word.getLineRight(0)} in $wordWidth", word.getLineRight(0) <= wordWidth + 1f)
+                assertTrue("$at: the whole word fits, $wholeWord in $wordWidth", wordWidth >= wholeWord - 1f)
 
-                val name = drawnText(LongName)
                 val nameWidth = with(composeRule.density) { nameBounds(LongName).let { it.right - it.left }.toPx() }
                 assertTrue("$at: the name is cut", name.isLineEllipsized(0))
                 assertTrue("$at: something of the name is left", nameWidth >= with(composeRule.density) { 24.dp.toPx() })
@@ -277,10 +279,9 @@ class PocketIonHostPillTest {
         }
     }
 
-    /** What was laid out for the text with this tag, or with this text. */
-    private fun drawnText(tagOrText: String): TextLayoutResult {
+    private fun drawnName(): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
-        val node = composeRule.onNode(hasTestTag(tagOrText) or hasText(tagOrText), useUnmergedTree = true).fetchSemanticsNode()
+        val node = composeRule.onNodeWithText(LongName, useUnmergedTree = true).fetchSemanticsNode()
         checkNotNull(node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action).invoke(results)
         return results.single()
     }

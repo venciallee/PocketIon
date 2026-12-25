@@ -148,9 +148,11 @@ private fun HostWord(word: String?, steadyWords: List<String>, style: TextStyle,
     AnimatedContent(
         targetState = word,
         transitionSpec = { if (animated) wordChange(rise, moves) else ContentTransform(fadeIn(snap()), fadeOut(snap()), sizeTransform = null) },
-        // While the width follows, the arrow is where this room ends and never on the word.
+        // While the width follows, the arrow is where this room ends and never on the word. Only the width cuts:
+        // the height starts at nothing too, and the word comes from below.
         modifier = Modifier.drawWithContent {
-            clipRect(top = -rise.toFloat(), bottom = size.height + rise) { this@drawWithContent.drawContent() }
+            val tall = UeSpec.Computer.HEIGHT.dp.toPx()
+            clipRect(top = -tall, bottom = size.height + tall) { this@drawWithContent.drawContent() }
         },
         contentAlignment = Alignment.CenterStart,
         label = "hostWord",
