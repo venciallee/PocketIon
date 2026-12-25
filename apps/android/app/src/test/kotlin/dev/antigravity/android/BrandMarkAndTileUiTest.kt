@@ -1,7 +1,11 @@
 package dev.antigravity.android
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -29,6 +33,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.R as SplashScreenR
+import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
@@ -45,7 +51,10 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
+import java.io.File
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -287,6 +296,44 @@ class BrandMarkAndTileUiTest {
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
     fun welcomeWithLargeText() = welcome(dark = true, fontScale = 2f, name = "WELCOME_LARGE_TEXT")
+
+    /** The launch screen as Android 12 and later put it together: the disc of 160 with the mark, the name at the bottom. */
+    private fun launchScreen(name: String, night: Boolean) {
+        val context = ContextThemeWrapper(ApplicationProvider.getApplicationContext<Context>(), R.style.Theme_PocketIon_Starting)
+        fun attribute(id: Int) = TypedValue().also { assertTrue(context.theme.resolveAttribute(id, it, true)) }
+        assertEquals(R.drawable.launch_wordmark, attribute(android.R.attr.windowSplashScreenBrandingImage).resourceId)
+        assertEquals(R.color.launch_background, attribute(SplashScreenR.attr.windowSplashScreenBackground).resourceId)
+        val icon = requireNotNull(context.getDrawable(attribute(SplashScreenR.attr.windowSplashScreenAnimatedIcon).resourceId))
+        val words = requireNotNull(context.getDrawable(R.drawable.launch_wordmark))
+        assertEquals("the size Android gives a branding image", 200 to 80, words.intrinsicWidth to words.intrinsicHeight)
+
+        val picture = Bitmap.createBitmap(412, 915, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(picture)
+        canvas.drawColor(context.getColor(R.color.launch_background))
+        val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.launch_icon_background) }
+        canvas.drawCircle(206f, 457f, 80f, disc)
+        icon.setBounds(206 - 120, 457 - 120, 206 + 120, 457 + 120)
+        icon.draw(canvas)
+        words.setBounds(106, 915 - 60 - 80, 306, 915 - 60)
+        words.draw(canvas)
+        File("build/outputs/android_ue/BRAND_$name.png").apply { parentFile?.mkdirs() }.outputStream()
+            .use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        // The ring is 82 wide, so its middle line has a radius of 41 less half the line.
+        val stops = AntigravityDesignTokens.extendedColors(darkTheme = night).brandRingStops
+        fun ring(degrees: Double) =
+            picture.getPixel((206 + 36.2 * cos(Math.toRadians(degrees))).toInt(), (457 + 36.2 * sin(Math.toRadians(degrees))).toInt())
+        assertColor("bottom left", stops.first().second, ring(135.0), tolerance = 12)
+        assertColor("beside the gap", stops.last().second, ring(-24.0), tolerance = 40)
+        assertColor("the gap", Color(disc.color), ring(-45.0))
+    }
+
+    @Test
+    fun launchScreenInLight() = launchScreen("LAUNCH_LIGHT", night = false)
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun launchScreenInDark() = launchScreen("LAUNCH", night = true)
 
     private companion object {
         val PAGE = Color(0xFFF4F5F7)
