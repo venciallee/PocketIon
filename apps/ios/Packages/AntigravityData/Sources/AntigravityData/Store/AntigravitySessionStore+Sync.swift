@@ -4117,7 +4117,8 @@ extension AntigravitySessionStore {
                         self.confirmedServerStepsByCascadeId[cascadeId] = reconciledDisk.filter { !$0.isQueuedInOutbox }
                         let mergedCached = self.mergeRemoteStepsPreservingOptimisticTurn(
                             cascadeId: cascadeId,
-                            remoteSteps: reconciledDisk
+                            remoteSteps: reconciledDisk,
+                            source: .diskCache
                         )
                         if mergedCached != latestNow {
                             self.stepsByCascadeId[cascadeId] = mergedCached

@@ -12,6 +12,8 @@ public struct PendingMessageRecord: Sendable, Equatable {
     public var deliveryState: SendDeliveryState
     public var step: CascadeStep
     public var expiresAt: Date
+    public var baselineMinLoadedStepIndex: Int?
+    public var baselineFromConfirmedSteps: Bool
 
     public var clientMessageId: String { identity.clientMessageId }
     public var sendSequence: Int64 { identity.sendSequence }
@@ -26,7 +28,9 @@ public struct PendingMessageRecord: Sendable, Equatable {
         isBrandNewSession: Bool,
         deliveryState: SendDeliveryState = .sending,
         step: CascadeStep,
-        expiresAt: Date
+        expiresAt: Date,
+        baselineMinLoadedStepIndex: Int? = nil,
+        baselineFromConfirmedSteps: Bool = false
     ) {
         self.identity = identity
         self.baselineMaxStepIndex = baselineMaxStepIndex
@@ -37,6 +41,8 @@ public struct PendingMessageRecord: Sendable, Equatable {
         self.deliveryState = deliveryState
         self.step = step
         self.expiresAt = expiresAt
+        self.baselineMinLoadedStepIndex = baselineMinLoadedStepIndex
+        self.baselineFromConfirmedSteps = baselineFromConfirmedSteps
     }
 }
 
@@ -315,7 +321,7 @@ public enum MessageEchoReconciler {
         var remainingPending: [PendingMessageRecord] = []
         var duplicateCandidates = 0
 
-        for turn in validPending {
+        for (turnIndex, turn) in validPending.enumerated() {
             if let existingMapping = updatedMappings[turn.clientMessageId] {
                 if let mappedStep = serverStepsByIndex[existingMapping.serverStepIndex],
                    mappedStep.type == .userInput {
@@ -338,7 +344,9 @@ public enum MessageEchoReconciler {
                 turn: turn,
                 serverUserSteps: serverUserSteps,
                 allServerSteps: cleanServer,
-                claimedServerIndices: claimedServerIndices
+                claimedServerIndices: claimedServerIndices,
+                source: source,
+                remainingPendingCount: validPending.count - turnIndex
             ) {
                 if let matchedStep = match.serverStep {
                     if claimedServerIndices.contains(matchedStep.stepIndex) {
@@ -513,14 +521,21 @@ public enum MessageEchoReconciler {
         let reason: String
     }
 
+    private static let minWallClockEpochMs: Int64 = 1_000_000_000_000
+    private static let maxBaselineDriftClockSkewMs: Int64 = 60_000
+    private static let minSubstringPromptMatchLength: Int = 6
+
     private static func findBestServerMatch(
         turn: PendingMessageRecord,
         serverUserSteps: [CascadeStep],
         allServerSteps: [CascadeStep],
-        claimedServerIndices: Set<Int>
+        claimedServerIndices: Set<Int>,
+        source: StepMergeSource,
+        remainingPendingCount: Int
     ) -> MatchOutcome? {
         let unclaimedUsers = serverUserSteps.filter { !claimedServerIndices.contains($0.stepIndex) }
         let isSteer = turn.step.deliveryStrategy.isSteer
+        let isHistoricalOrCacheSource = (source == .historyPage || source == .diskCache)
 
         // P0: Exact clientMessageId echo.
         if let exactClient = unclaimedUsers.first(where: {
@@ -557,12 +572,26 @@ public enum MessageEchoReconciler {
             }
         }
 
-        // P3B: Baseline-drift recovery for newly appeared server USER_INPUT steps not present before send.
-        if turn.baselineMaxStepIndex >= 0 {
+        // P3B: Baseline-drift recovery (only when baseline came from an unverified summary stepCount while
+        // confirmedSteps was empty — never when baselineMaxStepIndex came from confirmed server steps, never
+        // on historyPage/diskCache, never below loaded bounds/pre-existing turns, and never against old
+        // historical turns from before this send).
+        let canAttemptBaselineDriftRecovery = turn.baselineMaxStepIndex >= 0
+            && !turn.baselineFromConfirmedSteps
+            && !isHistoricalOrCacheSource
+        if canAttemptBaselineDriftRecovery {
+            let highestPreExistingUserIndex = turn.preExistingUserStepIndices.max() ?? -1
+            let minLoadedStepIndex = turn.baselineMinLoadedStepIndex ?? -1
+            let tailWindowCount = max(1, remainingPendingCount)
+            let tailAllowedIndices = Set(serverUserSteps.suffix(tailWindowCount).map(\.stepIndex))
             let driftCandidates = unclaimedUsers.filter { remote in
                 remote.stepIndex <= turn.baselineMaxStepIndex
                     && !turn.preExistingUserStepIndices.contains(remote.stepIndex)
-                    && isContentOrAttachmentCompatible(turn: turn, remote: remote)
+                    && remote.stepIndex > highestPreExistingUserIndex
+                    && remote.stepIndex >= minLoadedStepIndex
+                    && tailAllowedIndices.contains(remote.stepIndex)
+                    && !isStaleHistoricalStepForPendingTurn(turn: turn, remote: remote, allServerSteps: allServerSteps)
+                    && isBaselineDriftContentCompatible(turn: turn, remote: remote)
                     && !hasConflictingExplicitAttachments(turn: turn, remote: remote)
             }
             if !driftCandidates.isEmpty {
@@ -573,7 +602,7 @@ public enum MessageEchoReconciler {
         }
 
         // P3C: Truncated tail slice strictly past baseline with renderable/error progress (non-steer only).
-        if !isSteer && turn.baselineMaxStepIndex >= 0, let firstRemote = allServerSteps.first {
+        if !isSteer && !isHistoricalOrCacheSource && turn.baselineMaxStepIndex >= 0, let firstRemote = allServerSteps.first {
             let remoteStartsAfterBaseline = firstRemote.stepIndex > turn.baselineMaxStepIndex + 1
             if remoteStartsAfterBaseline
                 && allServerSteps.contains(where: { $0.stepIndex > turn.baselineMaxStepIndex && ($0.hasRenderableChatContent || $0.isErrorMessageStep) }) {
@@ -584,15 +613,67 @@ public enum MessageEchoReconciler {
         return nil
     }
 
+    private static func isStaleHistoricalStepForPendingTurn(
+        turn: PendingMessageRecord,
+        remote: CascadeStep,
+        allServerSteps: [CascadeStep]
+    ) -> Bool {
+        let sentAtMs = turn.identity.createdAtMs
+        guard sentAtMs >= minWallClockEpochMs else { return false }
+        let earliestPlausibleEchoMs = sentAtMs - maxBaselineDriftClockSkewMs
+        let remoteMs = Int64(remote.createdAt.timeIntervalSince1970 * 1000.0)
+        if remoteMs >= minWallClockEpochMs && remoteMs < earliestPlausibleEchoMs {
+            return true
+        }
+        // When USER_INPUT itself lacks a timestamp, inspect subsequent steps in the same turn.
+        for step in allServerSteps {
+            if step.stepIndex <= remote.stepIndex { continue }
+            if step.type == .userInput { break }
+            let stepMs = Int64(step.createdAt.timeIntervalSince1970 * 1000.0)
+            if stepMs >= minWallClockEpochMs && stepMs < earliestPlausibleEchoMs {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isBaselineDriftContentCompatible(turn: PendingMessageRecord, remote: CascadeStep) -> Bool {
+        let remoteNorm = normalizePrompt(remote.userInput)
+        if !turn.normalizedPrompt.isEmpty && turn.normalizedPrompt.count < minSubstringPromptMatchLength {
+            if remoteNorm == turn.normalizedPrompt { return true }
+            return !remoteNorm.isEmpty && containsStandaloneToken(haystack: remoteNorm, needle: turn.normalizedPrompt)
+        }
+        return isContentOrAttachmentCompatible(turn: turn, remote: remote)
+    }
+
     public static func promptCompatible(normalizedOptimistic: String, remoteInput: String?) -> Bool {
         let remoteNorm = normalizePrompt(remoteInput)
         if normalizedOptimistic.isEmpty && remoteNorm.isEmpty { return true }
         if remoteNorm.isEmpty && isSyntheticAttachmentPrompt(normalizedOptimistic) { return true }
         if normalizedOptimistic.isEmpty { return !remoteNorm.isEmpty }
         if remoteNorm.isEmpty { return false }
-        return remoteNorm == normalizedOptimistic
-            || remoteNorm.contains(normalizedOptimistic)
-            || normalizedOptimistic.contains(remoteNorm)
+        if remoteNorm == normalizedOptimistic { return true }
+        let shorter = normalizedOptimistic.count <= remoteNorm.count ? normalizedOptimistic : remoteNorm
+        let longer = normalizedOptimistic.count <= remoteNorm.count ? remoteNorm : normalizedOptimistic
+        if shorter.count >= minSubstringPromptMatchLength {
+            return longer.contains(shorter)
+        }
+        return containsStandaloneToken(haystack: longer, needle: shorter)
+    }
+
+    private static func containsStandaloneToken(haystack: String, needle: String) -> Bool {
+        guard !needle.isEmpty, needle.count <= haystack.count else { return false }
+        var searchStart = haystack.startIndex
+        while searchStart < haystack.endIndex,
+              let range = haystack.range(of: needle, range: searchStart..<haystack.endIndex) {
+            let leadingOk = range.lowerBound == haystack.startIndex
+                || haystack[haystack.index(before: range.lowerBound)].isWhitespace
+            let trailingOk = range.upperBound == haystack.endIndex
+                || haystack[range.upperBound].isWhitespace
+            if leadingOk && trailingOk { return true }
+            searchStart = haystack.index(after: range.lowerBound)
+        }
+        return false
     }
 
     private static func isStrongContentAndAttachmentMatch(turn: PendingMessageRecord, remote: CascadeStep) -> Bool {

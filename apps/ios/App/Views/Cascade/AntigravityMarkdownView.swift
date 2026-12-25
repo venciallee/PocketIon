@@ -256,6 +256,7 @@ public struct AntigravityMarkdownView: View {
     public let variant: MarkdownRenderVariant
     public let store: AntigravitySessionStore?
     public let foregroundOpacity: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityShowDesktopOnlyLinkNotice) private var parentShowDesktopOnlyLinkNotice
@@ -383,12 +384,12 @@ public struct AntigravityMarkdownView: View {
                     MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
                     copyGeneration += 1
                     let currentGen = copyGeneration
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                         copiedRefLabel = shortBadge
                     }
                     try? await Task.sleep(for: .seconds(1.8))
                     if copyGeneration == currentGen {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
                             copiedRefLabel = nil
                         }
                     }

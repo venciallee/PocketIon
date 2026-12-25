@@ -551,8 +551,8 @@ fun TurnDiffReviewScreen(
                                             .height(spacing.s6)
                                             .clip(
                                                 RoundedCornerShape(
-                                                    bottomStart = style.radii.lg16,
-                                                    bottomEnd = style.radii.lg16,
+                                                    bottomStart = style.radii.card,
+                                                    bottomEnd = style.radii.card,
                                                 ),
                                             )
                                             .background(colors.surfaceCodeBlock),
@@ -881,9 +881,9 @@ private fun DiffCollapsibleFileHeader(
     )
 
     val cardShape = if (isExpanded) {
-        RoundedCornerShape(topStart = style.radii.lg16, topEnd = style.radii.lg16)
+        RoundedCornerShape(topStart = style.radii.card, topEnd = style.radii.card)
     } else {
-        RoundedCornerShape(style.radii.lg16)
+        RoundedCornerShape(style.radii.card)
     }
 
     Column(

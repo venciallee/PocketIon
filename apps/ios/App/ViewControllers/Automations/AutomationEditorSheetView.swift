@@ -87,7 +87,7 @@ struct AutomationEditorSheetView: View {
             title: lang.t("New Automation", "新建自动化"),
             isPresentedAsNativeSheet: true,
             contentHorizontalPadding: PocketIonSpacing.s16,
-            contentSpacing: PocketIonSpacing.s20,
+            contentSpacing: PocketIonSpacing.sectionGap,
             isPage: true,
             leading: {
                 PocketIonSheetNestedPillButton(
