@@ -76,7 +76,7 @@ internal fun DrawerTitleLine(
     title: @Composable RowScope.() -> Unit,
 ) {
     if (isDrawerTextLarge()) {
-        Column(modifier = modifier) {
+        Column(modifier = modifier.padding(vertical = LocalPocketIonStyle.current.spacing.s6)) {
             Row(verticalAlignment = Alignment.CenterVertically, content = title)
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 count()

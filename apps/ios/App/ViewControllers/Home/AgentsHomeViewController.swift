@@ -4443,7 +4443,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .accessibilityIdentifier(isSticky ? "sticky-sidebar-recents-title" : "sidebar-recents-title")
                         if isRecentsCollapsed {
                             Text("· \(recentsCount)")
                                 .pocketIonFont(.eyebrow)

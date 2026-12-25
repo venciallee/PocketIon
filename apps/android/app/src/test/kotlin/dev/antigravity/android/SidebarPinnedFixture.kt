@@ -57,11 +57,12 @@ internal object SidebarPinnedFixture {
 
     /** Another name on the made-up project, its conversations stay. */
     fun renameProject(coordinator: AntigravityCoreCoordinator, id: String, name: String) {
-        val state = coordinator.conversationSyncStore.state.value
-        coordinator.conversationSyncStore.seedFixtureData(
-            workspaces = EsddVerificationFixtures.workspaces,
-            projects = EsddVerificationFixtures.projects.map { if (it.id == id) it.copy(name = name) else it },
-            summaries = state.summaries,
+        val state = coordinator.workspaceStore.state.value
+        coordinator.workspaceStore.seedFixture(
+            projects = state.projects.map { if (it.id == id) it.copy(name = name) else it },
+            automations = state.automations,
+            availableRepos = state.availableRepos,
+            contextCandidates = state.contextCandidates,
         )
     }
 

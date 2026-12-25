@@ -210,6 +210,7 @@ class AndroidSidebarPinnedTest {
         SidebarPinnedFixture.renameProject(coordinator, "ledger-svc", "settlement-and-ledger-services")
         coordinator.workspaceStore.toggleProjectExpanded("ledger-svc", persist = false)
         show(coordinator)
+        text("settlement-and-ledger-services", inside = "project-header-ledger-svc").assertIsDisplayed()
         val count = composeRule.onNodeWithTag("project-collapsed-count-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val first = composeRule.onNodeWithTag("project-collapsed-failed-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("${count.right} ends before ${first.left}", count.right <= first.left - 7.5.dp)
@@ -340,6 +341,9 @@ class AndroidSidebarPinnedTest {
         assertEquals("both on one line", (count.top + count.bottom).value / 2, (last.top + last.bottom).value / 2, 4f)
         val arrow = composeRule.onNodeWithTag("project-toggle-ledger-svc").getUnclippedBoundsInRoot()
         assertTrue("the signals end next to the arrow", last.right <= arrow.left + 6.5.dp && last.right >= arrow.left)
+        // The second line keeps away from the next row.
+        val row = composeRule.onNodeWithTag("project-header-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("${last.bottom} is above ${row.bottom}", last.bottom <= row.bottom - 5.5.dp)
     }
 
     @Test

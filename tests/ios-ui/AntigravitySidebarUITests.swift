@@ -58,8 +58,11 @@ final class AntigravitySidebarUITests: XCTestCase {
 
         app.swipeUp()
         XCTAssertTrue(text("Shell setup on a new computer", app).waitForExistence(timeout: 4))
-        XCTAssertEqual(app.staticTexts["sidebar-recents-title"].firstMatch.frame.minX, edge, accuracy: 0.5)
         XCTAssertEqual(text("Shell setup on a new computer", app).frame.minX, edge, accuracy: 0.5)
+        // Open, the word is all there is in the button and has no frame of its own. Closed, the number stands next to it.
+        app.buttons["btn-toggle-project-Recents"].tap()
+        XCTAssertTrue(text("Recents", app).waitForExistence(timeout: 4))
+        XCTAssertEqual(text("Recents", app).frame.minX, edge, accuracy: 0.5)
     }
 
     @MainActor
@@ -67,8 +70,8 @@ final class AntigravitySidebarUITests: XCTestCase {
         let app = launchSidebar("sidebar-pinned")
         let more = app.buttons["sidebar-pinned-more"]
         XCTAssertTrue(more.waitForExistence(timeout: 10))
-        XCTAssertEqual(text("2h", app).frame.maxX, Self.rightLine, accuracy: 0.5)
-        XCTAssertEqual(text("Yesterday", app).frame.maxX, Self.rightLine, accuracy: 0.5)
+        XCTAssertEqual(text("2 hours ago", app).frame.maxX, Self.rightLine, accuracy: 0.5)
+        XCTAssertEqual(text("yesterday", app).frame.maxX, Self.rightLine, accuracy: 0.5)
 
         // Of a glyph the drawn line counts, not its box: read it from the screen.
         let fold = app.buttons["btn-toggle-pinned"]
@@ -110,7 +113,7 @@ final class AntigravitySidebarUITests: XCTestCase {
         let font = UIFontMetrics(forTextStyle: .callout).scaledFont(for: .systemFont(ofSize: 16), compatibleWith: traits)
         let firstLine = ("Move the settings" as NSString).size(withAttributes: [.font: font]).width
         XCTAssertGreaterThan(name.frame.width, firstLine - 4, "The name is not cut")
-        let time = text("Yesterday", app)
+        let time = text("yesterday", app)
         XCTAssertGreaterThanOrEqual(time.frame.minY, name.frame.maxY - 1)
         XCTAssertEqual(time.frame.minX, name.frame.minX, accuracy: 0.5)
     }

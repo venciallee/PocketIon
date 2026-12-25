@@ -5647,7 +5647,7 @@ private fun DrawerNavItem(
             .heightIn(min = spacing.androidRowSingleLineHeight)
             .clip(RoundedCornerShape(style.radii.xxl28))
             .clickable(onClick = onClick)
-            .padding(horizontal = spacing.s16),
+            .padding(horizontal = spacing.s16, vertical = spacing.s6),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
