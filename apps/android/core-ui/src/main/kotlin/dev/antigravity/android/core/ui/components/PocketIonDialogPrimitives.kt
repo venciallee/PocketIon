@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -22,16 +23,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -45,7 +52,8 @@ import kotlinx.coroutines.launch
  * - Optional centered `24dp` semantic icon tinted by [iconSlot]
  * - Centered `headlineSmall` (`24/32`) title, body / custom content slot, and right-aligned action row
  * - Popover scale (`0.92 → 1f`) + scrim fade motion honoring `LocalReducedMotion` (the one fade)
- * - Built-in [BackHandler] and in-composition scrim so UI tests & Roborazzi observe unified bounds.
+ * - Built-in [BackHandler] and in-composition scrim so UI tests & Roborazzi observe unified bounds. Composed inside a
+ *   sheet it gets a window of its own over it.
  */
 @Composable
 fun PocketIonModalDialog(
@@ -59,6 +67,46 @@ fun PocketIonModalDialog(
     dismissOnScrimClick: Boolean = true,
     enableBackHandler: Boolean = true,
     animated: Boolean = true,
+    actions: @Composable RowScope.() -> Unit,
+    body: @Composable ColumnScope.() -> Unit,
+) {
+    val shown = @Composable {
+        ModalDialogContent(
+            title, onDismiss, modifier, dialogTestTag, scrimTestTag, icon, iconSlot, dismissOnScrimClick, enableBackHandler, animated,
+            actions, body,
+        )
+    }
+    if (LocalIsOnSheet.current) OverSheetWindow(onDismiss, shown) else shown()
+}
+
+/** A sheet is a window as high as it is; what stands over it needs one of its own, or it is cut at the sheet's edge. */
+@Composable
+private fun OverSheetWindow(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        // The dialog draws its own scrim.
+        SideEffect { window?.setDimAmount(0f) }
+        CompositionLocalProvider(LocalIsOnSheet provides false) {
+            Box(modifier = Modifier.imePadding()) { content() }
+        }
+    }
+}
+
+@Composable
+private fun ModalDialogContent(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+    dialogTestTag: String?,
+    scrimTestTag: String?,
+    icon: ImageVector?,
+    iconSlot: PocketIonAccentSlot,
+    dismissOnScrimClick: Boolean,
+    enableBackHandler: Boolean,
+    animated: Boolean,
     actions: @Composable RowScope.() -> Unit,
     body: @Composable ColumnScope.() -> Unit,
 ) {

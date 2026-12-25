@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.NewProjectTargetResolution
 import dev.antigravity.shared.model.NewProjectTargetResolver
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.platform.LiveCookieProvider
@@ -134,6 +135,18 @@ public data class ConnectionState(
     public val verifyingTargetHostId: String? = null,
     public val targetVerificationState: HostTargetVerificationState? = null,
 ) {
+    /** The Google sign-in has run out: over the relay no computer can be asked before the next one. */
+    public val needsGoogleSignIn: Boolean
+        get() = hasPairedBackend && requiresCloudSignIn && activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+
+    /** What a list says when there is nobody to ask. `null` without a paired computer: then nothing went wrong. */
+    public val failureWithoutClient: SheetListFailure?
+        get() = when {
+            !hasPairedBackend -> null
+            needsGoogleSignIn -> SheetListFailure(SheetListFailure.Kind.SIGN_IN, isHostRefusal = false)
+            else -> SheetListFailure(SheetListFailure.Kind.NO_ANSWER)
+        }
+
     /**
      * `true` when at least one paired local Desktop host (Mac/PC) is currently reachable.
      */

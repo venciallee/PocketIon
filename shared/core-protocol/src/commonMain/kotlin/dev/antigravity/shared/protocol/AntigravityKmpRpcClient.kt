@@ -8575,7 +8575,11 @@ public class AntigravityKmpRpcClient(
             map[existingKey] = resolvedIncoming
             return
         }
-        val base = if (resolvedIncoming.stepCount >= existing.stepCount && resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+        // A row without a time is as new as the moment it came. That only decides which one wins, it is never shown.
+        val arrivedAtMs = currentTimeMillis()
+        val incomingAtMs = resolvedIncoming.updatedAtEpochMs.takeIf { it > 0L } ?: arrivedAtMs
+        val existingAtMs = existing.updatedAtEpochMs.takeIf { it > 0L } ?: arrivedAtMs
+        val base = if (resolvedIncoming.stepCount >= existing.stepCount && incomingAtMs >= existingAtMs) {
             resolvedIncoming
         } else {
             existing
@@ -8629,7 +8633,7 @@ public class AntigravityKmpRpcClient(
             resolvedIncoming.stepCount > existing.stepCount -> {
                 if (resolvedIncoming.status == CortexStepStatus.UNSPECIFIED &&
                     (existing.status == CortexStepStatus.WAITING || existing.status == CortexStepStatus.BLOCKED) &&
-                    resolvedIncoming.updatedAtEpochMs <= existing.updatedAtEpochMs
+                    incomingAtMs <= existingAtMs
                 ) {
                     existing.status
                 } else {
@@ -8639,7 +8643,7 @@ public class AntigravityKmpRpcClient(
             existing.stepCount > resolvedIncoming.stepCount -> {
                 if (existing.status == CortexStepStatus.UNSPECIFIED &&
                     (resolvedIncoming.status == CortexStepStatus.WAITING || resolvedIncoming.status == CortexStepStatus.BLOCKED) &&
-                    resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs
+                    incomingAtMs >= existingAtMs
                 ) {
                     resolvedIncoming.status
                 } else {
@@ -8653,7 +8657,7 @@ public class AntigravityKmpRpcClient(
                     pIncoming > pExisting -> {
                         if ((resolvedIncoming.status == CortexStepStatus.IN_PROGRESS ||
                                 resolvedIncoming.status == CortexStepStatus.PENDING) &&
-                            existing.updatedAtEpochMs > resolvedIncoming.updatedAtEpochMs + 2_000L
+                            existingAtMs > incomingAtMs + 2_000L
                         ) {
                             existing.status
                         } else {
@@ -8665,11 +8669,11 @@ public class AntigravityKmpRpcClient(
                                 existing.status == CortexStepStatus.BLOCKED ||
                                 existing.status == CortexStepStatus.IN_PROGRESS ||
                                 existing.status == CortexStepStatus.PENDING) &&
-                            resolvedIncoming.updatedAtEpochMs <= existing.updatedAtEpochMs + 2_000L
+                            incomingAtMs <= existingAtMs + 2_000L
                         ) {
                             existing.status
                         } else {
-                            if (resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+                            if (incomingAtMs >= existingAtMs) {
                                 resolvedIncoming.status
                             } else {
                                 existing.status
@@ -8677,7 +8681,7 @@ public class AntigravityKmpRpcClient(
                         }
                     }
                     else -> {
-                        if (resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+                        if (incomingAtMs >= existingAtMs) {
                             resolvedIncoming.status
                         } else {
                             existing.status
@@ -8736,7 +8740,7 @@ public class AntigravityKmpRpcClient(
             chosenIsTerminalErrorOrCancel -> false
             resolvedIncoming.hasAuthoritativeActivityState && !existing.hasAuthoritativeActivityState -> true
             !resolvedIncoming.hasAuthoritativeActivityState && existing.hasAuthoritativeActivityState -> false
-            else -> resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs
+            else -> incomingAtMs >= existingAtMs
         }
         val mergedNotFullyIdle = when {
             chosenIsTerminalErrorOrCancel -> false
@@ -8767,7 +8771,7 @@ public class AntigravityKmpRpcClient(
                 mergedNotFullyIdle ||
                 mergedHasRunningSubagents ||
                 mergedBackgroundTaskCount > 0 -> false
-            latestViewed != null -> (mergedUpdatedAt - latestViewed) > 500L ||
+            latestViewed != null && mergedUpdatedAt > 0L -> (mergedUpdatedAt - latestViewed) > 500L ||
                 chosenStatus == CortexStepStatus.WAITING ||
                 chosenStatus == CortexStepStatus.BLOCKED
             else -> existing.isUnread || resolvedIncoming.isUnread ||
@@ -21547,7 +21551,6 @@ public class AntigravityKmpRpcClient(
         }
         return V233RpcPayloadCodec.parseSearchConversations(
             res = res,
-            nowEpochMs = currentTimeMillis(),
             originInstanceUuid = instanceUuidOverride ?: currentResolvedInstanceUuid(),
             originHostName = host.hostname,
         )
@@ -22774,14 +22777,12 @@ public class AntigravityKmpRpcClient(
             }
             succeeded = true
             val rawTriggers = res["triggers"] as? JsonArray
-            val nowMs = currentTimeMillis()
             rawTriggers?.forEach { el ->
                 val obj = el as? JsonObject ?: return@forEach
                 decodeDesktopRemoteTriggerJson(
                     obj = obj,
                     cloudProjectsById = cloudProjectsById,
                     projectNameById = projectNameById,
-                    nowEpochMs = nowMs,
                 )?.let { item ->
                     if (seenIds.add(item.id)) combined.add(item)
                 }
@@ -22842,7 +22843,6 @@ public class AntigravityKmpRpcClient(
         obj: JsonObject,
         cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
         projectNameById: Map<String, String> = emptyMap(),
-        nowEpochMs: Long = currentTimeMillis(),
     ): AutomationItem? {
         val triggerId = ((obj["triggerId"] ?: obj["trigger_id"] ?: obj["id"]) as? JsonPrimitive)
             ?.contentOrNull?.trim().orEmpty()
@@ -22955,7 +22955,6 @@ public class AntigravityKmpRpcClient(
             rawRecentRuns = rawRecentRuns,
             cloudProjectsById = cloudProjectsById,
             projectNameById = projectNameById,
-            nowEpochMs = nowEpochMs,
         )
     }
 
@@ -23137,7 +23136,7 @@ public class AntigravityKmpRpcClient(
             nextRunText = if (!isEnabled) "Paused" else if (isSchedule) "Scheduled" else "Listening",
             lastRunText = when {
                 lastError != null -> "Error · ${lastError.take(28)}"
-                hasRuntimeError -> "Failed · Needs review"
+                hasRuntimeError -> AutomationRunStatus.FAILED.displayTitle
                 !isEnabled -> "Paused"
                 else -> if (isSchedule) "Scheduled · Ready" else "Active"
             },
@@ -23178,7 +23177,6 @@ public class AntigravityKmpRpcClient(
     internal fun parseSidecarRunRecords(
         sidecarId: String,
         rawEvents: JsonArray?,
-        nowMs: Long,
         maxCount: Int = 10,
     ): List<AutomationRunRecord> {
         if (rawEvents == null || rawEvents.isEmpty()) return emptyList()
@@ -23216,24 +23214,23 @@ public class AntigravityKmpRpcClient(
         }.sortedByDescending { it.timestampMs }
 
         return decoded.take(maxCount).mapIndexed { index, ev ->
-            val rel = DirectOnePlatformCodec.formatRunRelativeTimeLabel(ev.timestampMs, nowMs)
             if (ev.error != null) {
                 AutomationRunRecord(
                     id = "$sidecarId-ev-$index-${ev.timestampMs}",
                     status = AutomationRunStatus.FAILED,
-                    timestampLabel = "Failed · $rel",
                     summary = ev.error,
                     canRetry = true,
                     cascadeId = ev.conversationId,
+                    atEpochMs = ev.timestampMs,
                 )
             } else {
                 AutomationRunRecord(
                     id = "$sidecarId-ev-$index-${ev.timestampMs}",
                     status = AutomationRunStatus.SUCCEEDED,
-                    timestampLabel = "Succeeded · $rel",
                     summary = ev.prompt?.take(80) ?: "Completed",
                     canRetry = false,
                     cascadeId = ev.conversationId,
+                    atEpochMs = ev.timestampMs,
                 )
             }
         }
@@ -23394,7 +23391,6 @@ public class AntigravityKmpRpcClient(
                         }
                     }
                     if (decoded.isNotEmpty()) {
-                        val nowMs = currentTimeMillis()
                         val targetIds = decoded.take(20).map { it.id }
                         val batchSize = 4
                         val eventsBySidecar = buildMap {
@@ -23422,7 +23418,6 @@ public class AntigravityKmpRpcClient(
                                             val parsed = parseSidecarRunRecords(
                                                 sidecarId = sid,
                                                 rawEvents = rawEvents,
-                                                nowMs = nowMs,
                                             )
                                             sid to parsed
                                         }
@@ -23448,7 +23443,8 @@ public class AntigravityKmpRpcClient(
                                     lastRunCascadeId = latestCid ?: current.lastRunCascadeId,
                                     lastError = latestErr ?: current.lastError,
                                     needsReview = current.needsReview || latestErr != null,
-                                    lastRunText = latest.timestampLabel,
+                                    lastRunText = latest.status.displayTitle,
+                                    lastRunAtEpochMs = latest.atEpochMs,
                                     recentRuns = parsedEvents,
                                 )
                             } else if (!current.lastError.isNullOrBlank()) {
@@ -23457,7 +23453,6 @@ public class AntigravityKmpRpcClient(
                                         AutomationRunRecord(
                                             id = "${current.id}-last-error",
                                             status = AutomationRunStatus.FAILED,
-                                            timestampLabel = "Failed · recently",
                                             summary = current.lastError.orEmpty(),
                                             canRetry = true,
                                             cascadeId = current.lastRunCascadeId,
@@ -23646,7 +23641,6 @@ public class AntigravityKmpRpcClient(
         return parseSidecarRunRecords(
             sidecarId = cleanId,
             rawEvents = rawEvents,
-            nowMs = currentTimeMillis(),
         )
     }
 
@@ -23935,7 +23929,8 @@ public class AntigravityKmpRpcClient(
                 scheduleSummary = "$shownProject · $humanSchedule · $modelBadge",
                 section = if (isEnabled) AutomationSectionKind.SCHEDULED else AutomationSectionKind.PAUSED,
                 nextRunText = if (isEnabled) "Scheduled" else "Paused",
-                lastRunText = if (isEnabled) "Created just now" else "Paused · New",
+                lastRunText = if (isEnabled) "Created" else "Paused · New",
+                lastRunAtEpochMs = if (isEnabled) currentTimeMillis() else 0L,
                 needsReview = false,
                 isRunningNow = false,
                 descriptionText = cleanDesc,

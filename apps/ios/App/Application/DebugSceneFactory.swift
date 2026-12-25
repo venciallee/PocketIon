@@ -258,6 +258,18 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case sidebarOffline = "UE01F_SIDEBAR_OFFLINE"
     case sidebarFolded = "UE01G_SIDEBAR_FOLDED"
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
+    case artifactsLoading = "UE07C_ARTIFACTS_LOADING"
+    case artifactsEmpty = "UE07C_ARTIFACTS_EMPTY"
+    case artifactsFailed = "UE07C_ARTIFACTS_FAILED"
+    case artifactsOffline = "UE07C_ARTIFACTS_OFFLINE"
+    case sheetSearch = "UE20_SHEET_SEARCH"
+    case sheetForm = "UE20_SHEET_FORM"
+    case sheetFormTyped = "UE20_SHEET_FORM_TYPED"
+    case sheetFormPages = "UE20_SHEET_FORM_PAGES"
+    case sheetFew = "UE20_SHEET_FEW"
+    case sheetFewLoads = "UE20_SHEET_FEW_LOADS"
+    case sheetShort = "UE20_SHEET_SHORT"
+    case sheetShortPinned = "UE20_SHEET_SHORT_PINNED"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
     case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
@@ -304,6 +316,30 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .sidebarFolded
         case "ue07c", "conversation-overview", "overview":
             return .conversationOverview
+        case "ue07c-loading", "artifacts-loading":
+            return .artifactsLoading
+        case "ue07c-empty", "artifacts-empty":
+            return .artifactsEmpty
+        case "ue07c-failed", "artifacts-failed":
+            return .artifactsFailed
+        case "ue07c-offline", "artifacts-offline":
+            return .artifactsOffline
+        case "ue20-search", "sheet-search":
+            return .sheetSearch
+        case "ue20-form", "sheet-form":
+            return .sheetForm
+        case "ue20-form-typed", "sheet-form-typed":
+            return .sheetFormTyped
+        case "ue20-form-pages", "sheet-form-pages":
+            return .sheetFormPages
+        case "ue20-few", "sheet-few":
+            return .sheetFew
+        case "ue20-few-loads", "sheet-few-loads":
+            return .sheetFewLoads
+        case "ue20-short", "sheet-short":
+            return .sheetShort
+        case "ue20-short-pinned", "sheet-short-pinned":
+            return .sheetShortPinned
         case "ue09b", "model-usage", "usage":
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":

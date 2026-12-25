@@ -1821,10 +1821,6 @@ final class AntigravityV233Tests: XCTestCase {
             "离线 · MacBook Pro"
         )
         XCTAssertEqual(
-            AppLocalizationFormatter.localizeRelativeTime("4m ago", language: .zhHans),
-            "4分钟前"
-        )
-        XCTAssertEqual(
             AppLocalizationFormatter.localizeAgentPersona("Default", language: .zhHans),
             "默认"
         )
@@ -1953,7 +1949,6 @@ final class AntigravityV233Tests: XCTestCase {
                 currentStepIndex: 2,
                 totalSteps: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Running",
                 isPinned: false,
                 isArchived: false,
@@ -2636,7 +2631,6 @@ final class AntigravityV233Tests: XCTestCase {
             currentStepIndex: 4,
             totalSteps: 4,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Idle · 4 steps",
             isCloud: false,
             originInstanceUuid: host.instanceId,
@@ -2701,7 +2695,6 @@ final class AntigravityV233Tests: XCTestCase {
                 currentStepIndex: 2,
                 totalSteps: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "now",
                 statusSubtitle: "Running",
                 isPinned: false,
                 isArchived: false,

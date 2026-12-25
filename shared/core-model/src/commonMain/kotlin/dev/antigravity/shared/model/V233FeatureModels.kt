@@ -234,7 +234,8 @@ public data class SwarmBoardPost(
     public val author: String,
     public val channel: String = "general",
     public val body: String,
-    public val timestampLabel: String = "just now",
+    /** The computer's own short text for a time it sent in a form we can't read. The time to show is [createdAtEpochMs]. */
+    public val timestampLabel: String = "",
     public val seq: Long = 0L,
     public val mentions: List<String> = emptyList(),
     public val kind: String = "post",

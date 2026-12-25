@@ -239,7 +239,7 @@ final class MentionAutocompleteEngineTests: XCTestCase {
             workspaceUri: "file:///Users/dev/ledger-svc",
             status: .done,
             stepCount: 4,
-            relativeTimeLabel: "2h ago"
+            updatedAt: Date(timeIntervalSince1970: 1_773_127_800)
         )
         let built = MentionAutocompleteEngine.buildCandidates(
             query: "",
@@ -247,7 +247,10 @@ final class MentionAutocompleteEngineTests: XCTestCase {
             conversations: [conv]
         )
         let row = built.first(where: { $0.id == "conv:cas-sub-1" })
-        XCTAssertEqual(row?.subtitle, "ledger-svc · 2h ago")
+        XCTAssertEqual(row?.subtitle, "ledger-svc")
+        XCTAssertEqual(row?.updatedAt, conv.updatedAt)
+        XCTAssertEqual(row?.subtitleText(ago: "2h ago"), "ledger-svc · 2h ago")
+        XCTAssertEqual(row?.subtitleText(ago: nil), "ledger-svc")
     }
 
     func testMentionJsonAndProtobufRoundTripAndCloudOnePlatformEncoding() {

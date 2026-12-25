@@ -212,7 +212,6 @@ struct UnconfirmedSendTests {
             currentStepIndex: 10,
             totalSteps: 10,
             updatedAt: updatedAt,
-            relativeTimeLabel: "now",
             statusSubtitle: "Idle"
         )
         store.stepCacheValidatedAtByCascadeId[cascadeId] = Date()

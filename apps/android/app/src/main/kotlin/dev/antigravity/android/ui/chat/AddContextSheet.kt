@@ -68,6 +68,7 @@ import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
@@ -80,6 +81,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AppLanguage
@@ -676,8 +678,6 @@ fun AddContextSheetScreen(
             }
         }
 
-        BackHandler(onBack = handleBackAction)
-
         LaunchedEffect(
             drilldownCategory,
             searchQuery,
@@ -902,10 +902,10 @@ fun AddContextSheetScreen(
 
         PocketIonModalSheet(
             title = drilldownCategory?.localizedTitle(lang) ?: tr("Add context", "添加上下文"),
-            onDismiss = handleBackAction,
+            onDismiss = onDismiss,
             modifier = modifier.background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
             sheetModifier = Modifier.testTag("add-context-picker-sheet"),
-            enableBackHandler = false,
+            onClose = handleBackAction,
             showCloseButton = true,
             closeTestTag = "btn-add-context-back",
             backdrop = homeBackdrop,
@@ -940,6 +940,9 @@ fun AddContextSheetScreen(
                 )
             },
         ) {
+            // Inside the sheet, which is a window of its own: Back goes up a folder, then to the list of kinds.
+            BackHandler(onBack = handleBackAction)
+
             AntigravityMaterialSearchBarPill(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
@@ -1377,15 +1380,7 @@ fun AddContextSheetScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (item.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = item.subtitle,
-                                            style = style.typography.secondary,
-                                            color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    ContextCandidateSubtitle(item)
                                 }
                             }
                         }
@@ -1393,6 +1388,33 @@ fun AddContextSheetScreen(
                 }
             }
         }
+    }
+}
+
+/** The project and, for a conversation, how long ago it changed. */
+@Composable
+internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
+    val style = LocalPocketIonStyle.current
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
+    val shown = now.after(item.subtitle, item.updatedAtEpochMs, lang)
+    if (shown.isBlank()) return
+    val spoken = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang)
+    if (spoken == null) {
+        Text(
+            text = shown,
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    } else {
+        TimedLine(
+            text = shown,
+            spoken = spoken,
+            style = style.typography.secondary,
+            color = style.colors.inkSecondary,
+        )
     }
 }
 

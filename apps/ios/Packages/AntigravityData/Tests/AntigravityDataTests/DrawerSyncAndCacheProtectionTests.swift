@@ -49,7 +49,7 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
             CascadeSummary(
                 cascadeId: id, title: id, projectSlug: "Sample",
                 workspaceUri: "file:///Users/dev/\(path)/Sample", branchName: "main",
-                status: .done, stepCount: 1, updatedAt: Date(), relativeTimeLabel: "now",
+                status: .done, stepCount: 1, updatedAt: Date(),
                 statusSubtitle: "Done", isCloud: false,
                 originInstanceUuid: uuid, originHostName: "demo-host"
             )
@@ -109,7 +109,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
             status: .done,
             stepCount: 6,
             updatedAt: Date(timeIntervalSince1970: 1_740_000_100),
-            relativeTimeLabel: "2h",
             statusSubtitle: "Done",
             isPinned: true,
             isCloud: false,
@@ -173,7 +172,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
             status: .inProgress,
             stepCount: 2,
             updatedAt: Date(timeIntervalSince1970: 1_740_000_200),
-            relativeTimeLabel: "now",
             statusSubtitle: "Working",
             isPinned: false,
             isCloud: false,
@@ -486,7 +484,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isCloud: false
             ),
@@ -499,7 +496,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isCloud: true
             ),
@@ -512,7 +508,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isCloud: false,
                 cloudProjectId: "cp-shared"
@@ -526,7 +521,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isCloud: false
             ),
@@ -539,7 +533,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isCloud: false
             ),
@@ -552,7 +545,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 2,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isCloud: false
             )
@@ -586,7 +578,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 4,
                 updatedAt: Date().addingTimeInterval(Double(-idx * 60)),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isPinned: true,
                 isCloud: false,
@@ -775,7 +766,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                     status: .done,
                     stepCount: 2,
                     updatedAt: Date(),
-                    relativeTimeLabel: "1m",
                     statusSubtitle: "Done",
                     isPinned: true
                 )
@@ -839,7 +829,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .inProgress,
                 stepCount: 5,
                 updatedAt: Date(),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Running",
                 isCloud: false,
                 localProjectId: stableProjectId,
@@ -856,7 +845,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .done,
                 stepCount: 8,
                 updatedAt: Date().addingTimeInterval(-60),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Done",
                 isCloud: false,
                 localProjectId: stableProjectId,
@@ -924,7 +912,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
                 status: .inProgress,
                 stepCount: 4,
                 updatedAt: Date().addingTimeInterval(-10),
-                relativeTimeLabel: "1m",
                 statusSubtitle: "Running",
                 isCloud: false,
                 localProjectId: stableProjectId,
@@ -943,7 +930,6 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
             status: .inProgress,
             stepCount: 5,
             updatedAt: Date(),
-            relativeTimeLabel: "now",
             statusSubtitle: "Running",
             isCloud: false,
             localProjectId: stableProjectId,

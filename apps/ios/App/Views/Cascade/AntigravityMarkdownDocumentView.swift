@@ -30,6 +30,7 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.openURL) private var systemOpenURL
+    @Environment(PageNow.self) private var pageNow: PageNow?
 
     @State private var plan: MarkdownBlockRenderPlan?
     @State private var planSourceKey: String?
@@ -212,8 +213,9 @@ public struct AntigravityMarkdownDocumentView<Header: View, Footer: View>: View 
             colorScheme: colorScheme,
             dynamicTypeSize: dynamicTypeSize,
             duoLayout: duoLayout,
-            headerBuilder: { AnyView(header()) },
-            footerBuilder: { AnyView(footer()) },
+            // A cell doesn't get the clock of the page around it.
+            headerBuilder: { AnyView(header().environment(pageNow)) },
+            footerBuilder: { AnyView(footer().environment(pageNow)) },
             onInspectArtifact: { uri in inspectedArtifactURI = InspectedArtifact(uri: uri) },
             onOpenImagePreview: { presentation in fullScreenModal = .image(presentation) },
             onOpenMermaidFullScreen: { presentation in fullScreenModal = .mermaid(presentation) },

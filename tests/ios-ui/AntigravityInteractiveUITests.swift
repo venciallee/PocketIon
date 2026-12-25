@@ -219,6 +219,15 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return recordedFeedbackEvents
     }
 
+    /// When this conversation changed, and that it was read since. nil: the computer doesn't say when.
+    func setTime(_ date: Date?, cascadeId: String) {
+        let format = ISO8601DateFormatter()
+        lock.lock()
+        summariesMap[cascadeId]?["lastModifiedTime"] = date.map(format.string)
+        summariesMap[cascadeId]?["annotations"] = ["lastUserViewTime": format.string(from: Date())]
+        lock.unlock()
+    }
+
     /// The computer still answers everything else, as one does whose long list never gets through.
     func setConversationListFailing(_ isFailing: Bool) {
         lock.lock()
@@ -288,6 +297,37 @@ final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
             ]
         }
+    }
+
+    /// A turn that began at `start` and still works, after an answered one from `earlier`.
+    func seedRunningTurn(startedAt start: Date, afterTurnAt earlier: Date) {
+        let cid = "cid-timed-turn"
+        let format = ISO8601DateFormatter()
+        func step(_ index: Int, _ type: String, _ status: String, at date: Date, _ content: [String: Any]) -> [String: Any] {
+            [
+                "stepIndex": index,
+                "type": "CORTEX_STEP_TYPE_\(type)",
+                "status": "CORTEX_STEP_STATUS_\(status)",
+                "metadata": ["createdAt": format.string(from: date)]
+            ].merging(content) { $1 }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        trajectoriesByCascadeId[cid] = [
+            step(0, "USER_INPUT", "DONE", at: earlier, ["userInput": ["items": [["text": "Where is the retry limit?"]]]]),
+            step(1, "PLANNER_RESPONSE", "DONE", at: earlier, ["plannerResponse": ["response": "In internal/retry."]]),
+            step(2, "USER_INPUT", "DONE", at: start, ["userInput": ["items": [["text": "Raise it to five"]]]]),
+            step(3, "VIEW_FILE", "IN_PROGRESS", at: start, [
+                "viewFile": ["absolutePathUri": "file:///Users/dev/sample_app_ai/internal/retry.go", "startLine": 1, "endLine": 40]
+            ])
+        ]
+        summariesMap[cid] = [
+            "summary": "Raise the retry limit",
+            "stepCount": 4,
+            "status": "CASCADE_RUN_STATUS_RUNNING",
+            "lastModifiedTime": format.string(from: Date()),
+            "workspaces": [["workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai", "gitBranch": "main"]]
+        ]
     }
 
     private var streamedTailByCascadeId: [String: Int] = [:]
@@ -2308,6 +2348,63 @@ final class AntigravityInteractiveUITests: XCTestCase {
             // The pill can show the same name for both choices. A tap that arrives closes the menu.
             XCTAssertTrue(waitForNonExistence(row, timeout: 4), "Round \(round): the tap on All Hosts was dropped")
         }
+    }
+
+    /// Domain: Times — a row shows the time the computer gave and says it in full. Without one there is no text in its
+    /// place: neither 1970 nor "now".
+    func testConversationRowShowsATimeOnlyWhenItIsKnown() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setTime(Date(timeIntervalSinceNow: -3 * 86_400), cascadeId: "cid-sample-tracking")
+        server.setTime(nil, cascadeId: "cid-standalone-noproj")
+
+        let app = launchLiveApp(serverPort: server.port)
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 8), "Home must show the sidebar button")
+        sidebarButton.tap()
+
+        let timedRow = app.buttons["drawer-conv-cid-sample-tracking"].firstMatch
+        let untimedRow = app.buttons["drawer-conv-cid-standalone-noproj"].firstMatch
+        XCTAssertTrue(timedRow.waitForExistence(timeout: 8), "The sidebar must list the conversation with a time")
+        XCTAssertTrue(untimedRow.waitForExistence(timeout: 4), "The sidebar must list the conversation without a time")
+
+        let time = app.descendants(matching: .any)["row-time-cid-sample-tracking"].firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 4), "A known time must be in the row")
+        XCTAssertEqual(time.label, "3 days ago", "VoiceOver says the time in full")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["row-time-cid-standalone-noproj"].exists,
+            "A row without a time must not have a time"
+        )
+        for invented in ["1970", "January 1", "now"] {
+            XCTAssertFalse(untimedRow.label.contains(invented), "Invented time in '\(untimedRow.label)'")
+        }
+    }
+
+    /// Domain: Times — an answer says how long ago it was. While a turn runs, its row on Home counts from the start of
+    /// the turn, and VoiceOver hears how long that is instead of a clock that changes under the finger.
+    func testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.seedRunningTurn(
+            startedAt: Date(timeIntervalSinceNow: -3_849), afterTurnAt: Date(timeIntervalSinceNow: -3 * 86_400)
+        )
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.buttons["home-running-cid-timed-turn"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45), "The running conversation must be on Home")
+        XCTAssertTrue(waitUntilResting(row))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["chat-nav-title"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForTextContaining("In internal/retry.", in: app, timeout: 15))
+        XCTAssertTrue(app.staticTexts["3 days ago"].firstMatch.waitForExistence(timeout: 6), "The answer must say its age")
+        attachScreenshot(named: "Answer_Age")
+
+        app.buttons["btn-back-sessions"].firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let clock = app.descendants(matching: .any)["row-time-cid-timed-turn"].firstMatch
+        XCTAssertTrue(clock.waitForExistence(timeout: 8), "A running row must show how long its turn has run")
+        XCTAssertTrue(clock.label.hasPrefix("1 hour"), "VoiceOver says '\(clock.label)'")
+        attachScreenshot(named: "Running_Row_Clock")
     }
 
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
@@ -5492,6 +5589,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             unreadSheet.waitForExistence(timeout: 5),
             "Tapping home-unread-overflow must open home-unread-sheet"
         )
+        let sheetTime = unreadSheet.descendants(matching: .any)["row-time-cid-extra-unread-4"].firstMatch
+        XCTAssertTrue(sheetTime.waitForExistence(timeout: 5), "A row in the sheet must show its time, as on Home")
+        XCTAssertFalse(sheetTime.label.isEmpty)
+        attachScreenshot(named: "Unread_Sheet_Times")
         XCTAssertFalse(
             unreadSheet.buttons["Mark all read"].exists,
             "Unread overflow sheet must not duplicate Home's Mark all read action"

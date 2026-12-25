@@ -33,6 +33,8 @@ ALL_XCUITESTS: list[str] = [
     "testSidebarProjectCollapseAndConversationNavigationBack",
     "testChatMoreMenuTapsSurviveLiveUpdates",
     "testHomeMenuTapsSurviveLiveUpdates",
+    "testConversationRowShowsATimeOnlyWhenItIsKnown",
+    "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testApprovalSettlesByItselfAfterShortHostDrop",
@@ -90,6 +92,16 @@ ALL_XCUITESTS: list[str] = [
     "testSidebarDrawsTheMarkInItsColours",
     "testHomeDrawsTheMarkInItsColours",
     "testAboutShowsTheMarkInItsColours",
+    # PocketIonSheetUITests.swift, an extension of the same class
+    "testSheetsHaveTheSameMarginsAndHeights",
+    "testSheetMarginIsOneNumber",
+    "testSheetGoesFullForItsFieldAndForWhatOpensInside",
+    "testFormKeepsWhatWasTypedUntilCancel",
+    "testFormKeepsWhatWasTypedBelowAnotherPage",
+    "testListKeepsItsHeightWhenItsRowsCome",
+    "testRowThatCannotBePickedDoesNotTakeTheTap",
+    "testSmallControlsInArtifactsAreBigEnoughToTouch",
+    "testArtifactsSayWhyTheyDidNotLoad",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -718,6 +730,8 @@ def classify_file(path: str) -> dict[str, Any]:
             "testTopHostSwitcherMenuHorizontalStability",
             "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
             "testMissingConversationListIsShownUntilItArrives",
+            "testConversationRowShowsATimeOnlyWhenItIsKnown",
+            "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
         ]
         res["simulator_screens"] = ["UE01_AGENTS_HOME"]
         res["esdd_stages"] = [1, 3, 4]
@@ -807,6 +821,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testDemoChatOpensWithApprovalButtonsUncovered",
             "testApprovalSettlesByItselfAfterShortHostDrop",
             "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps",
+            "testAnswerSaysItsAgeAndRunningRowCountsFromTheStartOfItsTurn",
             "testLongTextMessageCardOpenCopyAndPreserveScroll",
             "testLongPasteBecomesComposerCardEditRemoveAndSend",
             "testCodeInSentencesStaysInsideTheMargins",
@@ -1094,6 +1109,7 @@ UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
     "tests/ios-ui/AntigravityDesignSizeUITests.swift",
     "tests/ios-ui/AntigravityBrandUITests.swift",
+    "tests/ios-ui/PocketIonSheetUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"

@@ -68,7 +68,7 @@ extension AntigravitySessionStore {
             workspaceUri: project == "ledger-svc" ? "file:///Users/dev/code/ledger-svc" : "",
             status: status,
             stepCount: 4,
-            updatedAt: verificationNow.addingTimeInterval(-age),
+            updatedAt: madeUpNow.addingTimeInterval(-age),
             isPinned: isPinned,
             isUnread: isUnread,
             originInstanceUuid: "macbook-pro-local",

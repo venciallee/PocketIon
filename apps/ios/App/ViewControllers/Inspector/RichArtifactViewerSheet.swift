@@ -608,6 +608,7 @@ public struct RichArtifactViewerSheet: View {
         ) {
             viewerContent
         }
+        .pageNow()
         .task(id: artifactPath) {
             guard let art = artifact else { return }
             let needsRemote = art.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -685,7 +686,6 @@ public struct RichArtifactViewerSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                let meta = metadataLine(for: art)
                 AntigravityMarkdownDocumentView(
                     markdown: effectiveContent,
                     variant: .assistant,
@@ -693,31 +693,15 @@ public struct RichArtifactViewerSheet: View {
                     horizontalPadding: PocketIonSpacing.s20,
                     topInset: 68,
                     bottomInset: 100,
-                    headerFooterFingerprint: meta.hashValue
+                    headerFooterFingerprint: art.version.hashValue ^ art.updatedAt.hashValue
                 ) {
-                    Text(meta)
+                    TimedText(["v\(max(1, art.version))"], art.updatedAt, lang)
                         .pocketIonFont(.caption1, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .padding(.bottom, PocketIonSpacing.s8)
                 }
             }
         }
-    }
-
-    private func metadataLine(for art: ArtifactSnapshot) -> String {
-        let rel = Self.relativeTimeString(from: art.updatedAt, lang: lang)
-        return "v\(max(1, art.version)) · \(rel)"
-    }
-
-    private static func relativeTimeString(from date: Date, lang: AppLanguage) -> String {
-        let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 { return lang.t("just now", "刚刚") }
-        let minutes = seconds / 60
-        if minutes < 60 { return lang.t("\(minutes) min ago", "\(minutes) 分钟前") }
-        let hours = minutes / 60
-        if hours < 24 { return lang.t("\(hours) hr ago", "\(hours) 小时前") }
-        let days = hours / 24
-        return lang.t("\(days)d ago", "\(days) 天前")
     }
 
     // MARK: - PDF Viewer (`PDFKit`)

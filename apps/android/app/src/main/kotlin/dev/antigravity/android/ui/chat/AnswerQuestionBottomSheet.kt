@@ -212,7 +212,6 @@ internal fun AnswerQuestionBottomSheet(
 ) {
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
-        scrimTestTag = "question-sheet-scrim",
         containerColor = dockedQuestionSurfaceColor(),
     ) {
         Box(

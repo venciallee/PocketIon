@@ -59,6 +59,21 @@ final class DiffHunkGapAndLoadFailureTests: XCTestCase {
         XCTAssertFalse(timeout.detail.isEmpty)
     }
 
+    func testEveryFailureOfTheChangedFilesHasItsSentenceInASheet() {
+        func listFailure(_ error: any Error, _ channel: RemoteConnectionChannel = .directHost) -> SheetListFailure? {
+            DiffLoadFailure.from(error, unsupportedMessage: "", channel: channel).listFailure
+        }
+        let expired = AntigravityRPCError.unauthorized("expired")
+        XCTAssertEqual(listFailure(expired)?.kind, .signIn)
+        XCTAssertEqual(listFailure(expired)?.isHostRefusal, true)
+        XCTAssertEqual(listFailure(expired, .cloudRelay)?.isHostRefusal, false)
+        XCTAssertEqual(listFailure(AntigravityRPCError.httpError(statusCode: 504, body: ""))?.kind, .noAnswer)
+        XCTAssertEqual(listFailure(URLError(.timedOut))?.kind, .noAnswer)
+        XCTAssertEqual(listFailure(AntigravityRPCError.httpError(statusCode: 500, body: ""))?.kind, .other)
+        XCTAssertNil(listFailure(AntigravityRPCError.httpError(statusCode: 501, body: "not implemented")), "It has none")
+        XCTAssertNil(listFailure(CancellationError()))
+    }
+
     func testBuildDiffLinesFromContentsProducesHunksAndCounts() {
         let original = (1...12).map { "line \($0)" }.joined(separator: "\n")
         let modified = (1...12).map { i -> String in

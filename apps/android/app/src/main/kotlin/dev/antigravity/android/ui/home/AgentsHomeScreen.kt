@@ -58,7 +58,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -139,6 +138,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -180,6 +180,7 @@ import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
@@ -220,8 +221,15 @@ import dev.antigravity.shared.model.HomeSectionRowBudget
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
+import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.PageSeconds
+import dev.antigravity.android.ui.time.RowTime
+import dev.antigravity.android.ui.time.RunningClock
+import dev.antigravity.android.ui.time.rememberPageSeconds
+import dev.antigravity.android.ui.time.rowTimeTag
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
+import dev.antigravity.shared.domain.HomeRunningRowState
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
@@ -238,7 +246,6 @@ import dev.antigravity.shared.model.SidebarTaskStatusCounts
 import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.AppLanguage
-import dev.antigravity.shared.model.AppLocalizationFormatter
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationSearchMatcher
 import dev.antigravity.shared.model.ConversationSortField
@@ -1109,7 +1116,7 @@ fun AgentsHomeScreen(
     val rowMenu = rememberConversationRowMenuState()
 
     val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
-        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+        val now = LocalPageNow.current
         val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
         val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
         val action = when {
@@ -1128,12 +1135,11 @@ fun AgentsHomeScreen(
             .connectionLostText(lang, connectionState, hostSyncHealthMap[summary.originInstanceUuid])
         val isCheckPending = summary.cascadeId in pendingChecks
         val checkProgress = approvalCheckProgress[summary.cascadeId]
-        val subtitleText = when {
+        val failedText = failureReason?.let { tr("Failed · $it", "失败 · $it") }
+        val subtitle = when {
             connectionLostText != null -> connectionLostText
             isCheckPending -> checkProgress.text(lang)
-            failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-            relTime.isNotBlank() -> "$waitingReason · $relTime"
-            else -> waitingReason
+            else -> failedText
         }
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
@@ -1141,7 +1147,8 @@ fun AgentsHomeScreen(
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = subtitleText,
+            subtitle = subtitle ?: now.after(waitingReason, summary.updatedAtEpochMs, lang),
+            spokenSubtitle = if (subtitle == null) now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang) else null,
             isWaiting = true,
             waitingIcon = waitingIconForSummary(summary),
             motion = homeMotion,
@@ -1180,6 +1187,7 @@ fun AgentsHomeScreen(
         )
     }
 
+    val homeSeconds = rememberPageSeconds()
     fun runningRowState(summary: CascadeSummary) =
         connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode).homeRunningRowState()
 
@@ -1199,15 +1207,21 @@ fun AgentsHomeScreen(
             summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
         }
         val rowState = runningRowState(summary)
-        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+        // Only a row whose computer is late says when it last heard from it.
+        val now = if (rowState == HomeRunningRowState.LIVE) null else LocalPageNow.current
+        fun lateSubtitle(style: UeTime.Style): String? =
+            rowState.subtitle(now?.ago(summary.updatedAtEpochMs, lang, style).orEmpty(), lang)
+        val saysWhen = rowState != HomeRunningRowState.OFFLINE && now?.isKnown(summary.updatedAtEpochMs) == true
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
             menu = rowMenu,
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = rowState.subtitle(relTime, lang) ?: runningSubtitle(runtimePrefix, summary, activity.first),
-            startedAt = activity.second?.takeIf { rowState.showsElapsedTime },
+            subtitle = lateSubtitle(UeTime.Style.LINE) ?: runningSubtitle(runtimePrefix, summary, activity.first),
+            spokenSubtitle = if (saysWhen) lateSubtitle(UeTime.Style.VOICE) else null,
+            seconds = homeSeconds,
+            startedAt = activity.second?.takeIf { rowState.showsElapsedTime && it > 1_000_000_000_000L },
             isRingAnimated = rowState.isAnimated,
             isWaiting = false,
             waitingIcon = HomeRowGlyphs.Command,
@@ -1237,7 +1251,6 @@ fun AgentsHomeScreen(
         } else {
             bodyText
         }
-        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
         HomeUnreadSegmentedRow(
             coordinator = coordinator,
             menu = rowMenu,
@@ -1246,7 +1259,6 @@ fun AgentsHomeScreen(
             title = coordinator.displayTitleForSummary(summary),
             subtitle = unreadSubtitle,
             isError = isError,
-            trailingTime = relTime.takeIf { it.isNotBlank() },
             segmentPosition = pos,
             dotModifier = dotModifier,
             onClick = {
@@ -3344,6 +3356,7 @@ fun AgentsHomeScreen(
                     null
                 },
                 onDismiss = { openList = null },
+                questions = { ConversationRowMenuDialogs(coordinator, rowMenu) },
             ) { summary, position, index ->
                 when (section) {
                     HomeList.WAITING -> renderWaiting(summary, position, index, true)
@@ -3352,7 +3365,7 @@ fun AgentsHomeScreen(
                 }
             }
         }
-        ConversationRowMenuDialogs(coordinator, rowMenu)
+        if (openList == null) ConversationRowMenuDialogs(coordinator, rowMenu)
 
         activeHomePastedTextChip?.let { chip ->
             val decoded = chip.decodedPastedText().orEmpty()
@@ -3464,14 +3477,6 @@ fun AgentsHomeScreen(
                 activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
                 else -> "LAN"
             }
-            val relTime = lastErrTs?.let { ts ->
-                val sec = ((dev.antigravity.shared.protocol.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
-                when {
-                    sec < 60L -> "${sec}s ago"
-                    sec < 3600L -> "${sec / 60L}m ago"
-                    else -> "${sec / 3600L}h ago"
-                }
-            }
             val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
             dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
                 environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
@@ -3482,8 +3487,8 @@ fun AgentsHomeScreen(
                     desktopVersion = activeHost?.version,
                     connectionLabel = connLabel,
                     lastErrorCode = lastErrCode,
-                    lastErrorRelativeTime = relTime,
                 ),
+                lastErrorAtMs = lastErrTs,
                 initialTitle = feedbackInitialTitle,
                 onCompleted = { outcome ->
                     updateHomeDraft("")
@@ -3624,6 +3629,9 @@ private fun HomeNeedsYouSegmentedRow(
     motion: HomeMotion,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    /** Only for a subtitle with a time in it. */
+    spokenSubtitle: String? = null,
+    seconds: PageSeconds? = null,
     startedAt: Long? = null,
     isRingAnimated: Boolean = true,
     isOffline: Boolean = false,
@@ -3692,6 +3700,7 @@ private fun HomeNeedsYouSegmentedRow(
                 ) { isThrough ->
                     HomeRowSubtitle(
                         text = if (isThrough) HomeListActionLabel.through(LocalAppLanguage.current) else subtitle,
+                        spoken = spokenSubtitle.takeUnless { isThrough },
                         color = when {
                             isThrough -> colors.slotEmeraldText
                             isOffline -> colors.inkSecondary
@@ -3701,23 +3710,12 @@ private fun HomeNeedsYouSegmentedRow(
                     )
                 }
             } else {
-                HomeRowSubtitle(text = subtitle, color = colors.inkSecondary)
+                HomeRowSubtitle(text = subtitle, color = colors.inkSecondary, spoken = spokenSubtitle)
             }
         }
 
-        if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
-            val minutes by produceState((currentTimeMillis() - startedAt) / 60_000, startedAt) {
-                while (true) {
-                    val elapsed = (currentTimeMillis() - startedAt).coerceAtLeast(0L)
-                    value = elapsed / 60_000
-                    delay(60_000 - elapsed % 60_000)
-                }
-            }
-            Text(
-                if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
-                style = style.typography.bodySmall,
-                color = colors.inkMuted,
-            )
+        if (seconds != null) {
+            RunningClock(startedAtMs = startedAt, seconds = seconds, modifier = Modifier.testTag(rowTimeTag(summary.cascadeId)))
         }
         when {
             // The place of the chevron stays: the words beside it do not move.
@@ -3760,10 +3758,15 @@ private fun HomeNeedsYouSegmentedRow(
 }
 
 @Composable
-private fun HomeRowSubtitle(text: String, color: Color) {
+private fun HomeRowSubtitle(text: String, color: Color, spoken: String? = null) {
+    val textStyle = LocalPocketIonStyle.current.typography.rowSubtitle
+    if (spoken != null) {
+        TimedLine(text = text, spoken = spoken, style = textStyle, color = color)
+        return
+    }
     Text(
         text = text,
-        style = LocalPocketIonStyle.current.typography.rowSubtitle,
+        style = textStyle,
         color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -3779,7 +3782,6 @@ private fun HomeUnreadSegmentedRow(
     title: String,
     subtitle: String,
     isError: Boolean,
-    trailingTime: String?,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
     dotModifier: Modifier = Modifier,
@@ -3824,13 +3826,7 @@ private fun HomeUnreadSegmentedRow(
             )
         }
 
-        if (trailingTime != null) {
-            Text(
-                text = trailingTime,
-                style = style.typography.bodySmall,
-                color = colors.inkMuted,
-            )
-        }
+        RowTime(cascadeId = summary.cascadeId, thenMs = summary.updatedAtEpochMs)
         HomeRowChevron()
     }
 }
@@ -3888,6 +3884,8 @@ private fun HomeSectionSheet(
     count: Int,
     action: (@Composable () -> Unit)?,
     onDismiss: () -> Unit,
+    /** What a row's menu asks. Over the sheet, so composed in it. */
+    questions: @Composable () -> Unit,
     row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -3915,16 +3913,11 @@ private fun HomeSectionSheet(
         HomeList.UNREAD -> "home-unread-sheet"
         HomeList.RUNNING -> "home-running-sheet"
     }
-    val scrimTag = when (section) {
-        HomeList.WAITING -> "home-pending-approvals-scrim"
-        HomeList.UNREAD -> "home-unread-scrim"
-        HomeList.RUNNING -> "home-running-scrim"
-    }
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         sheetModifier = Modifier.testTag(sheetTag),
-        scrimTestTag = scrimTag,
     ) {
+        questions()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4119,16 +4112,13 @@ private fun GlobalSearchModalSheet(
         modifier = modifier,
         containerColor = colors.canvasObsidian,
         sheetModifier = Modifier
-            .fillMaxHeight(GLOBAL_SEARCH_MAX_HEIGHT_FRACTION)
-            .wrapContentHeight(Alignment.Bottom)
-            .animateContentSize(
-                AntigravityMotion.Springs.defaultSpatial(
-                    reducedMotion = style.reducedMotion || coordinator.isVerificationMode,
-                ),
+            // Not higher than this share, and as high while someone searches.
+            .then(
+                (LocalConfiguration.current.screenHeightDp.dp * GLOBAL_SEARCH_MAX_HEIGHT_FRACTION).let { most ->
+                    if (isExpanded) Modifier.height(most) else Modifier.heightIn(max = most)
+                },
             )
             .testTag("global-search-sheet"),
-        scrimTestTag = "global-search-scrim",
-        shadowElevation = 0.dp,
     ) {
         AntigravityMaterialSearchBarPill(
             query = query,
@@ -4227,7 +4217,7 @@ private fun GlobalSearchModalSheet(
                             cascadeId = item.cascadeId,
                             title = coordinator.displayTitleForSummary(item),
                             project = displayProject,
-                            relativeTime = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
+                            updatedAtMs = item.updatedAtEpochMs,
                             activity = ConversationRowActivity.of(
                                 summary = item,
                                 hasFailedSend = item.cascadeId in failedCascadeIds,
@@ -5003,7 +4993,6 @@ fun AgentsSidebarDrawerContent(
             rows = drawerListEntries,
             reducedMotion = style.reducedMotion,
         ).takeUnless { coordinator.isVerificationMode }
-        val nowMs = rememberDrawerNow(coordinator.isVerificationMode)
         val sectionHeaderHeightsPx = remember { mutableStateMapOf<DrawerStickySectionKind, Int>() }
         val projectHeaderHeightsPx = remember { mutableStateMapOf<String, Int>() }
 
@@ -5123,7 +5112,6 @@ fun AgentsSidebarDrawerContent(
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Section,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
-                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
@@ -5243,7 +5231,6 @@ fun AgentsSidebarDrawerContent(
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Project,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
-                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
@@ -5264,7 +5251,6 @@ fun AgentsSidebarDrawerContent(
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Section,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
-                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
@@ -5303,7 +5289,6 @@ fun AgentsSidebarDrawerContent(
                                 modifier = rowMotion,
                                 nameStart = DrawerNameStart.Section,
                                 isNotLive = entry.summary.cascadeId in notLiveIds,
-                                nowMs = nowMs,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
@@ -6420,7 +6405,6 @@ private fun DrawerConversationRow(
     animated: Boolean = true,
     nameStart: Dp,
     isNotLive: Boolean,
-    nowMs: Long,
     modifier: Modifier = Modifier,
     isMenuExpanded: Boolean = false,
     onClick: () -> Unit,
@@ -6481,7 +6465,7 @@ private fun DrawerConversationRow(
                     maxLines = drawerNameMaxLines(),
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (showsTime && isTextLarge) DrawerRowTime(summary, nowMs, isNotLive)
+                if (showsTime && isTextLarge) DrawerRowTime(summary, isNotLive)
             }
             if (!showsTime) {
                 DrawerConversationMark(
@@ -6492,7 +6476,7 @@ private fun DrawerConversationRow(
                     animated = animated,
                 )
             } else if (!isTextLarge) {
-                DrawerRowTime(summary, nowMs, isNotLive)
+                DrawerRowTime(summary, isNotLive)
             }
         }
         menuContent()
@@ -6510,7 +6494,6 @@ private fun DrawerConversationMark(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val lang = LocalAppLanguage.current
     when {
         hasFailedSend -> {
             DrawerFailedSendDot(
@@ -6557,7 +6540,7 @@ private fun DrawerConversationMark(
             PocketIonBrandRingSpinner(
                 size = style.metrics.progressRingInlineSize,
                 animated = animated,
-                modifier = Modifier.saysState(UeConversationState.RUNNING, lang),
+                modifier = Modifier.saysState(UeConversationState.RUNNING, LocalAppLanguage.current),
             )
         }
 
@@ -6581,22 +6564,13 @@ private fun Modifier.saysState(state: UeConversationState, language: AppLanguage
     semantics { contentDescription = state.voice(language).orEmpty() }
 
 @Composable
-private fun DrawerRowTime(summary: CascadeSummary, nowMs: Long, isNotLive: Boolean) {
-    val style = LocalPocketIonStyle.current
-    val lang = LocalAppLanguage.current
+private fun DrawerRowTime(summary: CascadeSummary, isNotLive: Boolean) {
     // Of a lost computer's conversation only this is known: when it was last heard of.
     val state = if (isNotLive) UeConversationState.NOT_CONNECTED else UeConversationState.READ
-    val label = drawerTimeLabel(summary.updatedAtEpochMs, nowMs, lang) ?: return
-    val voice = listOfNotNull(
-        state.voice(lang),
-        drawerTimeLabel(summary.updatedAtEpochMs, nowMs, lang, UeTime.Style.VOICE),
-    ).joinToString(lang.t(", ", "，"))
-    Text(
-        text = label,
-        style = style.typography.bodyMedium,
-        color = style.colors.inkSecondary,
-        maxLines = 1,
-        modifier = Modifier.semantics { contentDescription = voice },
+    RowTime(
+        cascadeId = summary.cascadeId,
+        thenMs = summary.updatedAtEpochMs,
+        state = state.voice(LocalAppLanguage.current),
     )
 }
 

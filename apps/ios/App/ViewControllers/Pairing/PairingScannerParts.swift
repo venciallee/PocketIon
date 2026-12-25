@@ -189,7 +189,7 @@ struct PairingPhotosRowLabel: View {
         PocketIonListRow(
             leading: .badge(systemName: "photo", slot: .neutral),
             title: title,
-            titleLineLimit: RemoteControlQRScannerSheet.linesOfLargeText,
+            titleLines: RemoteControlQRScannerSheet.linesOfLargeText,
             showsChevron: true
         )
     }
