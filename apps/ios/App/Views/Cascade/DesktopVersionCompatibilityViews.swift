@@ -93,10 +93,10 @@ struct DesktopCompatBannerView: View {
         .padding(.vertical, 11)
         .background(AntigravityTheme.surfaceCard)
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                 .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("banner-desktop-version-compat")

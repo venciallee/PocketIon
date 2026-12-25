@@ -55,17 +55,17 @@ public enum PocketIonPalette {
 
     // MARK: Borders, Hairlines & Dividers (Board 002, Board 005 & v2-ds-standard)
     public static let hairlineDark = RGB(white: 1.0, alpha: 0.09)
-    public static let hairlineLight = RGB(0x0C0D10, alpha: 0.10)
+    public static let hairlineLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.10)
 
     /// The stronger line in a reply (a table's head, a quote's bar).
     public static let hairlineStrongDark = RGB(white: 1.0, alpha: 0.14)
-    public static let hairlineStrongLight = RGB(0x0C0D10, alpha: 0.16)
+    public static let hairlineStrongLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.16)
 
     public static let tableDividerDark = RGB(white: 1.0, alpha: 0.07)
-    public static let tableDividerLight = RGB(0x0C0D10, alpha: 0.08)
+    public static let tableDividerLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.08)
 
     public static let glassBorderDark = RGB(white: 1.0, alpha: 0.13)
-    public static let glassBorderLight = RGB(0x0C0D10, alpha: 0.11)
+    public static let glassBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.11)
 
     // MARK: Glass Controls & iOS 26 Liquid Glass Buttons (Board 002 & v2-ds-standard)
     public static let glassFillTopDark = RGB(white: 1.0, alpha: 0.10)
@@ -78,33 +78,33 @@ public enum PocketIonPalette {
     public static let glassProminentBottomDark = RGB(0xECEDF0)
     public static let glassProminentBorderDark = RGB(white: 1.0, alpha: 0.60)
     public static let glassProminentTopLight = RGB(0x16181D)
-    public static let glassProminentBottomLight = RGB(0x0C0D10)
-    public static let glassProminentBorderLight = RGB(0x0C0D10, alpha: 0.20)
+    public static let glassProminentBottomLight = RGB(PocketIonSpec.Palette.inkLight)
+    public static let glassProminentBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.20)
 
     /// `.glass` secondary/destructive capsule button surface (`white 12%` fill, `white 16%` border, `white 22%` specular).
     public static let glassButtonFillDark = RGB(white: 1.0, alpha: 0.12)
     public static let glassButtonBorderDark = RGB(white: 1.0, alpha: 0.16)
     public static let glassButtonSpecularDark = RGB(white: 1.0, alpha: 0.22)
-    public static let glassButtonFillLight = RGB(0x0C0D10, alpha: 0.06)
-    public static let glassButtonBorderLight = RGB(0x0C0D10, alpha: 0.11)
+    public static let glassButtonFillLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.06)
+    public static let glassButtonBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.11)
     public static let glassButtonSpecularLight = RGB(white: 1.0, alpha: 0.90)
 
     public static let glassSpecularTopDark = RGB(white: 1.0, alpha: 0.20)
     public static let glassSpecularTopLight = RGB(white: 1.0, alpha: 0.95)
 
     public static let glassShadowDark = RGB(white: 0.0, alpha: 0.22)
-    public static let glassShadowLight = RGB(0x0C0D10, alpha: 0.07)
+    public static let glassShadowLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.07)
 
     // MARK: Glass-on-Glass Attachment Chip (Board 002 & v2-ds-standard)
     public static let chipFillDark = RGB(white: 1.0, alpha: 0.10)
-    public static let chipFillLight = RGB(0x0C0D10, alpha: 0.06)
+    public static let chipFillLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.06)
     public static let chipBorderDark = RGB(white: 1.0, alpha: 0.14)
-    public static let chipBorderLight = RGB(0x0C0D10, alpha: 0.10)
+    public static let chipBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.10)
 
     // MARK: Reply Content (v2 chat rendering)
     /// Grey chip behind code in a sentence.
     public static let inlineChipDark = RGB(white: 1.0, alpha: 0.11)
-    public static let inlineChipLight = RGB(0x0C0D10, alpha: 0.06)
+    public static let inlineChipLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.06)
     /// Marker behind `<mark>`: the amber swatch at 28 %.
     public static let markDark = RGB(PocketIonSpec.Palette.amberDark, alpha: 0.28)
     public static let markLight = RGB(PocketIonSpec.Palette.amberLight, alpha: 0.28)

@@ -592,6 +592,11 @@ public enum AntigravityMotion {
         .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
     }
 
+    /// A fade with a length of its own; the one fade when Reduce Motion is on.
+    public static func fade(_ duration: Double, reduceMotion: Bool) -> Animation {
+        .easeOut(duration: reduceMotion ? PocketIonMotionSpec.reduceMotionCrossfadeDuration : duration)
+    }
+
     /// Dimmed scrim opacity transitions.
     public static func scrimFade(reduceMotion: Bool = false) -> Animation {
         sheetScrimFade(reduceMotion: reduceMotion)

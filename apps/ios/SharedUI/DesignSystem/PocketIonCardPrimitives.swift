@@ -859,7 +859,7 @@ public struct PocketIonCollapsedCodeFadePill: View {
 // MARK: - 6. Offline Banner & State Cards (Board 049 & Board 109)
 
 /// Floating Liquid Glass offline / reconnecting banner matching Board 049 (`049_iOS_主机离线`):
-/// `r=20pt`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
+/// `PocketIonRadii.card`, leading `PocketIonRingSpinner`, `14pt` semibold title + `12pt` secondary subtitle,
 /// and compact secondary `Retry` pill.
 public struct PocketIonOfflineBanner: View {
     public var title: String
@@ -883,7 +883,7 @@ public struct PocketIonOfflineBanner: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
         HStack(spacing: PocketIonSpacing.s10) {
             if isReconnecting {
                 AntigravityRunningArcIndicatorView(

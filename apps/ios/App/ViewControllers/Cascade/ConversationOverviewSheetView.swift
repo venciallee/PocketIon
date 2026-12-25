@@ -5,7 +5,7 @@ import AntigravityData
 /// - Floating iOS 26 Liquid Glass partial-detent sheet (`.presentationBackground` omitted on partial detents)
 /// - `22pt` Bold `Artifacts` header + `"<conversation> · N items"` subtitle + `38pt` glass `Done` pill
 /// - 4-segment filter pill bar (`All N`, `Docs N`, `Code N`, `Media N`)
-/// - Solid `r=20pt` grouped cards (`#131416` dark / `#FFFFFF` light) with `62pt` Board 005 inset dividers:
+/// - Solid grouped cards (`PocketIonRadii.card`, `#131416` dark / `#FFFFFF` light) with `62pt` Board 005 inset dividers:
 ///   - `Documents`: `34×28pt` 7-slot tinted glass capsule badges + Amber `Review` pill when `requestFeedback`
 ///   - `Code changes · N files`: 4pt proportional emerald/coral bar + MIT Material Icon Theme file capsules
 ///     + `test` badge + centered `Review all changes >` footer
@@ -264,7 +264,7 @@ public struct ConversationOverviewSheetView: View {
                 emptyArtifactsState
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.sectionGap) {
                         if !documentArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
                             documentsSection
                         }
@@ -557,7 +557,7 @@ public struct ConversationOverviewSheetView: View {
                         }
                         .padding(.leading, PocketIonSpacing.rowLeadingInset)
                         .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-                        .frame(minHeight: 52)
+                        .frame(minHeight: PocketIonSpacing.listRowHeightSingle)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

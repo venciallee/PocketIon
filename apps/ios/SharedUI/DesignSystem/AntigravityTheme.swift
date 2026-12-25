@@ -112,15 +112,15 @@ public enum AntigravityTheme {
     )
     public static let specularRimBottom = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.04),
-        light: RGB(0x0C0D10, alpha: 0.08)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.08)
     )
     public static let specularRimFocusTop = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.26),
-        light: RGB(0x0C0D10, alpha: 0.20)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.20)
     )
     public static let specularRimFocusBottom = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.06),
-        light: RGB(0x0C0D10, alpha: 0.14)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.14)
     )
     /// `.glassProminent` & `.glass` button surface tokens (`v2-ds-standard`).
     public static let glassProminentTop = dynamicColor(
@@ -155,7 +155,7 @@ public enum AntigravityTheme {
     public static let cardBorder = glassHairline
     public static let subtleDivider = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.08),
-        light: RGB(0x0C0D10, alpha: 0.08)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.08)
     )
     /// The stronger 1 pt line in a reply: under a table's head, at the edge of its still column, a quote's bar.
     public static let hairlineStrong = dynamicColor(
@@ -271,7 +271,7 @@ public enum AntigravityTheme {
     /// Subtle neutral highlight for selected rows inside grouped cards & sheets (Boards 094/095).
     public static let surfaceRowSelection = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.065),
-        light: RGB(0x0C0D10, alpha: 0.042)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.042)
     )
     public static let surfaceSheetSelectionWash = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.065),
@@ -279,11 +279,11 @@ public enum AntigravityTheme {
     )
     public static let surfaceSheetChip = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.07),
-        light: RGB(0x0C0D10, alpha: 0.055)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.055)
     )
     public static let surfaceSegmentedTrack = dynamicColor(
         dark: RGB(white: 0.0, alpha: 0.30),
-        light: RGB(0x0C0D10, alpha: 0.06)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.06)
     )
     public static let surfaceSegmentedSelection = dynamicColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.cardLight)
     public static let surfaceSheetFloatingCard = dynamicColor(
@@ -296,11 +296,11 @@ public enum AntigravityTheme {
     )
     public static let surfaceSheetMutedTile = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.045),
-        light: RGB(0x0C0D10, alpha: 0.04)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.04)
     )
     public static let surfaceEffortTrack = dynamicColor(
         dark: RGB(white: 0.0, alpha: 0.32),
-        light: RGB(0x0C0D10, alpha: 0.05)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.05)
     )
     public static let surfaceEffortSelection = dynamicColor(
         dark: RGB(PocketIonSpec.Palette.blueDark, alpha: 0.20),
@@ -338,7 +338,7 @@ public enum AntigravityTheme {
     /// Steps v4 vertical rail hairline (`rgba(255,255,255,0.14)` dark / `rgba(12,13,16,0.13)` light).
     public static let stepsRailLine = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.14),
-        light: RGB(0x0C0D10, alpha: 0.13)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.13)
     )
     /// Steps v4 completed dot fill (`muted` at 0.75 dark / 0.60 light).
     public static let stepsRailDoneDot = dynamicColor(
@@ -378,7 +378,7 @@ public enum AntigravityTheme {
     )
     public static let sheetHandle = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.24),
-        light: RGB(0x0C0D10, alpha: 0.18)
+        light: RGB(PocketIonSpec.Palette.inkLight, alpha: 0.18)
     )
     /// Modal sheet scrim overlay (`0.35` dark / `0.18` light per Motion 01).
     public static let sheetScrimOverlay = dynamicColor(
