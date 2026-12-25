@@ -141,7 +141,7 @@ final class LaunchPictureView: UIView {
             let still = still
             arc.path = path(still, 0)
             arc.lineWidth = still.line(0)
-            (ring.startPoint, ring.endPoint) = axis(still, 0)
+            (ring.startPoint, ring.endPoint) = still.axis(0, size: bounds.size)
         }
         if isTurning { turn() }
     }
@@ -159,12 +159,10 @@ final class LaunchPictureView: UIView {
         let scale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
         let color = (UIColor(named: "LaunchBackground") ?? .systemBackground).resolvedColor(with: phone)
         let stops = isDark ? AntigravityBrandMark.ringStopsDark : AntigravityBrandMark.ringStopsLight
-        let clear = LaunchPlan.holeClear(sameAppearance: phone.userInterfaceStyle == traitCollection.userInterfaceStyle)
         withoutAnimation {
             cover.backgroundColor = color.cgColor
             hole.type = .radial
             hole.startPoint = CGPoint(x: 0.5, y: 0.5)
-            hole.locations = [0, NSNumber(value: clear), 1]
             hole.colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0).cgColor, color.cgColor]
             words.contents = UIImage(named: "LaunchWordmark", in: nil, compatibleWith: phone)?.cgImage
             words.contentsGravity = .resizeAspect
@@ -230,7 +228,10 @@ final class LaunchPictureView: UIView {
         let go = flight.go
         let middle = middle
         let size = bounds.size
+        // The app's own appearance reaches the window only after the first picture.
+        let clear = LaunchPlan.holeClear(sameAppearance: phone.userInterfaceStyle == traitCollection.userInterfaceStyle)
         withoutAnimation {
+            hole.locations = [0, NSNumber(value: clear), 1]
             hole.isHidden = false
             for (n, layer) in ions.enumerated() {
                 let ion = flight.ions.indices.contains(n) ? flight.ions[n] : nil
@@ -274,8 +275,9 @@ final class LaunchPictureView: UIView {
     private func drawRing(_ ring: LaunchRing, _ move: Move) {
         move(arc, "path") { self.path(ring, $0) }
         move(arc, "lineWidth") { ring.line($0) }
-        move(self.ring, "startPoint") { self.axis(ring, $0).0 }
-        move(self.ring, "endPoint") { self.axis(ring, $0).1 }
+        let size = bounds.size
+        move(self.ring, "startPoint") { ring.axis($0, size: size).start }
+        move(self.ring, "endPoint") { ring.axis($0, size: size).end }
     }
 
     private func path(_ ring: LaunchRing, _ time: Double) -> CGPath {
@@ -288,20 +290,6 @@ final class LaunchPictureView: UIView {
             delta: LaunchPlan.ringSweep * .pi / 180
         )
         return path
-    }
-
-    /// Where the ring's gradient begins and ends, in parts of the screen: lower left to upper right, turned with the ring.
-    private func axis(_ ring: LaunchRing, _ time: Double) -> (CGPoint, CGPoint) {
-        let turn = LaunchPlan.turn(time, go: ring.go)
-        let radius = ring.radius(time)
-        func at(_ degrees: Double) -> CGPoint {
-            let angle = (turn + degrees) * .pi / 180
-            return CGPoint(
-                x: (middle.x + radius * cos(angle)) / bounds.width,
-                y: (middle.y + radius * sin(angle)) / bounds.height
-            )
-        }
-        return (at(135), at(-45))
     }
 
     /// Hands over movements with one value per frame, all in one piece. `from` and `to` are on the clock of the launch.

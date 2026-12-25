@@ -66,7 +66,7 @@ struct HomeGreetingStack<Lists: View>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .contentTransition(.opacity)
-                .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: counts)
+                .animation(isMotionOn ? HomeListMotion.change(reduceMotion: reduceMotion) : nil, value: counts)
                 .modifier(HomeGreetingFade(progress: progress, part: .counts))
                 .accessibilityHidden(!isCompact)
                 .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)

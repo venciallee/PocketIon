@@ -35,15 +35,22 @@ enum HomeListMotion {
         return dotDelay + dotStagger * Double(max(0, marks - 1)) + dotDuration + readHold
     }
 
-    /// Lists and rows only fade; their room is closed by `fold`. `isStill`: screenshots.
-    static func transition(reduceMotion: Bool, isStill: Bool) -> AnyTransition {
+    /// Lists and rows only fade; their room is closed by `fold`. `isStill`: screenshots. Before Home is settled they are
+    /// there at once: the launch opens it one frame after they came.
+    static func transition(reduceMotion: Bool, isStill: Bool, isSettled: Bool) -> AnyTransition {
         if isStill { return .identity }
+        let coming: Animation
+        let leaving: Animation
         if reduceMotion {
-            return .opacity.animation(.easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration))
+            coming = .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
+            leaving = coming
+        } else {
+            coming = .easeOut(duration: 0.2).delay(0.12)
+            leaving = .easeOut(duration: leaveDuration)
         }
         return .asymmetric(
-            insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
-            removal: .opacity.animation(.easeOut(duration: leaveDuration))
+            insertion: isSettled ? .opacity.animation(coming) : .identity,
+            removal: .opacity.animation(leaving)
         )
     }
 }

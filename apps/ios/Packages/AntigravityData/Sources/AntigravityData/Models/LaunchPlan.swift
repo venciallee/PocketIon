@@ -317,6 +317,22 @@ public struct LaunchRing: Equatable, Sendable {
         return at(there - way * pow(left, 1.6), radius(time))
     }
 
+    /// `startPoint` and `endPoint` of an axial gradient layer of `size` that colors the ring round its middle: from lower
+    /// left to upper right, turned with the ring. Such a layer stretches its colors with its sides, so on a screen the
+    /// two points alone would tilt them; the end is moved to where the stretch puts them right again.
+    public func axis(_ time: Double, size: CGSize) -> (start: CGPoint, end: CGPoint) {
+        let turn = LaunchPlan.turn(time, go: go)
+        let from = at(turn + 135, radius(time))
+        let to = at(turn - 45, radius(time))
+        let x = to.x - from.x
+        let y = to.y - from.y
+        let long = x * x + y * y
+        let wide = x * x * size.width * size.width + y * y * size.height * size.height
+        let start = CGPoint(x: 0.5 + from.x / size.width, y: 0.5 + from.y / size.height)
+        guard wide > 0 else { return (start, start) }
+        return (start, CGPoint(x: start.x + size.width * x * long / wide, y: start.y + size.height * y * long / wide))
+    }
+
     private func at(_ angle: Double, _ radius: Double) -> CGPoint {
         let a = angle * .pi / 180
         return CGPoint(x: radius * cos(a), y: radius * sin(a))

@@ -967,7 +967,11 @@ public struct AgentsHomeViewController: View {
     }
 
     private var homeListTransition: AnyTransition {
-        HomeListMotion.transition(reduceMotion: reduceMotion, isStill: store.isVerificationMode)
+        HomeListMotion.transition(
+            reduceMotion: reduceMotion,
+            isStill: store.isVerificationMode,
+            isSettled: presentation.isSettled
+        )
     }
 
     private var isHomeRingAnimated: Bool {

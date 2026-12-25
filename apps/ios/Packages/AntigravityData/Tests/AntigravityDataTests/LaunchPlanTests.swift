@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import Testing
 @testable import AntigravityData
 
@@ -247,6 +248,56 @@ struct LaunchPlanTests {
         #expect(isNear(21.63, self.ring(go: nil).waitingIon(0.65).y, 0.03))
         for (ms, scale) in [(100.0, 0.809), (200, 1.0788), (400, 0.9915)] {
             #expect(isNear(scale, LaunchPlan.markScale(.icon, sinceLanding: ms / 1_000), 0.001), "icon after \(ms)")
+        }
+    }
+
+    /// Only on iPhone: a gradient layer as tall as a screen tilts its colors. The ring must have the ones a square
+    /// layer gives it, like the picture the system shows before.
+    @Test(arguments: [0.0, 0.17, 0.5])
+    func theRingsColorsAreNotTiltedByTheScreen(time: Double) throws {
+        let ring = LaunchRing(startRadius: 30, startLine: 6, reach: 100, go: nil)
+        let angles = Array(stride(from: 0.0, to: 360, by: 30))
+        let onSquare = try grays(of: ring, time: time, size: CGSize(width: 174, height: 174), at: angles)
+        let onScreen = try grays(of: ring, time: time, size: CGSize(width: 80, height: 174), at: angles)
+        for (angle, (square, screen)) in zip(angles, zip(onSquare, onScreen)) {
+            #expect(abs(square - screen) < 0.03, "at \(angle) degrees")
+        }
+
+        // Lower left is the start, upper right the end, and across the middle it is the same.
+        let turn = LaunchPlan.turn(time, go: nil)
+        let ends = try grays(of: ring, time: time, size: CGSize(width: 80, height: 174), at: [135, 45, 225, -45].map { $0 + turn })
+        #expect(ends[0] < ends[1] - 0.3)
+        #expect(abs(ends[1] - ends[2]) < 0.05)
+        #expect(ends[2] < ends[3] - 0.3)
+    }
+
+    /// The ring's gradient from black to white, read on the ring.
+    private func grays(of ring: LaunchRing, time: Double, size: CGSize, at angles: [Double]) throws -> [Double] {
+        let layer = CAGradientLayer()
+        layer.frame = CGRect(origin: .zero, size: size)
+        layer.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 1, alpha: 1)]
+        (layer.startPoint, layer.endPoint) = ring.axis(time, size: size)
+
+        let width = Int(size.width)
+        let height = Int(size.height)
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(
+                data: bytes.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            layer.render(in: context)
+        }
+        return angles.map { angle in
+            let x = size.width / 2 + ring.radius(time) * cos(angle * .pi / 180)
+            let y = size.height / 2 + ring.radius(time) * sin(angle * .pi / 180)
+            // The context counts its rows from below, like the layer.
+            return Double(pixels[(height - 1 - Int(y)) * width + Int(x)]) / 255
         }
     }
 }
