@@ -3326,8 +3326,8 @@ fun CascadeChatScreen(
         )
         val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
         val hasVisibleTimelineContent = displayItems.isNotEmpty()
-        // Board 154 hysteresis: fast syncs (<300ms) remain silent when cached messages are already
-        // visible; once shown, the pill dwells for at least 500ms so it never flashes in and out.
+        // Board 154 hysteresis: syncs shorter than `SHOW_DELAY_MS` remain silent when cached messages are already
+        // visible; once shown, the pill dwells for `MIN_VISIBLE_MS` so it never flashes in and out.
         var hysteresisFloatingPillKind by remember(activeCascadeId) {
             mutableStateOf(
                 if (ChatFloatingPillHysteresisPolicy.shouldDelayShow(
@@ -3512,7 +3512,7 @@ fun CascadeChatScreen(
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                             .testTag("chat-pending-draft-card"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(style.radii.card),
                         color = colors.surfaceCard,
                         border = BorderStroke(
                             1.dp,
@@ -3629,7 +3629,7 @@ fun CascadeChatScreen(
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                             .testTag("chat-empty-failed-send-card"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(style.radii.card),
                         color = colors.surfaceErrorCardTint.compositeOver(colors.surfaceCard),
                         border = BorderStroke(1.dp, colors.borderErrorCard),
                     ) {

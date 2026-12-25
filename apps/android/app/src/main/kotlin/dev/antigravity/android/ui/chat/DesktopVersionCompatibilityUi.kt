@@ -130,7 +130,7 @@ fun DesktopCompatBanner(
         modifier = modifier
             .fillMaxWidth()
             .testTag("banner-desktop-version-compat"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(LocalPocketIonStyle.current.radii.card),
         color = colors.surfaceElevated,
         border = BorderStroke(1.dp, colors.cardBorder),
         shadowElevation = 4.dp,
@@ -298,7 +298,7 @@ fun DesktopCompatUpdateGuideSheet(
         sheetModifier = Modifier.testTag("sheet-desktop-version-compat"),
     ) {
         Surface(
-            shape = RoundedCornerShape(style.radii.lg16),
+            shape = RoundedCornerShape(style.radii.card),
             color = colors.surfaceElevated,
             border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
             modifier = Modifier.fillMaxWidth(),

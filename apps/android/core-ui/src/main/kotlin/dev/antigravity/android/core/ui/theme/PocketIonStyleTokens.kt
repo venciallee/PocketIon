@@ -403,8 +403,6 @@ data class PocketIonRadii(
     val capsule: Dp = 100.dp,
     /** A box: grouped content cards on Android (`v2-ds-standard`). */
     val card: Dp = UeSpec.Corner.BOX.dp,
-    /** Compact / cross-platform grouped card corner radius (Board 001: 18dp). */
-    val cardCompact: Dp = 18.dp,
     /** Segmented Android M3 list item card corner radius (Board 005: 16dp). */
     val segmentedRow: Dp = 16.dp,
     /** Bottom sheet / floating modal sheet corner radius (`v2-ds-standard`). */
@@ -579,10 +577,10 @@ data class PocketIonGlassTokens(
                 isDark = false,
                 controlTopFill = Color.White.copy(alpha = 0.92f),
                 controlBottomFill = Color.White.copy(alpha = 0.72f),
-                controlBorder = Color(0xFF0C0D10).copy(alpha = 0.11f),
+                controlBorder = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.11f),
                 controlSpecularTop = Color.White.copy(alpha = 0.95f),
-                nestedChipFill = Color(0xFF0C0D10).copy(alpha = 0.06f),
-                nestedChipBorder = Color(0xFF0C0D10).copy(alpha = 0.10f),
+                nestedChipFill = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.06f),
+                nestedChipBorder = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.10f),
                 sheetScrimColor = Color.Black.copy(alpha = 0.18f),
                 drawerScrimColor = Color.Black.copy(alpha = 0.18f),
                 floatingSheetSurface = Color(0xFFF9FAFB).copy(alpha = 0.96f),

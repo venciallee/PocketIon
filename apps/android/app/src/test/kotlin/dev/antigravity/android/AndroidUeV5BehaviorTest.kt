@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
@@ -97,6 +98,8 @@ class AndroidUeV5BehaviorTest {
     private fun assertDp(expected: Dp, actual: Dp, what: String) =
         assertEquals("$what should be at $expected", expected.value, actual.value, 0.6f)
 
+    private fun textBounds(text: String): DpRect = composeRule.onNodeWithText(text, substring = true).getUnclippedBoundsInRoot()
+
     private fun hasTagStart(start: String) = SemanticsMatcher("tag starts with $start") {
         it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(start) == true
     }
@@ -119,11 +122,23 @@ class AndroidUeV5BehaviorTest {
     @Test
     fun `sections stand as far apart as the data says`() {
         open(verify = EsddVerifySceneCase.SETTINGS)
-        // From box to box: the gap, the title's line and what is under a title
-        val apart = UeSpec.Distance.SECTION.dp + SectionTitleLine + UeSpec.Distance.UNDER_TITLE.dp
-        assertDp(apart, bounds("row-settings-permissions").top - bounds("row-settings-notifications").bottom, "Preferences to Agent")
-        assertDp(apart, bounds("row-settings-hosts").top - bounds("row-settings-midturn").bottom, "Agent to System")
-        assertDp(apart, bounds("row-settings-feedback").top - bounds("row-settings-versions").bottom, "System to Help & about")
+        assertDp(BoxToBox, bounds("row-settings-permissions").top - bounds("row-settings-notifications").bottom, "Preferences to Agent")
+        assertDp(BoxToBox, bounds("row-settings-hosts").top - bounds("row-settings-midturn").bottom, "Agent to System")
+        assertDp(BoxToBox, bounds("row-settings-feedback").top - bounds("row-settings-versions").bottom, "System to Help & about")
+    }
+
+    @Test
+    fun `the parts of a settings subpage stand as far apart as sections`() {
+        open(verify = EsddVerifySceneCase.SETTINGS)
+        composeRule.onNodeWithTag("row-settings-notifications").performClick()
+        composeRule.waitForIdle()
+        assertDp(BoxToBox, textBounds("Live Updates").top - textBounds("Quiet on manual stop").bottom, "alerts to Live progress")
+    }
+
+    @Test
+    fun `the runs of an automation stand off its instructions like a section`() {
+        open(verify = EsddVerifySceneCase.AUTOMATION_DETAIL)
+        assertDp(UeSpec.Distance.SECTION.dp, textBounds("Runs · ").top - bounds("automation-prompt-card").bottom, "instructions to runs")
     }
 
     @Test
@@ -560,7 +575,8 @@ class AndroidUeV5BehaviorTest {
 
     private companion object {
         val ScreenWidth = 412.dp
-        val SectionTitleLine = 20.dp
+        /** From the box of one section to the next one: the gap, the title's line and what is under a title. */
+        val BoxToBox = UeSpec.Distance.SECTION.dp + 20.dp + UeSpec.Distance.UNDER_TITLE.dp
         val PageMargin = 16.dp
 
         /** 84 % of a 915 screen. */

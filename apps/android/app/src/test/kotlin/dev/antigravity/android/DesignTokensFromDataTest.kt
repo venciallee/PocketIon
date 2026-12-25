@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.ui.chat.ChatFloatingPillHysteresisPolicy
 import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -100,6 +101,8 @@ class DesignTokensFromDataTest {
     fun waitsComeFromTheData() {
         assertEquals(UeSpec.Wait.SHOW, AntigravityMotion.Loading.SHOW_DELAY_MS.toLong())
         assertEquals(UeSpec.Wait.HOLD, AntigravityMotion.Loading.MIN_VISIBLE_MS.toLong())
+        assertEquals(UeSpec.Wait.SHOW, ChatFloatingPillHysteresisPolicy.SHOW_DELAY_MS)
+        assertEquals(UeSpec.Wait.HOLD, ChatFloatingPillHysteresisPolicy.MIN_VISIBLE_MS)
     }
 
     @Test
@@ -152,7 +155,7 @@ class DesignTokensFromDataTest {
             AntigravityMotion.Voice.REDUCED_MOTION_FADE_MS,
             AntigravityMotion.ModelSwitch.REDUCED_MOTION_FADE_MS,
         )
-        assertEquals(setOf(200), named.toSet())
+        assertEquals(setOf(UeSpec.Motion.Base.FADE), named.toSet())
     }
 
     private fun assertSpring(name: String, stiffness: Float, spec: FiniteAnimationSpec<*>) {

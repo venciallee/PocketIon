@@ -57,7 +57,7 @@ import dev.antigravity.android.core.ui.theme.tr
 
 /**
  * Position of a row inside an Android 16 Material 3 Expressive segmented group (Boards 005, 027,
- * 051, 098, 099, 100, 133): outer corners `20dp`, inner corners `4dp`, separated by `2dp` gaps
+ * 051, 098, 099, 100, 133): outer corners `radii.card`, inner corners `4dp`, separated by `2dp` gaps
  * with zero divider lines.
  */
 enum class PocketIonSegmentedPosition {
@@ -120,7 +120,7 @@ fun PocketIonSegmentedGroup(
 }
 
 /**
- * Solid grouped card container (`20dp` Android / `18dp` compact corners, 1dp hairline border)
+ * Solid grouped card container (`radii.card` corners, 1dp hairline border)
  * for classic grouped lists with inset dividers (Board 001 + Board 002).
  */
 @Composable
@@ -454,7 +454,7 @@ fun PocketIonListRow(
 
 /**
  * Nested surface card (Board 002, Board 051, Board 054): outer tonal elevated card (`surfacePopover` /
- * `surfaceElevated`, `24dp`/`20dp` outer radius, 1dp hairline border, zero offscreen shadow) enclosing
+ * `surfaceElevated`, `24dp` or `radii.card` outer radius, 1dp hairline border, zero offscreen shadow) enclosing
  * a header slot, nested inner well/code surface (`surfaceCodeBlock` / `surfaceWell`, `12dp`/`14dp`),
  * and optional footer action slot.
  */
@@ -524,7 +524,7 @@ fun PocketIonCollapsibleDisclosureCard(
     modifier: Modifier = Modifier,
     containerColor: Color = LocalPocketIonStyle.current.colors.surfaceElevated,
     borderColor: Color = LocalPocketIonStyle.current.colors.cardBorder,
-    cornerRadius: Dp = LocalPocketIonStyle.current.radii.segmentedRow,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
     showDividerWhenExpanded: Boolean = true,
     toggleContentDescription: String = if (expanded) tr("Collapse", "收起") else tr("Expand", "展开"),
     expandedContent: @Composable ColumnScope.() -> Unit,

@@ -411,7 +411,7 @@ fun AutomationsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("automations-error-banner"),
-                                shape = RoundedCornerShape(radii.lg16),
+                                shape = RoundedCornerShape(radii.card),
                                 color = colors.slotCoral.copy(alpha = 0.12f),
                                 border = BorderStroke(style.metrics.dividerThickness, colors.slotCoral.copy(alpha = 0.30f)),
                             ) {
@@ -735,7 +735,7 @@ private fun CloudTriggerOAuthConsentBanner(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("banner-cloud-trigger-oauth-consent"),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.slotAmber.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
         border = BorderStroke(style.metrics.dividerThickness, colors.slotAmber.copy(alpha = 0.30f)),
     ) {
@@ -797,7 +797,7 @@ private fun CloudTriggerCredentialExpiryBanner(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("banner-cloud-trigger-credential-expiry"),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = accent.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
         border = BorderStroke(style.metrics.dividerThickness, accent.copy(alpha = 0.30f)),
     ) {
@@ -882,7 +882,7 @@ internal fun DismissibleNotice(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = accent.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
         border = BorderStroke(style.metrics.dividerThickness, accent.copy(alpha = 0.30f)),
     ) {
@@ -1001,7 +1001,7 @@ private fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boolea
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(style.radii.lg16))
+            .clip(RoundedCornerShape(style.radii.card))
             .background(slotColor.copy(alpha = 0.12f))
             .padding(horizontal = style.spacing.s12, vertical = style.spacing.s10)
             .testTag(if (hasError) "automation-detail-error" else "automation-detail-awaiting-run"),
@@ -1193,6 +1193,8 @@ fun AutomationDetailScreen(
                 },
             )
 
+            // The page keeps what belongs together 12 apart; between two sections this comes on top.
+            val untilNextSection = spacing.sectionGap - spacing.s12
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1329,6 +1331,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(top = untilNextSection)
                         .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1369,6 +1372,7 @@ fun AutomationDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(top = untilNextSection)
                         .padding(horizontal = spacing.s16),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

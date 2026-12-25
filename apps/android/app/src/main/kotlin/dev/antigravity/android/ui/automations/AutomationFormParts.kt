@@ -529,7 +529,7 @@ internal fun AutomationSaveErrorBanner(message: String, onSignIn: (() -> Unit)?)
         modifier = Modifier
             .fillMaxWidth()
             .testTag("banner-automation-save-error"),
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.destructiveSurface,
     ) {
         Row(

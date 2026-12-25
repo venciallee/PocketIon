@@ -96,10 +96,10 @@ data class AntigravityExtendedColors(
     val inkMarkHighlight: Color = if (isDark) Color(0xFFFFF3D6) else Color(0xFF4A3000),
     val surfaceInput: Color = if (isDark) Color(UeSpec.Palette.CARD_DARK) else Color(UeSpec.Palette.CARD_LIGHT),
     val surfaceBadge: Color = if (isDark) Color(UeSpec.Palette.WELL_DARK) else Color(UeSpec.Palette.WELL_LIGHT),
-    val sheetHandle: Color = if (isDark) Color(UeSpec.Palette.MUTED_DARK) else Color(0xFF0C0D10).copy(alpha = 0.18f),
+    val sheetHandle: Color = if (isDark) Color(UeSpec.Palette.MUTED_DARK) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.18f),
     val composerStopBackground: Color = if (isDark) Color(UeSpec.Palette.WELL_DARK) else Color(UeSpec.Palette.WELL_LIGHT),
     val composerStopIcon: Color = if (isDark) Color(UeSpec.Palette.CORAL_DARK) else Color(UeSpec.Palette.CORAL_LIGHT),
-    val composerOuterRim: Color = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0C0D10).copy(alpha = 0.10f),
+    val composerOuterRim: Color = if (isDark) Color.White.copy(alpha = 0.09f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.10f),
     val composerUserBubble: Color = if (isDark) Color(UeSpec.Palette.BUBBLE_DARK) else Color(UeSpec.Palette.BUBBLE_LIGHT),
     /** Pure Obsidian Monochrome primary CTA anchor (Porcelain White on Dark, Obsidian Ink on Light). */
     val monochromeCtaBackground: Color = if (isDark) Color(UeSpec.Palette.INK_DARK) else Color(UeSpec.Palette.INK_LIGHT),
@@ -108,9 +108,9 @@ data class AntigravityExtendedColors(
     val composerSurfaceTop: Color = if (isDark) Color(0xFF161719) else Color(0xFFFFFFFF),
     val composerSurfaceBottom: Color = if (isDark) Color(0xFF111214) else Color(0xFFF9FAFB),
     val specularRimTop: Color = if (isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.95f),
-    val specularRimBottom: Color = if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFF0C0D10).copy(alpha = 0.11f),
-    val specularRimFocusTop: Color = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF0C0D10).copy(alpha = 0.22f),
-    val specularRimFocusBottom: Color = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0C0D10).copy(alpha = 0.15f),
+    val specularRimBottom: Color = if (isDark) Color.White.copy(alpha = 0.04f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.11f),
+    val specularRimFocusTop: Color = if (isDark) Color.White.copy(alpha = 0.28f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.22f),
+    val specularRimFocusBottom: Color = if (isDark) Color.White.copy(alpha = 0.06f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.15f),
     /** Deep rich cobalt CTA fill for crisp white-label pills (e.g. error card Retry) on tinted surfaces. */
     val accentCobaltCta: Color = if (isDark) Color(0xFF2B63D9) else Color(UeSpec.Palette.BLUE_LIGHT),
     /**
@@ -142,9 +142,9 @@ data class AntigravityExtendedColors(
     /** Emerald switch active track (Board 002: `#34C77B`). */
     val switchActiveTrack: Color = Color(0xFF34C77B),
     /** Brand progress ring stroke (`#F0F1F4` dark / `#0C0D10` light, Board 002). */
-    val brandRingStroke: Color = if (isDark) Color(0xFFF0F1F4) else Color(0xFF0C0D10),
+    val brandRingStroke: Color = if (isDark) Color(0xFFF0F1F4) else Color(UeSpec.Palette.INK_LIGHT),
     /** Brand progress ring subtle track (Board 002). */
-    val brandRingTrack: Color = if (isDark) Color(0xFFF0F1F4).copy(alpha = 0.16f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
+    val brandRingTrack: Color = if (isDark) Color(0xFFF0F1F4).copy(alpha = 0.16f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.16f),
 
     // -------------------------------------------------------------------------
     // PocketIon v2 Closed 7-Slot Accent Palette (Board 001 + Board 002)
@@ -164,7 +164,7 @@ data class AntigravityExtendedColors(
     val slotNeutral: Color = if (isDark) Color(0xFFE8EAEE) else Color(0xFF161B26),
     val slotNeutralText: Color = if (isDark) Color(0xFFE8EAEE) else Color(0xFF161B26),
     /** Steps v4 vertical rail hairline (`rgba(255,255,255,0.14)` dark / `rgba(12,13,16,0.13)` light). */
-    val stepsRailLine: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.13f),
+    val stepsRailLine: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.13f),
     /** Steps v4 completed dot fill (`muted` at 0.75 dark / 0.60 light). */
     val stepsRailDoneDot: Color = if (isDark) Color(UeSpec.Palette.MUTED_DARK).copy(alpha = 0.75f) else Color(UeSpec.Palette.MUTED_LIGHT).copy(alpha = 0.60f),
 
@@ -174,9 +174,9 @@ data class AntigravityExtendedColors(
     /** The one surface for code, files, plugins, sound, diagrams and loading. No border. */
     val surfaceReply: Color = if (isDark) Color(0xFF1B1C1E) else Color(UeSpec.Palette.BUBBLE_LIGHT),
     /** Line under a table head, the bar of a quote and the edge of a still column. [cardBorder] is the plain hairline. */
-    val hairlineStrong: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
+    val hairlineStrong: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.16f),
     /** Code and keys in a sentence. */
-    val surfaceInlineChip: Color = if (isDark) Color.White.copy(alpha = 0.11f) else Color(0xFF0C0D10).copy(alpha = 0.06f),
+    val surfaceInlineChip: Color = if (isDark) Color.White.copy(alpha = 0.11f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.06f),
     /** The Expand capsule. */
     val surfaceCapsule: Color = if (isDark) Color(UeSpec.Palette.INK_DARK).copy(alpha = 0.11f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.07f),
 
@@ -191,8 +191,8 @@ data class AntigravityExtendedColors(
     /** A menu that floats over the page. */
     val surfaceMenu: Color = if (isDark) Color(0xFF2B2C2F) else Color(0xFFFFFFFF),
     /** Around a segmented control and a text field. */
-    val outlineControl: Color = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0C0D10).copy(alpha = 0.10f),
-    val outlineField: Color = if (isDark) Color(0xFF5E6066) else Color(0xFF0C0D10).copy(alpha = 0.32f),
+    val outlineControl: Color = if (isDark) Color.White.copy(alpha = 0.12f) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.10f),
+    val outlineField: Color = if (isDark) Color(0xFF5E6066) else Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.32f),
     /** Line numbers beside code: quieter than any text. */
     val inkLineNumber: Color = if (isDark) Color(0xFF5E6066) else Color(0xFF9A9CA3),
 ) {
@@ -364,8 +364,8 @@ object AntigravityDesignTokens {
         surfaceSheetGroup = Color(0xFFFFFFFF),
         surfacePopover = Color(0xFFFFFFFF),
         surfaceActiveTab = Color(0xFFE4E7EC),
-        cardBorder = Color(0xFF0C0D10).copy(alpha = 0.10f),
-        subtleDivider = Color(0xFF0C0D10).copy(alpha = 0.08f),
+        cardBorder = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.10f),
+        subtleDivider = Color(UeSpec.Palette.INK_LIGHT).copy(alpha = 0.08f),
         accentPeriwinkle = Color(UeSpec.Palette.BLUE_LIGHT),
         accentSecondary = Color(0xFF3268EC),
         inkOnPrimaryCta = Color(0xFFFFFFFF),

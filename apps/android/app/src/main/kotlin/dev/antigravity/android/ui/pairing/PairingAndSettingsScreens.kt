@@ -504,7 +504,7 @@ private fun WelcomeCollapsibleErrorCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(style.radii.lg16),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.destructiveSurface,
         modifier = modifier.testTag("welcome-error-banner"),
     ) {
