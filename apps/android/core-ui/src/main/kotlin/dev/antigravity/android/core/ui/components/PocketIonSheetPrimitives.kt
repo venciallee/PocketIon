@@ -165,6 +165,8 @@ fun PocketIonModalSheet(
     onClose: () -> Unit = onDismiss,
     showDragHandle: Boolean = true,
     enableBackHandler: Boolean = true,
+    /** Something was typed or changed: a swipe or a tap outside doesn't throw it away. */
+    isDirty: Boolean = false,
     closeTestTag: String? = null,
     containerColor: Color = LocalAntigravityColors.current.surfaceSheetContainer,
     contentPadding: PaddingValues = PaddingValues(
@@ -186,6 +188,7 @@ fun PocketIonModalSheet(
         modifier = modifier,
         sheetModifier = sheetModifier,
         enableBackHandler = enableBackHandler,
+        isDirty = isDirty,
         showDragHandle = showDragHandle,
         containerColor = containerColor,
         backdrop = backdrop,

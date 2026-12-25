@@ -104,17 +104,16 @@ fun FeedbackIssueSheet(
         GitHubFeedbackClient.refreshConnectionState(context)
     }
 
-    var draft by remember(initialTitle, environment.hasLastError) {
-        mutableStateOf(
-            FeedbackDraft(
-                kind = FeedbackKind.BUG,
-                title = initialTitle?.trim().orEmpty(),
-                details = "",
-                includeVersions = true,
-                includeLastError = environment.hasLastError,
-            ),
+    val firstDraft = remember(initialTitle, environment.hasLastError) {
+        FeedbackDraft(
+            kind = FeedbackKind.BUG,
+            title = initialTitle?.trim().orEmpty(),
+            details = "",
+            includeVersions = true,
+            includeLastError = environment.hasLastError,
         )
     }
+    var draft by remember(firstDraft) { mutableStateOf(firstDraft) }
     var step by remember { mutableStateOf<FeedbackSheetStep>(FeedbackSheetStep.Compose) }
     var isSubmitting by remember { mutableStateOf(false) }
     var activeError by remember { mutableStateOf<FeedbackGitHubError?>(null) }
@@ -231,6 +230,7 @@ fun FeedbackIssueSheet(
             onDismiss()
         },
         sheetModifier = Modifier.testTag("sheet-feedback-github"),
+        isDirty = draft != firstDraft,
     ) {
         Column(
             modifier = Modifier

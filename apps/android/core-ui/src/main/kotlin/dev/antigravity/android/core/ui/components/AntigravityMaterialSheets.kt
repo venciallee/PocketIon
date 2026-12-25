@@ -39,8 +39,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.UeWords
 
 /** The sheets from before [PocketIonModalSheet] with a [SheetKind], drawn by the same frame. It goes in 21 to 23: don't call it. */
 @Composable
@@ -51,6 +53,8 @@ fun AntigravityMaterialSheetContainer(
     sheetModifier: Modifier = Modifier,
     /** Off when [content] has a `BackHandler` of its own. */
     enableBackHandler: Boolean = true,
+    /** Something was typed or changed: a swipe or a tap outside doesn't throw it away. Back and the sheet's own button do. */
+    isDirty: Boolean = false,
     showDragHandle: Boolean = true,
     containerColor: Color = LocalAntigravityColors.current.surfaceSheetContainer,
     scrimColor: Color = LocalPocketIonStyle.current.glass.sheetScrimColor,
@@ -62,6 +66,7 @@ fun AntigravityMaterialSheetContainer(
     PocketIonSheetFrame(
         onDismiss = onDismiss,
         showsHandle = showDragHandle,
+        closesByTouch = !isDirty,
         closesByBack = enableBackHandler,
         containerColor = containerColor,
         scrimColor = scrimColor,
@@ -217,7 +222,7 @@ fun AntigravityMaterialSearchBarPill(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Clear search", "清除搜索内容"),
+                        contentDescription = UeWords.clearSearch(LocalAppLanguage.current),
                         tint = colors.inkSecondary,
                         modifier = Modifier.size(icons.toolbar),
                     )

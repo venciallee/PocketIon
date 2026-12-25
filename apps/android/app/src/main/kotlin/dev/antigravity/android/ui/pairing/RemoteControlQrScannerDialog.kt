@@ -309,6 +309,7 @@ fun RemoteControlQrScannerDialog(
     PocketIonModalSheet(
         title = tr("Pair via QR Code", "扫码配对"),
         onDismiss = onDismiss,
+        isDirty = linkText.isNotBlank() && linkText != initialValue,
         sheetModifier = Modifier
             .fillMaxHeight(0.93f)
             .testTag("dialog-remote-control-link"),

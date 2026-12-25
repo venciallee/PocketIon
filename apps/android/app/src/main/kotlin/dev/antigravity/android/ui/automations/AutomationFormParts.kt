@@ -91,8 +91,11 @@ internal fun AutomationFormSheet(
     submitTestTag: String,
     canSubmit: Boolean,
     isSubmitting: Boolean,
+    isDirty: Boolean,
     onSubmit: () -> Unit,
     onDismiss: () -> Unit,
+    /** A question about the automation. Over the form, so composed in it. */
+    dialog: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -100,6 +103,7 @@ internal fun AutomationFormSheet(
     val spacing = style.spacing
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
+        isDirty = isDirty,
         containerColor = colors.surfaceSubtleBox,
         sheetModifier = Modifier
             .fillMaxHeight()
@@ -112,6 +116,7 @@ internal fun AutomationFormSheet(
             )
         },
     ) {
+        dialog()
         Row(
             modifier = Modifier
                 .fillMaxWidth()

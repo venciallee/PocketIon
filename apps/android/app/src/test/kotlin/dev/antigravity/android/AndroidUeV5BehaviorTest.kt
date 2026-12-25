@@ -35,6 +35,7 @@ import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CustomizationsCatalog
@@ -426,6 +427,57 @@ class AndroidUeV5BehaviorTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dialog-home-rename-conversation").assertIsDisplayed()
         composeRule.onNodeWithTag("rename-dialog-input").assertTextContains("Conversation 12")
+    }
+
+    @Test
+    fun `a toast waits until the sheet over it is closed, and its Undo works`() {
+        val coordinator = open(
+            verify = EsddVerifySceneCase.AGENTS_HOME,
+            coordinator = homeRows(12, CortexStepStatus.DONE, isUnread = true),
+        )
+        fun isArchived() = coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == "cas-12" }.isArchived
+        composeRule.onNodeWithTag("home-unread-overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-unread-cas-12").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-menu-archive").performClick()
+        composeRule.waitForIdle()
+        assertTrue(isArchived())
+        // In the sheet the row itself changes; the toast under it would be gone before anybody sees it.
+        composeRule.onNodeWithTag("sheet-unread-cas-12").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
+        composeRule.onNodeWithTag("action-feedback-snackbar-action").performClick()
+        composeRule.waitForIdle()
+        assertFalse("Undo didn't bring it back", isArchived())
+    }
+
+    @Test
+    fun `a notice waits until the sheet over it is closed`() {
+        val coordinator = homeRows(12, CortexStepStatus.DONE, isUnread = true)
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = EsddVerificationFixtures.macHost,
+            knownHosts = listOf(EsddVerificationFixtures.macHost),
+            statusText = "Connected · MacBook Pro · 42ms",
+        )
+        // Notices are for real use only.
+        coordinator.isVerificationMode = false
+        open(coordinator = coordinator)
+        composeRule.onNodeWithTag("home-unread-overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
+
+        composeRule.runOnIdle { coordinator.presentCapabilityNotice("The branch could not be reverted.") }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
     }
 
     // endregion
