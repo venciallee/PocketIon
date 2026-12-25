@@ -2983,7 +2983,7 @@ extension AntigravitySessionStore {
                     }
                 }
                 let hasNewActivity = remote.stepCount > existing.stepCount
-                    || remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    || remote.isLater(than: existing)
                 if existing.hasResolvedTitle && !copy.hasResolvedTitle {
                     copy.title = existing.title
                     copy.hasResolvedTitle = true
@@ -3029,7 +3029,7 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote,
                     stepCountAdvanced: remote.stepCount > existing.stepCount,
-                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    timestampAdvanced: remote.isLater(than: existing),
                     fromAuthoritativeKmp: kmpEngine != nil
                 )
                 applyActivityStatePreservingMerge(

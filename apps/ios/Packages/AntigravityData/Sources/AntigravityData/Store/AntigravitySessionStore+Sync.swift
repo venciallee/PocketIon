@@ -2779,7 +2779,7 @@ extension AntigravitySessionStore {
                     merged.hasExplicitStatus = existing.hasExplicitStatus || decoded.hasExplicitStatus
 
                     let stepCountAdvanced = merged.stepCount > prevStepCount
-                    let timestampAdvanced = decoded.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    let timestampAdvanced = decoded.isLater(than: existing)
                     applyApprovalPreservingSummaryMerge(
                         existing: existing,
                         merged: &merged,
@@ -2826,7 +2826,7 @@ extension AntigravitySessionStore {
                         }
                     } else if merged.status == .inProgress || merged.status == .pending {
                         merged.isUnread = false
-                    } else if let latestViewed {
+                    } else if let latestViewed, merged.hasKnownTime {
                         merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
                             || merged.status == .waiting
                             || merged.status == .blocked

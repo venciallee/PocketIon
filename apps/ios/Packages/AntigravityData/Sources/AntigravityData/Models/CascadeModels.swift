@@ -4314,9 +4314,19 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
             && (isActivelyWorking || isBackgroundWorking)
     }
 
+    /// A row that comes without a time has 1970 here and shows none.
+    var hasKnownTime: Bool { updatedAt.timeIntervalSince1970 > 0 }
+
     /// A row that came without a time keeps the time that is known.
     mutating func keepTime(of known: CascadeSummary) {
-        if updatedAt.timeIntervalSince1970 <= 0 { updatedAt = known.updatedAt }
+        if !hasKnownTime { updatedAt = known.updatedAt }
+    }
+
+    /// Whether something happened here after `known`. Without two times to compare, the end of a run says so.
+    func isLater(than known: CascadeSummary) -> Bool {
+        if hasKnownTime && known.hasKnownTime { return updatedAt.timeIntervalSince(known.updatedAt) > 0.5 }
+        func isRun(_ status: CortexStepStatus) -> Bool { status == .inProgress || status == .pending }
+        return isRun(known.status) && hasExplicitStatus && !isRun(status)
     }
 
     /// Display count for `"N task(s) running"` when background tasks are active.

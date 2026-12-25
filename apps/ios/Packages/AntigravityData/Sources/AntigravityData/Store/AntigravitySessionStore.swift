@@ -4418,7 +4418,7 @@ public final class AntigravitySessionStore {
                         merged.hasExplicitStatus = existing.hasExplicitStatus || incoming.hasExplicitStatus
 
                         let stepCountAdvanced = merged.stepCount > existing.stepCount
-                        let timestampAdvanced = incoming.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                        let timestampAdvanced = incoming.isLater(than: existing)
                         self.applyApprovalPreservingSummaryMerge(
                             existing: existing,
                             merged: &merged,
@@ -4478,7 +4478,7 @@ public final class AntigravitySessionStore {
                             merged.isUnread = false
                         } else if let localViewed = self.locallyViewedAtByCascadeId[preferredCid] ?? self.locallyViewedAtByCascadeId[matchedKey], merged.updatedAt <= localViewed {
                             merged.isUnread = false
-                        } else if let latestViewed, merged.updatedAt <= latestViewed {
+                        } else if let latestViewed, merged.hasKnownTime, merged.updatedAt <= latestViewed {
                             merged.isUnread = false
                         } else {
                             merged.isUnread = incoming.isUnread

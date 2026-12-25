@@ -3260,9 +3260,13 @@ extension AntigravityRPCClient {
             map[existingKey] = resolved
             return
         }
+        // A row without a time is as new as the moment it came. That only decides which one wins, it is never shown.
+        let arrivedAt = Date()
+        let incomingAt = resolved.hasKnownTime ? resolved.updatedAt : arrivedAt
+        let existingAt = existing.hasKnownTime ? existing.updatedAt : arrivedAt
         resolved.keepTime(of: existing)
 
-        var merged = resolved.stepCount >= existing.stepCount && resolved.updatedAt >= existing.updatedAt
+        var merged = resolved.stepCount >= existing.stepCount && incomingAt >= existingAt
             ? resolved
             : existing
         merged.cascadeId = existingKey
@@ -3274,7 +3278,7 @@ extension AntigravityRPCClient {
         } else if resolved.hasResolvedTitle && !existing.hasResolvedTitle {
             merged.title = resolved.title
             merged.hasResolvedTitle = true
-        } else if resolved.hasResolvedTitle && resolved.updatedAt >= existing.updatedAt {
+        } else if resolved.hasResolvedTitle && incomingAt >= existingAt {
             merged.title = resolved.title
             merged.hasResolvedTitle = true
         } else {
@@ -3316,11 +3320,7 @@ extension AntigravityRPCClient {
         merged.stepCount = max(existing.stepCount, resolved.stepCount)
         merged.currentStepIndex = max(1, merged.stepCount)
         merged.totalSteps = max(1, merged.stepCount)
-        if resolved.updatedAt >= existing.updatedAt {
-            merged.updatedAt = resolved.updatedAt
-        } else {
-            merged.updatedAt = existing.updatedAt
-        }
+        merged.updatedAt = max(resolved.updatedAt, existing.updatedAt)
 
         // 4. Status: prioritize live RUNNING / WAITING over stale IDLE across multi-window & Jetbox merges,
         //    and preserve existing status when a partial delta omits the `status` field.
@@ -3332,7 +3332,7 @@ extension AntigravityRPCClient {
         } else if resolved.stepCount > existing.stepCount {
             if resolved.status == .unspecified
                 && (existing.status == .waiting || existing.status == .blocked)
-                && resolved.updatedAt <= existing.updatedAt {
+                && incomingAt <= existingAt {
                 chosenStatus = existing.status
             } else {
                 chosenStatus = resolved.status
@@ -3340,7 +3340,7 @@ extension AntigravityRPCClient {
         } else if existing.stepCount > resolved.stepCount {
             if existing.status == .unspecified
                 && (resolved.status == .waiting || resolved.status == .blocked)
-                && resolved.updatedAt >= existing.updatedAt {
+                && incomingAt >= existingAt {
                 chosenStatus = resolved.status
             } else {
                 chosenStatus = existing.status
@@ -3350,7 +3350,7 @@ extension AntigravityRPCClient {
             let pExisting = summaryStatusPriority(existing.status)
             if pResolved > pExisting {
                 if (resolved.status == .inProgress || resolved.status == .pending)
-                    && existing.updatedAt > resolved.updatedAt.addingTimeInterval(2.0) {
+                    && existingAt > incomingAt.addingTimeInterval(2.0) {
                     chosenStatus = existing.status
                 } else {
                     chosenStatus = resolved.status
@@ -3358,13 +3358,13 @@ extension AntigravityRPCClient {
             } else if pExisting > pResolved {
                 if (existing.status == .waiting || existing.status == .blocked
                     || existing.status == .inProgress || existing.status == .pending)
-                    && resolved.updatedAt <= existing.updatedAt.addingTimeInterval(2.0) {
+                    && incomingAt <= existingAt.addingTimeInterval(2.0) {
                     chosenStatus = existing.status
                 } else {
-                    chosenStatus = resolved.updatedAt >= existing.updatedAt ? resolved.status : existing.status
+                    chosenStatus = incomingAt >= existingAt ? resolved.status : existing.status
                 }
             } else {
-                chosenStatus = resolved.updatedAt >= existing.updatedAt ? resolved.status : existing.status
+                chosenStatus = incomingAt >= existingAt ? resolved.status : existing.status
             }
         }
         merged.status = chosenStatus
@@ -3410,7 +3410,7 @@ extension AntigravityRPCClient {
             merged.isArchived = existing.isArchived
             merged.permissionPreset = existing.permissionPreset
         } else if resolved.hasAuthoritativeAnnotations && existing.hasAuthoritativeAnnotations {
-            let preferResolved = resolved.stepCount >= existing.stepCount && resolved.updatedAt >= existing.updatedAt
+            let preferResolved = resolved.stepCount >= existing.stepCount && incomingAt >= existingAt
             merged.isPinned = preferResolved ? resolved.isPinned : existing.isPinned
             merged.isArchived = preferResolved ? resolved.isArchived : existing.isArchived
             merged.permissionPreset = preferResolved ? resolved.permissionPreset : existing.permissionPreset
@@ -3426,7 +3426,7 @@ extension AntigravityRPCClient {
 
         if merged.status == .inProgress || merged.status == .pending {
             merged.isUnread = false
-        } else if let latestViewed {
+        } else if let latestViewed, merged.hasKnownTime {
             merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
                 || merged.status == .waiting
                 || merged.status == .blocked

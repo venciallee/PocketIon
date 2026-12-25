@@ -1339,7 +1339,7 @@ extension AntigravitySessionStore {
                         }
                     }
                     let hasNewActivity = remote.stepCount > existing.stepCount
-                        || remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                        || remote.isLater(than: existing)
                     if existing.hasResolvedTitle && !copy.hasResolvedTitle {
                         copy.title = existing.title
                         copy.hasResolvedTitle = true
@@ -1381,7 +1381,7 @@ extension AntigravitySessionStore {
                         copy.originHostName = copy.originHostName ?? existing.originHostName
                     }
                     let stepCountAdvanced = copy.stepCount > existing.stepCount
-                    let timestampAdvanced = remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    let timestampAdvanced = remote.isLater(than: existing)
                     applyApprovalPreservingSummaryMerge(
                         existing: existing,
                         merged: &copy,
