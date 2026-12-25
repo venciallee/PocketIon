@@ -93,7 +93,7 @@ fun PocketIonPageSectionHeader(
     }
 }
 
-/** A title and what belongs to it, 8dp apart. Sections themselves are 20dp apart. */
+/** A title and what belongs to it, 8dp apart. Sections themselves are `spacing.sectionGap` apart. */
 @Composable
 fun PocketIonPageSection(
     title: String,

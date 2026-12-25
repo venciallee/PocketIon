@@ -36,7 +36,7 @@ ALL_XCUITESTS: list[str] = [
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
     "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testApprovalSettlesByItselfAfterShortHostDrop",
-    "testNewerHostSaysUpdateAppOnlineAndOffline",
+    "testNewerHostStaysCompatibleOnlineAndOffline",
     "testOfflineHostRecoveryAndSettingsAttribution",
     "testAutomationsCreateWithPromptDraftFlow",
     "testAutomationNewAndEditPagesSaveToTheHost",
@@ -77,6 +77,10 @@ ALL_XCUITESTS: list[str] = [
     "testExpiredGoogleSignInOnFilesAndRetryThroughRelay",
     "testDragOnDiagramScrollsConversationAndFullScreenPansAndZooms",
     "testCodeInSentencesStaysInsideTheMargins",
+    # AntigravityDesignSizeUITests.swift, another one
+    "testSettingsRowsAndSectionsFollowTheData",
+    "testSettingsSubpagesKeepTheGapBetweenSections",
+    "testSettingsRowsGrowWithLargeText",
 ]
 
 # Opt-in PR smoke subset (`--ui-smoke`, set by the `ui-smoke` PR label):
@@ -865,7 +869,7 @@ def classify_file(path: str) -> dict[str, Any]:
         res = _empty_impact("ui-pairing-settings", "Pairing, Cloud Relay sign-in & Settings views changed")
         res["gate3_ios_build"] = True
         res["xcuitests"] = [
-            "testNewerHostSaysUpdateAppOnlineAndOffline",
+            "testNewerHostStaysCompatibleOnlineAndOffline",
             "testOfflineHostRecoveryAndSettingsAttribution",
             "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
             "testPairingScannerSaysWhereTheCodeIs",
@@ -1070,6 +1074,7 @@ def detect_version_bump_in_git_diff(
 UITEST_SUITE_FILES = (
     "tests/ios-ui/AntigravityInteractiveUITests.swift",
     "tests/ios-ui/AntigravityMediaEmbedUITests.swift",
+    "tests/ios-ui/AntigravityDesignSizeUITests.swift",
 )
 _SWIFT_MEMBER = re.compile(
     r"^    (?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|static|final|override|lazy)\s+)*"
@@ -1937,7 +1942,7 @@ def run_self_tests() -> None:
     assert p16["mode"] == "scoped" and not p16["isRelease"]
     assert p16["gates"]["iosSimulatorMode"] == "scoped"
     assert p16["xcuitests"] == [
-        "testNewerHostSaysUpdateAppOnlineAndOffline",
+        "testNewerHostStaysCompatibleOnlineAndOffline",
         "testOfflineHostRecoveryAndSettingsAttribution",
         "testAppearanceModeSwitchingLightAndDarkInSettingsAndChat",
         "testPairingScannerSaysWhereTheCodeIs",

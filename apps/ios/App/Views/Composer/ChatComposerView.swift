@@ -224,7 +224,7 @@ public struct ChatComposerView: View {
         let chip = ComposerAttachmentChip.pastedText(text: text)
         withAnimation(
             reduceMotion
-                ? .easeInOut(duration: 0.2)
+                ? AntigravityMotion.reduceMotionCrossfade()
                 : .spring(response: 0.35, dampingFraction: 0.86)
         ) {
             store.composerAttachments.append(chip)
@@ -702,7 +702,7 @@ public struct ChatComposerView: View {
                         }
                         .animation(
                             reduceMotion
-                                ? .easeInOut(duration: 0.2)
+                                ? AntigravityMotion.reduceMotionCrossfade()
                                 : .spring(response: 0.35, dampingFraction: 0.86),
                             value: store.composerAttachments.map(\.id)
                         )
@@ -1470,13 +1470,13 @@ public struct ChatComposerView: View {
         voiceEditHandoffTask?.cancel()
         guard !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isInputFocused = true
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
             voiceEditHandoffHighlight = true
         }
         voiceEditHandoffTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.34)) {
+            withAnimation(AntigravityMotion.fade(0.34, reduceMotion: reduceMotion)) {
                 voiceEditHandoffHighlight = false
             }
         }
