@@ -4690,7 +4690,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("PocketAntigravity · Offline · $offlineHostUuid", useUnmergedTree = true)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("step-user-queued-badge").assertIsDisplayed()
-        composeRule.onNodeWithText("Queued offline · will sync automatically", useUnmergedTree = true)
+        composeRule.onNodeWithText("Queued · Waiting for connection", useUnmergedTree = true)
             .assertIsDisplayed()
         assertEquals(
             "Offline target host must NOT render 'Send now' button",

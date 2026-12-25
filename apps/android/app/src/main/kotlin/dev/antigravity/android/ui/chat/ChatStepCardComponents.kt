@@ -989,7 +989,7 @@ internal fun UserInputStepView(
                                         )
                                     }
                                     isBackendOnline -> tr("Queued · Retrying…", "已排队 · 正在重发…")
-                                    else -> tr("Queued offline · will sync automatically", "已离线排队 · 连网后自动同步")
+                                    else -> tr("Queued · Waiting for connection", "已排队 · 等待重连")
                                 }
                                 Row(
                                     modifier = Modifier.testTag("step-user-queued-badge"),
