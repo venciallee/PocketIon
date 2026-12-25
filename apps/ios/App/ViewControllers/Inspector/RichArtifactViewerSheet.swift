@@ -654,18 +654,20 @@ public struct RichArtifactViewerSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                        Text(metadataLine(for: art))
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                        AntigravityMarkdownView(markdown: effectiveContent, variant: .assistant)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s20)
-                    .padding(.top, 68)
-                    .padding(.bottom, 100)
+                let meta = metadataLine(for: art)
+                AntigravityMarkdownDocumentView(
+                    markdown: effectiveContent,
+                    variant: .assistant,
+                    store: store,
+                    horizontalPadding: PocketIonSpacing.s20,
+                    topInset: 68,
+                    bottomInset: 100,
+                    headerFooterFingerprint: meta.hashValue
+                ) {
+                    Text(meta)
+                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .padding(.bottom, PocketIonSpacing.s8)
                 }
             }
         }

@@ -1,10 +1,13 @@
 package dev.antigravity.android
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,10 +32,12 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import dev.antigravity.android.core.ui.components.AndroidMarkdownAstCache
 import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
+import dev.antigravity.android.core.ui.components.PocketIonMarkdownDocumentLazyList
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.shared.model.AppLanguage
@@ -241,6 +246,53 @@ class ReplyContentUiTest {
     fun knownTagsReadLikeMarkdownAndOthersStayText() {
         show("<b>Bold</b>, H<sub>2</sub>O and Array<String> stay.")
         composeRule.onAllNodesWithText("Bold, H2O and Array<String> stay.").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun markdownAstCachePeekPutAndClearWorkWithoutAndroidLruCache() {
+        AndroidMarkdownAstCache.clearAll()
+        val sample = "# Title\n\nParagraph with `code`."
+        assertEquals(null, AndroidMarkdownAstCache.peek(sample))
+        val parsed = AndroidMarkdownAstCache.parse(sample)
+        assertTrue(parsed.isNotEmpty())
+        assertEquals(parsed, AndroidMarkdownAstCache.peek(sample))
+        AndroidMarkdownAstCache.clearAll()
+        assertEquals(null, AndroidMarkdownAstCache.peek(sample))
+    }
+
+    @Test
+    fun virtualizedMarkdownDocumentLazyListMountsOnlyVisibleSections() {
+        val longDoc = buildString {
+            appendLine("# Long Virtualized Document")
+            for (i in 1..60) {
+                appendLine()
+                appendLine("## Section Marker $i")
+                appendLine()
+                appendLine("Body paragraph $i with `inlineToken$i` and enough prose to push later sections off screen.")
+            }
+        }
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                Box(modifier = Modifier.width(412.dp).height(640.dp)) {
+                    PocketIonMarkdownDocumentLazyList(
+                        markdown = longDoc,
+                        modifier = Modifier.fillMaxSize(),
+                        header = {
+                            item(key = "test-header") { Text("Document Header Banner") }
+                        },
+                        footer = {
+                            item(key = "test-footer") { Text("Document Footer End") }
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Document Header Banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Section Marker 1").assertIsDisplayed()
+        // Section 60 and footer must not be eagerly composed off-screen on Frame 0.
+        composeRule.onAllNodesWithText("Section Marker 60").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Document Footer End").assertCountEquals(0)
     }
 
     private fun file(uri: String, text: String) =
