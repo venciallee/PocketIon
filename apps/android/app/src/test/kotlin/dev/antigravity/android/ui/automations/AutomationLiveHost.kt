@@ -42,6 +42,9 @@ internal class AutomationLiveHost(name: String = "demo-mac-studio") {
     /** The `ManageSidecar` actions it refuses. */
     @Volatile var refusedActions: Set<String> = emptySet()
 
+    /** The methods it has an error for, whatever [failsWith] says. */
+    val failingMethods = java.util.concurrent.ConcurrentHashMap<String, HttpStatusCode>()
+
     /** What it answers when the app reads its automations. */
     @Volatile var sidecars: String = "{}"
 
@@ -69,7 +72,7 @@ internal class AutomationLiveHost(name: String = "demo-mac-studio") {
                 val sent = BASE64_PART.findAll(body).joinToString(" ") { part ->
                     runCatching { String(Base64.getDecoder().decode(part.groupValues[1])) }.getOrDefault("")
                 }
-                val failure = failsWith ?: HttpStatusCode.InternalServerError.takeIf { refusedActions.any(sent::contains) }
+                val failure = failingMethods[method] ?: failsWith ?: HttpStatusCode.InternalServerError.takeIf { refusedActions.any(sent::contains) }
                 if (failure != null) {
                     respond("refused", failure, headers)
                 } else {

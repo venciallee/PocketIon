@@ -23,7 +23,10 @@ import androidx.test.espresso.Espresso
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.automations.AutomationLiveHost
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import dev.antigravity.shared.protocol.AntigravityRpcError
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -80,6 +83,11 @@ class ArtifactsSheetStatesTest {
         host.coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
     }
 
+    private fun expireTheSignIn() {
+        host.failsWith = HttpStatusCode.Unauthorized
+        host.coordinator.connectionStore.markAllChannelHostsOffline(error = AntigravityRpcError.Unauthorized())
+    }
+
     @Test
     fun `a computer that doesn't answer is named, and Retry brings the list`() {
         host.failsWith = HttpStatusCode.GatewayTimeout
@@ -108,11 +116,73 @@ class ArtifactsSheetStatesTest {
     }
 
     @Test
-    fun `a rejected sign-in is not an empty list`() {
+    fun `an expired Google sign-in is not an empty list, and not the computer's`() {
         host.failsWith = HttpStatusCode.Unauthorized
         open()
         waitFor("artifacts-failed")
-        composeRule.onNodeWithText("Sign in again on MacBook Pro, then retry.").assertIsDisplayed()
+        composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
+    }
+
+    @Test
+    fun `an expired Google sign-in is said at once, although every computer looks offline`() {
+        expireTheSignIn()
+        open()
+        waitFor("artifacts-failed")
+        composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
+        assertEquals("it can be tried again", true, exists("btn-sheet-retry"))
+    }
+
+    @Test
+    fun `with an expired Google sign-in the stored list stays, and its last row asks for it`() {
+        host.storeSampleArtifacts()
+        expireTheSignIn()
+        open()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Move transfers to the outbox").assertIsDisplayed()
+        pullUp()
+        composeRule.onNodeWithTag("sheet-list").performScrollToNode(hasTestTag("sheet-last-row"))
+        composeRule.onNodeWithText(GOOGLE_SIGN_IN).assertIsDisplayed()
+    }
+
+    @Test
+    fun `an error of the computer is said in words, without its code`() {
+        host.failsWith = HttpStatusCode.InternalServerError
+        open()
+        waitFor("artifacts-failed")
+        composeRule.onNodeWithText("MacBook Pro answered with an error.").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("500", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `without the changed files it doesn't say that there are none`() {
+        host.answers["GetArtifactSnapshots"] = NO_ARTIFACTS
+        host.failingMethods["GetTrajectoryFileDiffs"] = HttpStatusCode.GatewayTimeout
+        host.failingMethods["GetTurnDiff"] = HttpStatusCode.GatewayTimeout
+        open()
+        waitFor("artifacts-failed")
+        composeRule.onNodeWithText("MacBook Pro didn’t answer.").assertIsDisplayed()
+        assertEquals("a guess", false, exists("overview-empty-state"))
+    }
+
+    @Test
+    fun `a conversation in the cloud calls its computer Cloud`() {
+        host.coordinator.conversationSyncStore.updateSummaries {
+            listOf(
+                CascadeSummary(
+                    cascadeId = "cas-ledger-outbox",
+                    title = "Move transfers to the outbox",
+                    workspaceUri = "",
+                    status = CortexStepStatus.DONE,
+                    stepCount = 1,
+                    isCloud = true,
+                    originHostName = "Antigravity",
+                ),
+            )
+        }
+        loseTheNetwork()
+        open()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Cloud is offline").assertIsDisplayed()
     }
 
     @Test
@@ -158,7 +228,7 @@ class ArtifactsSheetStatesTest {
 
     @Test
     fun `a conversation that made nothing says so`() {
-        host.answers["GetArtifactSnapshots"] = """{"artifactSnapshots":[]}"""
+        host.answers["GetArtifactSnapshots"] = NO_ARTIFACTS
         open()
         waitFor("overview-empty-state")
         composeRule.onNodeWithText("No artifacts yet").assertIsDisplayed()
@@ -224,5 +294,7 @@ class ArtifactsSheetStatesTest {
 
     private companion object {
         const val WAIT_MS = 20_000L
+        const val NO_ARTIFACTS = """{"artifactSnapshots":[]}"""
+        const val GOOGLE_SIGN_IN = "Your Google sign-in has expired. Sign in again, then retry."
     }
 }
