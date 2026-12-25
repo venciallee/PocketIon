@@ -89,7 +89,6 @@ import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteFolderPathUtils
-import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.WorkspaceFileSearchItem
 import dev.antigravity.shared.model.WorkspaceFileSearchResult
 import dev.antigravity.shared.model.localizedTitle
@@ -1466,13 +1465,14 @@ fun AddContextSheetScreen(
 
 /** The project and, for a conversation, how long ago it changed. */
 @Composable
-private fun ContextCandidateSubtitle(item: ContextCandidateItem) {
+internal fun ContextCandidateSubtitle(item: ContextCandidateItem) {
     val style = LocalPocketIonStyle.current
     val now = LocalPageNow.current
     val lang = LocalAppLanguage.current
-    val shown = item.subtitleText(now.nowMs, now.utcOffsetSeconds, lang)
+    val shown = now.after(item.subtitle, item.updatedAtEpochMs, lang)
     if (shown.isBlank()) return
-    if (now.ago(item.updatedAtEpochMs, lang) == null) {
+    val spoken = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang)
+    if (spoken == null) {
         Text(
             text = shown,
             style = style.typography.secondary,
@@ -1483,7 +1483,7 @@ private fun ContextCandidateSubtitle(item: ContextCandidateItem) {
     } else {
         TimedLine(
             text = shown,
-            spoken = now.after(item.subtitle, item.updatedAtEpochMs, lang, UeTime.Style.VOICE),
+            spoken = spoken,
             style = style.typography.secondary,
             color = style.colors.inkSecondary,
         )

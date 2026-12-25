@@ -60,5 +60,6 @@ class AutomationWordsTest {
             assertEquals(word, automationWord(english, AppLanguage.ZH_HANS))
         }
         assertEquals(AutomationRunStatus.entries.map { it.displayTitle }.toSet() - chinese.keys, emptySet<String>())
+        assertEquals("Exited with 1", automationWord("Exited with 1", AppLanguage.ZH_HANS))
     }
 }

@@ -4,21 +4,22 @@ import dev.antigravity.android.ui.time.PageNow
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunRecord
+import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.localizedTitle
 
 /** What the computer says about a run, in the app's language. A word that isn't known here is shown as it came. */
-internal fun automationWord(word: String, language: AppLanguage): String = when (word.trim()) {
-    "Succeeded" -> language.t("Succeeded", "成功")
-    "Needs review" -> language.t("Needs review", "待审核")
-    "Failed" -> language.t("Failed", "失败")
-    "Starting" -> language.t("Starting", "正在启动")
-    "Running" -> language.t("Running", "运行中")
-    "Ran" -> language.t("Ran", "已运行")
-    "Paused" -> language.t("Paused", "已暂停")
-    "Created" -> language.t("Created", "已创建")
-    "Resumed" -> language.t("Resumed", "已恢复")
-    "Triggered" -> language.t("Triggered", "已触发")
-    else -> word
+internal fun automationWord(word: String, language: AppLanguage): String {
+    val name = word.trim()
+    AutomationRunStatus.entries.firstOrNull { it.displayTitle == name }?.let { return it.localizedTitle(language) }
+    return when (name) {
+        "Ran" -> language.t("Ran", "已运行")
+        "Paused" -> language.t("Paused", "已暂停")
+        "Created" -> language.t("Created", "已创建")
+        "Resumed" -> language.t("Resumed", "已恢复")
+        "Triggered" -> language.t("Triggered", "已触发")
+        else -> word
+    }
 }
 
 /** `Succeeded · 3h ago`, or only the word when the computer didn't say when. */

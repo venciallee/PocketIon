@@ -85,7 +85,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -165,12 +164,12 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
-import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ApprovalCodeWellMetrics
 import dev.antigravity.shared.model.ApprovalDisplayFormatter
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.TimeText
+import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -1740,7 +1739,7 @@ internal data class CommandOutputFullScreenPreview(
  * while ticking, keeping the surrounding timeline and plan box static.
  */
 @Composable
-private fun TurnElapsedClockText(
+internal fun TurnElapsedClockText(
     startedAtEpochMs: Long?,
     animated: Boolean,
     staticFallback: String? = null,
@@ -1748,38 +1747,12 @@ private fun TurnElapsedClockText(
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val validStartEpochMs = startedAtEpochMs?.takeIf { it > 1_000_000_000_000L }
-    var elapsedSec by remember(validStartEpochMs) {
-        val initial = if (validStartEpochMs != null) {
-            ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
-        } else {
-            -1
-        }
-        mutableIntStateOf(initial)
-    }
-
-    LaunchedEffect(validStartEpochMs, animated) {
-        if (!animated || validStartEpochMs == null) return@LaunchedEffect
-        while (true) {
-            val sec = ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
-            if (sec != elapsedSec) {
-                elapsedSec = sec
-            }
-            delay(500L)
-        }
-    }
-
-    val label = when {
-        validStartEpochMs != null && elapsedSec > 0 ->
-            UeTime.clock(elapsedSec.toLong())
-        !staticFallback.isNullOrBlank() -> staticFallback
-        else -> return
-    }
-    // A length, not a clock that changes under the finger.
-    val spoken = if (validStartEpochMs != null && elapsedSec > 0) {
-        UeTime.took(elapsedSec.toLong(), LocalAppLanguage.current)
-    } else {
-        null
-    }
+    val seconds = rememberPageSeconds()
+    if (animated && validStartEpochMs != null) seconds.CountWhileShown()
+    val elapsedSec = validStartEpochMs?.let { seconds.now - it.floorDiv(1_000L) }?.takeIf { it > 0L }
+    val label = elapsedSec?.let(UeTime::clock) ?: staticFallback?.takeIf { it.isNotBlank() } ?: return
+    // As a length: `42 seconds`, then only whole minutes.
+    val spoken = elapsedSec?.let { UeTime.took(it, LocalAppLanguage.current, UeTime.Style.VOICE) }
 
     Text(
         text = label,
@@ -2222,12 +2195,8 @@ internal fun CommandOutputFullScreenDialog(
     val colors = style.colors
     val clipboard = LocalClipboardManager.current
     val lines = remember(preview.output) { RunCommandPayload.splitOutputLines(preview.output) }
-    val durationMs = preview.durationMs?.toLong()?.takeIf { it > 0L }
-    val durationLabel = if (preview.isRunning) {
-        durationMs?.let { UeTime.clock(it / 1_000L) }
-    } else {
-        UeTime.tookOrNull(durationMs, LocalAppLanguage.current)
-    }
+    // The page shows the command as it was when it opened, so a length would stand still while it runs.
+    val durationLabel = if (preview.isRunning) null else UeTime.tookOrNull(preview.durationMs?.toLong(), LocalAppLanguage.current)
     val lineCountLabel = when (lines.size) {
         1 -> tr("1 line", "1 行")
         else -> tr("${lines.size} lines", "${lines.size} 行")
@@ -4964,11 +4933,10 @@ private fun ResolvedAskHistoryRow(
         }
     }
     val now = LocalPageNow.current
-    fun answeredText(style: UeTime.Style): String =
-        now.after(answered, step.createdAtEpochMs.takeUnless { isDesktopOnly }, lang, style)
+    val answeredAtMs = step.createdAtEpochMs.takeUnless { isDesktopOnly }
     ProcessLayerStepRow(
-        text = answeredText(UeTime.Style.LINE),
-        spokenText = answeredText(UeTime.Style.VOICE),
+        text = now.after(answered, answeredAtMs, lang),
+        spokenText = now.spokenAfter(answered, answeredAtMs, lang),
         textColor = if (isDesktopOnly) colors.inkMuted else colors.inkSecondary,
         modifier = Modifier.testTag("row-ask-history-${step.stepIndex}"),
     )

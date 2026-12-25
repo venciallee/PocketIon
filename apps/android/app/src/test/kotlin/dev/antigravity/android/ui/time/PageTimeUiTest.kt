@@ -37,13 +37,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.CascadeStepItemView
+import dev.antigravity.android.ui.chat.RunningTaskSubtitle
+import dev.antigravity.android.ui.chat.TurnElapsedClockText
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.android.ui.home.AgentsSidebarDrawerContent
 import dev.antigravity.android.ui.home.SearchConversationRow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ConversationActivityTask
+import dev.antigravity.shared.model.ConversationRowActivity
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.RequestedInteraction
 import java.time.Instant
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
@@ -158,6 +167,23 @@ class PageTimeUiTest {
     }
 
     @Test
+    fun whatComesInBetweenTwoTicksIsNewAndNotInTheFuture() {
+        val tick = PageNow(nowMs = startMs, utcOffsetSeconds = 0) { startMs + 55_000 }
+        val arrived = startMs + 65_000
+        assertTrue(tick.isKnown(arrived))
+        assertEquals("now", tick.ago(arrived, AppLanguage.ENGLISH))
+        assertFalse(tick.isKnown(startMs + 5 * 60_000))
+        assertEquals(null, tick.ago(startMs + 5 * 60_000, AppLanguage.ENGLISH))
+
+        var thenMs by mutableStateOf<Long?>(null)
+        show { RowTime("cas-1", thenMs) }
+        composeRule.mainClock.advanceTimeBy(55_000)
+        thenMs = arrived
+        composeRule.waitForIdle()
+        time().assertTextEquals("now")
+    }
+
+    @Test
     fun aNewClockOrTimeZoneIsRightAtTheNextMinute() {
         startMs = at("2026-10-15T14:00:00Z")
         show { RowTime("cas-1", at("2026-10-14T23:00:00Z")) }
@@ -251,8 +277,34 @@ class PageTimeUiTest {
     @Test
     fun atTheUsualSizeATimeBetweenWordsStaysOnOneLine() {
         val words = "Review a request with a very long name that never fits beside anything"
-        show { TimedLine("$words · 8m ago", spoken = "$words · 8 minutes ago", style = TextStyle(), color = Color.White, modifier = Modifier.testTag("line")) }
-        assertEquals(1, layoutOf(composeRule.onNodeWithTag("line")).lineCount)
+        show { TimedLine("$words · 8m ago", spoken = "$words · 8 minutes ago", style = TextStyle(), color = Color.White) }
+        val line = composeRule.onNodeWithText("… · 8m ago", substring = true)
+        assertTrue("cut off", isWhole(line))
+        line.assertContentDescriptionEquals("$words · 8 minutes ago")
+    }
+
+    @Test
+    fun largeTextCutsALongCommandAndNotItsTime() {
+        val step = CascadeStep(
+            cascadeId = "cas-1", stepIndex = 4, type = CortexStepType.GENERIC, status = CortexStepStatus.DONE,
+            createdAtEpochMs = startMs - 5 * 60_000,
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.APPROVAL_INTERACTION,
+                rawSummary = "go test ./internal/ratelimit/... " + "-run TestTokenBucketRefillsAfterAPause ".repeat(8),
+            ),
+        )
+        show(fontScale = 2f) {
+            CascadeStepItemView(
+                step = step, isThinkingExpanded = false, onToggleThinking = {}, onOpenPlanReview = {}, onOpenSwarmBoard = {},
+                onApproveCommand = {}, onDenyCommand = {}, onStopSubagent = {}, isSessionStreaming = false, showFooterActions = true,
+            )
+        }
+        val row = composeRule.onNodeWithText("… · 5m ago", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        row.assert(hasContentDescription(" · 5 minutes ago", substring = true))
+        val layout = layoutOf(row)
+        assertEquals(3, layout.lineCount)
+        assertEquals(layout.layoutInput.text.length, layout.getLineEnd(2))
+        assertFalse(layout.didOverflowHeight)
     }
 
     @Test
@@ -296,6 +348,79 @@ class PageTimeUiTest {
     }
 
     @Test
+    fun aSearchResultWithoutATimeHasOnlyItsMarkInTheMiddleOfTheRow() {
+        var updatedAtMs by mutableStateOf<Long?>(startMs)
+        show {
+            SearchConversationRow(
+                cascadeId = "cas-1", title = "Add a rate limiter", project = "ledger-svc", updatedAtMs = updatedAtMs,
+                activity = ConversationRowActivity.SEND_FAILED, animated = false,
+                segmentPosition = PocketIonSegmentedPosition.SINGLE, onClick = {}, modifier = Modifier.testTag("result"),
+            )
+        }
+        fun offCentre(): Float {
+            val row = composeRule.onNodeWithTag("result", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val dot = composeRule.onNodeWithTag("search-failed-dot-cas-1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            return ((dot.top + dot.bottom) / 2 - (row.top + row.bottom) / 2).value
+        }
+        time().assertTextEquals("now")
+        assertTrue("${offCentre()}", offCentre() > 4f)
+
+        updatedAtMs = 0L
+        composeRule.waitForIdle()
+        time().assertDoesNotExist()
+        assertEquals(0f, offCentre(), 1f)
+    }
+
+    @Test
+    fun theClockOfATurnCountsOnTheTimerOfThePage() {
+        var isAnimated by mutableStateOf(true)
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                CompositionLocalProvider(LocalPageClock provides phoneClock) {
+                    TurnElapsedClockText(startedAtEpochMs = startMs - 58_000, animated = isAnimated)
+                }
+            }
+        }
+        val clock = composeRule.onNodeWithTag("chat-live-turn-clock")
+        clock.assertTextEquals("0:58").assertContentDescriptionEquals("58 seconds")
+
+        composeRule.mainClock.advanceTimeBy(3_000)
+        clock.assertTextEquals("1:01").assertContentDescriptionEquals("1 minute")
+
+        val readsBefore = reads
+        composeRule.mainClock.advanceTimeBy(10_000)
+        assertEquals("one read each second", 10, reads - readsBefore)
+
+        isAnimated = false
+        composeRule.waitForIdle()
+        val readsAtRest = reads
+        composeRule.mainClock.advanceTimeBy(10_000)
+        assertEquals(readsAtRest, reads)
+    }
+
+    @Test
+    fun aRunningTaskCountsFromItsStartOrSaysOnlyThatItRuns() {
+        var task by mutableStateOf(
+            ConversationActivityTask(
+                id = "c1", kind = ActivityTaskKind.SHELL, title = "swift test", status = CortexStepStatus.IN_PROGRESS,
+                startedAtEpochMs = startMs - 42_000,
+            ),
+        )
+        show { RunningTaskSubtitle(task, rememberPageSeconds(), AppLanguage.ENGLISH) }
+        val clock = composeRule.onNodeWithTag("activity-task-clock-c1")
+        composeRule.onNodeWithText("Shell · Running ·").assertIsDisplayed()
+        clock.assertTextEquals("0:42").assertContentDescriptionEquals("42 seconds")
+
+        composeRule.mainClock.advanceTimeBy(1_000)
+        clock.assertTextEquals("0:43")
+
+        task = task.copy(startedAtEpochMs = 0L)
+        composeRule.waitForIdle()
+        clock.assertDoesNotExist()
+        composeRule.onNodeWithText("Shell · Running").assertIsDisplayed()
+    }
+
+    @Test
     fun lateLastNightIsMinutesAgoAndTheDayBeforeIsYesterday() {
         startMs = at("2026-10-15T00:10:00Z")
         show {
@@ -332,7 +457,7 @@ class PageTimeUiTest {
         }
         composeRule.onNodeWithTag("no-start").assertDoesNotExist()
         composeRule.onNodeWithTag("future").assertDoesNotExist()
-        composeRule.onNodeWithTag("clock-0").assertTextEquals("1:04:09").assertContentDescriptionEquals("1h 4m")
+        composeRule.onNodeWithTag("clock-0").assertTextEquals("1:04:09").assertContentDescriptionEquals("1 hour 4 minutes")
 
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.onNodeWithTag("clock-0").assertTextEquals("1:04:10")

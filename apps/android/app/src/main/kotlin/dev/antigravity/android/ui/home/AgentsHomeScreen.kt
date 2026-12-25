@@ -1136,11 +1136,10 @@ fun AgentsHomeScreen(
         val isCheckPending = summary.cascadeId in pendingChecks
         val checkProgress = approvalCheckProgress[summary.cascadeId]
         val failedText = failureReason?.let { tr("Failed · $it", "失败 · $it") }
-        fun subtitleText(style: UeTime.Style): String = when {
+        val subtitle = when {
             connectionLostText != null -> connectionLostText
             isCheckPending -> checkProgress.text(lang)
-            failedText != null -> failedText
-            else -> now.after(waitingReason, summary.updatedAtEpochMs, lang, style)
+            else -> failedText
         }
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
@@ -1148,8 +1147,8 @@ fun AgentsHomeScreen(
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = subtitleText(UeTime.Style.LINE),
-            spokenSubtitle = if (connectionLostText == null && !isCheckPending && failedText == null) subtitleText(UeTime.Style.VOICE) else null,
+            subtitle = subtitle ?: now.after(waitingReason, summary.updatedAtEpochMs, lang),
+            spokenSubtitle = if (subtitle == null) now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang) else null,
             isWaiting = true,
             waitingIcon = waitingIconForSummary(summary),
             motion = homeMotion,
@@ -1212,6 +1211,7 @@ fun AgentsHomeScreen(
         val now = if (rowState == HomeRunningRowState.LIVE) null else LocalPageNow.current
         fun lateSubtitle(style: UeTime.Style): String? =
             rowState.subtitle(now?.ago(summary.updatedAtEpochMs, lang, style).orEmpty(), lang)
+        val saysWhen = rowState != HomeRunningRowState.OFFLINE && now?.isKnown(summary.updatedAtEpochMs) == true
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
             menu = rowMenu,
@@ -1219,7 +1219,7 @@ fun AgentsHomeScreen(
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
             subtitle = lateSubtitle(UeTime.Style.LINE) ?: runningSubtitle(runtimePrefix, summary, activity.first),
-            spokenSubtitle = lateSubtitle(UeTime.Style.VOICE),
+            spokenSubtitle = if (saysWhen) lateSubtitle(UeTime.Style.VOICE) else null,
             seconds = homeSeconds,
             startedAt = activity.second?.takeIf { rowState.showsElapsedTime && it > 1_000_000_000_000L },
             isRingAnimated = rowState.isAnimated,

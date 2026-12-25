@@ -33,7 +33,6 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.android.ui.time.RowTime
 import dev.antigravity.shared.model.ConversationRowActivity
-import dev.antigravity.shared.model.UeTime
 
 /** A section title on the card's own edge, 8dp above it (the list adds its 2dp row gap). */
 @Composable
@@ -70,7 +69,7 @@ internal fun SearchConversationRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val word = activity?.localizedLabel(LocalAppLanguage.current.isChinese)
-    val hasTime = UeTime.isKnown(updatedAtMs, LocalPageNow.current.nowMs)
+    val hasTime = LocalPageNow.current.isKnown(updatedAtMs)
     PocketIonListRow(
         title = title,
         titleWeight = FontWeight.Normal,
@@ -92,18 +91,23 @@ internal fun SearchConversationRow(
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        trailingContent = if (activity == null && !hasTime) null else ({
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Top) {
-                Box(modifier = Modifier.heightIn(min = style.spacing.s24), contentAlignment = Alignment.CenterEnd) {
-                    RowTime(cascadeId = cascadeId, thenMs = updatedAtMs)
-                }
-                Box(modifier = Modifier.height(style.spacing.s20), contentAlignment = Alignment.CenterEnd) {
-                    if (activity != null) {
-                        SearchActivityMark(cascadeId = cascadeId, activity = activity, animated = animated)
+        trailingContent = when {
+            hasTime -> ({
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Top) {
+                    Box(modifier = Modifier.heightIn(min = style.spacing.s24), contentAlignment = Alignment.CenterEnd) {
+                        RowTime(cascadeId = cascadeId, thenMs = updatedAtMs)
+                    }
+                    Box(modifier = Modifier.height(style.spacing.s20), contentAlignment = Alignment.CenterEnd) {
+                        if (activity != null) {
+                            SearchActivityMark(cascadeId = cascadeId, activity = activity, animated = animated)
+                        }
                     }
                 }
-            }
-        }),
+            })
+            // Without a time the mark is alone and stands in the middle of the row.
+            activity != null -> ({ SearchActivityMark(cascadeId = cascadeId, activity = activity, animated = animated) })
+            else -> null
+        },
     )
 }
 

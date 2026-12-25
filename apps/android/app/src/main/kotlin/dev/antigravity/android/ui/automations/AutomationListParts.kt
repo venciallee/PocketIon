@@ -76,6 +76,7 @@ import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.UeTime
+import dev.antigravity.shared.model.localizedTitle
 
 /*
  * The parts of the Automations page (UE `v2-and-automations`). A row says what runs and when, and opens it; what you can
@@ -354,7 +355,11 @@ internal fun AutomationRow(
             title = item.title,
             titleWeight = FontWeight.Normal,
             subtitle = automationRowSubtitle(item, hostSuffix, UeTime.Style.LINE),
-            subtitleSpoken = if (item.saysLastRun) automationRowSubtitle(item, hostSuffix, UeTime.Style.VOICE) else null,
+            subtitleSpoken = if (item.saysLastRun && LocalPageNow.current.isKnown(item.lastRunAtEpochMs)) {
+                automationRowSubtitle(item, hostSuffix, UeTime.Style.VOICE)
+            } else {
+                null
+            },
             subtitleMaxLines = 1,
             segmentPosition = segmentPosition,
             leadingContent = { AutomationRowIcon(item, animated) },
@@ -440,7 +445,7 @@ private fun AutomationResumeButton(item: AutomationItem, onResume: () -> Unit) {
 @Composable
 private fun AutomationNeedsReviewDot() {
     val style = LocalPocketIonStyle.current
-    val label = tr("Needs review", "待检查")
+    val label = AutomationRunStatus.NEEDS_REVIEW.localizedTitle(LocalAppLanguage.current)
     StatusDot(
         color = style.colors.slotAmber,
         size = style.metrics.statusDotSize,

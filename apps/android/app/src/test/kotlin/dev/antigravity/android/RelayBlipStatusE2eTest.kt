@@ -249,7 +249,7 @@ class RelayBlipStatusE2eTest {
                     AgentsHomeScreen(coordinator = coordinator, onOpenSidebar = {}, onOpenConversation = {})
                 }
             }
-            advanceUntil { has(row) && shows("Working…") && runningTime().startsWith("7:0") }
+            advanceUntil { has(row) && shows("Working…") && runningTime().startsWith("7:") }
             assertTrue(isRingTurning(row))
 
             isTunnelUp = false

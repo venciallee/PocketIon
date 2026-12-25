@@ -148,6 +148,7 @@ import dev.antigravity.shared.domain.CapabilityNoticeEvent
 import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackTone
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -1139,8 +1140,7 @@ fun AntigravityAppRoot(
     val latestIsDrawerOpen by rememberUpdatedState(isDrawerOpen)
     val latestCanSwipeOpen by rememberUpdatedState(canSwipeOpenDrawer)
 
-    // One clock for the page on the screen, its drawer and its sheets.
-    ProvidePageNow { AntigravityTheme(
+    AntigravityThemeAndClock(
         darkTheme = resolvedDark,
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
@@ -2271,7 +2271,20 @@ fun AntigravityAppRoot(
                 }
             }
         }
-    } }
+    }
+}
+
+/** The theme, and one clock for the page on the screen, its drawer and its sheets. */
+@Composable
+private fun AntigravityThemeAndClock(
+    darkTheme: Boolean,
+    useDynamicColor: Boolean,
+    language: AppLanguage,
+    content: @Composable () -> Unit,
+) {
+    ProvidePageNow {
+        AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language, content = content)
+    }
 }
 
 private fun routeForVerifyScene(scene: EsddVerifySceneCase): AppRoute = when (scene) {

@@ -55,6 +55,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
+import dev.antigravity.shared.model.UeWords
 import kotlin.math.roundToInt
 
 internal enum class GlanceRowStatus {
@@ -83,18 +84,21 @@ internal data class GlanceWidgetPresentation(
     val rows: List<GlanceWidgetRowModel>,
     val isOffline: Boolean,
     val offlineHostLabel: String?,
+    val language: AppLanguage = AppLanguage.ENGLISH,
 )
 
 /**
  * Pure Kotlin presentation mapper for [AntigravityAgentsGlanceWidget] (Board 143):
  * - Sorts by urgency (`WAITING`/`BLOCKED` -> `IN_PROGRESS`/`PENDING` -> recency), taking top 3.
  * - Never includes raw shell commands or tool arguments (titles + step counts only).
- * - Preserves offline host visibility with grey ring + `"<HostName> offline · 4m ago"`, without a time only the words.
+ * - Preserves offline host visibility with grey ring + `"<HostName> offline · 4m ago"`: since when the computer is offline
+ *   ([offlineSinceMs]), not when the conversation last changed. Without that time only the words.
  */
 internal fun buildGlanceWidgetPresentation(
     summaries: List<CascadeSummary>,
     isHostOnline: (CascadeSummary) -> Boolean,
     isUnsentDraft: (CascadeSummary) -> Boolean,
+    offlineSinceMs: (CascadeSummary) -> Long?,
     nowMs: Long,
     utcOffsetSeconds: Int,
     language: AppLanguage,
@@ -102,7 +106,7 @@ internal fun buildGlanceWidgetPresentation(
 ): GlanceWidgetPresentation {
     val now = PageNow(nowMs, utcOffsetSeconds)
     fun offlineLine(host: String, summary: CascadeSummary): String =
-        now.after(language.t("$host offline", "$host 离线"), summary.updatedAtEpochMs, language)
+        now.after(language.t("$host offline", "$host 离线"), offlineSinceMs(summary), language)
     val nonArchived = summaries.filter { summary ->
         !summary.isArchived && !isUnsentDraft(summary)
     }
@@ -121,23 +125,23 @@ internal fun buildGlanceWidgetPresentation(
                     cascadeId = item.id,
                     title = item.title,
                     compactSubtitle = when (status) {
-                        GlanceRowStatus.NEEDS_YOU -> "Needs approval"
+                        GlanceRowStatus.NEEDS_YOU -> language.t("Needs approval", "需要确认")
                         GlanceRowStatus.RUNNING -> item.subtitle
-                        GlanceRowStatus.DONE -> "Done"
-                        GlanceRowStatus.OFFLINE -> "${fallbackHostName ?: "Host"} offline"
+                        GlanceRowStatus.DONE -> language.t("Done", "已完成")
+                        GlanceRowStatus.OFFLINE -> UeWords.offline(language)
                     },
                     trailingLabel = when (status) {
-                        GlanceRowStatus.NEEDS_YOU -> "Review"
+                        GlanceRowStatus.NEEDS_YOU -> language.t("Review", "审批")
                         GlanceRowStatus.RUNNING -> item.trailingLabel
-                        GlanceRowStatus.DONE -> "Done"
-                        GlanceRowStatus.OFFLINE -> "Offline"
+                        GlanceRowStatus.DONE -> language.t("Done", "已完成")
+                        GlanceRowStatus.OFFLINE -> UeWords.offline(language)
                     },
                     status = status,
                 )
             }
-            return GlanceWidgetPresentation(rows = demoRows, isOffline = false, offlineHostLabel = null)
+            return GlanceWidgetPresentation(rows = demoRows, isOffline = false, offlineHostLabel = null, language = language)
         }
-        return GlanceWidgetPresentation(rows = emptyList(), isOffline = false, offlineHostLabel = null)
+        return GlanceWidgetPresentation(rows = emptyList(), isOffline = false, offlineHostLabel = null, language = language)
     }
 
     val onlineSummaries = nonArchived.filter(isHostOnline)
@@ -171,28 +175,28 @@ internal fun buildGlanceWidgetPresentation(
         }
         val hostLabel = summary.originHostName?.takeIf { it.isNotBlank() }
             ?: fallbackHostName?.takeIf { it.isNotBlank() }
-            ?: if (summary.isCloud) "Cloud" else "Host"
+            ?: if (summary.isCloud) language.t("Cloud", "云端") else language.t("Computer", "电脑")
 
         val compactSubtitle = when (status) {
-            GlanceRowStatus.NEEDS_YOU -> "Needs approval"
+            GlanceRowStatus.NEEDS_YOU -> language.t("Needs approval", "需要确认")
             GlanceRowStatus.RUNNING -> when {
-                stepRatio != null && summary.isCloud -> "$stepRatio · Cloud"
+                stepRatio != null && summary.isCloud -> language.t("$stepRatio · Cloud", "$stepRatio · 云端")
                 stepRatio != null -> "$stepRatio · $hostLabel"
-                summary.isCloud -> "Running · Cloud"
-                else -> "Running"
+                summary.isCloud -> language.t("Running · Cloud", "运行中 · 云端")
+                else -> language.t("Running", "运行中")
             }
-            GlanceRowStatus.DONE -> "Done"
+            GlanceRowStatus.DONE -> language.t("Done", "已完成")
             GlanceRowStatus.OFFLINE -> offlineLine(hostLabel, summary)
         }
         val trailingLabel = when (status) {
-            GlanceRowStatus.NEEDS_YOU -> "Review"
-            GlanceRowStatus.RUNNING -> stepRatio ?: "Running"
-            GlanceRowStatus.DONE -> "Done"
-            GlanceRowStatus.OFFLINE -> now.ago(summary.updatedAtEpochMs, language).orEmpty()
+            GlanceRowStatus.NEEDS_YOU -> language.t("Review", "审批")
+            GlanceRowStatus.RUNNING -> stepRatio ?: language.t("Running", "运行中")
+            GlanceRowStatus.DONE -> language.t("Done", "已完成")
+            GlanceRowStatus.OFFLINE -> now.ago(offlineSinceMs(summary), language).orEmpty()
         }
         GlanceWidgetRowModel(
             cascadeId = summary.cascadeId,
-            title = summary.title.ifBlank { "Conversation" },
+            title = summary.title.ifBlank { language.t("Conversation", "对话") },
             compactSubtitle = compactSubtitle,
             trailingLabel = trailingLabel,
             status = status,
@@ -203,7 +207,7 @@ internal fun buildGlanceWidgetPresentation(
         ordered.firstOrNull()?.let { first ->
             val host = first.originHostName?.takeIf { it.isNotBlank() }
                 ?: fallbackHostName?.takeIf { it.isNotBlank() }
-                ?: "Desktop"
+                ?: language.t("Computer", "电脑")
             offlineLine(host, first)
         }
     } else {
@@ -214,6 +218,7 @@ internal fun buildGlanceWidgetPresentation(
         rows = rows,
         isOffline = allOffline,
         offlineHostLabel = offlineHost,
+        language = language,
     )
 }
 
@@ -249,6 +254,9 @@ class AntigravityAgentsGlanceWidget : GlanceAppWidget() {
                 },
                 isUnsentDraft = { summary ->
                     coordinator != null && coordinator.isUnsentLocalNewConversation(summary.cascadeId)
+                },
+                offlineSinceMs = { summary ->
+                    coordinator?.let { HostOfflineTimes.sinceMs(context, it.connectionState.value, summary) }
                 },
                 nowMs = now.nowMs,
                 utcOffsetSeconds = now.utcOffsetSeconds,
@@ -306,7 +314,7 @@ private fun AntigravityGlanceSmall2x2(presentation: GlanceWidgetPresentation) {
 
     val status = primary?.status ?: if (presentation.isOffline) GlanceRowStatus.OFFLINE else GlanceRowStatus.RUNNING
     val titleText = primary?.title ?: "PocketIon"
-    val subtitleText = primary?.compactSubtitle ?: presentation.offlineHostLabel ?: "Ready"
+    val subtitleText = primary?.compactSubtitle ?: presentation.offlineHostLabel ?: presentation.language.t("Ready", "就绪")
     val subtitleColor = when (status) {
         GlanceRowStatus.NEEDS_YOU -> colors.statusWaiting
         GlanceRowStatus.DONE -> colors.statusDone
@@ -427,7 +435,7 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
             ) {
                 Image(
                     provider = ImageProvider(plusIcon),
-                    contentDescription = "New conversation",
+                    contentDescription = presentation.language.t("New conversation", "新建对话"),
                     modifier = GlanceModifier.size(18.dp),
                 )
             }
@@ -448,7 +456,7 @@ private fun AntigravityGlanceWide4x2(presentation: GlanceWidgetPresentation) {
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = "Tap + to start a conversation",
+                    text = presentation.language.t("Tap + to start a conversation", "轻点 + 开始对话"),
                     style = TextStyle(
                         color = ColorProvider(colors.inkSecondary),
                         fontSize = 14.sp,

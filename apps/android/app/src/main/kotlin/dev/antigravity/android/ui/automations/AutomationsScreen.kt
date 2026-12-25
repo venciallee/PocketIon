@@ -1432,7 +1432,11 @@ fun AutomationDetailScreen(
 
                             PocketIonListRow(
                                 title = automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current),
-                                titleSpoken = automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current, UeTime.Style.VOICE),
+                                titleSpoken = if (LocalPageNow.current.isKnown(run.atEpochMs)) {
+                                    automationRunTitle(run, LocalPageNow.current, LocalAppLanguage.current, UeTime.Style.VOICE)
+                                } else {
+                                    null
+                                },
                                 subtitle = runSummary,
                                 segmentPosition = pos,
                                 showChevron = targetCascadeId != null && !run.canRetry,

@@ -104,8 +104,11 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.time.LocalPageNow
+import dev.antigravity.android.ui.time.PageSeconds
+import dev.antigravity.android.ui.time.RunningClock
 import dev.antigravity.android.ui.time.TimeLabel
 import dev.antigravity.android.ui.time.TimeText
+import dev.antigravity.android.ui.time.rememberPageSeconds
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.AppLanguage
@@ -117,7 +120,6 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
-import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.delay
@@ -537,6 +539,7 @@ private fun ActivityRootContent(
     val colors = style.colors
     val spacing = style.spacing
     val haptics = LocalHapticFeedback.current
+    val seconds = rememberPageSeconds()
 
     val title = when {
         snapshot.showsTabSwitcher -> tr("Activity", "活动")
@@ -837,6 +840,7 @@ private fun ActivityRootContent(
                                         ActivityRunningTaskRow(
                                             task = task,
                                             runtimeBadgeLabel = runtimeBadgeLabel,
+                                            seconds = seconds,
                                             language = language,
                                             position = PocketIonSegmentedPosition.forIndex(index, running.size),
                                             onOpenTask = { onOpenTask(task.id) },
@@ -1016,6 +1020,7 @@ private fun ActivityWaitingTaskRow(
 private fun ActivityRunningTaskRow(
     task: ConversationActivityTask,
     runtimeBadgeLabel: String,
+    seconds: PageSeconds,
     language: AppLanguage,
     position: PocketIonSegmentedPosition,
     onOpenTask: () -> Unit,
@@ -1024,7 +1029,7 @@ private fun ActivityRunningTaskRow(
     val badge = activityTaskLeadBadge(task)
     PocketIonListRow(
         title = task.title,
-        subtitle = task.subtitleLine(language),
+        subtitleContent = { RunningTaskSubtitle(task, seconds, language) },
         trailingValue = runtimeBadgeLabel,
         rhythm = PocketIonRowRhythm.ANDROID_M3,
         segmentPosition = position,
@@ -1038,6 +1043,27 @@ private fun ActivityRunningTaskRow(
         },
         modifier = Modifier.testTag("activity-task-row-${task.id}"),
     )
+}
+
+/** `Shell · Running · 0:42`, without the clock when nobody knows when it began. */
+@Composable
+internal fun RunningTaskSubtitle(task: ConversationActivityTask, seconds: PageSeconds, language: AppLanguage) {
+    val style = LocalPocketIonStyle.current
+    val textStyle = style.typography.rowSubtitle
+    val showsClock = LocalPageNow.current.isKnown(task.startedAtEpochMs)
+    Row(horizontalArrangement = Arrangement.spacedBy(style.spacing.s4)) {
+        Text(
+            text = if (showsClock) "${task.subtitleLine(language)} ·" else task.subtitleLine(language),
+            style = textStyle,
+            color = style.colors.inkSecondary,
+            maxLines = if (showsClock) 1 else 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (showsClock) {
+            RunningClock(task.startedAtEpochMs, seconds, Modifier.testTag("activity-task-clock-${task.id}"), textStyle)
+        }
+    }
 }
 
 @Composable
@@ -1293,6 +1319,7 @@ private fun ActivityTaskDetailContent(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val seconds = rememberPageSeconds()
 
     Column(
         modifier = Modifier
@@ -1368,8 +1395,14 @@ private fun ActivityTaskDetailContent(
                             task.modelLabel?.takeIf { it.isNotBlank() }?.let { model ->
                                 DetailMetadataChip(icon = SolidGlyphs.Sparkle, text = model, monospace = false)
                             }
-                            task.durationText(language)?.let { dur ->
-                                DetailMetadataChip(icon = null, text = dur, monospace = true)
+                            if (task.isRunning && LocalPageNow.current.isKnown(task.startedAtEpochMs)) {
+                                DetailMetadataChip(icon = null) {
+                                    RunningClock(task.startedAtEpochMs, seconds, textStyle = style.typography.mono12)
+                                }
+                            } else {
+                                task.durationText(language)?.let { dur ->
+                                    DetailMetadataChip(icon = null, text = dur, monospace = true)
+                                }
                             }
                         }
                     }
@@ -1816,7 +1849,7 @@ private fun SwarmPostCard(
 @Composable
 internal fun SwarmPostTime(post: SwarmBoardPost) {
     val tag = Modifier.testTag("swarm-post-time-${post.id}")
-    if (UeTime.isKnown(post.createdAtEpochMs, LocalPageNow.current.nowMs)) {
+    if (LocalPageNow.current.isKnown(post.createdAtEpochMs)) {
         TimeText(thenMs = post.createdAtEpochMs, modifier = tag)
     } else if (post.timestampLabel.isNotBlank()) {
         TimeLabel(text = post.timestampLabel, spoken = null, modifier = tag)
@@ -1834,7 +1867,7 @@ private fun TaskStatusBadge(task: ConversationActivityTask) {
     val exitCode = task.exitCode
     val label = when {
         task.isWaiting -> tr("Needs you", "待审批")
-        task.isRunning -> task.durationText(LocalAppLanguage.current) ?: tr("Running", "运行中")
+        task.isRunning -> tr("Running", "运行中")
         exitCode != null -> "exit $exitCode"
         task.status == CortexStepStatus.ERROR -> tr("Failed", "失败")
         task.status == CortexStepStatus.CANCELLED -> tr("Stopped", "已停止")
@@ -1849,6 +1882,20 @@ private fun DetailMetadataChip(
     text: String,
     monospace: Boolean,
 ) {
+    val style = LocalPocketIonStyle.current
+    DetailMetadataChip(icon = icon) {
+        Text(
+            text = text,
+            style = if (monospace) style.typography.mono12 else style.typography.labelMedium,
+            color = style.colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun DetailMetadataChip(icon: ImageVector?, text: @Composable () -> Unit) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
@@ -1870,13 +1917,7 @@ private fun DetailMetadataChip(
                     modifier = Modifier.size(style.iconSizes.inline),
                 )
             }
-            Text(
-                text = text,
-                style = if (monospace) style.typography.mono12 else style.typography.labelMedium,
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            text()
         }
     }
 }

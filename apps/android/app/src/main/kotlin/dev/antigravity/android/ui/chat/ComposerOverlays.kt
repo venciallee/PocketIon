@@ -108,7 +108,6 @@ import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionBrowseCategory
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.SlashCommandItem
-import dev.antigravity.shared.model.UeTime
 
 /**
  * Resolves the 7-slot semantic accent for `/` commands and skills per Board 059:
@@ -987,11 +986,10 @@ private fun MentionCandidateRow(
     }
     val now = LocalPageNow.current
     val lang = LocalAppLanguage.current
-    val resolvedSubtitle = item.subtitleText(now.nowMs, now.utcOffsetSeconds, lang).ifBlank {
+    val resolvedSubtitle = now.after(item.subtitle, item.updatedAtEpochMs, lang).ifBlank {
         if (isFolder) tr("Folder", "文件夹") else ""
     }
-    val spokenSubtitle = now.ago(item.updatedAtEpochMs, lang)
-        ?.let { now.after(item.subtitle, item.updatedAtEpochMs, lang, UeTime.Style.VOICE) }
+    val spokenSubtitle = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang)
     val kindLabel = when (item.category) {
         ContextCandidateCategory.FILES -> tr("File", "文件")
         ContextCandidateCategory.FOLDER -> tr("Folder", "文件夹")

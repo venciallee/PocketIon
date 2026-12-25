@@ -500,7 +500,7 @@ internal fun AutomationNameRow(name: String, onNameChange: (String) -> Unit, tes
 internal fun automationRunNote(host: String?): String {
     val approvals = tr(
         "Anything that needs approval is denied and marked Needs review.",
-        "需要确认的操作会被拒绝，并标记为“待检查”。",
+        "需要确认的操作会被拒绝，并标记为“待审核”。",
     )
     return if (host == null) {
         tr("Runs in the cloud, each time in a new conversation. ", "在云端运行，每次都会开启新对话。") + approvals

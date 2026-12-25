@@ -21,11 +21,15 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.ui.chat.CascadeStepItemView
 import dev.antigravity.android.ui.chat.CommandOutputFullScreenDialog
 import dev.antigravity.android.ui.chat.CommandOutputFullScreenPreview
+import dev.antigravity.android.ui.chat.ContextCandidateSubtitle
+import dev.antigravity.android.ui.chat.OfflineReconnectingLiveLine
 import dev.antigravity.android.ui.chat.SwarmPostTime
 import dev.antigravity.android.ui.feedback.FeedbackIssueSheet
 import dev.antigravity.android.ui.review.ArtifactVersionCaption
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.ContextCandidateCategory
+import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.FeedbackEnvironmentSnapshot
@@ -131,12 +135,80 @@ class TimesInPlaceUiTest {
 
         command = command.copy(exitCode = null, isRunning = true)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("running · 6:12", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("running", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("6:12", substring = true).assertDoesNotExist()
 
         command = command.copy(exitCode = 0, durationMs = null, isRunning = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("6m", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("0s", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aConversationToAddSaysItsProjectAndWhenItChanged() {
+        var language by mutableStateOf(AppLanguage.ENGLISH)
+        var item by mutableStateOf(
+            ContextCandidateItem(
+                id = "conv:cas-1", category = ContextCandidateCategory.MENTIONS, title = "Add rate limiter", subtitle = "ledger-svc",
+                chipLabel = "Add rate limiter", updatedAtEpochMs = now.nowMs - 7_200_000,
+            ),
+        )
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true, language = language) {
+                CompositionLocalProvider(LocalPageNow provides now) { ContextCandidateSubtitle(item) }
+            }
+        }
+        composeRule.onNodeWithText("ledger-svc · 2h ago").assertContentDescriptionEquals("ledger-svc · 2 hours ago")
+
+        language = AppLanguage.ZH_HANS
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ledger-svc · 2 小时前").assertIsDisplayed()
+
+        item = item.copy(updatedAtEpochMs = 0L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ledger-svc").assertIsDisplayed()
+
+        item = item.copy(subtitle = "")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ledger-svc", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aChatWhoseComputerIsAwaySaysWhenItWasLastInSync() {
+        var language by mutableStateOf(AppLanguage.ENGLISH)
+        var syncedAtMs by mutableStateOf<Long?>(now.nowMs - 300_000)
+        var queued by mutableStateOf(0)
+        var isNoInternet by mutableStateOf(false)
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true, language = language) {
+                CompositionLocalProvider(LocalPageNow provides now) {
+                    OfflineReconnectingLiveLine(
+                        hostLabel = "MacBook Pro", isNoInternet = isNoInternet, isUncachedEmpty = false, pendingOutboxCount = queued,
+                        lastSyncedAtMs = syncedAtMs, animated = false,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("Last synced 5m ago · showing state as of last sync")
+            .assertContentDescriptionEquals("Last synced 5 minutes ago · showing state as of last sync")
+
+        queued = 2
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 queued for reconnect · last synced 5m ago").assertIsDisplayed()
+
+        language = AppLanguage.ZH_HANS
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 条消息将在重连后发送 · 上次同步 5 分钟前").assertIsDisplayed()
+
+        queued = 0
+        syncedAtMs = null
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("离线 · 当前展示为上次同步时的状态").assertIsDisplayed()
+
+        syncedAtMs = now.nowMs - 300_000
+        isNoInternet = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("当前无网络连接 · 消息将排队等待").assertIsDisplayed()
     }
 
     @Test

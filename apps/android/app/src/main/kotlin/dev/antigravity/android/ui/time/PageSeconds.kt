@@ -11,10 +11,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.UeTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -65,16 +67,22 @@ internal fun rememberPageSeconds(): PageSeconds {
     return seconds
 }
 
-/** How long a run has been going: `0:42`. TalkBack hears it as a length, `42s` or `6m`, which doesn't change under the finger. */
+/** How long a run has been going: `0:42`. TalkBack hears a length instead, `42 seconds`, then only whole minutes: `6 minutes`. */
 @Composable
-internal fun RunningClock(startedAtMs: Long?, seconds: PageSeconds, modifier: Modifier = Modifier) {
+internal fun RunningClock(
+    startedAtMs: Long?,
+    seconds: PageSeconds,
+    modifier: Modifier = Modifier,
+    textStyle: TextStyle = LocalPocketIonStyle.current.typography.bodySmall,
+) {
     if (startedAtMs == null || startedAtMs <= 0L) return
     seconds.CountWhileShown()
     if (!UeTime.isKnown(startedAtMs, seconds.now * 1_000L)) return
     val elapsed = (seconds.now - startedAtMs.floorDiv(1_000L)).coerceAtLeast(0L)
     TimeLabel(
         text = UeTime.clock(elapsed),
-        spoken = UeTime.took(elapsed, LocalAppLanguage.current),
+        spoken = UeTime.took(elapsed, LocalAppLanguage.current, UeTime.Style.VOICE),
         modifier = modifier,
+        textStyle = textStyle,
     )
 }

@@ -60,7 +60,6 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.InteractionDecision
-import dev.antigravity.shared.model.UeTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -508,6 +507,6 @@ internal fun ArtifactVersionCaption(
         text = shown,
         style = textStyle,
         color = LocalPocketIonStyle.current.colors.inkSecondary,
-        modifier = modifier.spokenAs(shown, now.after("v$version", updatedAtMs, language, UeTime.Style.VOICE)),
+        modifier = modifier.spokenAs(shown, now.spokenAfter("v$version", updatedAtMs, language)),
     )
 }
