@@ -333,6 +333,7 @@ public struct PocketIonGlassHostPillLabel: View {
                 nameText(shownName, leastScale: 1)
                 nameText(shortestName, leastScale: HostNameAndWord.smallestShare)
                 HostPillWord(word: word, lang: lang)
+                line(shownName).hidden()
             }
             .foregroundStyle(AntigravityTheme.inkReading)
 
@@ -356,11 +357,15 @@ public struct PocketIonGlassHostPillLabel: View {
     private var shownName: String { shown.reason == .noNetwork ? PocketIonWords.noNetwork(lang) : name }
     private var shortestName: String { shownName.count > 4 ? "\(shownName.prefix(3))…" : shownName }
 
-    private func nameText(_ text: String, leastScale: CGFloat) -> some View {
+    private func line(_ text: String) -> some View {
         Text(verbatim: text)
             .pocketIonFont(.subheadSemibold, maxPointSize: Self.largestText)
             .lineLimit(1)
             .truncationMode(.tail)
+    }
+
+    private func nameText(_ text: String, leastScale: CGFloat) -> some View {
+        line(text)
             .minimumScaleFactor(leastScale)
             .contentTransition(.identity)
             // A name that gets its room back shows as much as there is, not over the word that is leaving.
@@ -382,7 +387,8 @@ public struct PocketIonGlassHostPillLabel: View {
     fileprivate static let largestText: CGFloat = 24
 }
 
-/// The name, its start and the word. The word gets its room first and the name what is left. If not even the start of
+/// The name, its start, the word, and the name once more only to measure it. The word gets its room first and the name
+/// what is left, but no more than a cut name needs, or there would be a hole before the word. If not even the start of
 /// the name has room beside the word, the start takes the place of the name and both get smaller by the same share.
 private struct HostNameAndWord: Layout {
     /// Only the longest words at the largest text sizes need this.
@@ -397,7 +403,8 @@ private struct HostNameAndWord: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
-        for (part, width) in zip(subviews, widths(in: bounds.width, subviews)) {
+        // The same room as while measuring: a cut name could lose one more letter in the room it asked for.
+        for (part, width) in zip(subviews, widths(in: proposal.width ?? .infinity, subviews)) {
             part.place(
                 at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height)
             )
@@ -407,12 +414,15 @@ private struct HostNameAndWord: Layout {
 
     private func widths(in room: CGFloat, _ subviews: Subviews) -> [CGFloat] {
         let whole = subviews.map { $0.sizeThatFits(.unspecified).width }
-        guard whole.count == 3 else { return whole }
+        guard whole.count == 4 else { return whole }
         let (name, start, word) = (whole[0], whole[1], whole[2])
-        if name + word <= room { return [name, 0, word] }
-        if start + word <= room { return [room - word, 0, word] }
+        if name + word <= room { return [name, 0, word, 0] }
+        if start + word <= room {
+            let cutName = subviews[3].sizeThatFits(ProposedViewSize(width: room - word, height: nil)).width
+            return [min(cutName, room - word), 0, word, 0]
+        }
         let share = max(Self.smallestShare, room / (start + word))
-        return [0, start * share, word * share]
+        return [0, start * share, word * share, 0]
     }
 }
 
