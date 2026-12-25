@@ -90,6 +90,8 @@ targets:
           - com.thousandtimes.pocketion.live-queue-expiry
         ITSAppUsesNonExemptEncryption: false
         POCKETION_GITHUB_FEEDBACK_CLIENT_ID: "$(POCKETION_GITHUB_FEEDBACK_CLIENT_ID)"
+        # The same group as in PocketIon.entitlements and PocketIonShare.entitlements.
+        PocketIonAppGroup: "group.$(ANTIGRAVITY_BUNDLE_PREFIX).shared"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         CFBundleURLTypes:
@@ -105,6 +107,7 @@ targets:
       base:
         PRODUCT_NAME: PocketIon
         PRODUCT_BUNDLE_IDENTIFIER: $(ANTIGRAVITY_BUNDLE_PREFIX)
+        CODE_SIGN_ENTITLEMENTS: apps/ios/App/Support/PocketIon.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: "PocketIon"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_DEBUG_DYLIB: NO
@@ -253,6 +256,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSHumanReadableCopyright: "© 2026 PocketIon Contributors. Independent companion for Antigravity."
+        PocketIonAppGroup: "group.$(ANTIGRAVITY_BUNDLE_PREFIX).shared"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).AntigravityShareExtensionViewController"
@@ -266,6 +270,7 @@ targets:
       base:
         PRODUCT_NAME: PocketIonShare
         PRODUCT_BUNDLE_IDENTIFIER: $(ANTIGRAVITY_BUNDLE_PREFIX).ShareIon
+        CODE_SIGN_ENTITLEMENTS: apps/ios/Extensions/Share/PocketIonShare.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: "Send to PocketIon"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ANTIGRAVITY_SHARE_EXTENSION"
         SKIP_INSTALL: YES

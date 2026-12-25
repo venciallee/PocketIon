@@ -2860,6 +2860,59 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertEqual(server.manageSidecarRequestsSnapshot().filter { $0.action == "SIDECAR_ACTION_CREATE" }.count, 1)
     }
 
+    /// What the share sheet left for the app: a picture is put into the draft and reaches the computer byte for byte,
+    /// and one that cannot be opened is named instead of being left out silently.
+    func testSharedPictureReachesTheComputerAndABrokenOneIsNamed() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 40)).pngData { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        }
+        let shared = ["shared.png": picture, "broken.png": Data("not a picture".utf8)]
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-antigravity.ios.appLanguage", "en"]
+        app.launchEnvironment = [
+            "ANTIGRAVITY_BACKEND_URL": "http://127.0.0.1:\(server.port)",
+            "ANTIGRAVITY_CSRF_TOKEN": "uitest-csrf-token",
+            "ANTIGRAVITY_HOST_NAME": "MacBook-Pro-Live",
+            "ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT": "1",
+            "ANTIGRAVITY_UITEST_RESET_STATE": "1",
+            "ANTIGRAVITY_UITEST_SHARED_FILES": String(decoding: try JSONEncoder().encode(shared), as: UTF8.self),
+            "NO_PROXY": "127.0.0.1,localhost,::1",
+            "no_proxy": "127.0.0.1,localhost,::1",
+        ]
+        app.launch()
+
+        let preview = app.descendants(matching: .any)["composer-image-chip-shared.png"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 20), "A shared picture must wait in the draft of a new conversation")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["composer-image-chip-broken.png"].exists,
+            "A picture that cannot be opened must not be sent"
+        )
+        let problem = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Couldn't add broken.png")).firstMatch
+        XCTAssertTrue(problem.waitForExistence(timeout: 5), "The input box must name the picture it could not add")
+        attachScreenshot(named: "Shared_Picture_In_Draft")
+
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
+        XCTAssertTrue(sendButton.waitForExistence(timeout: 5) && sendButton.isEnabled, "A picture alone can be sent")
+        sendButton.tap()
+
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 15) { !server.sentMessageBodiesSnapshot().isEmpty },
+            "Send must reach the computer"
+        )
+        let body = try XCTUnwrap(server.sentMessageBodiesSnapshot().first)
+        let message = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        let media = message["media"] as? [[String: Any]] ?? []
+        XCTAssertEqual(
+            media.map { ($0["inlineData"] as? String).flatMap { Data(base64Encoded: $0) } },
+            [picture],
+            "The computer must get exactly the shared picture"
+        )
+    }
+
     /// Domain: New Conversation Home (`UE01`) + Unified ChatComposerView (`UE07`) -> Live `StartCascade` + `SendUserCascadeMessage` round-trip.
     func testComposeFABStartCascadeAndStreamedReply() throws {
         let server = try EmbeddedDesktopMockServer()

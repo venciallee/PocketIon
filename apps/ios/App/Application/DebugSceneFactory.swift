@@ -36,6 +36,24 @@ public extension ESDDVerifySceneCase {
 /// Resolves `pocketion://verify/<case>` (and legacy `pocketagy://` / `antigravity://` verify) deep links
 /// and `--ui-verify` CLI arguments into deterministic offline scenes without requiring external network credentials.
 public enum DebugSceneFactory {
+    #if DEBUG
+    /// Leaves files for the app like the share sheet does, for UI tests. They do not open the real sheet: that
+    /// means driving Photos, whose screens change with the iOS version.
+    /// `ANTIGRAVITY_UITEST_SHARED_FILES` is a JSON object of file names and their bytes in Base64.
+    static func leaveSharedFiles(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bridge: SharedAppGroupBridge = .shared
+    ) async {
+        guard let json = environment["ANTIGRAVITY_UITEST_SHARED_FILES"],
+              let files = try? JSONDecoder().decode([String: Data].self, from: Data(json.utf8)) else { return }
+        await bridge.clearShares()
+        let copies = files.sorted { $0.key < $1.key }.compactMap { name, bytes in
+            try? bridge.fileInbox.add(bytes, name: name)
+        }
+        await bridge.saveSharePayload(PendingSharePayload(text: "", files: copies))
+    }
+    #endif
+
     public static func resolveDeepLink(_ url: URL) -> ESDDVerifySceneCase? {
         guard let scheme = url.scheme?.lowercased(),
               (scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity"),
