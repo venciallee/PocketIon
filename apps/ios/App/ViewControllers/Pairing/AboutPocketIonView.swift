@@ -224,7 +224,7 @@ public struct AboutPocketIonView: View {
 
     private var brandHeroSection: some View {
         VStack(spacing: PocketIonSpacing.s10) {
-            AntigravityBrandAppIconView(size: 72, cornerRadius: 16)
+            AntigravityBrandAppIconView(size: PocketIonSpec.Tile.about, cornerRadius: 16)
 
             PocketIonWordmarkView(fontSize: 22, weight: .bold)
 
