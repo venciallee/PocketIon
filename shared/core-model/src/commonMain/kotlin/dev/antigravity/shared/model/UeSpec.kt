@@ -276,6 +276,8 @@ public object UeSpec {
         public object Computer {
             /** The dot from one colour to the next */
             public const val COLOUR: Int = 300
+            /** The same when the computer is gone */
+            public const val COLOUR_LOST: Int = 200
             /** The dot becomes a ring */
             public const val DOT_TO_RING: Int = 200
             /** The arc grows to a full circle and turns green */
@@ -505,6 +507,8 @@ public object UeWords {
     public fun reconnecting(language: AppLanguage): String = language.t("Reconnecting", "正在重连")
     /** The phone itself has no network. In place of the name. Not: No internet, Offline */
     public fun noNetwork(language: AppLanguage): String = language.t("No Network", "无网络")
+    /** The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized */
+    public fun signInNeeded(language: AppLanguage): String = language.t("Sign in needed", "需要重新登录")
     /** What a tap on “9 more” does, read aloud. Not: Expand, Load more */
     public fun showAll(language: AppLanguage): String = language.t("Show them all", "全部显示")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")

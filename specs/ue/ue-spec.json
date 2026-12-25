@@ -160,6 +160,7 @@
       },
       "computer": {
         "colour": ["The dot from one colour to the next", 300, "ms"],
+        "colourLost": ["The same when the computer is gone", 200, "ms"],
         "dotToRing": ["The dot becomes a ring", 200, "ms"],
         "ringGrow": ["The arc grows to a full circle and turns green", 220, "ms"],
         "ringShrink": ["Then it shrinks into the dot", 180, "ms"],
@@ -488,6 +489,7 @@
       "connecting": ["Connecting", "正在连接", "Read aloud while the ring turns for the first time", "Loading"],
       "reconnecting": ["Reconnecting", "正在重连", "It was there a moment ago, the app tries again", "Connecting again"],
       "noNetwork": ["No Network", "无网络", "The phone itself has no network. In place of the name", "No internet, Offline"],
+      "signInNeeded": ["Sign in needed", "需要重新登录", "The computer is there, but the sign-in for it has ended", "Session expired, Unauthorized"],
       "showAll": ["Show them all", "全部显示", "What a tap on “9 more” does, read aloud", "Expand, Load more"]
     },
     "counts": {

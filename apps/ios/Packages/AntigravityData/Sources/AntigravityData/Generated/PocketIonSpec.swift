@@ -286,6 +286,8 @@ public enum PocketIonSpec {
         public enum Computer {
             /// The dot from one colour to the next
             public static let colour: Double = 0.3
+            /// The same when the computer is gone
+            public static let colourLost: Double = 0.2
             /// The dot becomes a ring
             public static let dotToRing: Double = 0.2
             /// The arc grows to a full circle and turns green
@@ -526,6 +528,8 @@ public enum PocketIonWords {
     public static func reconnecting(_ language: AppLanguage) -> String { language.t("Reconnecting", "正在重连") }
     /// The phone itself has no network. In place of the name. Not: No internet, Offline
     public static func noNetwork(_ language: AppLanguage) -> String { language.t("No Network", "无网络") }
+    /// The computer is there, but the sign-in for it has ended. Not: Session expired, Unauthorized
+    public static func signInNeeded(_ language: AppLanguage) -> String { language.t("Sign in needed", "需要重新登录") }
     /// What a tap on “9 more” does, read aloud. Not: Expand, Load more
     public static func showAll(_ language: AppLanguage) -> String { language.t("Show them all", "全部显示") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }

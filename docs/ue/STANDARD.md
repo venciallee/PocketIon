@@ -396,6 +396,7 @@ That is iPhone. Android has the ripple.
 | Computer |  | Name |
 |---|---|---|
 | The dot from one colour to the next | 300 ms | `Motion.Computer.colour` |
+| The same when the computer is gone | 200 ms | `Motion.Computer.colourLost` |
 | The dot becomes a ring | 200 ms | `Motion.Computer.dotToRing` |
 | The arc grows to a full circle and turns green | 220 ms | `Motion.Computer.ringGrow` |
 | Then it shrinks into the dot | 180 ms | `Motion.Computer.ringShrink` |
@@ -511,6 +512,7 @@ That is iPhone. Android has the ripple.
 | Connecting | 正在连接 | Read aloud while the ring turns for the first time | Loading |
 | Reconnecting | 正在重连 | It was there a moment ago, the app tries again | Connecting again |
 | No Network | 无网络 | The phone itself has no network. In place of the name | No internet, Offline |
+| Sign in needed | 需要重新登录 | The computer is there, but the sign-in for it has ended | Session expired, Unauthorized |
 | Show them all | 全部显示 | What a tap on “9 more” does, read aloud | Expand, Load more |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
