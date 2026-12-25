@@ -243,7 +243,7 @@ object AppGraph {
             } finally {
                 // The coordinator says so itself as soon as it has read the stored data. An error on the way must not
                 // keep the launch picture up.
-                Unit
+                coordinatorInstance?.endLaunchDataWait()
             }
         }
     }
