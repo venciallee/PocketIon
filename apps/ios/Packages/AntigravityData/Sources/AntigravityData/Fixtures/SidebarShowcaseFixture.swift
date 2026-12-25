@@ -7,6 +7,10 @@ extension AntigravitySessionStore {
         let store = makeESDDVerificationStore()
         store.hasPairedBackend = true
         store.isSidebarPresented = true
+        // A scene keeps its preferences in memory. Without the app's language there are no pictures in Chinese.
+        if let language = UserDefaultsPreferencesStore().string(forKey: appLanguageDefaultsKey) {
+            store.appearancePreferences.language = AppLanguage.fromTag(language)
+        }
         let hour: TimeInterval = 3_600, day: TimeInterval = 86_400
         let pinned: [CascadeSummary] = [
             row("token-bucket", "Token bucket for transfers", .inProgress, age: 60, isPinned: true),

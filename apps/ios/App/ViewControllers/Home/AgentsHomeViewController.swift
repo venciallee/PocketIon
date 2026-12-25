@@ -4766,38 +4766,40 @@ public struct AgentsSidebarDrawerPanelView: View {
                         .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                         .foregroundStyle(leadingIconTint)
                         .frame(width: nestedUnderRuntime ? 20 : PocketIonMetrics.IconBadge.width)
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: PocketIonSpacing.s4) {
-                            Text(group.displayName)
-                                .pocketIonFont(.calloutSemibold)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .lineLimit(nameLineLimit)
-                                .multilineTextAlignment(.leading)
-                                .truncationMode(.tail)
-                            if isFolded && !isLargeText {
-                                foldedProjectCount(group, isSticky: isSticky)
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: PocketIonSpacing.s4) {
+                                Text(group.displayName)
+                                    .pocketIonFont(.calloutSemibold)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                    .lineLimit(nameLineLimit)
+                                    .multilineTextAlignment(.leading)
+                                    .truncationMode(.tail)
+                                if isFolded && !isLargeText {
+                                    foldedProjectCount(group, isSticky: isSticky)
+                                }
+                            }
+                            if !cleanHostSubline.isEmpty {
+                                Text(cleanHostSubline)
+                                    .pocketIonFont(.caption2)
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .accessibilityIdentifier(isSticky ? "sticky-project-host-subline-\(group.id)" : "project-host-subline-\(group.id)")
+                            }
+                            // Next to a large name there is no room for them.
+                            if isFolded && isLargeText {
+                                HStack(spacing: 0) {
+                                    foldedProjectCount(group, isSticky: isSticky)
+                                    Spacer(minLength: PocketIonSpacing.s6)
+                                    foldedProjectSignals(group, isSticky: isSticky)
+                                }
                             }
                         }
-                        if !cleanHostSubline.isEmpty {
-                            Text(cleanHostSubline)
-                                .pocketIonFont(.caption2)
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .accessibilityIdentifier(isSticky ? "sticky-project-host-subline-\(group.id)" : "project-host-subline-\(group.id)")
+                        if !isLargeText {
+                            Spacer(minLength: PocketIonSpec.Distance.inline)
+                            if isFolded { foldedProjectSignals(group, isSticky: isSticky) }
                         }
-                        // Next to a large name there is no room for them.
-                        if isFolded && isLargeText {
-                            HStack(spacing: 0) {
-                                foldedProjectCount(group, isSticky: isSticky)
-                                Spacer(minLength: PocketIonSpacing.s6)
-                                foldedProjectSignals(group, isSticky: isSticky)
-                            }
-                        }
-                    }
-                    if !isLargeText {
-                        Spacer(minLength: PocketIonSpacing.s6)
-                        if isFolded { foldedProjectSignals(group, isSticky: isSticky) }
                     }
                 }
                 .padding(.vertical, isLargeText ? PocketIonSpacing.s6 : 0)

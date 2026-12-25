@@ -48,14 +48,16 @@ class FullScreenFadeTest {
     private fun exists(tag: String): Boolean =
         composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
 
-    /** The first frames only start what a tap asks for. */
+    /** Frame by frame first, because what a tap asks for starts there. These frames are part of [millis]. */
     private fun tapAndWait(tag: String, millis: Long) {
         composeRule.onNodeWithTag(tag).performClick()
+        val tappedAt = composeRule.mainClock.currentTime
         repeat(3) {
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.waitForIdle()
         }
-        advance(millis)
+        val left = millis - (composeRule.mainClock.currentTime - tappedAt)
+        if (left > 0) advance(left)
     }
 
     private fun advance(millis: Long) {

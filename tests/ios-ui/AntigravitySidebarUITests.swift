@@ -101,6 +101,11 @@ final class AntigravitySidebarUITests: XCTestCase {
         XCTAssertTrue(failed.waitForNonExistence(timeout: 4))
         let title = app.buttons["project-header-ledger-svc"].label
         for signal in ["1 failed", "1 running", "1 unread"] { XCTAssertTrue(title.contains(signal), title) }
+        // The name gets the width that is left: next to its number lie the gap of 8 and at most a letter that didn't fit.
+        let count = app.staticTexts["project-collapsed-count-ledger-svc"].firstMatch.frame
+        let first = app.descendants(matching: .any)["project-collapsed-failed-ledger-svc"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(first.minX - count.maxX, 7.5)
+        XCTAssertLessThan(first.minX - count.maxX, 20)
     }
 
     @MainActor
@@ -249,7 +254,7 @@ final class AntigravitySidebarUITests: XCTestCase {
     @MainActor
     private func launchSidebar(_ scene: String, isLargeText: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-showcase", scene]
+        app.launchArguments = ["--ui-showcase", scene, "-antigravity.ios.appLanguage", "en"]
         if isLargeText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
         }
