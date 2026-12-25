@@ -15,23 +15,23 @@ public enum PocketIonPalette {
     public typealias RGB = AntigravityTheme.RGB
 
     // MARK: Neutrals (Dark = Obsidian / Light = Porcelain)
-    public static let canvasDark = RGB(0x08090A)
-    public static let canvasLight = RGB(0xF4F5F7)
+    public static let canvasDark = RGB(PocketIonSpec.Palette.canvasDark)
+    public static let canvasLight = RGB(PocketIonSpec.Palette.canvasLight)
 
     public static let drawerSheetDark = RGB(0x0E0F11)
     public static let drawerSheetLight = RGB(0xF9FAFB)
 
-    public static let cardDark = RGB(0x131416)
-    public static let cardLight = RGB(0xFFFFFF)
+    public static let cardDark = RGB(PocketIonSpec.Palette.cardDark)
+    public static let cardLight = RGB(PocketIonSpec.Palette.cardLight)
 
-    public static let bubbleDark = RGB(0x18191B)
-    public static let bubbleLight = RGB(0xECEEF1)
+    public static let bubbleDark = RGB(PocketIonSpec.Palette.bubbleDark)
+    public static let bubbleLight = RGB(PocketIonSpec.Palette.bubbleLight)
 
-    public static let wellDark = RGB(0x1D1E20)
-    public static let wellLight = RGB(0xEEF0F3)
+    public static let wellDark = RGB(PocketIonSpec.Palette.wellDark)
+    public static let wellLight = RGB(PocketIonSpec.Palette.wellLight)
 
-    public static let codeDark = RGB(0x0B0C0E)
-    public static let codeLight = RGB(0xF6F7F9)
+    public static let codeDark = RGB(PocketIonSpec.Palette.codeDark)
+    public static let codeLight = RGB(PocketIonSpec.Palette.codeLight)
 
     /// Elevated floating sheet & selected card surfaces (Boards 153 & 160).
     public static let floatingSheetDark = RGB(0x1E1F22, alpha: 0.94)
@@ -40,32 +40,32 @@ public enum PocketIonPalette {
     public static let selectedModelCardLight = RGB(0xFFFFFF)
 
     // MARK: Text / Ink Hierarchy (All WCAG AA >= 4.5:1)
-    public static let inkDark = RGB(0xF4F5F6)       // 18:1 on #08090A
-    public static let inkLight = RGB(0x0C0D10)      // 18:1 on #FFFFFF
+    public static let inkDark = RGB(PocketIonSpec.Palette.inkDark) // 18:1 on #08090A
+    public static let inkLight = RGB(PocketIonSpec.Palette.inkLight) // 18:1 on #FFFFFF
 
-    public static let bodyDark = RGB(0xD4D6DA)      // long text
-    public static let bodyLight = RGB(0x2A2C31)     // long text
+    public static let bodyDark = RGB(PocketIonSpec.Palette.bodyDark) // long text
+    public static let bodyLight = RGB(PocketIonSpec.Palette.bodyLight) // long text
 
-    public static let secondaryDark = RGB(0x8B8D93) // 5.6:1
-    public static let secondaryLight = RGB(0x55585F)// 6.5:1
+    public static let secondaryDark = RGB(PocketIonSpec.Palette.secondaryDark) // 5.6:1
+    public static let secondaryLight = RGB(PocketIonSpec.Palette.secondaryLight) // 6.5:1
 
     /// Contrast-fixed muted ink (was `#62646B` / `#7C8496` which failed 4.5:1).
-    public static let mutedDark = RGB(0x808288)
-    public static let mutedLight = RGB(0x686B72)
+    public static let mutedDark = RGB(PocketIonSpec.Palette.mutedDark)
+    public static let mutedLight = RGB(PocketIonSpec.Palette.mutedLight)
 
     // MARK: Borders, Hairlines & Dividers (Board 002, Board 005 & v2-ds-standard)
     public static let hairlineDark = RGB(white: 1.0, alpha: 0.09)
-    public static let hairlineLight = RGB(0x0C0D10, alpha: 0.10)
+    public static let hairlineLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.10)
 
     /// The stronger line in a reply (a table's head, a quote's bar).
     public static let hairlineStrongDark = RGB(white: 1.0, alpha: 0.14)
-    public static let hairlineStrongLight = RGB(0x0C0D10, alpha: 0.16)
+    public static let hairlineStrongLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.16)
 
     public static let tableDividerDark = RGB(white: 1.0, alpha: 0.07)
-    public static let tableDividerLight = RGB(0x0C0D10, alpha: 0.08)
+    public static let tableDividerLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.08)
 
     public static let glassBorderDark = RGB(white: 1.0, alpha: 0.13)
-    public static let glassBorderLight = RGB(0x0C0D10, alpha: 0.11)
+    public static let glassBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.11)
 
     // MARK: Glass Controls & iOS 26 Liquid Glass Buttons (Board 002 & v2-ds-standard)
     public static let glassFillTopDark = RGB(white: 1.0, alpha: 0.10)
@@ -78,39 +78,39 @@ public enum PocketIonPalette {
     public static let glassProminentBottomDark = RGB(0xECEDF0)
     public static let glassProminentBorderDark = RGB(white: 1.0, alpha: 0.60)
     public static let glassProminentTopLight = RGB(0x16181D)
-    public static let glassProminentBottomLight = RGB(0x0C0D10)
-    public static let glassProminentBorderLight = RGB(0x0C0D10, alpha: 0.20)
+    public static let glassProminentBottomLight = RGB(PocketIonSpec.Palette.inkLight)
+    public static let glassProminentBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.20)
 
     /// `.glass` secondary/destructive capsule button surface (`white 12%` fill, `white 16%` border, `white 22%` specular).
     public static let glassButtonFillDark = RGB(white: 1.0, alpha: 0.12)
     public static let glassButtonBorderDark = RGB(white: 1.0, alpha: 0.16)
     public static let glassButtonSpecularDark = RGB(white: 1.0, alpha: 0.22)
-    public static let glassButtonFillLight = RGB(0x0C0D10, alpha: 0.06)
-    public static let glassButtonBorderLight = RGB(0x0C0D10, alpha: 0.11)
+    public static let glassButtonFillLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.06)
+    public static let glassButtonBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.11)
     public static let glassButtonSpecularLight = RGB(white: 1.0, alpha: 0.90)
 
     public static let glassSpecularTopDark = RGB(white: 1.0, alpha: 0.20)
     public static let glassSpecularTopLight = RGB(white: 1.0, alpha: 0.95)
 
     public static let glassShadowDark = RGB(white: 0.0, alpha: 0.22)
-    public static let glassShadowLight = RGB(0x0C0D10, alpha: 0.07)
+    public static let glassShadowLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.07)
 
     // MARK: Glass-on-Glass Attachment Chip (Board 002 & v2-ds-standard)
     public static let chipFillDark = RGB(white: 1.0, alpha: 0.10)
-    public static let chipFillLight = RGB(0x0C0D10, alpha: 0.06)
+    public static let chipFillLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.06)
     public static let chipBorderDark = RGB(white: 1.0, alpha: 0.14)
-    public static let chipBorderLight = RGB(0x0C0D10, alpha: 0.10)
+    public static let chipBorderLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.10)
 
     // MARK: Reply Content (v2 chat rendering)
     /// Grey chip behind code in a sentence.
     public static let inlineChipDark = RGB(white: 1.0, alpha: 0.11)
-    public static let inlineChipLight = RGB(0x0C0D10, alpha: 0.06)
+    public static let inlineChipLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.06)
     /// Marker behind `<mark>`: the amber swatch at 28 %.
-    public static let markDark = RGB(0xF2B866, alpha: 0.28)
-    public static let markLight = RGB(0xC27A0E, alpha: 0.28)
+    public static let markDark = RGB(PocketIonSpec.Palette.amberDark, alpha: 0.28)
+    public static let markLight = RGB(PocketIonSpec.Palette.amberLight, alpha: 0.28)
     /// Expand capsule: ink at 11 % on dark, 7 % on light.
-    public static let tonalCapsuleDark = RGB(0xF4F5F6, alpha: 0.11)
-    public static let tonalCapsuleLight = RGB(0x0C0D10, alpha: 0.07)
+    public static let tonalCapsuleDark = RGB(PocketIonSpec.Palette.inkDark, alpha: 0.11)
+    public static let tonalCapsuleLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.07)
 
     // MARK: Progress, Brand Ring & Switch (Board 002)
     public static let progressTrackDark = RGB(0x242527)
@@ -125,13 +125,13 @@ public enum PocketIonPalette {
 
     // MARK: Closed 7 Accent Slots (Board 001 & Board 002)
     // 1. Emerald — Online · success · switches · Request Review
-    public static let emeraldDark = RGB(0x6FD8A6)
-    public static let emeraldLightSwatch = RGB(0x198754)
-    public static let emeraldLightText = RGB(0x157347)
+    public static let emeraldDark = RGB(PocketIonSpec.Palette.emeraldDark)
+    public static let emeraldLightSwatch = RGB(PocketIonSpec.Palette.emeraldLight)
+    public static let emeraldLightText = RGB(PocketIonSpec.Palette.emeraldTextLight)
 
     // 2. Ion Blue — Running agent · progress · Auto · @mentions
-    public static let ionBlueDark = RGB(0x8EB4FF)
-    public static let ionBlueLight = RGB(0x255CE6)
+    public static let ionBlueDark = RGB(PocketIonSpec.Palette.blueDark)
+    public static let ionBlueLight = RGB(PocketIonSpec.Palette.blueLight)
 
     // 3. Violet (replaces Indigo) — Plans · rules · merged
     public static let violetDarkSwatch = RGB(0xB794F6)
@@ -143,15 +143,15 @@ public enum PocketIonPalette {
     public static let cyanLight = RGB(0x0E7490)
 
     // 5. Amber — Needs you · Turbo — signal, never a button fill
-    public static let amberDark = RGB(0xF2B866)
-    public static let amberLightSwatch = RGB(0xC27A0E)
-    public static let amberLightText = RGB(0x8F5600)
+    public static let amberDark = RGB(PocketIonSpec.Palette.amberDark)
+    public static let amberLightSwatch = RGB(PocketIonSpec.Palette.amberLight)
+    public static let amberLightText = RGB(PocketIonSpec.Palette.amberTextLight)
 
     // 6. Coral — Stop · errors · deletions
-    public static let coralDarkSwatch = RGB(0xF07167)
-    public static let coralDarkGlyph = RGB(0xF48A81)
-    public static let coralLightSwatch = RGB(0xCF372E)
-    public static let coralLightText = RGB(0xC2352C)
+    public static let coralDarkSwatch = RGB(PocketIonSpec.Palette.coralDark)
+    public static let coralDarkGlyph = RGB(PocketIonSpec.Palette.coralTextDark)
+    public static let coralLightSwatch = RGB(PocketIonSpec.Palette.coralLight)
+    public static let coralLightText = RGB(PocketIonSpec.Palette.coralTextLight)
 
     // 7. Neutral — Settings · folders · brand mark
     public static let neutralSlotDark = RGB(0xE8EAEE)
@@ -205,15 +205,15 @@ public enum PocketIonAccentSlot: String, Sendable, Equatable, Hashable, CaseIter
     public var textColor: Color {
         switch self {
         case .emerald:
-            return AntigravityTheme.dynamicColor(dark: PocketIonPalette.emeraldDark, light: PocketIonPalette.emeraldLightText)
+            return AntigravityTheme.dynamicColor(dark: AntigravityTheme.RGB(PocketIonSpec.Palette.emeraldTextDark), light: PocketIonPalette.emeraldLightText)
         case .ionBlue:
-            return AntigravityTheme.dynamicColor(dark: PocketIonPalette.ionBlueDark, light: PocketIonPalette.ionBlueLight)
+            return AntigravityTheme.dynamicColor(dark: AntigravityTheme.RGB(PocketIonSpec.Palette.blueTextDark), light: AntigravityTheme.RGB(PocketIonSpec.Palette.blueTextLight))
         case .violet:
             return AntigravityTheme.dynamicColor(dark: PocketIonPalette.violetDarkGlyph, light: PocketIonPalette.violetLight)
         case .cyan:
             return AntigravityTheme.dynamicColor(dark: PocketIonPalette.cyanDark, light: PocketIonPalette.cyanLight)
         case .amber:
-            return AntigravityTheme.dynamicColor(dark: PocketIonPalette.amberDark, light: PocketIonPalette.amberLightText)
+            return AntigravityTheme.dynamicColor(dark: AntigravityTheme.RGB(PocketIonSpec.Palette.amberTextDark), light: PocketIonPalette.amberLightText)
         case .coral:
             return AntigravityTheme.dynamicColor(dark: PocketIonPalette.coralDarkGlyph, light: PocketIonPalette.coralLightText)
         case .neutral:
@@ -445,8 +445,8 @@ public extension View {
 /// Centralized spacing scale (`2·4·6·8·10·12·14·16·20·24·28·32·40·48`) and grouped-list rhythm tokens
 /// matching `v2-ds-standard` and Board 005 (`005_v2_行间距规范`).
 ///
-/// One lead slot (`34pt`) across every iOS row so text leading edges align on a single vertical
-/// axis (`x = 62pt = 16 + 34 + 12`) and no icon ever touches a card edge.
+/// One lead slot across every iOS row so text leading edges align on a single vertical
+/// axis (`rowDividerInset`) and no icon ever touches a card edge. What `specs/ue/ue-spec.json` has comes from there.
 public enum PocketIonSpacing {
     // Canonical v2-ds-standard numeric scale (pt)
     public static let s2: CGFloat = 2
@@ -474,59 +474,61 @@ public enum PocketIonSpacing {
     public static let xxl: CGFloat = s24
 
     // Board 005 — iOS Grouped List & Stream Card Row Rhythm
-    /// Leading card inset (`16pt`) — icon never touches the card edge.
-    public static let rowLeadingInset: CGFloat = s16
-    /// Fixed lead slot width (`34pt`) — holds `34×28` badge, centered `16–18pt` bare glyph, or `34×28` file icon capsule.
-    public static let rowLeadSlotWidth: CGFloat = 34
+    /// Leading card inset — icon never touches the card edge.
+    public static let rowLeadingInset: CGFloat = PocketIonSpec.Distance.inset
+    /// Fixed lead slot width — holds `34×28` badge, centered `16–18pt` bare glyph, or `34×28` file icon capsule.
+    public static let rowLeadSlotWidth: CGFloat = PocketIonSpec.Row.slot
     /// Standard lead capsule height (`28pt`).
     public static let rowLeadSlotHeight: CGFloat = s28
-    /// Gap between lead slot and text column (`12pt`, never less).
-    public static let rowLeadToTextGap: CGFloat = s12
+    /// Gap between lead slot and text column, never less.
+    public static let rowLeadToTextGap: CGFloat = PocketIonSpec.Distance.iconGap
     /// Gap between text column and trailing accessory (`12pt`).
     public static let rowTextToTrailingGap: CGFloat = s12
     /// From the edge of the screen to everything that starts a page: bars, titles, cards, messages, the composer.
-    public static let pageMargin: CGFloat = s16
+    public static let pageMargin: CGFloat = PocketIonSpec.Distance.edge
     /// From the top of a full-height sheet to its `44` header row, clear of the grabber. The `40` capsules in it
     /// start `2` lower (UE `v2-ios-automation-new`).
     public static let pageSheetHeaderTop: CGFloat = 24
-    /// Trailing inset for Home and stream card rows (`14pt`).
-    public static let rowTrailingInset: CGFloat = s14
-    /// Trailing inset for the rows of a page or a sheet (`16pt`, UE `v2-ds-pages`): both sides of a card match.
-    public static let pageRowTrailingInset: CGFloat = s16
-    /// Trailing inset when a card ends in full-width buttons (`16pt`).
-    public static let rowTrailingInsetFullButton: CGFloat = s16
-    /// Hairline divider leading inset (`62pt = 16 + 34 + 12`), aligned flush with row text leading edge.
+    /// Trailing inset of a row, the same as its leading one: both sides of a box match.
+    public static let rowTrailingInset: CGFloat = PocketIonSpec.Distance.inset
+    /// The same for the rows of a page or a sheet (UE `v2-ds-pages`).
+    public static let pageRowTrailingInset: CGFloat = rowTrailingInset
+    /// The same when a card ends in full-width buttons.
+    public static let rowTrailingInsetFullButton: CGFloat = rowTrailingInset
+    /// Hairline divider leading inset, aligned flush with row text leading edge.
     public static let rowDividerInset: CGFloat = rowLeadingInset + rowLeadSlotWidth + rowLeadToTextGap
 
-    // Row & Card Heights (Board 005)
-    public static let listRowHeightSingle: CGFloat = 54
-    public static let listRowHeightSubtitle: CGFloat = 60
-    public static let streamCardMinHeight: CGFloat = 52
+    // Row & Card Heights (`v2-ds-standard`). Least heights: a row with large text grows.
+    public static let listRowHeightSingle: CGFloat = PocketIonSpec.Row.one
+    public static let listRowHeightSubtitle: CGFloat = PocketIonSpec.Row.two
+    /// Cards in a conversation and the rows of Settings: a row with one line too.
+    public static let streamCardMinHeight: CGFloat = listRowHeightSingle
     public static let streamCardVerticalPadding: CGFloat = s10
     public static let cardStackGap: CGFloat = s8
 
     // Screen & Container Insets
-    public static let screenHorizontalPadding: CGFloat = s16
-    public static let sectionGap: CGFloat = s20
+    public static let screenHorizontalPadding: CGFloat = PocketIonSpec.Distance.edge
+    /// Between the titled sections of a page or a sheet.
+    public static let sectionGap: CGFloat = PocketIonSpec.Distance.section
     public static let floatingSheetOuterInset: CGFloat = s8
     public static let drawerWidthPt: CGFloat = 320
 }
 
 // MARK: - 5. Corner Radii SSOT (`v2-ds-standard` + Boards 001, 002, 153, 158)
 
-/// Canonical iOS corner radius scale (`v2-ds-standard`):
-/// `badge 14 · card 18 · group in sheet 22 · popover 22 · menu 24 · dock 26 · sheet 44 · controls capsule`.
+/// Canonical iOS corner radius scale (`v2-ds-standard`): the corners of a box, of content, of code in a sentence and of a
+/// sheet come from `specs/ue/ue-spec.json`; `badge 14 · popover 22 · menu 24 · dock 26 · controls capsule` are set here.
 public enum PocketIonRadii {
     /// `34×28pt` icon badge & file icon capsule (`14pt`).
     public static let iconBadge: CGFloat = 14
     /// Attachment chip (`15pt` for `30pt` height).
     public static let chip: CGFloat = 15
-    /// Filter pill (`16pt` for `32pt` height).
-    public static let filterPill: CGFloat = 16
-    /// Grouped list cards (`18pt` continuous on iOS).
-    public static let card: CGFloat = 18
-    /// Grouped section inside a floating sheet (`22pt` per `v2-ds-standard`).
-    public static let groupInSheet: CGFloat = 22
+    /// Filter pill: half its height.
+    public static let filterPill: CGFloat = PocketIonSpec.Button.chip / 2
+    /// A box: grouped list cards, continuous on iOS.
+    public static let card: CGFloat = PocketIonSpec.Corner.box
+    /// Grouped section inside a floating sheet: a box like any other.
+    public static let groupInSheet: CGFloat = card
     /// Floating popover card (`22pt` per `v2-ds-standard`).
     public static let popover: CGFloat = 22
     /// Expanded multi-line composer card (`22pt` per Board 001).
@@ -535,18 +537,18 @@ public enum PocketIonRadii {
     public static let menu: CGFloat = 24
     /// Bottom docked approval/action card (`26pt` per `v2-ds-standard`).
     public static let dock: CGFloat = 26
-    /// Floating glass sheet (`44pt` per `v2-ds-standard` & Board 153).
-    public static let sheet: CGFloat = 44
-    /// Alias for `sheet` (`44pt`).
-    public static let floatingSheet: CGFloat = 44
+    /// Floating glass sheet (`v2-ds-standard`).
+    public static let sheet: CGFloat = PocketIonSpec.Corner.sheet
+    /// Alias for `sheet`.
+    public static let floatingSheet: CGFloat = sheet
     /// Compact partial sheet fallback radius (`40pt` per Board 001).
     public static let compactSheet: CGFloat = 40
     /// The one plain surface in a reply: code, a diff, files, a picture, a page, a diagram (`16pt`).
     public static let contentSurface: CGFloat = 16
-    /// Grey chip behind code in a sentence (`5pt`).
-    public static let inlineChip: CGFloat = 5
-    /// Code / command block well (`12pt` per Board 157).
-    public static let codeBlock: CGFloat = 12
+    /// Grey chip behind code in a sentence.
+    public static let inlineChip: CGFloat = PocketIonSpec.Corner.inText
+    /// Code / command block well, a picture.
+    public static let codeBlock: CGFloat = PocketIonSpec.Corner.content
     /// Stop button inner square (`3pt` per Board 002).
     public static let stopSquare: CGFloat = 3
     /// Step progress bar segment (`4pt` per Board 002).
@@ -561,13 +563,13 @@ public enum PocketIonMetrics {
     /// Minimum accessible touch target (`44pt` HIG).
     public static let minTouchTargetPt: CGFloat = 44
 
-    /// Canonical iOS icon glyph sizes (`v2-ds-standard`: `13 inline · 15 badge · 18 row · 20 toolbar`).
+    /// Canonical iOS icon glyph sizes (`v2-ds-standard`).
     /// Filled glyphs are used ONLY inside `34×28` badges; bare icons use `2.0` stroke (`2.2–2.6` only below `15pt`).
     public enum IconSize {
-        public static let inline: CGFloat = 13
-        public static let badge: CGFloat = 15
-        public static let row: CGFloat = 18
-        public static let toolbar: CGFloat = 20
+        public static let inline: CGFloat = PocketIonSpec.Icon.inline
+        public static let badge: CGFloat = PocketIonSpec.Icon.badge
+        public static let row: CGFloat = PocketIonSpec.Icon.row
+        public static let toolbar: CGFloat = PocketIonSpec.Icon.bar
     }
 
     /// `34×28pt` 7-slot Liquid Glass Tinted Capsule Icon Badge (Board 002 & `v2-ds-standard`).
@@ -602,31 +604,31 @@ public enum PocketIonMetrics {
         public static let capsuleBorderWidth: CGFloat = 1.0
     }
 
-    /// iOS 26 Liquid Glass Capsule Button scale (`v2-ds-standard`: `50 large · 44 regular · 36 compact`).
+    /// iOS 26 Liquid Glass Capsule Button scale (`v2-ds-standard`): full width, in a bar, in a row. Corners are half the height.
     /// Strictly ONE `.glassProminent` primary button per view!
     public enum Button {
-        /// Large primary/approval capsule (`50pt` height, `17pt Semibold`, `.glassProminent` / `.glass`, e.g. `Allow` / `Deny`).
-        public static let largeHeight: CGFloat = 50
-        public static let largeCornerRadius: CGFloat = 25
-        /// Regular capsule CTA (`44pt` height, `17pt Semibold`, `20pt` horizontal padding, e.g. `Run Now` / `Cancel` / `Delete`).
-        public static let regularHeight: CGFloat = 44
-        public static let regularCornerRadius: CGFloat = 22
+        /// Large primary/approval capsule (`17pt Semibold`, `.glassProminent` / `.glass`, e.g. `Allow` / `Deny`).
+        public static let largeHeight: CGFloat = PocketIonSpec.Button.full
+        public static let largeCornerRadius: CGFloat = largeHeight / 2
+        /// Regular capsule CTA (`17pt Semibold`, `20pt` horizontal padding, e.g. `Run Now` / `Cancel` / `Delete`).
+        public static let regularHeight: CGFloat = PocketIonSpec.Button.bar
+        public static let regularCornerRadius: CGFloat = regularHeight / 2
         public static let pillHeight: CGFloat = regularHeight
         public static let pillHorizontalPadding: CGFloat = 20
-        /// Compact capsule CTA (`36pt` height, `15pt Semibold`, `20pt` horizontal padding, ONLY inside cards, e.g. `Steer` / `Retry`).
-        public static let compactHeight: CGFloat = 36
-        public static let compactCornerRadius: CGFloat = 18
-        /// Approval dock action dimensions (`Deny` 96pt + flexible `Allow`, `50pt` large per `v2-ds-standard`).
+        /// Compact capsule CTA (`15pt Semibold`, `20pt` horizontal padding, ONLY inside cards, e.g. `Steer` / `Retry`).
+        public static let compactHeight: CGFloat = PocketIonSpec.Button.row
+        public static let compactCornerRadius: CGFloat = compactHeight / 2
+        /// Approval dock action dimensions (`Deny` 96pt + flexible `Allow`, large per `v2-ds-standard`).
         public static let approvalHeight: CGFloat = largeHeight
         public static let approvalDenyWidth: CGFloat = 96
         public static let approvalGap: CGFloat = 10
-        /// Full-width primary/destructive CTA minimum height (`50pt` large).
+        /// Full-width primary/destructive CTA minimum height.
         public static let fullWidthHeight: CGFloat = largeHeight
     }
 
-    /// Filter pill capsule (`32pt` height per `v2-ds-standard`, e.g. `All 8`, `Docs 3`).
+    /// Filter pill capsule (`v2-ds-standard`, e.g. `All 8`, `Docs 3`).
     public enum FilterPill {
-        public static let height: CGFloat = 32
+        public static let height: CGFloat = PocketIonSpec.Button.chip
         public static let cornerRadius: CGFloat = PocketIonRadii.filterPill
         public static let horizontalPadding: CGFloat = 13
     }

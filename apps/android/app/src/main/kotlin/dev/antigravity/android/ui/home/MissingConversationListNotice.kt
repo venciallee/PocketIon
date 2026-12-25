@@ -53,7 +53,7 @@ internal fun MissingConversationListNotice(
         modifier = modifier
             .fillMaxWidth()
             .testTag("missing-conversation-list-notice"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(style.radii.card),
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
     ) {

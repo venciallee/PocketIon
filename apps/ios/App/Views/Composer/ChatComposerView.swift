@@ -87,6 +87,7 @@ public struct ChatComposerView: View {
     @State private var mediaErrorMessage: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var viewingPastedTextChip: ComposerAttachmentChip? = nil
+    @Namespace private var pastedTextZoomNamespace
     @State private var lastPastedCard: (text: String, at: Date)? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
@@ -221,7 +222,7 @@ public struct ChatComposerView: View {
         let chip = ComposerAttachmentChip.pastedText(text: text)
         withAnimation(
             reduceMotion
-                ? .easeInOut(duration: 0.2)
+                ? AntigravityMotion.reduceMotionCrossfade()
                 : .spring(response: 0.35, dampingFraction: 0.86)
         ) {
             store.composerAttachments.append(chip)
@@ -769,6 +770,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #else
             Color.clear
@@ -797,6 +799,7 @@ public struct ChatComposerView: View {
                         onClose: { viewingPastedTextChip = nil },
                         onEdit: { editPastedTextChipInComposer(chip) }
                     )
+                    .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
             #endif
         }
@@ -947,7 +950,7 @@ public struct ChatComposerView: View {
 
     // MARK: - The Box (`v2-ds-composer-model`)
 
-    /// Everything that can make the box higher or lower, so that all of it grows the same way.
+    /// Everything but the keyboard that can make the box higher or lower, so that all of it grows the same way.
     private struct BoxContents: Equatable {
         let isVoiceActive: Bool
         let isEditingQueuedMessage: Bool
@@ -993,6 +996,12 @@ public struct ChatComposerView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PocketIonAccessibilityID.Composer.box)
         .gesture(swipeToCancelVoice, including: isVoiceActive ? .all : .subviews)
+        // Opens and closes in one step, and the keyboard carries the box: a spring of its own at the same time
+        // gives the text view another size on every frame while the keyboard comes up, and the text lags behind.
+        .animation(
+            isVoiceActive ? AntigravityMotion.composerHeight(reduceMotion: reduceMotion) : nil,
+            value: expanded
+        )
         .animation(
             AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
             value: boxContents(isVoiceActive: isVoiceActive)
@@ -1088,7 +1097,7 @@ public struct ChatComposerView: View {
         }
         .animation(
             reduceMotion
-                ? .easeInOut(duration: 0.2)
+                ? AntigravityMotion.reduceMotionCrossfade()
                 : .spring(response: 0.35, dampingFraction: 0.86),
             value: store.composerAttachments.map(\.id)
         )
@@ -1467,13 +1476,13 @@ public struct ChatComposerView: View {
         voiceEditHandoffTask?.cancel()
         guard !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isInputFocused = true
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(AntigravityMotion.fade(0.16, reduceMotion: reduceMotion)) {
             voiceEditHandoffHighlight = true
         }
         voiceEditHandoffTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.34)) {
+            withAnimation(AntigravityMotion.fade(0.34, reduceMotion: reduceMotion)) {
                 voiceEditHandoffHighlight = false
             }
         }
@@ -1582,6 +1591,7 @@ public struct ChatComposerView: View {
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
             .accessibilityLabel(lang.t("\(chip.label). \(subtitle).", "\(chip.label)。\(subtitle)。"))
             .accessibilityIdentifier("composer-pasted-text-card-\(chip.id)")
+            .pocketIonZoomTransitionSource(id: chip.id, in: pastedTextZoomNamespace)
 
             Button {
                 withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {

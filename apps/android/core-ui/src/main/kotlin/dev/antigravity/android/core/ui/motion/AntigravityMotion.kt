@@ -14,6 +14,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
@@ -222,12 +223,10 @@ object AntigravityMotion {
             spring(dampingRatio = 0.90f, stiffness = 500f)
         }
 
+    /** A button goes in and out: Material's `fastSpatial`, on every profile. */
+    @Suppress("UNUSED_PARAMETER")
     fun pressScaleSpring(profile: AntigravityDesignProfile): SpringSpec<Float> =
-        if (profile.usesExpressiveMotion) {
-            spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium)
-        } else {
-            spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessHigh)
-        }
+        spring(dampingRatio = Springs.SPATIAL_DAMPING, stiffness = Springs.FAST_SPATIAL_STIFFNESS)
 
     fun routeTransition(
         profile: AntigravityDesignProfile,
@@ -263,7 +262,7 @@ object AntigravityMotion {
         const val PREDICTIVE_BACK_MIN_SCALE: Float = 0.90f
         const val DISMISS_VELOCITY_DP_PER_SEC: Float = 600f
         const val DISMISS_FRACTION_THRESHOLD: Float = 0.40f
-        const val REDUCED_MOTION_FADE_MS: Int = 150
+        const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
         fun scrimAlpha(isDark: Boolean): Float = if (isDark) SCRIM_DARK_ALPHA else SCRIM_LIGHT_ALPHA
 
@@ -328,10 +327,10 @@ object AntigravityMotion {
     // Motion 02 · Board 154: Loading & Progress
     // -------------------------------------------------------------------------
     object Loading {
-        /** No loader UI shown for operations completing faster than 300ms. */
-        const val SHOW_DELAY_MS: Int = 300
+        /** No loader UI shown for operations that finish sooner. */
+        const val SHOW_DELAY_MS: Int = UeSpec.Wait.SHOW.toInt()
         const val SHOW_FADE_IN_MS: Int = 150
-        const val MIN_VISIBLE_MS: Int = 500
+        const val MIN_VISIBLE_MS: Int = UeSpec.Wait.HOLD.toInt()
         const val RING_ROTATE_MS: Int = 1000
         const val RING_BREATHE_MS: Int = 1400
         const val RING_ARC_MIN_FRACTION: Float = 5f / 60f
@@ -368,10 +367,10 @@ object AntigravityMotion {
         )
 
         fun segmentFillSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
-            tween(durationMillis = if (reducedMotion) 120 else SEGMENT_FILL_MS, easing = EaseOutEasing)
+            tween(durationMillis = if (reducedMotion) UeSpec.Motion.Base.FADE else SEGMENT_FILL_MS, easing = EaseOutEasing)
 
         fun doneCheckDrawSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
-            tween(durationMillis = if (reducedMotion) 100 else DONE_CHECK_DRAW_MS, easing = EaseOutEasing)
+            tween(durationMillis = if (reducedMotion) UeSpec.Motion.Base.FADE else DONE_CHECK_DRAW_MS, easing = EaseOutEasing)
     }
 
     // -------------------------------------------------------------------------
@@ -382,7 +381,7 @@ object AntigravityMotion {
         val SharedAxisOffset: Dp = 30.dp
         const val DRAWER_OPEN_MS: Int = 250
         const val DRAWER_SCRIM_ALPHA: Float = 0.32f
-        const val REDUCED_MOTION_FADE_MS: Int = 200
+        const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
         const val PREDICTIVE_BACK_MIN_SCALE: Float = 0.90f
         val PredictiveBackCornerRadius: Dp = 28.dp
 
@@ -427,7 +426,7 @@ object AntigravityMotion {
         const val ALLOWED_COLLAPSE_DELAY_MS: Long = 4_000L
         const val DONE_END_DELAY_MS: Long = 8_000L
         const val FAILED_FADE_MS: Int = 150
-        const val REDUCED_MOTION_FADE_MS: Int = 150
+        const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
         fun expandSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<Float> =
             if (reducedMotion) {
@@ -465,20 +464,17 @@ object AntigravityMotion {
         const val FADE_MASK_OUT_MS: Int = 120
         const val REVEALED_CONTENT_FADE_MS: Int = 180
         const val REVEALED_CONTENT_DELAY_MS: Int = 60
-        const val REDUCED_MOTION_FADE_MS: Int = 120
+        const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
         fun chevronSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
             tween(durationMillis = if (reducedMotion) 0 else CHEVRON_ROTATE_MS, easing = EaseInOutEasing)
 
-        /** Height spring for command dock & diff file expansion (spring .32 / .90). */
+        /** Something opens in its place: Material's `defaultSpatial`, on every profile. */
+        @Suppress("UNUSED_PARAMETER")
         fun expandSizeSpec(
             profile: AntigravityDesignProfile,
             reducedMotion: Boolean = false,
-        ): FiniteAnimationSpec<IntSize> = when {
-            reducedMotion -> tween(durationMillis = 0)
-            profile.usesExpressiveMotion -> responsiveSpring(responseSeconds = 0.32f, dampingFraction = 0.90f)
-            else -> responsiveSpring(responseSeconds = 0.28f, dampingFraction = 0.95f)
-        }
+        ): FiniteAnimationSpec<IntSize> = Springs.defaultSpatial(reducedMotion, IntSize.VisibilityThreshold)
 
         /** Height spring for thinking / tool group expansion (spring .30 / .90). */
         fun groupExpandSizeSpec(
@@ -490,13 +486,9 @@ object AntigravityMotion {
             else -> responsiveSpring(responseSeconds = 0.26f, dampingFraction = 0.95f)
         }
 
-        /** Snappy no-bounce collapse spring (spring .24 / 1.0). */
+        /** It closes again: Material's `fastSpatial`. */
         fun collapseSizeSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<IntSize> =
-            if (reducedMotion) {
-                tween(durationMillis = 0)
-            } else {
-                responsiveSpring(responseSeconds = 0.24f, dampingFraction = 1.00f)
-            }
+            Springs.fastSpatial(reducedMotion, IntSize.VisibilityThreshold)
 
         fun expandEnterTransition(
             profile: AntigravityDesignProfile,
@@ -537,11 +529,11 @@ object AntigravityMotion {
         const val TOOLBAR_FADE_DELAY_MS: Int = 120
         const val TOOLBAR_FADE_DURATION_MS: Int = 150
         const val MODEL_CHIP_LABEL_SWAP_MS: Int = 150
-        const val REDUCED_MOTION_FADE_MS: Int = 120
+        const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
         /** The box grows by a line, or from one line to two. With Reduce Motion it is there at once. */
         fun heightSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<IntSize> =
-            Springs.fastSpatial(reducedMotion)
+            Springs.fastSpatial(reducedMotion, IntSize.VisibilityThreshold)
 
         /** The model's capsule fades in once the text has gone up (`150ms` after `120ms`). */
         fun toolbarFadeSpec(
@@ -585,7 +577,7 @@ object AntigravityMotion {
 
         /** One glyph gives way to the next in the same place. Reduce Motion: they only fade. */
         fun actionSlotTransition(reducedMotion: Boolean = false): ContentTransform = if (reducedMotion) {
-            fadeIn(tween(UeSpec.Motion.Base.FADE)) togetherWith fadeOut(tween(UeSpec.Motion.Base.FADE))
+            fadeIn(tween(REDUCED_MOTION_FADE_MS)) togetherWith fadeOut(tween(REDUCED_MOTION_FADE_MS))
         } else {
             (fadeIn(tween(ACTION_SWAP_MS, easing = EaseOutEasing)) +
                 scaleIn(
@@ -608,7 +600,7 @@ object AntigravityMotion {
         const val WAVEFORM_TRAILING_FADE_BARS: Int = 7
         const val WORD_FADE_IN_MS: Int = 120
         const val CANCEL_FADE_MS: Int = 150
-        const val REDUCED_MOTION_FADE_MS: Int = 150
+        const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
         /** Start morph: mic → stop & bar grows to 2 rows (spring .30 / .85). */
         fun startMorphSpring(
@@ -641,7 +633,7 @@ object AntigravityMotion {
         const val CHECK_STROKE_DRAW_MS: Int = 170
         const val SHEET_ROW_VALUE_FADE_MS: Int = 150
         const val QUOTA_BAR_MS: Int = 300
-        const val REDUCED_MOTION_FADE_MS: Int = 150
+        const val REDUCED_MOTION_FADE_MS: Int = UeSpec.Motion.Base.FADE
 
         /** Selected model card frame move & surrounding rows reflow (spring .35 / .86). */
         fun cardMoveSpring(
@@ -671,7 +663,7 @@ object AntigravityMotion {
             tween(durationMillis = if (reducedMotion) 0 else CHECK_STROKE_DRAW_MS, easing = EaseOutEasing)
 
         fun quotaBarSpec(reducedMotion: Boolean = false): TweenSpec<Float> =
-            tween(durationMillis = if (reducedMotion) 100 else QUOTA_BAR_MS, easing = EaseOutEasing)
+            tween(durationMillis = if (reducedMotion) UeSpec.Motion.Base.FADE else QUOTA_BAR_MS, easing = EaseOutEasing)
     }
 }
 

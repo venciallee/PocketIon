@@ -1,22 +1,20 @@
 import Foundation
 
-/// Declares the Desktop Antigravity version window that this PocketIon build has been verified against.
+/// Declares the minimum Desktop Antigravity version floor required by this PocketIon build.
+///
+/// Newer desktop releases are treated as compatible unless a real runtime protocol error occurs.
 public struct DesktopCompatibilityRange: Sendable, Equatable, Codable {
     public let minSupportedDesktopVersion: String
-    public let maxVerifiedDesktopVersion: String
 
     public init(
-        minSupportedDesktopVersion: String,
-        maxVerifiedDesktopVersion: String
+        minSupportedDesktopVersion: String
     ) {
         self.minSupportedDesktopVersion = minSupportedDesktopVersion
-        self.maxVerifiedDesktopVersion = maxVerifiedDesktopVersion
     }
 
-    /// Current PocketIon verified Desktop compatibility window (updated alongside upstream RPC syncs).
+    /// Current PocketIon minimum Desktop compatibility floor.
     public static let current = DesktopCompatibilityRange(
-        minSupportedDesktopVersion: "2.34.0",
-        maxVerifiedDesktopVersion: "2.42.0"
+        minSupportedDesktopVersion: "2.34.0"
     )
 }
 
@@ -42,9 +40,8 @@ public enum DesktopCompatibilityAction: Sendable, Equatable {
     /// Desktop host is older than `minSupportedDesktopVersion` (State B — non-blocking advisory; escalates
     /// to an actionable failure explanation only if a core RPC actually fails).
     case requireDesktopUpgrade(serverVersion: String, minRequiredVersion: String)
-    /// Desktop host is newer than `maxVerifiedDesktopVersion` (State C — silent in chat when `triggerError == nil`;
-    /// surfaced in `Settings › System › Versions`, or inline if a core RPC fails to decode).
-    case recommendMobileUpgrade(serverVersion: String, maxVerifiedVersion: String, triggerError: String?)
+    /// A real protocol error occurred AND `AppReleaseUpdateResolver` confirmed a newer PocketIon release exists.
+    case recommendMobileUpgrade(serverVersion: String?, latestAppVersion: String?, triggerError: String)
     /// A protocol/handshake error occurred while version is unknown or within range (State D — neutral Retry + Copy).
     case verifyBothSides(serverVersion: String?, errorSummary: String)
 }
@@ -103,7 +100,6 @@ public enum DesktopVersionCompatibilityEvaluator {
     ) -> DesktopVersionSettingsStatus {
         guard let version = AntigravitySemVer.parse(serverVersion) else { return .checkVersions }
         if let oldest = AntigravitySemVer.parse(range.minSupportedDesktopVersion), version < oldest { return .updatePC }
-        if let newest = AntigravitySemVer.parse(range.maxVerifiedDesktopVersion), version > newest { return .updateApp }
         return .compatible
     }
 
@@ -119,6 +115,8 @@ public enum DesktopVersionCompatibilityEvaluator {
         isHostOffline: Bool = false,
         capabilityProfile: HostCapabilityProfile? = nil,
         recentProtocolError: String? = nil,
+        hasAppUpdateAvailable: Bool = false,
+        latestAppVersion: String? = nil,
         range: DesktopCompatibilityRange = .current
     ) -> DesktopCompatibilityAssessment {
         // Never blame version mismatch when the host is simply unreachable/offline.
@@ -136,6 +134,8 @@ public enum DesktopVersionCompatibilityEvaluator {
         let normalizedVersion = releaseVersion(serverVersion) ?? releaseVersion(capabilityProfile?.reportedVersion)
         let trimmedError = recentProtocolError?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveError = (trimmedError?.isEmpty == false) ? trimmedError : nil
+        let trimmedLatestApp = latestAppVersion?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedLatestApp = (trimmedLatestApp?.isEmpty == false) ? trimmedLatestApp : nil
 
         let missingCapabilities: [HostCapability] = {
             guard let profile = capabilityProfile else { return [] }
@@ -159,25 +159,21 @@ public enum DesktopVersionCompatibilityEvaluator {
                 )
             }
 
-            if let maxVer = AntigravitySemVer.parse(range.maxVerifiedDesktopVersion),
-               parsedServer > maxVer {
-                return DesktopCompatibilityAssessment(
-                    action: .recommendMobileUpgrade(
-                        serverVersion: versionStr,
-                        maxVerifiedVersion: range.maxVerifiedDesktopVersion,
-                        triggerError: effectiveError
-                    ),
-                    isBlocking: false,
-                    serverVersion: versionStr,
-                    range: range,
-                    dismissKey: effectiveError == nil
-                        ? nil
-                        : "mobile-upgrade:\(versionStr):\(range.maxVerifiedDesktopVersion)",
-                    activeProtocolError: effectiveError
-                )
-            }
-
             if let err = effectiveError {
+                if hasAppUpdateAvailable {
+                    return DesktopCompatibilityAssessment(
+                        action: .recommendMobileUpgrade(
+                            serverVersion: versionStr,
+                            latestAppVersion: normalizedLatestApp,
+                            triggerError: err
+                        ),
+                        isBlocking: false,
+                        serverVersion: versionStr,
+                        range: range,
+                        dismissKey: "mobile-upgrade:\(versionStr):\(normalizedLatestApp ?? "update")",
+                        activeProtocolError: err
+                    )
+                }
                 return DesktopCompatibilityAssessment(
                     action: .verifyBothSides(serverVersion: versionStr, errorSummary: err),
                     isBlocking: false,
@@ -214,6 +210,20 @@ public enum DesktopVersionCompatibilityEvaluator {
 
         // Unknown / unparseable server version
         if let err = effectiveError {
+            if hasAppUpdateAvailable {
+                return DesktopCompatibilityAssessment(
+                    action: .recommendMobileUpgrade(
+                        serverVersion: normalizedVersion,
+                        latestAppVersion: normalizedLatestApp,
+                        triggerError: err
+                    ),
+                    isBlocking: false,
+                    serverVersion: normalizedVersion,
+                    range: range,
+                    dismissKey: "mobile-upgrade:unknown:\(normalizedLatestApp ?? "update")",
+                    activeProtocolError: err
+                )
+            }
             return DesktopCompatibilityAssessment(
                 action: .verifyBothSides(serverVersion: normalizedVersion, errorSummary: err),
                 isBlocking: false,
@@ -250,7 +260,7 @@ public enum DesktopVersionCompatibilityEvaluator {
 
     /// Returns `true` when an assessment should surface a non-blocking banner in chat.
     /// - `.compatible`: never shown.
-    /// - `.recommendMobileUpgrade` without a real `triggerError`: silent in chat (lives quietly in Settings › System › Versions).
+    /// - `.recommendMobileUpgrade`: only created on a real runtime protocol error when an app update exists.
     /// - `.requireDesktopUpgrade`: only shown if not dismissed for this version pair, or when a real protocol error occurred.
     public static func shouldPresent(
         _ assessment: DesktopCompatibilityAssessment,
@@ -259,8 +269,7 @@ public enum DesktopVersionCompatibilityEvaluator {
         switch assessment.action {
         case .compatible:
             return false
-        case .recommendMobileUpgrade(_, _, let triggerError):
-            guard triggerError != nil else { return false }
+        case .recommendMobileUpgrade:
             if let key = assessment.dismissKey {
                 return !dismissedKeys.contains(key)
             }

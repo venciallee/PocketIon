@@ -44,6 +44,8 @@ private extension View {
 /// The composer's box: `+ │ text │ one button` in one row that never moves.
 /// With more to say, `content` goes up a line and `middle` takes its place. `leading` and `trailing` hang on the bottom
 /// corners in every state, so nothing that happens above them can shift them.
+/// Whoever uses it says by which spring the box grows, around it and not in it: the box and what is in it must move by the
+/// same spring, or the row jumps.
 public struct PocketIonComposerChromeContainer<Content: View, Leading: View, Middle: View, Trailing: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -100,14 +102,12 @@ public struct PocketIonComposerChromeContainer<Content: View, Leading: View, Mid
                 }
                 .contentShape(shape)
         }
-        // Around the glass, not in it: the box and what is in it must move by the same spring, or the row jumps.
-        .animation(AntigravityMotion.composerHeight(reduceMotion: reduceMotion), value: isExpanded)
     }
 
     private var row: some View {
         HStack(spacing: PocketIonMetrics.Composer.gap) {
             leading
-            // Always there: glass that comes in only now isn't faded and would cover the text before it has gone up.
+            // Always there: glass that comes in only now isn't faded.
             ZStack(alignment: .leading) { middle }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .opacity(isExpanded ? 1 : 0)
@@ -119,7 +119,8 @@ public struct PocketIonComposerChromeContainer<Content: View, Leading: View, Mid
         .padding([.horizontal, .bottom], PocketIonMetrics.Composer.inset)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(rowAccessibilityIdentifier)
-        .animation(AntigravityMotion.composerActionMorph(reduceMotion: reduceMotion), value: isExpanded)
+        // `middle` fades in where the text was, and is gone at once when the text comes back down to that place.
+        .animation(isExpanded ? AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion) : nil, value: isExpanded)
         // The row moves as one thing: a glyph that changes at the same moment doesn't take its own way.
         .geometryGroup()
     }
