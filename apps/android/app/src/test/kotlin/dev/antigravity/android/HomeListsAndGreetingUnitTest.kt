@@ -169,15 +169,15 @@ class HomeListsAndGreetingUnitTest {
         val largeTop = smallTop + way
         return HomeGreetingPath(
             edge = 16f,
-            largeIcon = 48f,
+            largeIcon = 52f,
             smallIcon = 40f,
             largeIconTop = largeTop,
             smallIconTop = smallTop + (small - 40f) / 2,
             smallTextLeft = 70f,
-            largeHelloTop = largeTop + 68f,
+            largeHelloTop = largeTop + 72f,
             smallHelloTop = smallTop + (small - text) / 2,
             textHeight = text,
-            largeListsTop = largeTop + 68f + hello + 8f + headline + air,
+            largeListsTop = largeTop + 72f + hello + 8f + headline + air,
             smallListsTop = smallTop + small + 10f,
             listsGap = 10f,
         )
@@ -189,7 +189,7 @@ class HomeListsAndGreetingUnitTest {
     fun theGreetingStartsAndEndsWhereTheBoardsHaveIt() {
         val path = path(way = 138f)
         assertEquals(1f, path.iconScale(0f), 0f)
-        assertEquals(40f / 48f, path.iconScale(1f), 0.0001f)
+        assertEquals(40f / 52f, path.iconScale(1f), 0.0001f)
         assertEquals(16f, path.helloLeft(0f), 0f)
         assertEquals(70f, path.helloLeft(1f), 0f)
         assertEquals(path.largeHelloTop, path.helloTop(0f), 0f)
@@ -209,8 +209,8 @@ class HomeListsAndGreetingUnitTest {
                 val counts = 28f * scale
                 val path = path(way, hello, counts, headline = 80f * scale, air = 16f)
                 steps.forEach { p ->
-                    val iconBottom = path.iconTop(p) + 48f * path.iconScale(p)
-                    val iconRight = 16f + 48f * path.iconScale(p)
+                    val iconBottom = path.iconTop(p) + 52f * path.iconScale(p)
+                    val iconRight = 16f + 52f * path.iconScale(p)
                     val isBelow = path.helloTop(p) >= iconBottom - 0.5f
                     val isBeside = path.helloLeft(p) >= iconRight - 0.5f
                     assertTrue("text runs into the icon: way $way, scale $scale, p $p", isBelow || isBeside)

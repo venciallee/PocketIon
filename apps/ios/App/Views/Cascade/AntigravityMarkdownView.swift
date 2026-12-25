@@ -86,6 +86,21 @@ public enum MarkdownRenderVariant: Sendable, Equatable {
     }
 }
 
+public struct MermaidFullScreenPresentation: Identifiable, Sendable {
+    public let id = UUID()
+    public let source: String
+    public let showsSource: Bool
+    let zoomSource: PocketIonZoomSource
+}
+
+public struct MarkdownTableFullScreenPresentation: Identifiable, Sendable {
+    public let id = UUID()
+    let written: MarkdownTableData
+    let shown: MarkdownTableShown
+    let title: String
+    let zoomSource: PocketIonZoomSource
+}
+
 private struct AntigravityInspectArtifactKey: EnvironmentKey {
     static let defaultValue: (@MainActor (String) -> Void)? = nil
 }
@@ -98,30 +113,63 @@ private struct AntigravityDesktopOnlyLinkNoticeKey: EnvironmentKey {
     static let defaultValue: (@MainActor (MarkdownDesktopOnlyLinkKind) -> Void)? = nil
 }
 
+private struct AntigravityOpenMermaidFullScreenKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (MermaidFullScreenPresentation) -> Void)? = nil
+}
+
+private struct AntigravityOpenTableFullScreenKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (MarkdownTableFullScreenPresentation) -> Void)? = nil
+}
+
+private struct AntigravityIsScrollingActiveKey: EnvironmentKey {
+    static let defaultValue: (@MainActor () -> Bool)? = nil
+}
+
 private struct AntigravityInlineTextSelectionEnabledKey: EnvironmentKey {
     static let defaultValue: Bool = true
 }
 
 public extension EnvironmentValues {
-    /// Hoisted artifact preview handler provided by `CascadeChatViewController` so individual
-    /// `AntigravityMarkdownView` / `CascadeStepCellView` cells do not attach per-cell `.sheet` hosts.
+    /// Hoisted artifact preview handler provided by `CascadeChatViewController` or
+    /// `AntigravityMarkdownDocumentView` so individual cells do not attach per-cell `.sheet` hosts.
     var antigravityInspectArtifact: (@MainActor (String) -> Void)? {
         get { self[AntigravityInspectArtifactKey.self] }
         set { self[AntigravityInspectArtifactKey.self] = newValue }
     }
 
-    /// Hoisted full-screen image preview handler provided by `CascadeChatViewController` so individual
-    /// `UserPromptContextBubbleView` cells do not attach per-cell `.fullScreenCover` hosts.
+    /// Hoisted full-screen image preview handler provided by `CascadeChatViewController` or
+    /// `AntigravityMarkdownDocumentView` so individual cells do not attach per-cell `.fullScreenCover` hosts.
     var antigravityOpenImagePreview: (@MainActor (ImagePreviewPresentation) -> Void)? {
         get { self[AntigravityOpenImagePreviewKey.self] }
         set { self[AntigravityOpenImagePreviewKey.self] = newValue }
     }
 
-    /// Hoisted Desktop-only link alert handler provided by `CascadeChatViewController` so individual
-    /// `AntigravityMarkdownView` cells do not attach per-cell `.alert` hosts.
+    /// Hoisted Desktop-only link alert handler provided by `CascadeChatViewController` or
+    /// `AntigravityMarkdownDocumentView` so individual cells do not attach per-cell `.alert` hosts.
     var antigravityShowDesktopOnlyLinkNotice: (@MainActor (MarkdownDesktopOnlyLinkKind) -> Void)? {
         get { self[AntigravityDesktopOnlyLinkNoticeKey.self] }
         set { self[AntigravityDesktopOnlyLinkNoticeKey.self] = newValue }
+    }
+
+    /// Hoisted full-screen Mermaid viewer handler so individual `MarkdownMermaidCardView` cells
+    /// inside virtualized documents or chats do not attach per-card `.fullScreenCover` hosts.
+    var antigravityOpenMermaidFullScreen: (@MainActor (MermaidFullScreenPresentation) -> Void)? {
+        get { self[AntigravityOpenMermaidFullScreenKey.self] }
+        set { self[AntigravityOpenMermaidFullScreenKey.self] = newValue }
+    }
+
+    /// Hoisted full-screen Markdown table viewer handler so individual `MarkdownTableCardView` cells
+    /// inside virtualized documents or chats do not attach per-card `.fullScreenCover` hosts.
+    var antigravityOpenTableFullScreen: (@MainActor (MarkdownTableFullScreenPresentation) -> Void)? {
+        get { self[AntigravityOpenTableFullScreenKey.self] }
+        set { self[AntigravityOpenTableFullScreenKey.self] = newValue }
+    }
+
+    /// Live scroll-activity closure provided by enclosing virtualized scroll containers so heavy
+    /// inline WebViews (Mermaid / HTML embeds) defer cold loads until fast flings settle.
+    var antigravityIsScrollingActive: (@MainActor () -> Bool)? {
+        get { self[AntigravityIsScrollingActiveKey.self] }
+        set { self[AntigravityIsScrollingActiveKey.self] = newValue }
     }
 
     /// Controls whether individual Markdown text blocks attach SwiftUI `.textSelection(.enabled)`
@@ -154,13 +202,18 @@ internal enum MarkdownASTCache {
         order.removeAll()
     }
 
-    static func parse(_ markdown: String) -> [MarkdownBlock] {
+    static func peek(_ markdown: String) -> [MarkdownBlock]? {
         guard !markdown.isEmpty else { return [] }
         let key = "\(markdown.utf8.count)|\(markdown.hashValue)"
         if let entry = storage[key], entry.source == markdown {
             return entry.blocks
         }
-        let parsed = AntigravityMarkdownParser.parse(markdown)
+        return nil
+    }
+
+    static func store(_ blocks: [MarkdownBlock], for markdown: String) {
+        guard !markdown.isEmpty else { return }
+        let key = "\(markdown.utf8.count)|\(markdown.hashValue)"
         if storage[key] == nil {
             order.append(key)
             if order.count > maxEntries, let evicted = order.first {
@@ -168,7 +221,16 @@ internal enum MarkdownASTCache {
                 storage.removeValue(forKey: evicted)
             }
         }
-        storage[key] = Entry(source: markdown, blocks: parsed)
+        storage[key] = Entry(source: markdown, blocks: blocks)
+    }
+
+    static func parse(_ markdown: String) -> [MarkdownBlock] {
+        guard !markdown.isEmpty else { return [] }
+        if let hit = peek(markdown) {
+            return hit
+        }
+        let parsed = AntigravityMarkdownParser.parse(markdown)
+        store(parsed, for: markdown)
         return parsed
     }
 }
@@ -327,26 +389,128 @@ public struct AntigravityMarkdownView: View {
     }
 }
 
-internal struct AntigravityMarkdownBlocksView: View {
-    let blocks: [MarkdownBlock]
-    let variant: MarkdownRenderVariant
-    let store: AntigravitySessionStore?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                if !isUndrawnBreak(at: index), !isGathered(at: index) {
-                    blockView(for: block, at: index)
-                        .padding(.top, topSpacing(at: index))
-                }
-            }
-        }
+/// Precomputed single-pass render plan shared by both inline `AntigravityMarkdownBlocksView`
+/// and virtualized `AntigravityMarkdownDocumentView` (`UICollectionView`) so spacing, grouped
+/// file rows, picture strips, ordered-list digit alignment, and table headings stay 100% identical
+/// without O(N²) scans during scrolling.
+internal struct MarkdownBlockRenderPlan: Sendable {
+    enum ReuseCategory: Sendable {
+        case prose
+        case table
+        case code
+        case mermaid
+        case embed
     }
 
-    // MARK: Space
+    enum Content: Sendable {
+        case block(MarkdownBlock, orderedDigits: Int, tableTitle: String?)
+        case fileGroup([MarkdownFileGroupView.File])
+        case pictureStrip([MarkdownPicture])
+    }
 
-    /// A heading makes its own break, so a rule right before one isn't drawn.
-    private func isUndrawnBreak(at index: Int) -> Bool {
+    struct Item: Identifiable, Sendable {
+        let id: String
+        let topSpacing: CGFloat
+        let reuseCategory: ReuseCategory
+        let content: Content
+    }
+
+    let items: [Item]
+
+    nonisolated static func build(blocks: [MarkdownBlock], variant: MarkdownRenderVariant) -> MarkdownBlockRenderPlan {
+        guard !blocks.isEmpty else { return MarkdownBlockRenderPlan(items: []) }
+
+        var items: [Item] = []
+        items.reserveCapacity(blocks.count)
+        var lastDrawnBlock: MarkdownBlock? = nil
+        var recentHeadings: [String] = []
+        var blocksSinceHeading = 0
+        var index = 0
+
+        while index < blocks.count {
+            let block = blocks[index]
+            if isUndrawnBreak(in: blocks, at: index) {
+                index += 1
+                continue
+            }
+
+            let spacing = topSpacing(above: lastDrawnBlock, current: block, variant: variant)
+
+            if let firstFile = fileEntry(for: block) {
+                var files = [firstFile]
+                var next = index + 1
+                while next < blocks.count, let nextFile = fileEntry(for: blocks[next]) {
+                    files.append(nextFile)
+                    next += 1
+                }
+                items.append(
+                    Item(
+                        id: "files-\(block.id)",
+                        topSpacing: spacing,
+                        reuseCategory: .embed,
+                        content: .fileGroup(files)
+                    )
+                )
+                lastDrawnBlock = blocks[next - 1]
+                blocksSinceHeading += (next - index)
+                index = next
+                continue
+            }
+
+            if let firstPic = pictureEntry(for: block) {
+                var pics = [firstPic]
+                var next = index + 1
+                while next < blocks.count, let nextPic = pictureEntry(for: blocks[next]) {
+                    pics.append(nextPic)
+                    next += 1
+                }
+                if pics.count > 1 {
+                    items.append(
+                        Item(
+                            id: "pics-\(block.id)",
+                            topSpacing: spacing,
+                            reuseCategory: .embed,
+                            content: .pictureStrip(pics)
+                        )
+                    )
+                    lastDrawnBlock = blocks[next - 1]
+                    blocksSinceHeading += (next - index)
+                    index = next
+                    continue
+                }
+            }
+
+            if case .heading(_, _, let inlines) = block {
+                recentHeadings.append(inlines.map(\.plainText).joined())
+                blocksSinceHeading = 0
+            } else {
+                blocksSinceHeading += 1
+            }
+
+            let digits = orderedDigits(in: blocks, at: index)
+            let tableTitle: String?
+            if case .table = block, blocksSinceHeading <= 12 {
+                tableTitle = recentHeadings.last
+            } else {
+                tableTitle = nil
+            }
+
+            items.append(
+                Item(
+                    id: "block-\(block.id)",
+                    topSpacing: spacing,
+                    reuseCategory: reuseCategory(for: block),
+                    content: .block(block, orderedDigits: digits, tableTitle: tableTitle)
+                )
+            )
+            lastDrawnBlock = block
+            index += 1
+        }
+
+        return MarkdownBlockRenderPlan(items: items)
+    }
+
+    nonisolated private static func isUndrawnBreak(in blocks: [MarkdownBlock], at index: Int) -> Bool {
         guard case .thematicBreak = blocks[index], index + 1 < blocks.count else { return false }
         switch blocks[index + 1] {
         case .heading, .thematicBreak: return true
@@ -354,11 +518,13 @@ internal struct AntigravityMarkdownBlocksView: View {
         }
     }
 
-    private func topSpacing(at index: Int) -> CGFloat {
-        var above = index - 1
-        while above >= 0, isUndrawnBreak(at: above) { above -= 1 }
-        guard above >= 0 else { return 0 }
-        switch (blocks[above], blocks[index]) {
+    nonisolated private static func topSpacing(
+        above: MarkdownBlock?,
+        current: MarkdownBlock,
+        variant: MarkdownRenderVariant
+    ) -> CGFloat {
+        guard let above else { return 0 }
+        switch (above, current) {
         case (.listItem, .listItem): return variant.listItemSpacing
         case (.heading, _): return variant.belowHeadingSpacing
         case (_, .heading): return variant.aboveHeadingSpacing
@@ -366,33 +532,8 @@ internal struct AntigravityMarkdownBlocksView: View {
         }
     }
 
-    // MARK: Neighbours drawn as one
-
-    /// Files one after another are rows of one surface, pictures one after another a strip. The first one draws them all.
-    private func isGathered(at index: Int) -> Bool {
-        index > 0 && joins(index, index - 1)
-    }
-
-    private func joins(_ index: Int, _ other: Int) -> Bool {
-        switch (blocks[index], blocks[other]) {
-        case (.agentEmbed, .agentEmbed): return file(at: index) != nil && file(at: other) != nil
-        case (.image, .image): return picture(at: index) != nil && picture(at: other) != nil
-        default: return false
-        }
-    }
-
-    private func neighbours<Item>(from index: Int, _ item: (Int) -> Item?) -> [Item] {
-        var found: [Item] = []
-        var next = index
-        while next < blocks.count, let one = item(next) {
-            found.append(one)
-            next += 1
-        }
-        return found
-    }
-
-    private func file(at index: Int) -> MarkdownFileGroupView.File? {
-        guard case .agentEmbed(_, let src, let title, let kind, _, let isStreamingIncomplete) = blocks[index],
+    nonisolated private static func fileEntry(for block: MarkdownBlock) -> MarkdownFileGroupView.File? {
+        guard case .agentEmbed(_, let src, let title, let kind, _, let isStreamingIncomplete) = block,
               MarkdownAgentEmbedCardView.isFile(src: src, title: title, kind: kind)
         else { return nil }
         return MarkdownFileGroupView.File(
@@ -403,25 +544,74 @@ internal struct AntigravityMarkdownBlocksView: View {
         )
     }
 
-    private func picture(at index: Int) -> MarkdownPicture? {
-        guard case .image(_, let alt, let src, let title) = blocks[index],
+    nonisolated private static func pictureEntry(for block: MarkdownBlock) -> MarkdownPicture? {
+        guard case .image(_, let alt, let src, let title) = block,
               src.suffix(4).lowercased() != ".svg", !src.addressHead.hasPrefix("data:image/svg")
         else { return nil }
         return MarkdownPicture(alt: alt, src: src, title: title)
     }
 
-    /// The words over a table are its name on a full screen.
-    private func headingAbove(_ index: Int) -> String? {
-        for block in blocks[..<index].suffix(12).reversed() {
-            if case .heading(_, _, let inlines) = block { return inlines.map(\.plainText).joined() }
+    nonisolated private static func orderedDigits(in blocks: [MarkdownBlock], at index: Int) -> Int {
+        guard case .listItem(_, let level, .ordered(let number), _) = blocks[index] else { return 0 }
+        var longest = number
+        var next = index + 1
+        while next < blocks.count, next - index < 100, longest < 100,
+              case .listItem(_, let otherLevel, let marker, _) = blocks[next], otherLevel >= level {
+            if otherLevel == level {
+                guard case .ordered(let other) = marker, other > longest else { break }
+                longest = other
+            }
+            next += 1
         }
-        return nil
+        return String(longest).count
     }
 
-    // MARK: Blocks
+    nonisolated private static func reuseCategory(for block: MarkdownBlock) -> ReuseCategory {
+        switch block {
+        case .mermaid:
+            return .mermaid
+        case .table:
+            return .table
+        case .codeBlock:
+            return .code
+        case .agentEmbed, .image, .carousel, .pluginCard, .credentialCard:
+            return .embed
+        default:
+            return .prose
+        }
+    }
+}
+
+internal struct MarkdownRenderedItemView: View {
+    let item: MarkdownBlockRenderPlan.Item
+    let variant: MarkdownRenderVariant
+    let store: AntigravitySessionStore?
+
+    var body: some View {
+        contentView
+            .padding(.top, item.topSpacing)
+    }
 
     @ViewBuilder
-    private func blockView(for block: MarkdownBlock, at index: Int) -> some View {
+    private var contentView: some View {
+        switch item.content {
+        case .fileGroup(let files):
+            MarkdownFileGroupView(files: files, store: store)
+
+        case .pictureStrip(let pictures):
+            MarkdownPictureStripView(pictures: pictures, store: store)
+
+        case .block(let block, let digits, let tableTitle):
+            blockView(for: block, orderedDigits: digits, tableTitle: tableTitle)
+        }
+    }
+
+    @ViewBuilder
+    private func blockView(
+        for block: MarkdownBlock,
+        orderedDigits: Int,
+        tableTitle: String?
+    ) -> some View {
         switch block {
         case .frontmatter(_, let entries):
             MarkdownPropertiesView(entries: entries)
@@ -451,7 +641,7 @@ internal struct AntigravityMarkdownBlocksView: View {
             MarkdownListItemView(
                 indentLevel: indentLevel,
                 marker: marker,
-                digits: orderedDigits(at: index),
+                digits: orderedDigits,
                 inlines: inlines,
                 variant: variant
             )
@@ -464,7 +654,7 @@ internal struct AntigravityMarkdownBlocksView: View {
             MarkdownBlockquoteCardView(alert: alert, innerBlocks: innerBlocks, variant: variant, store: store)
 
         case .table(_, let headers, let alignments, let rows):
-            MarkdownTableCardView(headers: headers, alignments: alignments, rows: rows, title: headingAbove(index))
+            MarkdownTableCardView(headers: headers, alignments: alignments, rows: rows, title: tableTitle)
 
         case .thematicBreak:
             Rectangle()
@@ -477,17 +667,13 @@ internal struct AntigravityMarkdownBlocksView: View {
             MarkdownMathBlockCardView(latex: latex)
 
         case .agentEmbed(_, let src, let title, let kind, _, let isStreamingIncomplete):
-            if file(at: index) != nil {
-                MarkdownFileGroupView(files: neighbours(from: index, file(at:)), store: store)
-            } else {
-                MarkdownAgentEmbedCardView(
-                    src: src,
-                    explicitTitle: title,
-                    kind: kind,
-                    isStreamingIncomplete: isStreamingIncomplete,
-                    store: store
-                )
-            }
+            MarkdownAgentEmbedCardView(
+                src: src,
+                explicitTitle: title,
+                kind: kind,
+                isStreamingIncomplete: isStreamingIncomplete,
+                store: store
+            )
 
         case .pluginCard(_, let catalogId, let title):
             MarkdownPluginCardView(catalogId: catalogId, explicitTitle: title, store: store)
@@ -496,12 +682,7 @@ internal struct AntigravityMarkdownBlocksView: View {
             MarkdownCredentialCardView(data: data)
 
         case .image(_, let alt, let src, let title):
-            let pictures = neighbours(from: index, picture(at:))
-            if pictures.count > 1 {
-                MarkdownPictureStripView(pictures: pictures, store: store)
-            } else {
-                MarkdownImageBlockView(alt: alt, src: src, title: title, store: store)
-            }
+            MarkdownImageBlockView(alt: alt, src: src, title: title, store: store)
 
         case .details(_, let summary, let innerBlocks, let isOpenByDefault):
             MarkdownDetailsCardView(
@@ -522,22 +703,20 @@ internal struct AntigravityMarkdownBlocksView: View {
             MarkdownFootnoteSectionView(items: items)
         }
     }
+}
 
-    /// Digits of the longest number in this item's list, so the text of 9 and 10 starts at one edge. It looks at most
-    /// 99 items away: past that the number itself has three digits.
-    private func orderedDigits(at index: Int) -> Int {
-        guard case .listItem(_, let level, .ordered(let number), _) = blocks[index] else { return 0 }
-        var longest = number
-        var next = index + 1
-        while next < blocks.count, next - index < 100, longest < 100,
-              case .listItem(_, let otherLevel, let marker, _) = blocks[next], otherLevel >= level {
-            if otherLevel == level {
-                guard case .ordered(let other) = marker, other > longest else { break }
-                longest = other
+internal struct AntigravityMarkdownBlocksView: View {
+    let blocks: [MarkdownBlock]
+    let variant: MarkdownRenderVariant
+    let store: AntigravitySessionStore?
+
+    var body: some View {
+        let plan = MarkdownBlockRenderPlan.build(blocks: blocks, variant: variant)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(plan.items) { item in
+                MarkdownRenderedItemView(item: item, variant: variant, store: store)
             }
-            next += 1
         }
-        return String(longest).count
     }
 }
 

@@ -28,6 +28,22 @@ import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.motion.LocalReducedMotion
 import dev.antigravity.android.core.ui.motion.rememberPrefersReducedMotion
 
+private val BrandRingStopsLight = listOf(
+    0f to Color(0xFF1746C4),
+    0.35f to Color(0xFF255CE6),
+    0.66f to Color(0xFF6A9DFF),
+    0.76f to Color(0xFFF6CF73),
+    1f to Color(0xFFE8A81E),
+)
+
+private val BrandRingStopsDark = listOf(
+    0f to Color(0xFF3F6FF5),
+    0.35f to Color(0xFF6F9DFF),
+    0.66f to Color(0xFFC3D6FF),
+    0.76f to Color(0xFFFBE7B4),
+    1f to Color(0xFFF7C750),
+)
+
 /**
  * Extended PocketIon v2 semantic design tokens providing 1:1 color & status parity across
  * Obsidian Dark (`#08090A` / `#131416`) and Porcelain Light (`#F4F5F7` / `#FFFFFF`) themes
@@ -142,6 +158,11 @@ data class AntigravityExtendedColors(
     val switchActiveTrack: Color = Color(0xFF34C77B),
     /** Brand progress ring stroke (`#F0F1F4` dark / `#0C0D10` light, Board 002). */
     val brandRingStroke: Color = if (isDark) Color(0xFFF0F1F4) else Color(0xFF0C0D10),
+    /**
+     * The ring of the mark, blue and gold at its gap: `mark.ring` in `assets/brand/icon-spec.json`. The gold is in this
+     * ring and nowhere else.
+     */
+    val brandRingStops: List<Pair<Float, Color>> = if (isDark) BrandRingStopsDark else BrandRingStopsLight,
     /** Brand progress ring subtle track (Board 002). */
     val brandRingTrack: Color = if (isDark) Color(0xFFF0F1F4).copy(alpha = 0.16f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
 

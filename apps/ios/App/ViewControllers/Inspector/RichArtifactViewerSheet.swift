@@ -43,7 +43,31 @@ private struct PocketIonZoomDestinationModifier<SourceID: Hashable>: ViewModifie
     }
 }
 
+/// The card that a full-screen viewer grows out of, for a viewer that is presented by the screen around the card.
+public struct PocketIonZoomSource: Hashable, Sendable {
+    let id: String
+    let namespace: Namespace.ID
+}
+
+private struct PocketIonFadingCoverModifier<Value: Equatable>: ViewModifier {
+    let value: Value
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.transaction(value: value) { transaction in
+            if reduceMotion, #unavailable(iOS 27.0) { transaction.disablesAnimations = true }
+        }
+    }
+}
+
 public extension View {
+    /// Before iOS 27 a cover only slides. Under Reduce Motion it comes without that, and what is on it fades in. `value`
+    /// is what the cover is presented by.
+    func pocketIonCoverFadesUnderReduceMotion<Value: Equatable>(value: Value) -> some View {
+        modifier(PocketIonFadingCoverModifier(value: value))
+    }
+
     /// Marks an inline card or attachment chip as the source of an iOS 18+ interactive
     /// `.navigationTransition(.zoom)` full-screen preview.
     @ViewBuilder
@@ -69,6 +93,10 @@ public extension View {
         in namespace: Namespace.ID
     ) -> some View {
         modifier(PocketIonZoomDestinationModifier(sourceID: sourceID, namespace: namespace))
+    }
+
+    func pocketIonZoomTransitionDestination(from source: PocketIonZoomSource) -> some View {
+        pocketIonZoomTransitionDestination(sourceID: source.id, in: source.namespace)
     }
 }
 
@@ -657,18 +685,20 @@ public struct RichArtifactViewerSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                        Text(metadataLine(for: art))
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                        AntigravityMarkdownView(markdown: effectiveContent, variant: .assistant)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s20)
-                    .padding(.top, 68)
-                    .padding(.bottom, 100)
+                let meta = metadataLine(for: art)
+                AntigravityMarkdownDocumentView(
+                    markdown: effectiveContent,
+                    variant: .assistant,
+                    store: store,
+                    horizontalPadding: PocketIonSpacing.s20,
+                    topInset: 68,
+                    bottomInset: 100,
+                    headerFooterFingerprint: meta.hashValue
+                ) {
+                    Text(meta)
+                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .padding(.bottom, PocketIonSpacing.s8)
                 }
             }
         }

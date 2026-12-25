@@ -3,12 +3,8 @@ package dev.antigravity.android.ui.home
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
@@ -17,10 +13,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
@@ -33,10 +26,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.PocketIonBrandMark
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.UeSpec
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
@@ -44,10 +38,9 @@ import kotlin.math.pow
 /** Sizes of Home's greeting in dp (`v2-and-home`, `v2-and-home-running`, `v2-ds-home-greeting`). */
 internal object HomeGreetingMetrics {
     val Edge = 16.dp
-    val LargeIcon = 48.dp
-    val SmallIcon = 40.dp
-    val LargeIconRadius = 11.dp
-    val LargeMark = 36.dp
+    val LargeIcon = UeSpec.Tile.HOME.dp
+    val SmallIcon = UeSpec.Tile.HOME_SMALL.dp
+    val LargeIconRadius = 12.dp
 
     val IconToHello = 20.dp
     val HelloToHeadline = 8.dp
@@ -318,29 +311,10 @@ private operator fun <T> List<T>.component7(): T = get(6)
 /** Compose cuts the first and the last line to the letters; the boards have whole lines. */
 private val WholeLines = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
 
-/** The brand mark on its tile, drawn once at 48 and scaled to 40. */
+/** The mark on its tile, drawn once in its large size and scaled down. */
 @Composable
 private fun HomeGreetingIcon() {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val shape = RoundedCornerShape(HomeGreetingMetrics.LargeIconRadius)
-    val tile = remember(colors) {
-        if (colors.isDark) {
-            Brush.verticalGradient(listOf(colors.surfaceElevated, colors.surfaceObsidian))
-        } else {
-            Brush.verticalGradient(listOf(colors.surfacePopover, colors.surfacePopover))
-        }
-    }
-    Box(
-        modifier = Modifier
-            .size(HomeGreetingMetrics.LargeIcon)
-            .clip(shape)
-            .background(tile)
-            .border(style.metrics.dividerThickness, colors.cardBorder, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        PocketIonBrandMark(size = HomeGreetingMetrics.LargeMark, tint = colors.inkReading)
-    }
+    PocketIonBrandTile(size = HomeGreetingMetrics.LargeIcon, cornerRadius = HomeGreetingMetrics.LargeIconRadius)
 }
 
 @Composable

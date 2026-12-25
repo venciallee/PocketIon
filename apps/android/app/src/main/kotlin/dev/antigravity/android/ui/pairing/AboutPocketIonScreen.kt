@@ -84,10 +84,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
-import dev.antigravity.android.R
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
-import dev.antigravity.android.core.ui.components.AntigravityBrandIconBadge
 import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
@@ -115,6 +114,7 @@ import dev.antigravity.shared.model.OpenSourceLicensePlatform
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
 import dev.antigravity.shared.model.PocketIonLicenseCatalog
+import dev.antigravity.shared.model.UeSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -355,13 +355,7 @@ fun AboutPocketIonScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(spacing.s10),
                             ) {
-                                AntigravityBrandIconBadge(
-                                    iconResId = R.drawable.ic_brand_badge,
-                                    size = spacing.s48 + spacing.s24,
-                                    cornerRadius = radii.lg16,
-                                    surfaceColor = colors.surfaceCard,
-                                    borderColor = colors.cardBorder,
-                                )
+                                PocketIonBrandTile(size = UeSpec.Tile.ABOUT.dp, cornerRadius = radii.lg16)
                                 PocketIonWordmark(
                                     fontSize = style.typography.titleLarge.fontSize,
                                     fontWeight = FontWeight.Bold,

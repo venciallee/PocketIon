@@ -311,6 +311,11 @@ extension AntigravityInteractiveUITests {
         let pinched = try settledMarker(in: app, "The step must still be in view after a pinch")
         XCTAssertGreaterThan(pinched.width, fit.width * 1.3, "Two fingers moving apart must enlarge the diagram")
         attachScreenshot(named: "Diagram_Pinched")
+
+        // 4. Back in the conversation, where it was.
+        app.buttons["mermaid-fullscreen-done"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(zoomIn, timeout: 6), "The full screen must close")
+        XCTAssertTrue(expand.isHittable, "The diagram must be back in the conversation")
         print(
             "[UITEST-DIAG] diagram: conversation of 140 pt \(moves.joined(separator: ", ")); "
                 + "full screen \(movedUp) of 80 pt up, \(movedLeft) of 60 pt left; "

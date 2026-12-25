@@ -7,10 +7,20 @@
   Contains zero third-party or Google LLC trademarked shapes/assets.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <!-- The ring: blue, and gold on both sides of the gap. Same stops as mark.ring in icon-spec.json -->
+  <defs>
+    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="326.46" y1="697.54" x2="697.54" y2="326.46">
+      <stop offset="0" stop-color="#3F6FF5" />
+      <stop offset="0.35" stop-color="#6F9DFF" />
+      <stop offset="0.66" stop-color="#C3D6FF" />
+      <stop offset="0.76" stop-color="#FBE7B4" />
+      <stop offset="1" stop-color="#F7C750" />
+    </linearGradient>
+  </defs>
   <!-- Open Ring (305-degree arc with top-right 1:30 opening) -->
   <path data-role="ring"
     d="M749.76 400.96 A262.4 262.4 0 1 1 557.44 253.44"
-    stroke="#F4F5F6" stroke-width="70.4" stroke-linecap="round" stroke-linejoin="round" />
+    stroke="url(#ring)" stroke-width="70.4" stroke-linecap="round" stroke-linejoin="round" />
 
   <!-- Central Terminal Prompt (`>_`) -->
   <path data-role="core"

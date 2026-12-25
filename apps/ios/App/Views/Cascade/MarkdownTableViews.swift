@@ -285,7 +285,7 @@ internal struct MarkdownTableCardView: View {
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.antigravityOpenTableFullScreen) private var parentOpenTableFullScreen
     @State private var width: CGFloat = MarkdownTableLayoutCache.lastWidth
     @State private var showsWholeTable = false
     @Namespace private var tableZoomNamespace
@@ -302,11 +302,26 @@ internal struct MarkdownTableCardView: View {
         self.title = title
     }
 
+    private func openFullScreenTable(_ shown: MarkdownTableShown) {
+        if let parentOpenTableFullScreen {
+            parentOpenTableFullScreen(
+                MarkdownTableFullScreenPresentation(
+                    written: table,
+                    shown: shown,
+                    title: title ?? lang.t("Table", "表格"),
+                    zoomSource: PocketIonZoomSource(id: Self.tableZoomSourceID, namespace: tableZoomNamespace)
+                )
+            )
+        } else {
+            showsWholeTable = true
+        }
+    }
+
     var body: some View {
         if table.columnCount > 0 {
             // 360: a phone's reply, until the first table has told its width.
             let layout = MarkdownTableLayoutCache.layout(of: table, width: width > 1 ? width : 360, textSize: textSize)
-            Group {
+            let tableContent = Group {
                 switch layout.shape {
                 case .grid:
                     MarkdownTableGridView(layout: layout)
@@ -314,7 +329,7 @@ internal struct MarkdownTableCardView: View {
                     MarkdownTableRecordsView(layout: layout)
                 case .swipe:
                     MarkdownTableSwipeView(layout: layout, viewport: width > 1 ? width : 360) {
-                        showsWholeTable = true
+                        openFullScreenTable(layout.shown)
                     }
                 }
             }
@@ -337,13 +352,16 @@ internal struct MarkdownTableCardView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("markdown-table-card")
             .pocketIonZoomTransitionSource(id: Self.tableZoomSourceID, in: tableZoomNamespace)
-            .fullScreenCover(isPresented: $showsWholeTable) {
-                MarkdownTableFullScreenView(written: table, shown: layout.shown, title: title ?? lang.t("Table", "表格"))
-                    .pocketIonZoomTransitionDestination(sourceID: Self.tableZoomSourceID, in: tableZoomNamespace)
-            }
-            .transaction(value: showsWholeTable) { transaction in
-                // Before iOS 27 a cover only slides. Under Reduce Motion it comes without that, and what is on it fades in.
-                if reduceMotion, #unavailable(iOS 27.0) { transaction.disablesAnimations = true }
+
+            if parentOpenTableFullScreen != nil {
+                tableContent
+            } else {
+                tableContent
+                    .fullScreenCover(isPresented: $showsWholeTable) {
+                        MarkdownTableFullScreenView(written: table, shown: layout.shown, title: title ?? lang.t("Table", "表格"))
+                            .pocketIonZoomTransitionDestination(sourceID: Self.tableZoomSourceID, in: tableZoomNamespace)
+                    }
+                    .pocketIonCoverFadesUnderReduceMotion(value: showsWholeTable)
             }
         }
     }
