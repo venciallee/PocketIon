@@ -1152,6 +1152,9 @@ public final class AntigravitySessionStore {
     public var activeAuthUser: String = "0"
     public var userDisplayName: String? = nil
     public var lastScannedRelayURL: String = ""
+    /// Where a relay attempt goes, until the relay has answered. So long `activeHost` can be the computer of an attempt
+    /// before. `nil` for a direct connection. Only for the name that is shown (`connectingComputerName`).
+    public internal(set) var unansweredRelayLink: String?
 
     /// Whether at least one paired local Desktop host is currently online.
     public var hasAnyOnlineLocalHost: Bool {
@@ -3311,6 +3314,7 @@ public final class AntigravitySessionStore {
                 }
                 updated.hostname = resolvedName
                 activeHost = updated
+                if isRelayResolvedSyncing { unansweredRelayLink = nil }
                 if let idx = hosts.firstIndex(where: { $0.instanceId == updated.instanceId || RemoteHostInstance.isRawUuidPlaceholder($0.hostname) || $0.hostname == "Antigravity Desktop" }) {
                     hosts[idx] = updated
                 }

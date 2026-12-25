@@ -69,6 +69,19 @@
       "button": ["Room for + and for send, stop and speak. The circle is as big", 36, 48],
       "inset": ["From that button to the sides and the bottom", 7, 4]
     },
+    "signIn": {
+      "mark": ["The mark on the cover, its ring across", 56, 56],
+      "higher": ["The mark and its words sit this much above the middle", 65, 65],
+      "underMark": ["From the mark to the words, from the words to a button", 20, 20],
+      "words": ["Between the two lines", 4, 4],
+      "sides": ["Words to the sides of the screen", 32, 32],
+      "bottom": ["The note and the code, from the bottom edge", 50, 50],
+      "buttonSides": ["Continue and Retry: the text and this on each side", 28, 28],
+      "warning": ["The box the triangle is drawn in, when Google can’t be reached", 40, 40],
+      "ring": ["The app’s usual ring, under a mark that stands still", 26, 26],
+      "lock": ["The lock before the address. It grows with the text", 11, 11],
+      "line": ["How far the page has loaded, under the bar", 2, 2]
+    },
     "computer": {
       "height": ["Its capsule in the bar of Home", 44, 44],
       "mark": ["Room for the dot or the ring", 14, 14],
@@ -525,7 +538,8 @@
       "answeredWithError": ["{what} answered with an error.", "{what} 返回了错误。", "The second line when something came back that the app can’t use. what: its name", "HTTP 500, what the computer wrote"],
       "signInAgain": ["Sign in again on {what}, then retry.", "请在 {what} 上重新登录，然后重试。", "The computer rejected this phone. what: its name", "Unauthorized, HTTP 401"],
       "loading": ["Loading {what}", "正在加载{what}", "Only read aloud, while grey bars show. what: artifacts · 产物", "Loading…"],
-      "noMatches": ["No matches for “{what}”", "没有找到“{what}”", "A search without results", "No results"]
+      "noMatches": ["No matches for “{what}”", "没有找到“{what}”", "A search without results", "No results"],
+      "connectingTo": ["Connecting to {what}", "正在连接 {what}", "Under grey bars or a ring, after 2 s. what: the computer’s name", "Loading, Please wait"]
     },
     "catch": {
       "en": {

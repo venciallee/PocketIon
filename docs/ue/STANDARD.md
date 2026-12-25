@@ -221,6 +221,20 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Room for + and for send, stop and speak. The circle is as big | 36 | 48 | `Composer.button` |
 | From that button to the sides and the bottom | 7 | 4 | `Composer.inset` |
 
+| SignIn | iPhone | Android | Name |
+|---|---|---|---|
+| The mark on the cover, its ring across | 56 | 56 | `SignIn.mark` |
+| The mark and its words sit this much above the middle | 65 | 65 | `SignIn.higher` |
+| From the mark to the words, from the words to a button | 20 | 20 | `SignIn.underMark` |
+| Between the two lines | 4 | 4 | `SignIn.words` |
+| Words to the sides of the screen | 32 | 32 | `SignIn.sides` |
+| The note and the code, from the bottom edge | 50 | 50 | `SignIn.bottom` |
+| Continue and Retry: the text and this on each side | 28 | 28 | `SignIn.buttonSides` |
+| The box the triangle is drawn in, when Google can’t be reached | 40 | 40 | `SignIn.warning` |
+| The app’s usual ring, under a mark that stands still | 26 | 26 | `SignIn.ring` |
+| The lock before the address. It grows with the text | 11 | 11 | `SignIn.lock` |
+| How far the page has loaded, under the bar | 2 | 2 | `SignIn.line` |
+
 | Computer | iPhone | Android | Name |
 |---|---|---|---|
 | Its capsule in the bar of Home | 44 | 44 | `Computer.height` |
@@ -538,6 +552,7 @@ That is iPhone. Android has the ripple.
 | Sign in again on {what}, then retry. | 请在 {what} 上重新登录，然后重试。 | The computer rejected this phone. what: its name | Unauthorized, HTTP 401 |
 | Loading {what} | 正在加载{what} | Only read aloud, while grey bars show. what: artifacts · 产物 | Loading… |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |
+| Connecting to {what} | 正在连接 {what} | Under grey bars or a ring, after 2 s. what: the computer’s name | Loading, Please wait |
 
 ## Time and numbers
 

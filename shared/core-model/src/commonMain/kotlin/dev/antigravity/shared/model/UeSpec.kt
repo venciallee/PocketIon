@@ -100,6 +100,31 @@ public object UeSpec {
         public const val INSET: Int = 4
     }
 
+    public object SignIn {
+        /** The mark on the cover, its ring across */
+        public const val MARK: Int = 56
+        /** The mark and its words sit this much above the middle */
+        public const val HIGHER: Int = 65
+        /** From the mark to the words, from the words to a button */
+        public const val UNDER_MARK: Int = 20
+        /** Between the two lines */
+        public const val WORDS: Int = 4
+        /** Words to the sides of the screen */
+        public const val SIDES: Int = 32
+        /** The note and the code, from the bottom edge */
+        public const val BOTTOM: Int = 50
+        /** Continue and Retry: the text and this on each side */
+        public const val BUTTON_SIDES: Int = 28
+        /** The box the triangle is drawn in, when Google can’t be reached */
+        public const val WARNING: Int = 40
+        /** The app’s usual ring, under a mark that stands still */
+        public const val RING: Int = 26
+        /** The lock before the address. It grows with the text */
+        public const val LOCK: Int = 11
+        /** How far the page has loaded, under the bar */
+        public const val LINE: Int = 2
+    }
+
     public object Computer {
         /** Its capsule in the bar of Home */
         public const val HEIGHT: Int = 44
@@ -563,6 +588,8 @@ public object UeWords {
     public fun loading(what: String, language: AppLanguage): String = language.t("Loading ${what}", "正在加载${what}")
     /** A search without results. Not: No results */
     public fun noMatches(what: String, language: AppLanguage): String = language.t("No matches for “${what}”", "没有找到“${what}”")
+    /** Under grey bars or a ring, after 2 s. what: the computer’s name. Not: Loading, Please wait */
+    public fun connectingTo(what: String, language: AppLanguage): String = language.t("Connecting to ${what}", "正在连接 ${what}")
     /** 7, 99+ */
     public fun short(count: Int): String = if (count > 99) "99+" else "$count"
 }

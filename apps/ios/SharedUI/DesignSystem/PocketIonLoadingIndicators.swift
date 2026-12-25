@@ -124,6 +124,19 @@ public struct PocketIonRingSpinner: View {
     }
 }
 
+/// The usual ring under a mark that would turn (`TurningBrandRing`) but stands still. Nothing unless Reduce Motion is on.
+public struct UsualRingUnderStillMark: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init() {}
+
+    public var body: some View {
+        if reduceMotion {
+            PocketIonRingSpinner(size: PocketIonSpec.SignIn.ring)
+        }
+    }
+}
+
 /// Reusable crisp checkmark stroke shape for `PocketIonRingSpinner` completion and Model Switch (Board 154 & 160).
 public struct PocketIonCheckmarkShape: Shape {
     public init() {}
