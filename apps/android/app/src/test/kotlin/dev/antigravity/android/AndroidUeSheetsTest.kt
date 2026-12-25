@@ -1,0 +1,182 @@
+package dev.antigravity.android
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.antigravity.android.core.ui.components.SheetContentState
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.AndroidShowcaseScene
+import dev.antigravity.android.ui.AntigravityAppRoot
+import dev.antigravity.android.ui.automations.AutomationLiveHost
+import dev.antigravity.android.ui.review.ArtifactsSheet
+import dev.antigravity.android.ui.review.openSampleConversation
+import dev.antigravity.android.ui.review.storeSampleArtifacts
+import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Pictures of the sheets at the size of their boards (`docs/ue/android/v2-and-artifacts*.png`, 412x915 at 2x), in both themes. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class AndroidUeSheetsTest(private val theme: String) {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun capture(name: String) {
+        composeRule.waitForIdle()
+        captureScreenRoboImage("build/outputs/android_ue_sheets/$name-$theme.png")
+    }
+
+    private fun show(language: AppLanguage = AppLanguage.ENGLISH, fontScale: Float = 1f, sheet: @Composable () -> Unit) {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                AntigravityTheme(darkTheme = theme == DARK, language = language) { sheet() }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitFor(tag: String) = composeRule.waitUntil("no $tag", 20_000) {
+        composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun scrollUp() {
+        composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+    }
+
+    private fun withHost(language: AppLanguage = AppLanguage.ENGLISH, prepare: AutomationLiveHost.() -> Unit, then: () -> Unit) {
+        val host = AutomationLiveHost(name = "MacBook Pro")
+        try {
+            host.openSampleConversation()
+            host.prepare()
+            show(language) { ArtifactsSheet(coordinator = host.coordinator, onDismiss = {}) }
+            then()
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun artifacts() {
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator(),
+                initialShowcaseScene = AndroidShowcaseScene.CONVERSATION_OVERVIEW,
+                darkThemeOverride = theme == DARK,
+            )
+        }
+        capture("artifacts")
+        scrollUp()
+        capture("artifacts-full")
+    }
+
+    @Test
+    fun artifactsLoading() {
+        val answer = CompletableDeferred<Unit>()
+        withHost(prepare = { gate = answer }) {
+            capture("artifacts-loading")
+            answer.complete(Unit)
+        }
+    }
+
+    @Test
+    fun artifactsFailed() = withHost(prepare = { failsWith = HttpStatusCode.GatewayTimeout }) {
+        waitFor("artifacts-failed")
+        composeRule.mainClock.advanceTimeBy(1_000)
+        capture("artifacts-failed")
+    }
+
+    @Test
+    fun artifactsFailedInChinese() = withHost(AppLanguage.ZH_HANS, prepare = { failsWith = HttpStatusCode.GatewayTimeout }) {
+        waitFor("artifacts-failed")
+        composeRule.mainClock.advanceTimeBy(1_000)
+        capture("artifacts-failed-zh")
+    }
+
+    @Test
+    fun artifactsEmpty() = withHost(prepare = {}) {
+        waitFor("overview-empty-state")
+        composeRule.mainClock.advanceTimeBy(1_000)
+        capture("artifacts-empty")
+    }
+
+    @Test
+    fun artifactsOffline() = withHost(
+        prepare = {
+            storeSampleArtifacts()
+            failsWith = HttpStatusCode.GatewayTimeout
+            coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+        },
+    ) {
+        scrollUp()
+        scrollUp()
+        capture("artifacts-offline")
+    }
+
+    @Test
+    fun searchList() {
+        show { SampleBranchesSheet(onDismiss = {}) }
+        capture("list")
+        composeRule.onNodeWithTag("sheet-search-field").performClick()
+        capture("list-searching")
+    }
+
+    @Test
+    fun searchListLoading() {
+        show { SampleBranchesSheet(onDismiss = {}, state = SheetContentState.Loading) }
+        capture("list-loading")
+    }
+
+    @Test
+    fun shortSheet() {
+        show { SamplePermissionsSheet(onDismiss = {}) }
+        capture("short")
+    }
+
+    @Test
+    fun formWithText() {
+        show { SampleFormSheet(onDismiss = {}) }
+        capture("form")
+    }
+
+    @Test
+    fun largeText() {
+        show(AppLanguage.ZH_HANS, fontScale = 2f) { SamplePermissionsSheet(onDismiss = {}, onBack = {}) }
+        capture("short-200")
+    }
+
+    @Test
+    fun listWithLargeText() {
+        show(fontScale = 2f) { SampleBranchesSheet(onDismiss = {}) }
+        capture("list-200")
+    }
+
+    companion object {
+        private const val DARK = "dark"
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun themes(): List<Array<Any>> = listOf(arrayOf(DARK), arrayOf("light"))
+    }
+}

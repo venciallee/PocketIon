@@ -41,6 +41,9 @@ public enum PocketIonMotionSpec {
     public static let skeletonShimmerDuration: Double = 1.20
     public static let skeletonShimmerHighlightOpacity: Double = 0.06
     public static let skeletonReduceMotionTintOpacity: Double = 0.04
+    /// On a sheet's glass the bars are a wash of the ink: a solid grey is lighter than the glass in light mode.
+    public static let skeletonOnSheetLightOpacity: Double = 0.08
+    public static let skeletonOnSheetDarkOpacity: Double = 0.10
     public static let stepSegmentFillDuration: Double = 0.45
     public static let stepSegmentPulseDuration: Double = 1.60
     public static let stepSegmentPulseMinOpacity: Double = 0.60
@@ -382,6 +385,13 @@ public enum AntigravityMotion {
                 response: PocketIonMotionSpec.disclosureSpringResponse,
                 dampingFraction: PocketIonMotionSpec.disclosureSpringDamping
             )
+    }
+
+    /// Something opens in its place, or closes again. Under Reduce Motion the caller only fades.
+    public static func inPlace(opens: Bool) -> Animation {
+        opens
+            ? .spring(response: PocketIonSpec.Motion.Spring.openResponse, dampingFraction: PocketIonSpec.Motion.Spring.openDamping)
+            : .spring(response: PocketIonSpec.Motion.Spring.closeResponse, dampingFraction: PocketIonSpec.Motion.Spring.closeDamping)
     }
 
     /// Collapse height return (the `close` spring, crisp zero-overshoot close).

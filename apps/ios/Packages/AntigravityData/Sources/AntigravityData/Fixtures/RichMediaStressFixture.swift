@@ -7,7 +7,7 @@ extension AntigravitySessionStore {
     public static func makeRichMediaStressVerificationStore() -> AntigravitySessionStore {
         let store = makeESDDVerificationStore()
         let cid = "stress-rich-media-cascade"
-        let now = Date()
+        let now = madeUpNow
 
         let sampleMp4Data = Data(base64Encoded: RichMediaStressPayload.tinyValidMp4Base64) ?? Data()
         let sampleJpgData = Data(base64Encoded: RichMediaStressPayload.hdCardJpegBase64) ?? Data()
@@ -165,7 +165,7 @@ extension AntigravitySessionStore {
     public static func makeMarkdownPreviewStressVerificationStore() -> AntigravitySessionStore {
         let store = makeESDDVerificationStore()
         let cid = "stress-markdown-preview-cascade"
-        let now = Date()
+        let now = madeUpNow
 
         let fullUri = "file:///Users/dev/.pocketion/stress/architecture-deep-dive.md"
         let controlUri = "file:///Users/dev/.pocketion/stress/architecture-no-mermaid.md"

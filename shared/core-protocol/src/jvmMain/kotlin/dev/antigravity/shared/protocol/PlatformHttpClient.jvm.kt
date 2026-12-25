@@ -126,6 +126,7 @@ internal actual fun createManagedPlatformHttpClient(
             pool.evictAll()
             fallbackDns.clearCache()
         },
+        detectsSilentConnections = true,
     )
 }
 

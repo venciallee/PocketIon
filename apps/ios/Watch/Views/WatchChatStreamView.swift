@@ -260,7 +260,7 @@ private struct WatchChatStreamContentView: View {
                         }
 
                         if !sessionLinkState.isOk && session.status != .done {
-                            Text(cachedLineText)
+                            WatchCachedText(words: cachedLineWords, snapshot: store.snapshot)
                                 .watchFont(.glance)
                                 .foregroundStyle(WatchTheme.soft)
                                 .accessibilityIdentifier("watch.chat.cachedLabel")
@@ -350,11 +350,11 @@ private struct WatchChatStreamContentView: View {
         .accessibilityLabel("Step \(clampedCurrentStep) of \(clampedTotalSteps)")
     }
 
-    private var cachedLineText: String {
+    private var cachedLineWords: String {
         if case .hostOffline(let name) = sessionLinkState {
-            return "\(name) offline · \(store.cachedAgeLabel())"
+            return "\(name) offline"
         }
-        return "Cached · \(store.cachedAgeLabel())"
+        return "Cached"
     }
 
     @ViewBuilder

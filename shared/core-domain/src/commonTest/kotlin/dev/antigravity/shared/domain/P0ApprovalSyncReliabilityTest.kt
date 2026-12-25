@@ -46,7 +46,6 @@ class P0ApprovalSyncReliabilityTest {
         currentStepIndex = maxOf(1, stepCount),
         totalSteps = maxOf(1, stepCount),
         updatedAtEpochMs = updatedAtMs,
-        relativeTimeLabel = "just now",
         statusSubtitle = if (status == CortexStepStatus.IN_PROGRESS) "Running · Step $stepCount" else "$stepCount steps",
         isUnread = isUnread,
         originInstanceUuid = hostId,

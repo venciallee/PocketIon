@@ -6313,6 +6313,9 @@ class AdaptiveTrajectorySyncTest {
             assertEquals("Review bugs every evening", item.recentRuns[0].summary)
             assertEquals(dev.antigravity.shared.model.AutomationRunStatus.FAILED, item.recentRuns[1].status)
             assertEquals("Host offline during scheduled trigger", item.recentRuns[1].summary)
+            assertEquals(listOf(1_763_625_600_000L, 1_763_620_000_000L), item.recentRuns.map { it.atEpochMs })
+            assertEquals("Succeeded", item.lastRunText)
+            assertEquals(1_763_625_600_000L, item.lastRunAtEpochMs)
         }
     }
 

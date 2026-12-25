@@ -472,7 +472,8 @@ public enum StepDisplayPathFormatter {
             }
             let seconds = Int(step.plannerResponse?.thinkingDurationSeconds ?? 0)
             if seconds > 0 {
-                return StepSentence(text: isChinese ? "思考 \(seconds)s" : "Thought for \(seconds)s")
+                let took = PocketIonTime.took(seconds, isChinese ? .zhHans : .english)
+                return StepSentence(text: isChinese ? "思考 \(took)" : "Thought for \(took)")
             }
             return StepSentence(text: isChinese ? "思考" : "Thought")
         }

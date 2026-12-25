@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 // MARK: - 1. Brand Open-Ring Spinner (Board 002 & Board 154)
@@ -408,6 +409,7 @@ public struct PocketIonFloatingProgressStrip: View {
 public struct PocketIonSkeletonBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pocketIonIsSheetRow) private var isOnSheet
 
     public var width: CGFloat?
     public var height: CGFloat
@@ -423,14 +425,36 @@ public struct PocketIonSkeletonBar: View {
         self.cornerRadius = cornerRadius
     }
 
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let baseFill: Color = colorScheme == .dark
+    private var baseFill: Color {
+        if isOnSheet {
+            return AntigravityTheme.inkReading.opacity(
+                colorScheme == .dark
+                    ? PocketIonMotionSpec.skeletonOnSheetDarkOpacity
+                    : PocketIonMotionSpec.skeletonOnSheetLightOpacity
+            )
+        }
+        return colorScheme == .dark
             ? Color.white.opacity(PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
             : AntigravityTheme.surfaceWell
-        let highlightFill: Color = colorScheme == .dark
-            ? Color.white.opacity(PocketIonMotionSpec.skeletonShimmerHighlightOpacity + PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
+    }
+
+    private var highlightFill: Color {
+        let highlight = PocketIonMotionSpec.skeletonShimmerHighlightOpacity
+        if isOnSheet {
+            // Lighter in both: more of a white ink, less of a black one.
+            return AntigravityTheme.inkReading.opacity(
+                colorScheme == .dark
+                    ? PocketIonMotionSpec.skeletonOnSheetDarkOpacity + highlight
+                    : PocketIonMotionSpec.skeletonOnSheetLightOpacity / 2
+            )
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(highlight + PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
             : Color.white.opacity(0.75)
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         Group {
             if reduceMotion {
@@ -468,6 +492,16 @@ public struct PocketIonSkeletonRow: View {
     public var showsSubtitle: Bool
     public var titleWidth: CGFloat?
     public var subtitleWidth: CGFloat
+    public var showsIcon: Bool = true
+    /// In a sheet the bars are a share of the text's room, and the row is as high as the row that comes.
+    private var shares: (title: CGFloat, subtitle: CGFloat?)?
+
+    private enum SheetBar {
+        static let title: CGFloat = 12
+        static let titleCorner: CGFloat = 6
+        static let subtitle: CGFloat = 10
+        static let subtitleCorner: CGFloat = 5
+    }
 
     public init(
         showsSubtitle: Bool = true,
@@ -479,13 +513,55 @@ public struct PocketIonSkeletonRow: View {
         self.subtitleWidth = subtitleWidth
     }
 
+    /// A row of a sheet. Shares of 1 of the room for text; without a second one the row has one line.
+    public init(titleShare: CGFloat, subtitleShare: CGFloat? = nil, showsIcon: Bool = true) {
+        self.init(showsSubtitle: subtitleShare != nil)
+        self.showsIcon = showsIcon
+        self.shares = (titleShare, subtitleShare)
+    }
+
     public var body: some View {
+        if let shares {
+            sheetRow(shares.title, shares.subtitle)
+        } else {
+            pageRow
+        }
+    }
+
+    private func sheetRow(_ title: CGFloat, _ subtitle: CGFloat?) -> some View {
+        HStack(spacing: PocketIonSpec.Distance.iconGap) {
+            if showsIcon { icon }
+
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                ShareOfWidth(share: title) {
+                    PocketIonSkeletonBar(height: SheetBar.title, cornerRadius: SheetBar.titleCorner)
+                }
+                .pocketIonStandsForText(.calloutSemibold)
+                if let subtitle {
+                    ShareOfWidth(share: subtitle) {
+                        PocketIonSkeletonBar(height: SheetBar.subtitle, cornerRadius: SheetBar.subtitleCorner)
+                    }
+                    .pocketIonStandsForText(.footnote)
+                }
+            }
+        }
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .padding(.vertical, PocketIonSpacing.s10)
+        .frame(minHeight: subtitle == nil ? PocketIonSpec.Row.one : PocketIonSpec.Row.two)
+        .accessibilityHidden(true)
+    }
+
+    private var icon: some View {
+        PocketIonSkeletonBar(
+            width: PocketIonMetrics.IconBadge.width,
+            height: PocketIonMetrics.IconBadge.height,
+            cornerRadius: PocketIonMetrics.IconBadge.cornerRadius
+        )
+    }
+
+    private var pageRow: some View {
         HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-            PocketIonSkeletonBar(
-                width: PocketIonMetrics.IconBadge.width,
-                height: PocketIonMetrics.IconBadge.height,
-                cornerRadius: PocketIonMetrics.IconBadge.cornerRadius
-            )
+            icon
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.xs) {
                 PocketIonSkeletonBar(width: titleWidth, height: 13, cornerRadius: 6)
@@ -503,6 +579,32 @@ public struct PocketIonSkeletonRow: View {
                 : PocketIonSpacing.listRowHeightSingle
         )
         .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Gives a grey bar the height of the line it stands for, at every text size, so that nothing jumps when the text comes.
+    func pocketIonStandsForText(_ style: PocketIonTypography.Style, maxPointSize: CGFloat? = nil) -> some View {
+        Text(verbatim: " ")
+            .pocketIonFont(style, maxPointSize: maxPointSize)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay(alignment: .leading) { self }
+    }
+}
+
+/// Takes the whole width and gives its one child a share of it.
+private struct ShareOfWidth: Layout {
+    let share: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        let height = subviews.first?.sizeThatFits(.init(width: width * share, height: nil)).height ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width * share, height: bounds.height))
     }
 }
 

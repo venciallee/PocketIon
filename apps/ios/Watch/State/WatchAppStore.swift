@@ -164,13 +164,17 @@ public final class WatchAppStore {
         }
 
         if let launchScene {
-            self.snapshot = WatchVerificationFixtures.makeSnapshot(for: launchScene)
+            let linkState = Self.detectVerifyLinkState()
+            self.snapshot = WatchVerificationFixtures.makeSnapshot(
+                for: launchScene,
+                ageMinutes: linkState == .phoneNoNetwork ? 4 : 8
+            )
             self.isVerificationMode = true
             self.isWatchSessionActivated = true
             self.hasSyncedFromPhone = true
             self.isPhoneReachable = true
             self.activeVerifyScene = launchScene
-            self.verifyLinkStateOverride = Self.detectVerifyLinkState()
+            self.verifyLinkStateOverride = linkState
             if self.snapshot.activeDeviceOnline, !self.snapshot.activeDeviceId.isEmpty {
                 self.lastUsedOnlineDeviceId = self.snapshot.activeDeviceId
             }
@@ -605,12 +609,6 @@ public final class WatchAppStore {
             return override != .phoneUnreachable
         }
         return isVerificationMode ? true : isPhoneReachable
-    }
-
-    /// Relative age text for the last received phone snapshot (e.g. `"8m ago"`).
-    public func cachedAgeLabel(now: Date = Date()) -> String {
-        let fallbackMinutes = (homeLinkState == .phoneNoNetwork) ? 4 : 8
-        return snapshot.cachedAgeLabel(now: now, fallbackMinutesForFixture: fallbackMinutes)
     }
 
     /// Sessions displayed on `W01_SESSIONS`, filtered by the active host (unless All hosts is active)

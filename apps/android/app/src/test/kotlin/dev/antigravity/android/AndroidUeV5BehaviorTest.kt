@@ -2,12 +2,11 @@ package dev.antigravity.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.view.View
+import android.view.inspector.WindowInspector
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -25,6 +24,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -42,6 +42,7 @@ import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CustomizationsCatalog
@@ -69,8 +70,6 @@ class AndroidUeV5BehaviorTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private lateinit var rootView: View
-
     private fun open(
         verify: EsddVerifySceneCase? = null,
         showcase: AndroidShowcaseScene? = null,
@@ -79,7 +78,6 @@ class AndroidUeV5BehaviorTest {
         fontScale: Float = 1f,
     ): AntigravityCoreCoordinator {
         composeRule.setContent {
-            rootView = LocalView.current
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 AntigravityAppRoot(
                     coordinator = coordinator,
@@ -209,8 +207,10 @@ class AndroidUeV5BehaviorTest {
     @Test
     fun `the form has the colours of its board and one fill for all option rows`() {
         open(showcase = AndroidShowcaseScene.AUTOMATION_NEW, darkTheme = true)
-        val screen = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
-        composeRule.runOnIdle { rootView.draw(Canvas(screen)) }
+        // The form is a sheet, so it is in the window on top, not in the page's.
+        val form = composeRule.runOnIdle { WindowInspector.getGlobalWindowViews().last() }
+        val screen = Bitmap.createBitmap(form.width, form.height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnIdle { form.draw(Canvas(screen)) }
         val scale = screen.width / ScreenWidth.value
         fun colorAt(x: Dp, tag: String): Color {
             val row = bounds(tag)
@@ -339,7 +339,7 @@ class AndroidUeV5BehaviorTest {
     fun `tapping above a short search sheet closes it`() {
         open(showcase = AndroidShowcaseScene.GLOBAL_SEARCH, coordinator = coordinatorWithChats(1))
         val above = bounds("global-search-sheet").top - 40.dp
-        composeRule.onNodeWithTag("global-search-scrim").performTouchInput {
+        composeRule.onNodeWithContentDescription("Close sheet").performTouchInput {
             click(Offset(width / 2f, above.toPx()))
         }
         composeRule.waitForIdle()
@@ -486,6 +486,57 @@ class AndroidUeV5BehaviorTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dialog-home-rename-conversation").assertIsDisplayed()
         composeRule.onNodeWithTag("rename-dialog-input").assertTextContains("Conversation 12")
+    }
+
+    @Test
+    fun `a toast waits until the sheet over it is closed, and its Undo works`() {
+        val coordinator = open(
+            verify = EsddVerifySceneCase.AGENTS_HOME,
+            coordinator = homeRows(12, CortexStepStatus.DONE, isUnread = true),
+        )
+        fun isArchived() = coordinator.conversationSyncStore.state.value.summaries.first { it.cascadeId == "cas-12" }.isArchived
+        composeRule.onNodeWithTag("home-unread-overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sheet-unread-cas-12").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-menu-archive").performClick()
+        composeRule.waitForIdle()
+        assertTrue(isArchived())
+        // In the sheet the row itself changes; the toast under it would be gone before anybody sees it.
+        composeRule.onNodeWithTag("sheet-unread-cas-12").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
+        composeRule.onNodeWithTag("action-feedback-snackbar-action").performClick()
+        composeRule.waitForIdle()
+        assertFalse("Undo didn't bring it back", isArchived())
+    }
+
+    @Test
+    fun `a notice waits until the sheet over it is closed`() {
+        val coordinator = homeRows(12, CortexStepStatus.DONE, isUnread = true)
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = EsddVerificationFixtures.macHost,
+            knownHosts = listOf(EsddVerificationFixtures.macHost),
+            statusText = "Connected · MacBook Pro · 42ms",
+        )
+        // Notices are for real use only.
+        coordinator.isVerificationMode = false
+        open(coordinator = coordinator)
+        composeRule.onNodeWithTag("home-unread-overflow").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-unread-sheet").assertIsDisplayed()
+
+        composeRule.runOnIdle { coordinator.presentCapabilityNotice("The branch could not be reverted.") }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("banner-compatibility-notice").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("btn-close-unread-sheet").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("banner-compatibility-notice").assertIsDisplayed()
     }
 
     // endregion

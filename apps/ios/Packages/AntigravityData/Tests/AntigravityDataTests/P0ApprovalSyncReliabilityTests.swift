@@ -29,7 +29,6 @@ final class P0ApprovalSyncReliabilityTests: XCTestCase {
             currentStepIndex: max(1, stepCount),
             totalSteps: max(1, stepCount),
             updatedAt: updatedAt,
-            relativeTimeLabel: "just now",
             statusSubtitle: status == .inProgress ? "Running · Step \(stepCount)" : "\(stepCount) steps",
             isUnread: isUnread,
             pendingInteractionTitle: pendingTitle,

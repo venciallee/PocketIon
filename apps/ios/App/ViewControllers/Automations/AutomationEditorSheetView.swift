@@ -83,7 +83,7 @@ struct AutomationEditorSheetView: View {
     }
 
     var body: some View {
-        PocketIonModalSheet(
+        PocketIonTitledSheet(
             title: lang.t("New Automation", "新建自动化"),
             isPresentedAsNativeSheet: true,
             contentHorizontalPadding: PocketIonSpacing.s16,

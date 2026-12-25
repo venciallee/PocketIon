@@ -358,21 +358,15 @@ public object MentionContextEngine {
                 if (title.isEmpty()) continue
                 val projectPart = summary.projectSlug.trim()
                 val showProject = projectPart.isNotEmpty() && !AntigravityCloudDetector.isNoProjectSlug(projectPart)
-                val timePart = summary.relativeTimeLabel.trim()
-                val sub = when {
-                    showProject && timePart.isNotEmpty() -> "$projectPart · $timePart"
-                    showProject -> projectPart
-                    timePart.isNotEmpty() -> timePart
-                    else -> ""
-                }
                 addCandidate(
                     ContextCandidateItem(
                         id = "conv:${summary.cascadeId}",
                         category = ContextCandidateCategory.MENTIONS,
                         title = title,
-                        subtitle = sub,
+                        subtitle = if (showProject) projectPart else "",
                         chipLabel = "@$title",
                         targetUri = summary.cascadeId,
+                        updatedAtEpochMs = summary.updatedAtEpochMs,
                     ),
                 )
             }

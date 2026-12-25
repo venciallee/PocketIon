@@ -73,6 +73,7 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -81,6 +82,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
+import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ContextCandidateCategory
@@ -964,9 +966,12 @@ private fun MentionCandidateRow(
     val highlightedTitle = remember(item.title, query, colors.inkReading) {
         buildHighlightedMatchText(item.title, query, colors.inkReading)
     }
-    val resolvedSubtitle = item.subtitle.ifBlank {
+    val now = LocalPageNow.current
+    val lang = LocalAppLanguage.current
+    val resolvedSubtitle = now.after(item.subtitle, item.updatedAtEpochMs, lang).ifBlank {
         if (isFolder) tr("Folder", "文件夹") else ""
     }
+    val spokenSubtitle = now.spokenAfter(item.subtitle, item.updatedAtEpochMs, lang)
     val kindLabel = when (item.category) {
         ContextCandidateCategory.FILES -> tr("File", "文件")
         ContextCandidateCategory.FOLDER -> tr("Folder", "文件夹")
@@ -1030,10 +1035,18 @@ private fun MentionCandidateRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (resolvedSubtitle.isNotBlank()) {
+            val subtitleStyle = style.typography.secondary.copy(fontSize = 13.5.sp)
+            if (spokenSubtitle != null) {
+                TimedLine(
+                    text = resolvedSubtitle,
+                    spoken = spokenSubtitle,
+                    style = subtitleStyle,
+                    color = colors.inkSecondary,
+                )
+            } else if (resolvedSubtitle.isNotBlank()) {
                 Text(
                     text = resolvedSubtitle,
-                    style = style.typography.secondary.copy(fontSize = 13.5.sp),
+                    style = subtitleStyle,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

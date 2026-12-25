@@ -4057,6 +4057,9 @@ class CoreDomainStoreTest {
             assertEquals(3, failedSnap.attachments.size, "All 3 photo attachments must be preserved for Retry")
             assertNotNull(coordinator.chatState.value.stepLoadErrorText)
 
+            // An unresolved failure is never replaced by a later one, so the user deals with the first turn before the next.
+            coordinator.dismissFailedSend(cloudCid)
+
             // 2. Transient 503 on Cloud session while online also surfaces Retry instead of hiding in Outbox (#121 parity)
             mode = "transient503"
             val cloud503Outcome = coordinator.sendMessage(

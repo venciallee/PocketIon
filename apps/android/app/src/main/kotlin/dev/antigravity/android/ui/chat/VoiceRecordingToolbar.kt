@@ -69,6 +69,7 @@ import dev.antigravity.android.core.ui.motion.LocalReducedMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.VoiceWaveformNormalizer
 import kotlin.math.max
 import kotlin.math.min
@@ -909,11 +910,8 @@ private fun VoiceElapsedTimerText(
         }
     }
 
-    val mins = elapsedSec / 60
-    val secs = elapsedSec % 60
-    val formatted = "$mins:${secs.toString().padStart(2, '0')}"
     Text(
-        text = formatted,
+        text = UeTime.clock(elapsedSec.toLong()),
         style = style.typography.mono.copy(fontFeatureSettings = "tnum"),
         color = colors.inkSecondary,
         modifier = modifier.testTag("composer-voice-timer"),
