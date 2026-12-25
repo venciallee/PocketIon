@@ -274,7 +274,7 @@ public struct RichArtifactViewerSheet: View {
             subtitle: headerSubtitle,
             closeSystemImage: isEmbeddedInNavigationStack ? "chevron.left" : "xmark",
             closeIconSize: isEmbeddedInNavigationStack ? 18 : 16,
-            closeAccessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : lang.t("Close", "关闭"),
+            closeAccessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : PocketIonWords.close(lang),
             closeAccessibilityIdentifier: "btn-artifact-viewer-close",
             onClose: {
                 AntigravityHaptics.selection()
@@ -354,13 +354,10 @@ public struct RichArtifactViewerSheet: View {
             : art.content
         return Group {
             if effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isLoadingResource {
-                VStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                    Text(lang.t("Loading artifact…", "正在加载产物内容…"))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(lang.t("Loading artifact", "正在加载产物"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 VStack(spacing: 0) {
                     PocketIonStateCard(
@@ -437,7 +434,7 @@ public struct RichArtifactViewerSheet: View {
             #endif
 
             HStack(spacing: PocketIonSpacing.s10) {
-                TextField(lang.t("Comment or quote PDF passage...", "评论或引用 PDF 段落…"), text: $commentDraft)
+                TextField(lang.t("Comment or quote PDF passage…", "评论或引用 PDF 段落…"), text: $commentDraft)
                     .pocketIonFont(.subhead, maxPointSize: 17)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .padding(.horizontal, PocketIonSpacing.s14)
@@ -560,7 +557,7 @@ public struct RichArtifactViewerSheet: View {
                 PocketIonStateCard(
                     systemImage: "exclamationmark.triangle.fill",
                     slot: .coral,
-                    title: lang.t("Unable to parse notebook", "无法解析 Jupyter Notebook"),
+                    title: PocketIonWords.couldnt(lang.t("open the notebook", "打开 Notebook"), lang),
                     message: lang.t("The notebook JSON could not be decoded.", "无法解析 Jupyter Notebook JSON。")
                 )
                 .padding(.horizontal, PocketIonSpacing.s16)
@@ -694,7 +691,7 @@ public struct RichArtifactViewerSheet: View {
             )
 
             HStack(spacing: PocketIonSpacing.s10) {
-                TextField(lang.t("Comment on selected region...", "评论所选区域…"), text: $commentDraft)
+                TextField(lang.t("Comment on selected region…", "评论所选区域…"), text: $commentDraft)
                     .pocketIonFont(.subhead, maxPointSize: 17)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .padding(.horizontal, PocketIonSpacing.s14)
@@ -853,8 +850,8 @@ public struct RichArtifactViewerSheet: View {
                             in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                         )
                     Text(lang.t(
-                        "This artifact format isn't natively previewable in this iOS build yet. Open it on Desktop or update the iOS app.",
-                        "当前 iOS 版本暂不支持原生预览此产物格式。请在桌面端打开，或更新 iOS 客户端。"
+                        "This app can’t preview this kind of file yet. Open it on your computer or update PocketIon.",
+                        "暂不支持预览这种文件。请在电脑上打开，或更新 PocketIon。"
                     ))
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkMuted)

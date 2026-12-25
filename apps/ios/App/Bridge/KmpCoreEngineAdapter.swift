@@ -1824,6 +1824,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func setAppLanguage(_ language: AntigravityData.AppLanguage) {
+        coordinator.settingsStore.setAppLanguage(language: language.isChinese ? .zhHans : .english)
+    }
+
     public func updateGlobalPermissionPreset(
         _ preset: AntigravityData.AgentPermissionPreset,
         isRemote: Bool,

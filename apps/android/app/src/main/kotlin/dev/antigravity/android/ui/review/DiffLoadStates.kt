@@ -47,10 +47,13 @@ import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.icons.LineGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.DiffLoadFailure
+import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.UeWords
 
 // Loading, syncing, stale/fallback, failure, empty, and hunk-gap states shared by
 // `TurnDiffReviewScreen` and `SingleFileDiffSheet` (Board 116 + Board 154).
@@ -100,12 +103,12 @@ internal fun DiffSkeletonRows(
 }
 
 /**
- * Board 116 `LOADING` card (`PocketIonSkeletonListCard` with Board 154 breathing brand ring
- * spinner + shimmering file rows), announced as [label] to accessibility services.
+ * Board 116 `LOADING` card (`PocketIonSkeletonListCard` with shimmering file rows). It shows no word;
+ * TalkBack says [contentDescription].
  */
 @Composable
 internal fun DiffLoadingSkeleton(
-    label: String,
+    contentDescription: String,
     modifier: Modifier = Modifier,
     rowCount: Int = 3,
 ) {
@@ -114,22 +117,23 @@ internal fun DiffLoadingSkeleton(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.s12, vertical = spacing.s12)
-            .semantics { contentDescription = label },
+            .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.TopCenter,
     ) {
-        PocketIonSkeletonListCard(
-            headerLabel = label,
-            rowCount = rowCount.coerceIn(2, 5),
-        )
+        PocketIonSkeletonListCard(rowCount = rowCount.coerceIn(2, 5))
     }
 }
 
 /** Board 116 `SYNCING` strip shown while fresher changes load behind already-visible content. */
 @Composable
-internal fun DiffSyncStrip(modifier: Modifier = Modifier) {
+internal fun DiffSyncStrip(computerName: String?, modifier: Modifier = Modifier) {
     val spacing = LocalPocketIonStyle.current.spacing
     PocketIonStatusBanner(
-        title = tr("Syncing latest changes from host…", "正在从主机同步最新变更…"),
+        title = ComputerWords.fill(
+            tr("Syncing changes from {name}", "正在从 {name} 同步变更"),
+            computerName,
+            LocalAppLanguage.current,
+        ),
         tone = PocketIonBannerTone.SYNCING,
         modifier = modifier
             .padding(horizontal = spacing.s12, vertical = spacing.s6)
@@ -138,15 +142,19 @@ internal fun DiffSyncStrip(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun defaultFailureTitle(failure: DiffLoadFailure): String = when (failure.kind) {
-    DiffLoadFailure.Kind.AUTH -> tr("The host rejected access", "主机拒绝了访问")
-    DiffLoadFailure.Kind.UNSUPPORTED -> tr("This host can't load changes", "此主机不支持加载变更")
-    DiffLoadFailure.Kind.OTHER -> tr("Couldn't load changes", "变更加载失败")
+private fun defaultFailureTitle(failure: DiffLoadFailure, computerName: String?): String {
+    val lang = LocalAppLanguage.current
+    return when (failure.kind) {
+        DiffLoadFailure.Kind.AUTH -> ComputerWords.refusedAccess(computerName, lang)
+        DiffLoadFailure.Kind.UNSUPPORTED ->
+            ComputerWords.fill(tr("{name} can’t load changes", "{name} 无法加载变更"), computerName, lang)
+        DiffLoadFailure.Kind.OTHER -> UeWords.couldnt(tr("load changes", "加载变更"), lang)
+    }
 }
 
 @Composable
 private fun failureMessage(failure: DiffLoadFailure): String = when (failure.kind) {
-    DiffLoadFailure.Kind.AUTH -> tr("Sign in again on the host, then retry.", "请在主机端重新登录后再重试。")
+    DiffLoadFailure.Kind.AUTH -> tr("Sign in again on the computer, then retry.", "请在电脑上重新登录，然后重试。")
     DiffLoadFailure.Kind.UNSUPPORTED, DiffLoadFailure.Kind.OTHER -> failure.detail
 }
 
@@ -158,6 +166,7 @@ private fun failureMessage(failure: DiffLoadFailure): String = when (failure.kin
 @Composable
 internal fun DiffLoadFailureView(
     failure: DiffLoadFailure,
+    computerName: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     title: String? = null,
@@ -201,7 +210,7 @@ internal fun DiffLoadFailureView(
                     )
                 }
                 Text(
-                    text = title ?: defaultFailureTitle(failure),
+                    text = title ?: defaultFailureTitle(failure, computerName),
                     style = style.typography.bodyEmphasis,
                     color = colors.inkReading,
                     textAlign = TextAlign.Center,
@@ -226,7 +235,7 @@ internal fun DiffLoadFailureView(
                 }
                 if (failure.kind != DiffLoadFailure.Kind.UNSUPPORTED) {
                     PocketIonPrimaryButton(
-                        text = tr("Retry", "重试"),
+                        text = UeWords.retry(LocalAppLanguage.current),
                         onClick = onRetry,
                         size = PocketIonButtonSize.SMALL_40,
                         leadingIcon = Icons.Rounded.Refresh,
@@ -247,6 +256,7 @@ internal fun DiffLoadFailureView(
 @Composable
 internal fun DiffRefreshFailedBanner(
     failure: DiffLoadFailure,
+    computerName: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -256,11 +266,18 @@ internal fun DiffRefreshFailedBanner(
     val isFallback = failure.kind == DiffLoadFailure.Kind.UNSUPPORTED
     val text = when (failure.kind) {
         DiffLoadFailure.Kind.AUTH ->
-            tr("Host rejected access · these may not be the latest changes", "主机拒绝了访问，当前显示的可能不是最新变更")
+            ComputerWords.fill(
+                tr(
+                    "{name} refused access · these may not be the latest changes",
+                    "{name} 拒绝了访问，当前显示的可能不是最新变更",
+                ),
+                computerName,
+                LocalAppLanguage.current,
+            )
         DiffLoadFailure.Kind.UNSUPPORTED ->
-            tr("Full diff unavailable · showing edits recorded in this conversation", "主机不支持完整对比，以下是对话中记录的编辑")
+            tr("Full diff unavailable · showing edits recorded in this conversation", "无法显示完整对比，以下是对话中记录的编辑")
         DiffLoadFailure.Kind.OTHER ->
-            tr("Couldn't refresh · these may not be the latest changes", "未能刷新，当前显示的可能不是最新变更")
+            tr("Couldn’t refresh · these may not be the latest changes", "无法刷新，当前显示的可能不是最新变更")
     }
 
     val containerBg = if (isFallback) {
@@ -306,13 +323,11 @@ internal fun DiffRefreshFailedBanner(
                 text = text,
                 style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
                 color = textColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (!isFallback) {
                 PocketIonSecondaryButton(
-                    text = tr("Retry", "重试"),
+                    text = UeWords.retry(LocalAppLanguage.current),
                     onClick = onRetry,
                     size = PocketIonButtonSize.SMALL_40,
                     modifier = Modifier.testTag("btn-diff-banner-retry"),
@@ -337,7 +352,7 @@ internal fun DiffEmptyStateView(modifier: Modifier = Modifier) {
             title = tr("No changed files yet", "暂无变更文件"),
             subtitle = tr(
                 "Edits show up here as the agent makes them.",
-                "智能体修改文件后会显示在这里。",
+                "Agent 修改文件后会显示在这里。",
             ),
             icon = Icons.Rounded.Description,
             iconSlot = PocketIonAccentSlot.NEUTRAL,

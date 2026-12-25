@@ -340,18 +340,18 @@ public struct AutomationSetupIssue: Sendable, Equatable {
         let summary: String
         if let project, isNotEnabled {
             summary = language.t(
-                "“\(title)” was created, but your computer couldn't link it to \(project) or turn it on. Edit it to pick the project again, then tap Resume.",
+                "“\(title)” was created, but your computer couldn’t link it to \(project) or turn it on. Edit it to pick the project again, then tap Resume.",
                 "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”，也没能启用它。请编辑它、重新选择项目，再点“恢复”。"
             )
         } else if let project {
             summary = language.t(
-                "“\(title)” was created, but your computer couldn't link it to \(project). Edit it to pick the project again.",
+                "“\(title)” was created, but your computer couldn’t link it to \(project). Edit it to pick the project again.",
                 "“\(title)”已创建，但你的电脑没能把它关联到“\(project)”。请编辑它，重新选择项目。"
             )
         } else {
             summary = language.t(
-                "“\(title)” was created, but your computer couldn't turn it on, so it won't run yet. Tap Resume to try again.",
-                "“\(title)”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”再试一次。"
+                "“\(title)” was created, but your computer couldn’t turn it on, so it won’t run yet. Tap Resume to retry.",
+                "“\(title)”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”重试。"
             )
         }
         return detail.isEmpty ? summary : "\(summary)\n\(detail)"

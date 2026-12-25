@@ -56,7 +56,27 @@ final class DiffHunkGapAndLoadFailureTests: XCTestCase {
         XCTAssertEqual(unimplemented.detail, unsupported)
         let timeout = DiffLoadFailure.from(URLError(.timedOut), unsupportedMessage: unsupported)
         XCTAssertEqual(timeout.kind, .other)
-        XCTAssertFalse(timeout.detail.isEmpty)
+        XCTAssertEqual(timeout.detail, "Your computer didn’t answer")
+        XCTAssertEqual(
+            DiffLoadFailure.from(
+                AntigravityRPCError.httpError(statusCode: 504, body: "deadline exceeded"),
+                unsupportedMessage: unsupported,
+                computer: "MacBook Pro.local",
+                language: .zhHans
+            ).detail,
+            "MacBook Pro 没有响应"
+        )
+    }
+
+    func testARefusalPassesOnWhatTheComputerSaidAndNeverACode() {
+        func detail(_ error: AntigravityRPCError) -> String {
+            let failure = DiffLoadFailure.from(error, unsupportedMessage: "")
+            XCTAssertEqual(failure.kind, .auth)
+            return failure.detail
+        }
+        XCTAssertEqual(detail(.unauthorized("Unauthorized (401/403)")), "")
+        XCTAssertEqual(detail(.httpError(statusCode: 403, body: "")), "")
+        XCTAssertEqual(detail(.httpError(statusCode: 401, body: #"{"message":"Token was revoked"}"#)), "Token was revoked")
     }
 
     func testBuildDiffLinesFromContentsProducesHunksAndCounts() {

@@ -132,7 +132,7 @@ public struct AutomationsViewController: View {
             return hostLabel(displayName, isOnline: isOnline)
         }
         if pairedHosts.count > 1 && !store.isCloudOnlyConnected {
-            return hostLabel(lang.t("All hosts", "全部主机"), isOnline: !onlineHosts.isEmpty)
+            return hostLabel(PocketIonWords.allComputers(lang), isOnline: !onlineHosts.isEmpty)
         }
         let isActiveHostOnline = store.isLocalHostOnline(
             instanceId: store.activeHost.instanceId,
@@ -140,15 +140,15 @@ public struct AutomationsViewController: View {
         )
         if isActiveHostOnline { return hostLabel(store.activeHost.hostname, isOnline: true) }
         if let online = onlineHosts.first { return hostLabel(online.hostname, isOnline: true) }
-        if store.isCloudOnlyConnected { return hostLabel(lang.t("Cloud", "云端"), isOnline: true) }
+        if store.isCloudOnlyConnected { return hostLabel(PocketIonWords.cloud(lang), isOnline: true) }
         return hostLabel(store.activeHost.hostname, isOnline: false)
     }
 
     /// An online computer is just its name; only a missing one gets a word and a colour.
     private func hostLabel(_ name: String, isOnline: Bool) -> (name: String, slot: PocketIonAccentSlot) {
-        let shown = name.isEmpty ? lang.t("Host", "主机") : name
+        let shown = PocketIonComputerWords.label(name, lang)
         guard !isOnline else { return (shown, .emerald) }
-        return (lang.t("\(shown) · Offline", "\(shown) · 离线"), .amber)
+        return ("\(shown) · \(PocketIonWords.offline(lang))", .amber)
     }
 
     @ViewBuilder
@@ -181,7 +181,7 @@ public struct AutomationsViewController: View {
             return nil
         }
         if origin == DirectOnePlatformCodec.cloudTriggerOriginUuid {
-            return lang.t("Cloud", "云端")
+            return PocketIonWords.cloud(lang)
         }
         return store.automationHostName(originInstanceUuid: origin)
     }
@@ -268,18 +268,18 @@ public struct AutomationsViewController: View {
         }
         .automationSignInSheet(isPresented: $isShowingGoogleSignIn, store: store)
         .alert(
-            lang.t("Delete Task", "删除任务"),
+            lang.t("Delete automation", "删除自动化"),
             isPresented: Binding(
                 get: { deletingAutomation != nil },
                 set: { if !$0 { deletingAutomation = nil } }
             ),
             presenting: deletingAutomation
         ) { target in
-            Button(lang.t("Delete", "删除"), role: .destructive) {
+            Button(PocketIonWords.delete(lang), role: .destructive) {
                 store.deleteAutomation(target.id)
                 deletingAutomation = nil
             }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
+            Button(PocketIonWords.cancel(lang), role: .cancel) {
                 deletingAutomation = nil
             }
         } message: { target in
@@ -364,9 +364,9 @@ public struct AutomationsViewController: View {
                 selectHostScopeDeferred(.allHosts)
             } label: {
                 if store.selectedHostScope == .allHosts {
-                    Label(lang.t("All hosts", "全部主机"), systemImage: "checkmark")
+                    Label(PocketIonWords.allComputers(lang), systemImage: "checkmark")
                 } else {
-                    Text(lang.t("All hosts", "全部主机"))
+                    Text(PocketIonWords.allComputers(lang))
                 }
             }
 
@@ -380,7 +380,7 @@ public struct AutomationsViewController: View {
                     return false
                 }()
                 let isOnline = store.isLocalHostOnline(instanceId: host.instanceId, hostname: host.hostname)
-                let statusSuffix = isOnline ? "" : lang.t(" (Offline)", "（离线）")
+                let statusSuffix = isOnline ? "" : lang.t(" (\(PocketIonWords.offline(lang)))", "（\(PocketIonWords.offline(lang))）")
                 Button {
                     selectHostScopeDeferred(.localHost(id: host.instanceId, name: host.hostname))
                 } label: {
@@ -567,10 +567,10 @@ public struct AutomationsViewController: View {
                 PocketIonStateCard(
                     systemImage: "bolt.slash.fill",
                     slot: .amber,
-                    title: lang.t("Pair a Host to Use Automations", "配对主机以使用自动化"),
+                    title: lang.t("Pair a computer to use automations", "配对电脑以使用自动化"),
                     message: lang.t(
-                        "Connect to Antigravity Desktop in Settings to view, create, and trigger scheduled Automations.",
-                        "请在“设置”中连接 Antigravity 桌面端，以查看、创建和触发定时自动化任务。"
+                        "Connect a computer in Settings to see, create and run automations.",
+                        "在“设置”中连接电脑，即可查看、创建和运行自动化。"
                     ),
                     actionTitle: lang.t("Open Settings", "打开设置"),
                     actionRole: .prominent
@@ -666,18 +666,28 @@ public struct AutomationsViewController: View {
         }
         let names = store.unavailableAutomationHostNames
         return lang.t(
-            "Couldn't refresh automations on \(names.joined(separator: ", ")). Showing the last known list.",
+            "Couldn’t refresh automations on \(names.joined(separator: ", ")). Showing the last known list.",
             "未能刷新 \(names.joined(separator: "、")) 上的自动化任务，当前显示上次的结果。"
         )
+    }
+
+    /// `nil` when the list waits for more than one computer.
+    private var awaitedComputerName: String? {
+        if case .localHost(_, let name) = store.selectedHostScope { return name }
+        return store.pairedLocalHosts.count > 1 ? nil : store.activeHost.hostname
     }
 
     private var notLoadedRow: some View {
         PocketIonGroupedCard {
             PocketIonListRow(
-                title: lang.t("Automations haven't loaded yet", "自动化任务尚未加载"),
-                subtitle: lang.t("Waiting for a connection to the host.", "正在等待与主机建立连接。")
+                title: lang.t("Automations haven’t loaded yet", "自动化任务尚未加载"),
+                subtitle: PocketIonComputerWords.fill(
+                    lang.t("Waiting for a connection to {name}.", "正在等待连接 {name}。"),
+                    awaitedComputerName,
+                    lang
+                )
             ) {
-                PocketIonCapsuleButton(lang.t("Retry", "重试"), role: .secondary, size: .compact) {
+                PocketIonCapsuleButton(PocketIonWords.retry(lang), role: .secondary, size: .compact) {
                     Task { await store.refreshAutomations() }
                 }
             }
@@ -691,7 +701,7 @@ public struct AutomationsViewController: View {
             PocketIonListRow(
                 title: lang.t("No automations to show", "暂无可显示的自动化任务"),
                 subtitle: lang.t(
-                    "Can't read automations on \(names.joined(separator: ", ")) while offline.",
+                    "Can’t read automations on \(names.joined(separator: ", ")) while offline.",
                     "\(names.joined(separator: "、")) 离线，无法读取其自动化任务。"
                 )
             )
@@ -792,7 +802,7 @@ public struct AutomationsViewController: View {
             Button(role: .destructive) {
                 deletingAutomation = item
             } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
+                Label(PocketIonWords.delete(lang), systemImage: "trash")
             }
         } preview: {
             CompactContextPreviewCard(
@@ -836,7 +846,7 @@ public struct AutomationsViewController: View {
             Button(role: .destructive) {
                 deletingAutomation = item
             } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
+                Label(PocketIonWords.delete(lang), systemImage: "trash")
             }
         } preview: {
             CompactContextPreviewCard(
@@ -880,7 +890,7 @@ public struct AutomationsViewController: View {
             Button(role: .destructive) {
                 deletingAutomation = item
             } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
+                Label(PocketIonWords.delete(lang), systemImage: "trash")
             }
         } preview: {
             CompactContextPreviewCard(
@@ -920,7 +930,7 @@ public struct AutomationsViewController: View {
                     }
                 } else {
                     PocketIonCapsuleButton(
-                        lang.t("Retry", "重试"),
+                        PocketIonWords.retry(lang),
                         role: .secondary,
                         size: .compact
                     ) {
@@ -959,7 +969,7 @@ public struct AutomationsViewController: View {
         case "Account connection was not completed.":
             return lang.t("Account connection was not completed.", "账号关联尚未完成。")
         case "Failed to refresh credentials":
-            return lang.t("Failed to refresh credentials", "刷新凭证失败。")
+            return PocketIonWords.couldnt(lang.t("refresh credentials", "刷新凭证"), lang)
         case "OAuth authorization URL is not available for remote automations.":
             return lang.t(
                 "OAuth authorization URL is not available for remote automations.",
@@ -1111,7 +1121,7 @@ public struct AutomationsViewController: View {
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Dismiss", "关闭"))
+            .accessibilityLabel(PocketIonWords.close(lang))
         }
         .padding(.horizontal, PocketIonSpacing.s12)
         .padding(.vertical, PocketIonSpacing.s10)

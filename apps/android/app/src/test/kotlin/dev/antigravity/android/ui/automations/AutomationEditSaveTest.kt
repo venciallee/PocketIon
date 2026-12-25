@@ -337,7 +337,7 @@ class AutomationEditSaveTest {
             coordinator.isVerificationMode = false
             edit(coordinator, NIGHTLY)
             composeRule.onNodeWithTag("btn-save-automation").performClick()
-            composeRule.onNodeWithText("Not connected to your computer. Reconnect and try again.").assertIsDisplayed()
+            composeRule.onNodeWithText("Not connected to your computer. Reconnect, then retry.").assertIsDisplayed()
             assertFalse(closed)
         } finally {
             runBlocking { coordinator.close() }

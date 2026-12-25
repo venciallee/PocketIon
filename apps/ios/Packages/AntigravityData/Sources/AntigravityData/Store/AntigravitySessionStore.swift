@@ -1632,6 +1632,33 @@ public final class AntigravitySessionStore {
         capability: HostCapability,
         fallbackActionLabel: String
     ) async {
+        await noteFailedCapabilityWrite(error)
+        if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            presentCompatibilityNotice(unsupportedSentence(for: capability))
+        } else {
+            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            presentCompatibilityNotice("\(fallbackActionLabel) failed: \(formatted)")
+        }
+    }
+
+    /// The same in the app's language: what didn't work and why. `what` continues "Couldn’t …", `computer` is the one
+    /// that was asked, `nil` when that isn't certain.
+    internal func handleLiveCapabilityWriteError(
+        _ error: Error,
+        capability: HostCapability,
+        couldnt what: String,
+        computer: String? = nil
+    ) async {
+        await noteFailedCapabilityWrite(error)
+        if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            presentCompatibilityNotice(unsupportedSentence(for: capability))
+        } else {
+            let why = failureSentence(error, capability: capability, computer: computer)
+            presentCompatibilityNotice("\(PocketIonWords.couldnt(what, appearancePreferences.language)) · \(why)")
+        }
+    }
+
+    private func noteFailedCapabilityWrite(_ error: Error) async {
         await refreshHostCapabilitiesFromClient()
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
             markLocalHostOffline(
@@ -1640,12 +1667,24 @@ public final class AntigravitySessionStore {
                 error: error
             )
         }
+    }
+
+    /// Why a call failed, for the screen: that the computer needs a newer Antigravity, or what went wrong.
+    /// `computer` is the one that was asked, `nil` when that isn't certain. Kotlin twin: `failureSentence`.
+    internal func failureSentence(_ error: Error, capability: HostCapability, computer: String? = nil) -> String {
         if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
-            presentCompatibilityNotice(activeHostCapabilities.userFacingUnsupportedMessage(for: capability))
-        } else {
-            let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-            presentCompatibilityNotice("\(fallbackActionLabel) failed: \(formatted)")
+            return unsupportedSentence(for: capability)
         }
+        return PocketIonComputerFailureWords.sentence(
+            error,
+            computer: computer,
+            language: appearancePreferences.language,
+            isCloudRelay: activeHost.channel == .cloudRelay
+        )
+    }
+
+    private func unsupportedSentence(for capability: HostCapability) -> String {
+        activeHostCapabilities.userFacingUnsupportedMessage(for: capability, language: appearancePreferences.language)
     }
 
     /// Standardized live-backend write transaction template eliminating ad-hoc `try?` fake successes.

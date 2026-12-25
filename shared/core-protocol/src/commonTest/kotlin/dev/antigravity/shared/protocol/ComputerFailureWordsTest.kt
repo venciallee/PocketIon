@@ -42,5 +42,13 @@ class ComputerFailureWordsTest {
         assertEquals("Plan is empty", en(IllegalStateException("Plan is empty")))
         assertNull(ComputerFailureWords.computersOwnWords(AntigravityRpcError.HttpError(502, "<html>Bad gateway</html>")))
         assertNull(ComputerFailureWords.computersOwnWords(AntigravityRpcError.HttpError(500, """[2,"Unknown Error."]""")))
+        assertNull(ComputerFailureWords.computersOwnWords(AntigravityRpcError.Unauthorized("HTTP 403 [GetTurnDiff]")))
+        assertNull(ComputerFailureWords.computersOwnWords(AntigravityRpcError.Unauthorized("HTTP 401 [GetTurnDiff]: ")))
+        assertEquals(
+            "The token was revoked",
+            ComputerFailureWords.computersOwnWords(
+                AntigravityRpcError.Unauthorized("""HTTP 401 [ListPlugins u=0 key=none ck=-]: [16,"The token was revoked"]"""),
+            ),
+        )
     }
 }

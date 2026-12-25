@@ -271,8 +271,8 @@ fun AboutPocketIonScreen(
         "已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     )
     val checkFailedMessage = tr(
-        "Unable to check for updates. Check your connection.",
-        "检查更新失败，请检查网络连接后重试",
+        "Couldn’t check for updates. Check your connection.",
+        "无法检查更新，请检查网络连接。",
     )
     val lang = LocalAppLanguage.current
 

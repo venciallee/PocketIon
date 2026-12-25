@@ -4739,10 +4739,10 @@ extension AntigravitySessionStore {
                         await self.handleLiveCapabilityWriteError(
                             error,
                             capability: .sideQuestion,
-                            fallbackActionLabel: "/btw side question"
+                            couldnt: self.appearancePreferences.language.t("ask the side question", "发送旁路提问")
                         )
                         let honestText = self.compatibilityNoticeText
-                            ?? self.activeHostCapabilities.userFacingUnsupportedMessage(for: .sideQuestion)
+                            ?? self.failureSentence(error, capability: .sideQuestion)
                         reply = SideQuestionMessage(isUser: false, text: "⚠️ \(honestText)")
                     } else {
                         reply = SideQuestionMessage(isUser: false, text: "⚠️ Side question failed: \(error.localizedDescription)")

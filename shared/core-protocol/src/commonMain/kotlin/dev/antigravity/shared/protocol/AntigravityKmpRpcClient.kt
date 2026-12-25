@@ -2,6 +2,7 @@ package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationListResult
@@ -23595,7 +23596,9 @@ public class AntigravityKmpRpcClient(
             title = title,
             missingProject = projectSlug.takeIf { projectFailure != null },
             isNotEnabled = enableFailure != null,
-            detail = failures.map(ProtocolCompatibilityEngine::formatUserFacingRpcError).distinct().joinToString("\n"),
+            detail = failures.map { ComputerFailureWords.sentence(it, computer = null, language = AppLanguage.ENGLISH) }
+                .distinct()
+                .joinToString("\n"),
         )
     }
 

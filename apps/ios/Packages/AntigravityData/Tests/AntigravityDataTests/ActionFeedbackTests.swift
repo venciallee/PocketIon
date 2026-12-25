@@ -256,8 +256,8 @@ final class ActionFeedbackTests: XCTestCase {
         // Posted in toast slot, NOT top banner
         XCTAssertNil(store.compatibilityNoticeText)
         XCTAssertEqual(store.currentActionFeedback?.tone, .error)
-        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn't pin \u{00B7} MacBook is offline")
-        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Try again")
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t pin \u{00B7} MacBook is offline")
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Retry")
     }
 
     func testArchiveUndoRestoresConversation() async throws {

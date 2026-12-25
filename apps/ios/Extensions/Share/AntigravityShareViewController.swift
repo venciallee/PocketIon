@@ -118,6 +118,8 @@ public struct AntigravityShareSheetView: View {
         SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: preferredLanguageCode)
     }
 
+    private var lang: AppLanguage { isZh ? .zhHans : .english }
+
     private func t(_ en: String, _ zh: String) -> String {
         isZh ? zh : en
     }
@@ -269,7 +271,7 @@ public struct AntigravityShareSheetView: View {
                     AntigravityHaptics.lightImpact()
                     onCancel()
                 } label: {
-                    Text(t("Cancel", "取消"))
+                    Text(PocketIonWords.cancel(lang))
                         .pocketIonFont(.headline)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .frame(width: 120, height: PocketIonMetrics.Button.largeHeight)
@@ -324,13 +326,11 @@ public struct AntigravityShareSheetView: View {
 
     private var destinationSelectorRow: some View {
         let canPickTarget = availableTargets.count > 1
-        let displayHost = targetHostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? t("Desktop", "桌面端")
-            : targetHostName
+        let displayHost = PocketIonComputerWords.label(targetHostName, lang)
         let displayWorkspace = targetWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? t("No project", "无项目")
             : targetWorkspaceName
-        let subtitle = "\(displayHost) · \(t("new conversation", "新会话"))"
+        let subtitle = "\(displayHost) · \(t("new conversation", "新对话"))"
         return Button {
             guard canPickTarget else { return }
             AntigravityHaptics.selection()

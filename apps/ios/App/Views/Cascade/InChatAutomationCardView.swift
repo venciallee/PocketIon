@@ -159,7 +159,7 @@ struct InChatAutomationCardView: View {
             HStack(spacing: 5) {
                 ProgressView()
                     .controlSize(.mini)
-                Text(visualState == .starting ? lang.t("Starting", "启动中") : lang.t("Running", "运行中"))
+                Text((visualState == .starting ? AutomationRunStatus.starting : .running).localizedTitle(for: lang))
             }
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(AntigravityTheme.inkReading)
@@ -168,7 +168,7 @@ struct InChatAutomationCardView: View {
             .background(AntigravityTheme.surfaceElevated)
             .clipShape(Capsule())
         case .failed:
-            Text(lang.t("Failed", "失败"))
+            Text(AutomationRunStatus.failed.localizedTitle(for: lang))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
                 .padding(.horizontal, 9)
@@ -182,7 +182,7 @@ struct InChatAutomationCardView: View {
     private var statusLine: some View {
         switch visualState {
         case .off:
-            Text(lang.t("Created by the agent · not scheduled yet", "由代理创建 · 尚未启用定时运行"))
+            Text(lang.t("Created by the agent · not scheduled yet", "由 Agent 创建 · 尚未启用定时运行"))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .on:
@@ -191,11 +191,11 @@ struct InChatAutomationCardView: View {
                 .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .starting:
-            Text(lang.t("Starting on \(store.activeHost.hostname)…", "正在 \(store.activeHost.hostname) 上启动…"))
+            Text(PocketIonComputerWords.fill(lang.t("Starting on {name}…", "正在 {name} 上启动…"), store.activeHost.hostname, lang))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .running:
-            Text(lang.t("Running on \(store.activeHost.hostname)…", "正在 \(store.activeHost.hostname) 上运行…"))
+            Text(PocketIonComputerWords.fill(lang.t("Running on {name}…", "正在 {name} 上运行…"), store.activeHost.hostname, lang))
                 .font(.system(size: 13))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
         case .failed:
@@ -308,7 +308,7 @@ struct InChatAutomationCardView: View {
                         store.pauseAutomation(item.id)
                     }
                 } label: {
-                    Text(lang.t("Cancel", "取消"))
+                    Text(PocketIonWords.cancel(lang))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
                         .padding(.horizontal, 10)
@@ -325,7 +325,7 @@ struct InChatAutomationCardView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 12.5, weight: .semibold))
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)

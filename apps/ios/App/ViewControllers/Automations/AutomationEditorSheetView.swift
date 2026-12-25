@@ -91,7 +91,7 @@ struct AutomationEditorSheetView: View {
             isPage: true,
             leading: {
                 PocketIonSheetNestedPillButton(
-                    lang.t("Cancel", "取消"),
+                    PocketIonWords.cancel(lang),
                     horizontalPadding: PocketIonSpacing.s16,
                     height: 40
                 ) {
@@ -253,7 +253,7 @@ struct AutomationEditorSheetView: View {
         if success {
             onDismiss()
         } else {
-            submitError = store.automationsErrorText ?? lang.t("Failed to save automation.", "保存自动化任务失败。")
+            submitError = store.automationsErrorText ?? PocketIonWords.couldnt(lang.t("save the automation", "保存自动化"), lang)
         }
     }
 }

@@ -46,7 +46,7 @@ class AutomationSetupIssueTest {
         assertEquals("Drink Water", issue.title)
         assertTrue(issue.isNotEnabled)
         assertNull(issue.missingProject)
-        assertTrue("sidecar is busy" in issue.detail, issue.detail)
+        assertEquals("sidecar is busy", issue.detail)
         assertEquals(1, computer.actions.value.count { it == "SIDECAR_ACTION_CREATE" })
     }
 
@@ -110,6 +110,7 @@ class AutomationSetupIssueTest {
 
             assertFalse(created.isEnabled)
             assertTrue(created.setupIssue?.detail.orEmpty().isNotBlank(), "$status")
+            assertFalse("${status.value}" in created.setupIssue?.detail.orEmpty(), "$status")
         }
     }
 

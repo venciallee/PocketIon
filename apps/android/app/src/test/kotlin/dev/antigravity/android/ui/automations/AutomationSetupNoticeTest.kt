@@ -67,7 +67,7 @@ class AutomationSetupNoticeTest {
             readListAgain(relay)
             composeRule.waitForIdle()
             assertEquals(AutomationSectionKind.PAUSED, relay.coordinator.automation(id).section)
-            composeRule.onNode(hasText("couldn't turn it on", substring = true)).assertIsDisplayed()
+            composeRule.onNode(hasText("couldn’t turn it on", substring = true)).assertIsDisplayed()
 
             relay.refusedActions = emptySet()
             composeRule.onNodeWithText("Resume").performClick()
@@ -87,7 +87,7 @@ class AutomationSetupNoticeTest {
             composeRule.waitForIdle()
             assertTrue("A list without the automation says nothing about it", isShown(NOTICE))
 
-            composeRule.onNode(hasContentDescription("Dismiss") and hasAnyAncestor(hasTestTag(NOTICE))).performClick()
+            composeRule.onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag(NOTICE))).performClick()
             composeRule.waitUntil(WAIT_MS) { !isShown(NOTICE) }
             readListAgain(relay)
             composeRule.waitForIdle()
@@ -105,15 +105,15 @@ class AutomationSetupNoticeTest {
 
         val notOn = base.copy(isNotEnabled = true, detail = "HTTP 500: busy")
         assertEquals(
-            "“Drink Water” was created, but your computer couldn't turn it on, so it won't run yet. " +
-                "Tap Resume to try again.\nHTTP 500: busy",
+            "“Drink Water” was created, but your computer couldn’t turn it on, so it won’t run yet. " +
+                "Tap Resume to retry.\nHTTP 500: busy",
             english(notOn),
         )
-        assertEquals("“Drink Water”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”再试一次。\nHTTP 500: busy", chinese(notOn))
+        assertEquals("“Drink Water”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”重试。\nHTTP 500: busy", chinese(notOn))
 
         val noProject = base.copy(missingProject = "ledger-svc")
         assertEquals(
-            "“Drink Water” was created, but your computer couldn't link it to ledger-svc. Edit it to pick the project again.",
+            "“Drink Water” was created, but your computer couldn’t link it to ledger-svc. Edit it to pick the project again.",
             english(noProject),
         )
         val neither = base.copy(missingProject = "All projects", isNotEnabled = true)

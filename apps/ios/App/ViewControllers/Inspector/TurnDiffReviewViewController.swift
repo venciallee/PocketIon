@@ -237,7 +237,12 @@ public struct TurnDiffReviewViewController: View {
                             .padding(.top, 66)
                     }
                 } else if let failure = liveLoadFailure {
-                    DiffLoadFailureView(failure: failure, lang: lang, onRetry: retryLiveLoad)
+                    DiffLoadFailureView(
+                        failure: failure,
+                        computerName: store.conversationComputerName,
+                        lang: lang,
+                        onRetry: retryLiveLoad
+                    )
                         .padding(.top, 50)
                 } else {
                     DiffEmptyStateCard(lang: lang)
@@ -253,14 +258,18 @@ public struct TurnDiffReviewViewController: View {
                 set: { if !$0 { revertTarget = nil } }
             ),
             title: lang.t("Revert file changes?", "还原此文件的更改？"),
-            message: lang.t(
-                "— discards uncommitted edits in this file on the connected host.",
-                "— 将丢弃已连接主机上此文件的未提交更改。"
+            message: PocketIonComputerWords.fill(
+                lang.t(
+                    "— discards uncommitted edits in this file on {name}.",
+                    "— 将丢弃 {name} 上此文件未提交的更改。"
+                ),
+                store.conversationComputerName,
+                lang
             ),
             highlightedCodePrefix: revertTarget?.fileName,
             confirmTitle: lang.t("Revert file", "还原文件"),
             confirmRole: .destructive,
-            cancelTitle: lang.t("Cancel", "取消"),
+            cancelTitle: PocketIonWords.cancel(lang),
             onConfirm: {
                 if let target = revertTarget {
                     revert(target)
@@ -390,7 +399,7 @@ public struct TurnDiffReviewViewController: View {
                     store.currentRoute = .chatAndComposer
                 }
 
-                Text(lang.t("Conversation changes", "本次会话改动"))
+                Text(lang.t("Conversation changes", "本次对话的改动"))
                     .pocketIonFont(.headline, maxPointSize: 20)
                     .fontWeight(.bold)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -428,7 +437,7 @@ public struct TurnDiffReviewViewController: View {
         VStack(alignment: .leading, spacing: 0) {
             PocketIonSheetHeaderBar(
                 title: lang.t("Go to file", "跳转到文件"),
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
+                closeAccessibilityLabel: PocketIonWords.close(lang),
                 closeAccessibilityIdentifier: "btn-close-go-to-file",
                 onClose: { presentedSheet = nil }
             )
@@ -754,6 +763,15 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
+    private func refreshFailedBanner(_ failure: DiffLoadFailure) -> some View {
+        DiffRefreshFailedBanner(
+            failure: failure,
+            computerName: store.conversationComputerName,
+            lang: lang,
+            onRetry: retryLiveLoad
+        )
+    }
+
     @ViewBuilder
     private func structuralRowView(for row: TurnDiffRow) -> some View {
         switch row {
@@ -762,11 +780,11 @@ public struct TurnDiffReviewViewController: View {
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .syncBanner:
-            DiffSyncStrip(lang: lang)
+            DiffSyncStrip(computerName: store.conversationComputerName, lang: lang)
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .failureBanner(let failure):
-            DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
+            refreshFailedBanner(failure)
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .fileHeader(let file, let index, let isExpanded):
@@ -819,7 +837,7 @@ public struct TurnDiffReviewViewController: View {
                     .padding(.top, PocketIonSpacing.s12)
                     .padding(.bottom, showRetry ? 0 : PocketIonSpacing.s12)
                     if showRetry {
-                        Button(lang.t("Retry", "重试"), action: retryLiveLoad)
+                        Button(PocketIonWords.retry(lang), action: retryLiveLoad)
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
                             .padding(.horizontal, PocketIonSpacing.s16)
@@ -871,10 +889,10 @@ public struct TurnDiffReviewViewController: View {
                         .padding(.bottom, PocketIonSpacing.s10)
 
                     if isLoadingLiveDiffs {
-                        DiffSyncStrip(lang: lang)
+                        DiffSyncStrip(computerName: store.conversationComputerName, lang: lang)
                             .padding(.bottom, PocketIonSpacing.s10)
                     } else if let failure = liveLoadFailure {
-                        DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
+                        refreshFailedBanner(failure)
                             .padding(.bottom, PocketIonSpacing.s10)
                     }
 
@@ -1194,7 +1212,7 @@ public struct TurnDiffReviewViewController: View {
                     .padding(.top, PocketIonSpacing.s12)
                     .padding(.bottom, (liveLoadFailure == nil && !isVerify) ? 0 : PocketIonSpacing.s12)
                     if liveLoadFailure == nil && !isVerify {
-                        Button(lang.t("Retry", "重试"), action: retryLiveLoad)
+                        Button(PocketIonWords.retry(lang), action: retryLiveLoad)
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
                             .padding(.horizontal, PocketIonSpacing.s16)

@@ -50,13 +50,13 @@ class AutomationsEmptyStateTest {
     fun `an offline computer is named instead of being counted as empty`() {
         show(hasLoaded = true, isComplete = false, offlineHosts = listOf("studio-mac", "beta-mac"))
         composeRule.onNodeWithTag("automations-empty-title").assertTextEquals("No automations to show")
-        composeRule.onNodeWithText("Can't read automations on studio-mac, beta-mac while offline").assertIsDisplayed()
+        composeRule.onNodeWithText("Can’t read automations on studio-mac, beta-mac while offline").assertIsDisplayed()
     }
 
     @Test
     fun `a list that never loaded can be asked for again`() {
         show(hasLoaded = false, isComplete = false, offersRetry = true)
-        composeRule.onNodeWithTag("automations-empty-title").assertTextEquals("Automations haven't loaded yet")
+        composeRule.onNodeWithTag("automations-empty-title").assertTextEquals("Automations haven’t loaded yet")
         composeRule.onNodeWithText("Retry").performClick()
         assertEquals(1, retries)
     }

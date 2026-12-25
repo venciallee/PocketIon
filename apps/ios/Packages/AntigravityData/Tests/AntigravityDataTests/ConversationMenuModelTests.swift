@@ -144,8 +144,8 @@ final class ConversationMenuModelTests: XCTestCase {
             reasonEn: offlineReason.en,
             reasonZh: offlineReason.zh
         )
-        XCTAssertEqual(failed.textEn, "Couldn't pin \u{00B7} MacBook is offline")
-        XCTAssertEqual(failed.action?.labelEn, "Try again")
+        XCTAssertEqual(failed.textEn, "Couldn’t pin \u{00B7} MacBook is offline")
+        XCTAssertEqual(failed.action?.labelEn, "Retry")
         XCTAssertEqual(failed.autoDismissMilliseconds, 3000)
 
         let unimplementedReason = ActionFeedback.resolveFailureReason(

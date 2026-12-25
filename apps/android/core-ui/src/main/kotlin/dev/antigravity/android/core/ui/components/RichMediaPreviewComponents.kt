@@ -83,6 +83,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,10 +93,12 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
@@ -1053,7 +1057,7 @@ internal fun SandboxedAudioPreviewRow(
 
             if (didFail) {
                 Text(
-                    text = tr("Unable to decode audio", "无法解码音频"),
+                    text = UeWords.couldnt(tr("play the audio", "播放音频"), LocalAppLanguage.current),
                     style = style.reply.note,
                     color = colors.inkSecondary,
                     modifier = Modifier.weight(1f),
@@ -1165,7 +1169,7 @@ fun SandboxedPdfPreviewView(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = tr("Unable to render PDF document.", "无法渲染 PDF 文档。"),
+                    text = UeWords.couldnt(tr("open the PDF", "打开 PDF"), LocalAppLanguage.current),
                     style = style.typography.secondary,
                     color = colors.inkSecondary,
                 )
@@ -1255,7 +1259,7 @@ internal fun DocumentOpenWithCard(
                     Formatter.formatShortFileSize(context, documentBytes.size.toLong())
                 }
                 OpenWithResult.NO_APP -> tr("No installed app can open this document.", "没有可打开此文档的已安装应用。")
-                OpenWithResult.FAILED -> tr("Couldn't prepare the document.", "无法准备该文档。")
+                OpenWithResult.FAILED -> tr("Couldn’t prepare the document.", "无法准备该文档。")
             },
             trailing = {
                 ReplyRowButton(
@@ -1452,31 +1456,34 @@ internal fun ProgressiveCodePreviewBox(
                                 modifier = Modifier.testTag("button-code-show-all"),
                             )
                         }
+                    } else if (isLoadingRemoteMore) {
+                        val lang = LocalAppLanguage.current
+                        // As high as the button it stands for, so the lines above don't move.
+                        Box(modifier = Modifier.heightIn(min = 32.dp), contentAlignment = Alignment.Center) {
+                            PocketIonBrandRingSpinner(
+                                size = 16.dp,
+                                modifier = Modifier.semantics { contentDescription = lang.t("Loading more", "正在加载更多") },
+                            )
+                        }
                     } else if (hasMoreRemoteBytes && onLoadMoreRemote != null) {
                         ReplyRowButton(
-                            text = if (isLoadingRemoteMore) {
-                                tr("Loading…", "加载中…")
-                            } else {
-                                tr("Load more (+2 MB)", "加载更多 (+2 MB)")
-                            },
+                            text = tr("Load more (+2 MB)", "加载更多 (+2 MB)"),
                             onClick = {
-                                if (!isLoadingRemoteMore) {
-                                    isLoadingRemoteMore = true
-                                    remoteLoadFailed = false
-                                    scope.launch {
-                                        val ok = try {
-                                            onLoadMoreRemote()
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                            false
-                                        }
-                                        isLoadingRemoteMore = false
-                                        if (ok) {
-                                            visibleLineLimit += CODE_PREVIEW_PAGE_STEP_LINES
-                                        } else {
-                                            remoteLoadFailed = true
-                                        }
+                                isLoadingRemoteMore = true
+                                remoteLoadFailed = false
+                                scope.launch {
+                                    val ok = try {
+                                        onLoadMoreRemote()
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        false
+                                    }
+                                    isLoadingRemoteMore = false
+                                    if (ok) {
+                                        visibleLineLimit += CODE_PREVIEW_PAGE_STEP_LINES
+                                    } else {
+                                        remoteLoadFailed = true
                                     }
                                 }
                             },
@@ -1487,8 +1494,8 @@ internal fun ProgressiveCodePreviewBox(
                 if (remoteLoadFailed) {
                     Text(
                         text = tr(
-                            "Failed to load next chunk. Tap Load more to retry.",
-                            "加载下一分块失败，请点击“加载更多”重试。",
+                            "Couldn’t load more. Tap Load more to retry.",
+                            "无法加载更多，点按“加载更多”重试。",
                         ),
                         style = style.typography.bodySmall,
                         color = colors.statusError,

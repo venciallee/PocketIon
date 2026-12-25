@@ -41,7 +41,7 @@ struct DesktopCompatBannerView: View {
                         case .recommendDesktopUpgrade, .requireDesktopUpgrade:
                             Button(action: onOpenGuide) {
                                 HStack(spacing: 3) {
-                                    Text(lang.t("How to update", "查看升级步骤"))
+                                    Text(lang.t("How to update", "查看更新步骤"))
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 10, weight: .semibold))
                                 }
@@ -58,7 +58,7 @@ struct DesktopCompatBannerView: View {
                             .buttonStyle(.plain)
                         case .verifyBothSides:
                             Button(action: onRetry) {
-                                Text(lang.t("Retry", "重试"))
+                                Text(PocketIonWords.retry(lang))
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             }
@@ -86,7 +86,7 @@ struct DesktopCompatBannerView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Dismiss version notice", "关闭版本提示"))
+                .accessibilityLabel(lang.t("Close version notice", "关闭版本提示"))
             }
         }
         .padding(.horizontal, 14)
@@ -118,7 +118,7 @@ struct DesktopCompatBannerView: View {
     }
 
     private var headlineText: String {
-        let host = hostName.isEmpty ? "PC" : hostName
+        let host = PocketIonComputerWords.label(hostName, lang)
         switch assessment.action {
         case .recommendDesktopUpgrade(let ver, _):
             if let ver {
@@ -129,11 +129,14 @@ struct DesktopCompatBannerView: View {
             if assessment.activeProtocolError != nil {
                 return lang.t("Request failed · \(host) is on \(ver)", "请求失败 · \(host) 当前版本 \(ver)")
             }
-            return lang.t("\(host) has Antigravity \(ver) (recommended \(minReq)+)", "\(host) 为 \(ver)（建议升级至 \(minReq)+）")
+            return lang.t(
+                "\(host) has Antigravity \(ver) (recommended \(minReq) or later)",
+                "\(host) 为 \(ver)（建议更新到 \(minReq) 或更高版本）"
+            )
         case .recommendMobileUpgrade(let ver, _, _):
             return lang.t("Request failed on Antigravity \(ver)", "在 Antigravity \(ver) 上请求失败")
         case .verifyBothSides(_, _):
-            return lang.t("Couldn't confirm Antigravity version", "无法确认桌面端版本号")
+            return lang.t("Couldn’t confirm the Antigravity version", "无法确认 Antigravity 版本")
         case .compatible:
             return ""
         }
@@ -144,16 +147,32 @@ struct DesktopCompatBannerView: View {
         case .recommendDesktopUpgrade(_, let missing):
             let names = missing.prefix(2).map(\.rawValue).joined(separator: " · ")
             if names.isEmpty {
-                return lang.t("Update desktop for the newest capabilities. Chat keeps working.", "升级电脑端以解锁新功能，当前聊天与审批不受影响。")
+                return lang.t(
+                    "Update it for the newest features. Conversations keep working.",
+                    "更新后可使用新功能，当前对话和审批不受影响。"
+                )
             }
-            return lang.t("\(names) needs \(assessment.range.maxVerifiedDesktopVersion) or later", "\(names) 需要桌面端 \(assessment.range.maxVerifiedDesktopVersion) 或更高版本")
+            return lang.t(
+                "\(names) needs Antigravity \(assessment.range.maxVerifiedDesktopVersion) or later",
+                "\(names) 需要 Antigravity \(assessment.range.maxVerifiedDesktopVersion) 或更高版本"
+            )
         case .requireDesktopUpgrade(_, let minReq):
             if let err = assessment.activeProtocolError {
                 return err
             }
-            return lang.t("Chat still works, or update PC to \(minReq)+ for full compatibility.", "仍可继续使用，建议将电脑端升级至 \(minReq)+。")
+            return lang.t(
+                "Conversations still work. Update to \(minReq) or later for everything.",
+                "对话仍可继续。更新到 \(minReq) 或更高版本即可使用全部功能。"
+            )
         case .recommendMobileUpgrade(_, _, let err):
-            return err ?? lang.t("Update PocketIon to match your newer desktop version.", "请更新手机端 PocketIon 以匹配新版桌面端。")
+            return err ?? PocketIonComputerWords.fill(
+                lang.t(
+                    "Update PocketIon to match the newer Antigravity on {name}.",
+                    "请更新 PocketIon，以匹配 {name} 上较新的 Antigravity。"
+                ),
+                hostName,
+                lang
+            )
         case .verifyBothSides(_, let err):
             return err
         case .compatible:
@@ -174,12 +193,16 @@ struct DesktopCompatUpdateGuideSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var resolvedHost: String {
-        hostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? lang.t("Desktop", "桌面端") : hostName
+        PocketIonComputerWords.label(hostName, lang)
     }
 
     private var updateSteps: [String] {
         [
-            lang.t("On \(resolvedHost), open Antigravity.", "在 \(resolvedHost) 上打开 Antigravity。"),
+            PocketIonComputerWords.fill(
+                lang.t("On {name}, open Antigravity.", "在 {name} 上打开 Antigravity。"),
+                hostName,
+                lang
+            ),
             lang.t("Antigravity menu › Check for Updates…", "点击菜单栏 Antigravity › 检查更新…"),
             lang.t("Restart Antigravity when it asks. PocketIon reconnects by itself.", "按提示重启 Antigravity，PocketIon 会自动重连。")
         ]
@@ -191,7 +214,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             subtitle: sheetSubtitle,
             contentHorizontalPadding: PocketIonSpacing.s16,
             contentSpacing: PocketIonSpacing.s16,
-            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityLabel: PocketIonWords.close(lang),
             closeAccessibilityIdentifier: "btn-compat-sheet-close",
             fitsContent: true,
             onClose: { dismiss() }
@@ -210,7 +233,7 @@ struct DesktopCompatUpdateGuideSheet: View {
                 )
                 PocketIonInsetDivider(leadingInset: PocketIonSpacing.s14)
                 versionRow(
-                    label: lang.t("Verified desktop window", "已验证桌面端范围"),
+                    label: lang.t("Tested with Antigravity", "已测试的 Antigravity 版本"),
                     value: "\(assessment.range.minSupportedDesktopVersion) – \(assessment.range.maxVerifiedDesktopVersion)",
                     valueColor: AntigravityTheme.inkReading
                 )
@@ -228,9 +251,13 @@ struct DesktopCompatUpdateGuideSheet: View {
 
             switch assessment.settingsStatus {
             case .compatible:
-                Text(lang.t(
-                    "Antigravity on \(resolvedHost) is within the verified range. No update needed.",
-                    "\(resolvedHost) 上的 Antigravity 在已验证兼容范围内，无需更新。"
+                Text(PocketIonComputerWords.fill(
+                    lang.t(
+                        "Antigravity on {name} is within the verified range. No update needed.",
+                        "{name} 上的 Antigravity 在已验证兼容范围内，无需更新。"
+                    ),
+                    hostName,
+                    lang
                 ))
                 .pocketIonFont(.footnote, maxPointSize: 16)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -239,8 +266,8 @@ struct DesktopCompatUpdateGuideSheet: View {
 
             case .updateApp:
                 Text(lang.t(
-                    "Update PocketIon from TestFlight, the App Store, or GitHub Releases to match your newer desktop version.",
-                    "请通过 TestFlight、App Store 或 GitHub Releases 更新 PocketIon，以适配新版电脑端。"
+                    "Update PocketIon from TestFlight, the App Store, or GitHub Releases to match the newer Antigravity on your computer.",
+                    "请通过 TestFlight、App Store 或 GitHub Releases 更新 PocketIon，以匹配电脑上较新的 Antigravity。"
                 ))
                 .pocketIonFont(.footnote, maxPointSize: 16)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -268,7 +295,7 @@ struct DesktopCompatUpdateGuideSheet: View {
 
             if case let .recommendDesktopUpgrade(_, missing) = assessment.action, !missing.isEmpty {
                 VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
-                    Text(lang.t("Turns on", "升级后解锁"))
+                    Text(lang.t("Turns on", "更新后可用"))
                         .pocketIonFont(.caption1, maxPointSize: 14)
                         .fontWeight(.semibold)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -289,7 +316,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             }
 
             PocketIonCapsuleButton(
-                lang.t("Done", "完成"),
+                PocketIonWords.done(lang),
                 role: .prominent,
                 size: .large,
                 isFullWidth: true,
@@ -307,7 +334,7 @@ struct DesktopCompatUpdateGuideSheet: View {
     private var sheetTitle: String {
         switch assessment.settingsStatus {
         case .updatePC:
-            return lang.t("Update Antigravity", "更新电脑端")
+            return lang.t("Update Antigravity", "更新 Antigravity")
         case .updateApp:
             return lang.t("Update PocketIon", "更新 PocketIon")
         case .checkVersions:
@@ -357,7 +384,7 @@ struct FeatureNeedsPCUpdatePill: View {
     let lang: AppLanguage
 
     var body: some View {
-        Text(lang.t("Needs PC update", "需升级电脑端"))
+        Text(PocketIonWords.needsUpdate(lang))
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(Color(red: 0.96, green: 0.62, blue: 0.04))
             .padding(.horizontal, 8)

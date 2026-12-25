@@ -38,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,13 +63,17 @@ import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CustomizationsLoadPhase
 import dev.antigravity.shared.model.PluginCatalogItem
+import dev.antigravity.shared.model.PluginWords
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -215,7 +221,7 @@ fun ProjectRulesAndSkillsScreen(
         tr("Skills ${catalog.skills.size}", "技能 ${catalog.skills.size}"),
         tr("Rules ${catalog.rules.size}", "规则 ${catalog.rules.size}"),
         tr("Plugins ${catalog.plugins.size}", "插件 ${catalog.plugins.size}"),
-        tr("Agents ${catalog.customAgents.size}", "代理 ${catalog.customAgents.size}"),
+        tr("Agents ${catalog.customAgents.size}", "Agent ${catalog.customAgents.size}"),
     )
 
     Column(
@@ -303,11 +309,7 @@ fun ProjectRulesAndSkillsScreen(
 
                     if (installedPlugins.isEmpty() && builtInPlugins.isEmpty() && filteredAgents.isEmpty()) {
                         PocketIonStateCard(
-                            title = tr("No matching plugins", "没有匹配的插件"),
-                            subtitle = tr(
-                                "No installed plugins match \"$searchQuery\".",
-                                "没有已安装插件匹配“$searchQuery”。",
-                            ),
+                            title = UeWords.noMatches(searchQuery.trim(), LocalAppLanguage.current),
                             icon = LineGlyphs.Search,
                             iconSlot = PocketIonAccentSlot.NEUTRAL,
                             modifier = Modifier.testTag("customizations-empty-card"),
@@ -330,7 +332,7 @@ fun ProjectRulesAndSkillsScreen(
                             )
                         }
                         if (filteredAgents.isNotEmpty()) {
-                            PocketIonPageSection(title = tr("Custom agents", "自定义智能体")) {
+                            PocketIonPageSection(title = tr("Custom agents", "自定义 Agent")) {
                                 CustomAgentRows(filteredAgents)
                             }
                         }
@@ -497,7 +499,13 @@ fun ProjectRulesAndSkillsScreen(
 
                         else -> {
                             if (catalog.customAgents.isEmpty()) {
-                                TabEmptyHint(tr("No custom agents configured on this host.", "当前主机暂未配置自定义智能体。"))
+                                TabEmptyHint(
+                                    ComputerWords.fill(
+                                        tr("No custom agents on {name}", "{name} 还没有自定义 Agent"),
+                                        activeHostLabel,
+                                        LocalAppLanguage.current,
+                                    ),
+                                )
                             } else {
                                 CustomAgentRows(catalog.customAgents)
                             }
@@ -527,12 +535,16 @@ fun ProjectRulesAndSkillsScreen(
     pendingEnablePlugin?.let { plugin ->
         PocketIonConfirmDialog(
             title = tr("Enable ${plugin.name}?", "启用 ${plugin.name}？"),
-            message = tr(
-                "Enabling this plugin grants the agent new tools and capabilities on the connected host.",
-                "启用此插件将为已连接主机上的代理授予新工具与能力。",
+            message = ComputerWords.fill(
+                tr(
+                    "Enabling this plugin gives the agent new tools on {name}.",
+                    "启用后，Agent 会在 {name} 上获得新工具。",
+                ),
+                activeHostLabel,
+                LocalAppLanguage.current,
             ),
             confirmText = tr("Enable Plugin", "启用插件"),
-            cancelText = tr("Cancel", "取消"),
+            cancelText = UeWords.cancel(LocalAppLanguage.current),
             icon = SolidGlyphs.Puzzle,
             isDestructive = false,
             animated = true,
@@ -554,15 +566,19 @@ private fun customizationsNote(supportsToggle: Boolean, hostName: String?, shows
     showsStateCard -> null
     supportsToggle -> tr(
         "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.",
-        "关闭插件立即生效；开启插件会为代理授予新工具，因此会先请求确认。",
+        "关闭插件立即生效；开启插件会让 Agent 获得新工具，因此会先请求确认。",
     )
     hostName == null -> tr(
         "Add plugins or change them in Antigravity on your computer.",
         "请在电脑上的 Antigravity 中添加或更改插件。",
     )
-    else -> tr(
-        "These come from $hostName. Add plugins or change them in Antigravity on that computer.",
-        "这些内容来自 $hostName。请在该电脑上的 Antigravity 中添加或更改插件。",
+    else -> ComputerWords.fill(
+        tr(
+            "These come from {name}. Add plugins or change them in Antigravity on that computer.",
+            "这些内容来自 {name}。请在该电脑上的 Antigravity 中添加或更改插件。",
+        ),
+        hostName,
+        LocalAppLanguage.current,
     )
 }
 
@@ -605,7 +621,7 @@ private fun CustomAgentRows(agents: List<String>) {
 }
 
 @Composable
-private fun LiveCustomizationsStateCard(
+internal fun LiveCustomizationsStateCard(
     loadPhase: CustomizationsLoadPhase,
     hostName: String?,
     errorMessage: String?,
@@ -615,6 +631,7 @@ private fun LiveCustomizationsStateCard(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
+    val lang = LocalAppLanguage.current
 
     when (loadPhase) {
         CustomizationsLoadPhase.IDLE,
@@ -623,6 +640,7 @@ private fun LiveCustomizationsStateCard(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics { contentDescription = lang.t("Loading plugins", "正在加载插件") }
                     .testTag("customizations-loading-card"),
                 shape = RoundedCornerShape(style.radii.card),
                 color = colors.surfaceElevated,
@@ -638,27 +656,14 @@ private fun LiveCustomizationsStateCard(
                         size = style.iconSizes.androidBar,
                         animated = true,
                     )
-                    Text(
-                        text = if (hostName != null) {
-                            tr("Loading installed plugins from $hostName…", "正在从 $hostName 读取已安装插件…")
-                        } else {
-                            tr("Loading installed plugins…", "正在读取已安装插件…")
-                        },
-                        style = style.typography.bodyMedium,
-                        color = colors.inkSecondary,
-                        textAlign = TextAlign.Center,
-                    )
                 }
             }
         }
 
         CustomizationsLoadPhase.DISCONNECTED -> {
             CustomizationsRetryStateCard(
-                title = tr("Desktop Host Unavailable", "桌面端主机不可用"),
-                subtitle = errorMessage ?: tr(
-                    "Connect to Antigravity Desktop to view installed plugins.",
-                    "连接 Antigravity 桌面端后即可查看已安装的插件。",
-                ),
+                title = PluginWords.disconnectedTitle(hostName, lang),
+                subtitle = errorMessage ?: PluginWords.notPaired(lang),
                 icon = Icons.Rounded.WifiOff,
                 iconSlot = PocketIonAccentSlot.AMBER,
                 onRetry = onRetry,
@@ -667,11 +672,8 @@ private fun LiveCustomizationsStateCard(
 
         CustomizationsLoadPhase.UNSUPPORTED -> {
             CustomizationsRetryStateCard(
-                title = tr("Not Supported by This Host", "当前主机暂不支持"),
-                subtitle = errorMessage ?: tr(
-                    "This Antigravity Desktop host does not expose remote plugin inventory.",
-                    "当前连接的 Antigravity 桌面端主机暂不支持远程查询插件列表。",
-                ),
+                title = PluginWords.unsupportedTitle(hostName, lang),
+                subtitle = errorMessage ?: PluginWords.unsupported(lang),
                 icon = SolidGlyphs.Puzzle,
                 iconSlot = PocketIonAccentSlot.NEUTRAL,
                 onRetry = onRetry,
@@ -680,11 +682,8 @@ private fun LiveCustomizationsStateCard(
 
         CustomizationsLoadPhase.ERROR -> {
             CustomizationsRetryStateCard(
-                title = tr("Failed to Load Plugins", "加载插件失败"),
-                subtitle = errorMessage ?: tr(
-                    "Unable to fetch installed plugins from Antigravity Desktop.",
-                    "无法从 Antigravity 桌面端读取已安装的插件。",
-                ),
+                title = UeWords.couldnt(tr("load plugins", "加载插件"), lang),
+                subtitle = errorMessage ?: ComputerWords.didntAnswer(hostName, lang),
                 icon = Icons.Rounded.ErrorOutline,
                 iconSlot = PocketIonAccentSlot.CORAL,
                 onRetry = onRetry,
@@ -694,21 +693,15 @@ private fun LiveCustomizationsStateCard(
         CustomizationsLoadPhase.LOADED -> {
             PocketIonStateCard(
                 title = if (isGlobalMode) {
-                    tr("No Plugins Installed", "暂未安装任何插件")
+                    tr("No plugins installed", "暂未安装任何插件")
                 } else {
-                    tr("No Rules or Plugins Found", "未发现规则或插件")
+                    tr("No rules or plugins found", "未发现规则或插件")
                 },
-                subtitle = if (hostName != null) {
-                    tr(
-                        "No installed plugins were reported by $hostName. Install plugins in Antigravity Desktop → Plugins.",
-                        "$hostName 未返回已安装的插件。请在 Antigravity 桌面端 → 插件中安装。",
-                    )
-                } else {
-                    tr(
-                        "Install plugins in Antigravity Desktop → Plugins.",
-                        "请在 Antigravity 桌面端 → 插件中安装。",
-                    )
-                },
+                subtitle = ComputerWords.fill(
+                    tr("Install plugins in Antigravity on {name}.", "请在 {name} 上的 Antigravity 中安装插件。"),
+                    hostName,
+                    lang,
+                ),
                 icon = SolidGlyphs.Puzzle,
                 iconSlot = PocketIonAccentSlot.NEUTRAL,
                 modifier = Modifier.testTag("customizations-empty-card"),
@@ -759,7 +752,7 @@ private fun CustomizationsRetryStateCard(
                 textAlign = TextAlign.Center,
             )
             PocketIonPrimaryButton(
-                text = tr("Retry", "重试"),
+                text = UeWords.retry(LocalAppLanguage.current),
                 onClick = onRetry,
                 size = PocketIonButtonSize.SMALL_40,
                 modifier = Modifier

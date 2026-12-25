@@ -102,10 +102,13 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.JupyterCellKind
 import dev.antigravity.shared.model.JupyterNotebookDocument
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
@@ -166,6 +169,7 @@ fun TurnDiffReviewScreen(
             }
         },
     )
+    val computerName = rememberConversationComputerName(coordinator, activeCascadeId)
     val headerSubtitle = if (isVerify) {
         "Add rate limiter"
     } else {
@@ -306,7 +310,7 @@ fun TurnDiffReviewScreen(
             containerColor = colors.canvasObsidian,
             topBar = {
                 PocketIonTopAppBar(
-                    title = tr("Conversation changes", "本次会话改动"),
+                    title = tr("Conversation changes", "本次对话的改动"),
                     modifier = Modifier.statusBarsPadding(),
                     navigationIcon = {
                         AntigravityBackButton(
@@ -405,9 +409,9 @@ fun TurnDiffReviewScreen(
                     )
 
                     if (isLoadingDiffs) {
-                        DiffSyncStrip()
+                        DiffSyncStrip(computerName)
                     } else if (loadFailure != null) {
-                        DiffRefreshFailedBanner(failure = loadFailure, onRetry = retryLoad)
+                        DiffRefreshFailedBanner(failure = loadFailure, computerName = computerName, onRetry = retryLoad)
                     }
 
                     // Flat LazyColumn emitting collapsible r16 cards so large diffs stay 120fps.
@@ -506,7 +510,7 @@ fun TurnDiffReviewScreen(
                                         )
                                         if (loadFailure == null) {
                                             PocketIonTextActionButton(
-                                                text = tr("Retry", "重试"),
+                                                text = UeWords.retry(lang),
                                                 onClick = retryLoad,
                                                 tint = colors.inkReading,
                                             )
@@ -578,7 +582,7 @@ fun TurnDiffReviewScreen(
                     }
                 } else if (isLoadingDiffs) {
                     DiffLoadingSkeleton(
-                        label = tr("Loading changed files…", "正在加载变更文件…"),
+                        contentDescription = tr("Loading changed files", "正在加载变更文件"),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -587,6 +591,7 @@ fun TurnDiffReviewScreen(
                 } else if (loadFailure != null) {
                     DiffLoadFailureView(
                         failure = loadFailure,
+                        computerName = computerName,
                         onRetry = retryLoad,
                         modifier = Modifier.weight(1f),
                     )
@@ -625,7 +630,7 @@ fun TurnDiffReviewScreen(
                 iconSlot = PocketIonAccentSlot.CORAL,
                 actions = {
                     PocketIonTextActionButton(
-                        text = tr("Cancel", "取消"),
+                        text = UeWords.cancel(lang),
                         onClick = { revertTarget = null },
                         tint = colors.inkReading,
                         modifier = Modifier.testTag("btn-revert-cancel"),
@@ -646,7 +651,14 @@ fun TurnDiffReviewScreen(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
-                                    feedbackBanner = t.message ?: lang.t("Failed to revert file", "还原文件失败")
+                                    feedbackBanner = couldntBecause(
+                                        what = lang.t("revert the file", "还原文件"),
+                                        error = t,
+                                        computerName = computerName,
+                                        isCloudRelay = coordinator.connectionState.value.activeHost?.channel ==
+                                            RemoteConnectionChannel.CLOUD_RELAY,
+                                        lang = lang,
+                                    )
                                 }
                             }
                         },
@@ -659,17 +671,17 @@ fun TurnDiffReviewScreen(
                     Text(
                         text = buildAnnotatedString {
                             if (lang.isChinese) {
-                                append("此操作将丢弃远程主机上 ")
+                                append(ComputerWords.fill("将丢弃 {name} 上 ", computerName, lang))
                                 withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
                                     append(fileName)
                                 }
-                                append(" 的未提交更改。")
+                                append(" 未提交的更改。")
                             } else {
                                 append("Discards uncommitted edits in ")
                                 withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
                                     append(fileName)
                                 }
-                                append(" on the connected host.")
+                                append(ComputerWords.fill(" on {name}.", computerName, lang))
                             }
                         },
                         style = style.typography.bodyMedium,
@@ -1160,7 +1172,7 @@ fun PocketIonDocumentViewerFrame(
                 navigationIcon = {
                     PocketIonTopBarIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
+                        contentDescription = UeWords.close(LocalAppLanguage.current),
                         onClick = onDismiss,
                         iconSize = style.iconSizes.androidBar,
                         modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
@@ -1675,17 +1687,10 @@ fun RichArtifactViewerSheet(
                 -> {
                     val effectiveMarkdown = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
                     if (effectiveMarkdown.isBlank() && isLoadingResource) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                        ) {
-                            PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
-                            Text(
-                                text = tr("Loading artifact…", "正在加载产物内容…"),
-                                style = style.typography.bodyMedium,
-                                color = colors.inkSecondary,
-                            )
-                        }
+                        PocketIonBrandRingSpinner(
+                            size = style.metrics.progressRingInlineSize,
+                            modifier = Modifier.semantics { contentDescription = lang.t("Loading artifact", "正在加载产物") },
+                        )
                     } else if (effectiveMarkdown.isBlank()) {
                         PocketIonStatusBanner(
                             title = tr("Content unavailable.", "暂无法加载内容。"),

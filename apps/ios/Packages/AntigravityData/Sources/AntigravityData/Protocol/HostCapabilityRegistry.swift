@@ -698,24 +698,28 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
         return parsed < minVer
     }
 
-    /// Honest user-facing explanation when an older PC rejects a newer mobile feature.
-    public func userFacingUnsupportedMessage(for capability: HostCapability) -> String {
-        let versionPart: String = {
-            if let parsed = parsedVersion {
-                return " (\(parsed.description))"
-            }
-            if let reportedVersion, !reportedVersion.isEmpty {
-                return " (\(reportedVersion))"
-            }
-            return ""
-        }()
-        let minHint: String = {
-            if let minVer = capability.minimumRecommendedVersion {
-                return " Upgrade Antigravity Desktop to \(minVer.description)+ or connect via Mac Companion Bridge."
-            }
-            return " Upgrade Antigravity Desktop or connect via Mac Companion Bridge."
-        }()
-        return "\(capability.displayTitle) isn't supported by this Desktop host\(versionPart).\(minHint)"
+    /// Honest user-facing explanation when an older Antigravity rejects a newer mobile feature.
+    public func userFacingUnsupportedMessage(
+        for capability: HostCapability,
+        language: AppLanguage = .english
+    ) -> String {
+        let title = capability.displayTitle
+        // The list of capabilities has English titles only, so the Chinese sentence says what to do without one.
+        let need: String
+        if let minimum = capability.minimumRecommendedVersion {
+            let needed = Self.withoutLeadingV(minimum.description)
+            need = language.t("\(title) needs Antigravity \(needed) or later.", "需要 Antigravity \(needed) 或更高版本。")
+        } else {
+            need = language.t("\(title) needs a newer Antigravity.", "需要更新版本的 Antigravity。")
+        }
+        let current = Self.withoutLeadingV(parsedVersion?.description ?? reportedVersion ?? "")
+        guard !current.isEmpty else { return need }
+        return need + language.t(" Your computer has \(current).", "你的电脑上是 \(current)。")
+    }
+
+    private static func withoutLeadingV(_ version: String) -> String {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("v") ? String(trimmed.dropFirst()) : trimmed
     }
 }
 

@@ -85,7 +85,20 @@ final class AntigravityCompatibilityTests: XCTestCase {
         profile.recordMethodUnsupported("GitCommit")
         XCTAssertEqual(profile.supportState(for: .gitVcs), .unsupported)
         XCTAssertTrue(profile.isMethodKnownUnsupported("GitCommit"))
-        XCTAssertTrue(profile.userFacingUnsupportedMessage(for: .gitVcs).contains("v2.31.0"))
+        let title = HostCapability.turnDiff.displayTitle
+        let needed = HostCapability.turnDiff.minimumRecommendedVersion.map { String($0.description.drop { $0 == "v" }) } ?? ""
+        XCTAssertEqual(
+            profile.userFacingUnsupportedMessage(for: .turnDiff),
+            "\(title) needs Antigravity \(needed) or later. Your computer has 2.31.0."
+        )
+        XCTAssertEqual(
+            profile.userFacingUnsupportedMessage(for: .turnDiff, language: .zhHans),
+            "需要 Antigravity \(needed) 或更高版本。你的电脑上是 2.31.0。"
+        )
+        XCTAssertEqual(
+            HostCapabilityProfile(hostKey: "host-b", reportedVersion: nil).userFacingUnsupportedMessage(for: .turnDiff),
+            "\(title) needs Antigravity \(needed) or later."
+        )
 
         // Bridge polyfill overrides negative cache cleanly
         profile.recordBridgeCapabilities(["GitCommit", "GetTurnDiff"])

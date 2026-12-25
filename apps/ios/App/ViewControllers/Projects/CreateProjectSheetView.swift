@@ -237,7 +237,7 @@ public struct CreateProjectSheetView: View {
             RemoteFolderPickerSheetView(
                 store: store,
                 targetHostId: selectedOnlineHost?.instanceId,
-                targetHostName: selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备"),
+                targetHostName: selectedOnlineHost?.displayName ?? "",
                 initialPath: localFolderPath,
                 onSelectFolder: { pickedPath in
                     localFolderPath = pickedPath
@@ -303,7 +303,7 @@ public struct CreateProjectSheetView: View {
             horizontalPadding: PocketIonSpacing.s16,
             leading: {
                 PocketIonSheetNestedPillButton(
-                    lang.t("Cancel", "取消"),
+                    PocketIonWords.cancel(lang),
                     foregroundColor: AntigravityTheme.inkReading,
                     height: 40,
                     accessibilityIdentifier: "btn-cancel-project"
@@ -332,11 +332,11 @@ public struct CreateProjectSheetView: View {
                 PocketIonSheetNestedCard {
                     PocketIonListRow(
                         leading: .badge(systemName: "cloud.fill", slot: .ionBlue),
-                        title: lang.t("Cloud", "云端"),
-                        subtitle: lang.t("No desktop devices online", "当前无在线桌面设备")
+                        title: PocketIonWords.cloud(lang),
+                        subtitle: lang.t("No computers online", "没有在线的电脑")
                     ) {
                         PocketIonStatusChip(
-                            lang.t("Online", "在线"),
+                            PocketIonWords.online(lang),
                             slot: .emerald,
                             showsDot: true
                         )
@@ -344,7 +344,7 @@ public struct CreateProjectSheetView: View {
                 }
                 .accessibilityIdentifier("seg-runs-on-cloud")
             } else {
-                let desktopLabel = selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备")
+                let desktopLabel = PocketIonComputerWords.label(selectedOnlineHost?.displayName, lang)
                 HStack(spacing: PocketIonSpacing.s2) {
                     runtimeSegmentButton(
                         title: desktopLabel,
@@ -361,7 +361,7 @@ public struct CreateProjectSheetView: View {
 
                     if resolution.isCloudAvailable {
                         runtimeSegmentButton(
-                            title: lang.t("Cloud", "云端"),
+                            title: PocketIonWords.cloud(lang),
                             isSelected: activeTarget == .cloud,
                             accessibilityId: "seg-runs-on-cloud"
                         ) {
@@ -418,10 +418,10 @@ public struct CreateProjectSheetView: View {
         PocketIonSheetNestedCard {
             PocketIonListRow(
                 leading: .badge(systemName: "wifi.slash", slot: .coral),
-                title: lang.t("No online devices or Cloud", "暂无在线设备或云端连接"),
+                title: lang.t("No computer or Cloud online", "没有在线的电脑或云端"),
                 subtitle: lang.t(
-                    "Connect a desktop device or sign in to Cloud first.",
-                    "请先连接桌面设备或登录云端。"
+                    "Connect a computer or sign in to Cloud first.",
+                    "请先连接电脑或登录云端。"
                 )
             )
         }
@@ -431,7 +431,7 @@ public struct CreateProjectSheetView: View {
     // MARK: - 3A. Desktop Source (Board 024 honest RPC set: Remote Folder Picker + optional Device Switcher + manual path)
 
     private var desktopSourceSection: some View {
-        let hostName = selectedOnlineHost?.displayName ?? lang.t("Desktop", "桌面设备")
+        let hostName = selectedOnlineHost?.displayName
         let trimmedFolder = localFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
@@ -458,7 +458,7 @@ public struct CreateProjectSheetView: View {
                         PocketIonListRow(
                             leading: .badge(systemName: "laptopcomputer", slot: .neutral),
                             title: lang.t("Device", "设备"),
-                            trailingValue: hostName
+                            trailingValue: PocketIonComputerWords.label(hostName, lang)
                         ) {
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
@@ -478,7 +478,7 @@ public struct CreateProjectSheetView: View {
                     PocketIonListRow(
                         leading: .badge(systemName: "folder.fill", slot: .neutral),
                         title: trimmedFolder.isEmpty
-                            ? lang.t("Folder on \(hostName)", "\(hostName) 上的文件夹")
+                            ? PocketIonComputerWords.fill(lang.t("Folder on {name}", "{name} 上的文件夹"), hostName, lang)
                             : RemoteFolderPathUtils.basename(of: trimmedFolder),
                         subtitle: trimmedFolder.isEmpty
                             ? lang.t("Browse directories or create new", "浏览远程目录或新建文件夹")
@@ -494,7 +494,11 @@ public struct CreateProjectSheetView: View {
 
                 HStack(spacing: PocketIonSpacing.s8) {
                     TextField(
-                        lang.t("/path/to/folder on \(hostName)", "\(hostName) 上的目录绝对路径"),
+                        PocketIonComputerWords.fill(
+                            lang.t("/path/to/folder on {name}", "{name} 上的目录绝对路径"),
+                            hostName,
+                            lang
+                        ),
                         text: $localFolderPath
                     )
                     .pocketIonFont(.subhead, maxPointSize: 18)
@@ -648,7 +652,7 @@ public struct CreateProjectSheetView: View {
                 PocketIonSheetNestedCard {
                     LazyVStack(spacing: 0) {
                         if visibleRepos.isEmpty {
-                            Text(lang.t("No matching repositories", "没有匹配的仓库"))
+                            Text(PocketIonWords.noMatches(repoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines), lang))
                                 .pocketIonFont(.footnote, maxPointSize: 16)
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .padding(.horizontal, PocketIonSpacing.s16)

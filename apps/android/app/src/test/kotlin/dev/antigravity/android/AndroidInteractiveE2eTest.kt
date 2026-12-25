@@ -2515,10 +2515,10 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Initial English baseline renders Settings, Language, and Hosts & Connection
+        // 1. Initial English baseline renders Settings, Language, and Computers
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Hosts & Connection").assertIsDisplayed()
+        composeRule.onNodeWithText("Computers").assertIsDisplayed()
 
         // 2. Switch to Simplified Chinese -> UI recomposes in real time without recreating Activity
         composeRule.onNodeWithTag("row-settings-language").performClick()
@@ -2526,7 +2526,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("语言").assertIsDisplayed()
-        composeRule.onNodeWithText("主机与连接").assertIsDisplayed()
+        composeRule.onNodeWithText("电脑").assertIsDisplayed()
 
         // 3. Navigate into Permissions subpage -> Chinese labels preserved
         composeRule.onNodeWithTag("row-settings-permissions").performClick()
@@ -2559,7 +2559,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ENGLISH, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Hosts & Connection").assertIsDisplayed()
+        composeRule.onNodeWithText("Computers").assertIsDisplayed()
 
         // 5. Cold-start persistence across live coordinator instances sharing preferences store
         val sharedPrefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
@@ -3537,12 +3537,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
         composeRule.onNodeWithText("All Hosts · Offline", useUnmergedTree = true).assertIsDisplayed()
 
-        // Navigate into Settings via Sidebar -> Offline alert banner + Hosts & Diagnostics subpage must show Host Offline + Reconnect button
+        // Navigate into Settings via Sidebar -> Offline alert banner + the Computers subpage must name the offline computer and offer Reconnect
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
         composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
-        composeRule.onNodeWithText("Local Host Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro is offline", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("MacBook Pro", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
     }
@@ -5316,8 +5316,8 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("sheet-single-file-diff").assertIsDisplayed()
         composeRule.onNodeWithText("L1–120", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Line-by-line patch content", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Preview unavailable for this file from this host.", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("line changes for this step", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Your computer didn’t send a preview of this file.", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -5382,7 +5382,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("diff-load-failed").assertIsDisplayed()
-        composeRule.onNodeWithText("The host rejected access", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Your computer refused access", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-diff-retry").assertIsDisplayed()
         composeRule.onNodeWithTag("diff-empty-state").assertDoesNotExist()
     }
@@ -5694,7 +5694,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("host-menu-offline-reason", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(
-            "Desktop offline or tunnel disconnected",
+            "Computer offline or Remote Control off",
             substring = true,
             useUnmergedTree = true,
         ).assertIsDisplayed()
@@ -5713,10 +5713,10 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Local Host Offline", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("devmac01a2-dark-ray is offline", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("devmac01a2-dark-ray", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(
-            "Desktop offline or tunnel disconnected",
+            "Computer offline or Remote Control off",
             substring = true,
             useUnmergedTree = true,
         ).assertIsDisplayed()
@@ -9664,7 +9664,7 @@ class AndroidInteractiveE2eTest {
                 )
                 assertTrue("Direct LAN handshake must succeed", handshake.isSelectedHostOnline)
             }
-            // Start in offline state so Plugins screen initially displays Desktop Host Unavailable
+            // Start in offline state so Plugins screen initially says that the computer is offline
             coordinator.connectionStore.markAllChannelHostsOffline(
                 errorMessage = "Mac Studio offline",
                 preserveCloudOnline = false,
@@ -9684,6 +9684,7 @@ class AndroidInteractiveE2eTest {
                 composeRule.onAllNodesWithTag("customizations-status-card").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("customizations-status-card").assertIsDisplayed()
+            composeRule.onNodeWithText("Mac Studio is offline", useUnmergedTree = true).assertIsDisplayed()
 
             // Host comes back online without leaving Plugins screen -> reactively reloads and renders GitHub plugin
             servePlugins.set(true)

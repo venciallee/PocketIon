@@ -498,7 +498,7 @@ public enum ProjectRuntimeTarget: String, ResilientStringEnum, CaseIterable, Ide
     public var descriptionText: String {
         switch self {
         case .macBookPro:
-            return "Runs locally on your paired desktop device with direct filesystem access."
+            return "Runs on your paired computer with direct access to its files."
         case .cloud:
             return "Runs in its own cloud VM and keeps working while your computer sleeps."
         }
@@ -1784,8 +1784,8 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
     public static func formatHostVersionAccessibilityLabel(_ raw: String?, language: AppLanguage) -> String? {
         guard let clean = normalizeHostVersionNumber(raw) else { return nil }
         return language.t(
-            "Antigravity Desktop version \(clean)",
-            "Antigravity 桌面端版本 \(clean)"
+            "Antigravity version \(clean)",
+            "Antigravity 版本 \(clean)"
         )
     }
 

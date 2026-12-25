@@ -102,7 +102,9 @@ import dev.antigravity.shared.model.AutomationListPresentation
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.TriggerCredentialExpiryStatus
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
@@ -215,7 +217,7 @@ fun AutomationsScreen(
         coordinator.pairedLocalHosts()
     }
     val selectedHostScope = connectionState.selectedHostScope
-    val hostLabel = automationHostLabel(connectionState, pairedLocalHosts, coordinator.isVerificationMode, lang::t)
+    val hostLabel = automationHostLabel(connectionState, pairedLocalHosts, coordinator.isVerificationMode, lang)
     val canSwitchHost = !coordinator.isVerificationMode && pairedLocalHosts.size > 1
     val hostAccessory: @Composable () -> Unit = {
         AutomationHostAccessory(
@@ -247,7 +249,7 @@ fun AutomationsScreen(
     val activeFilter = sectionFilter?.takeIf { kind -> showsFilters && presentKinds.any { it.first == kind } }
     val visibleSections = presentKinds.filter { (kind, _) -> activeFilter == null || activeFilter == kind }
 
-    val cloudHostLabel = tr("Cloud", "云端")
+    val cloudHostLabel = UeWords.cloud(lang)
     val hasMultiOriginAutomations = remember(automations, selectedHostScope, pairedLocalHosts) {
         val distinctOrigins = automations.mapNotNull { it.originInstanceUuid?.trim()?.takeIf { id -> id.isNotEmpty() } }.toSet()
         distinctOrigins.size > 1 || (selectedHostScope == AgentsHostFilterScope.AllHosts && pairedLocalHosts.size > 1)
@@ -402,8 +404,8 @@ fun AutomationsScreen(
                         }
                             ?: unavailableHosts.takeIf { it.isNotEmpty() }?.let {
                             tr(
-                                "Couldn't refresh automations on ${it.joinToString(", ")}. Showing the last known list.",
-                                "未能刷新 ${it.joinToString("、")} 上的自动化任务，当前显示上次的结果。",
+                                "Couldn’t refresh automations on ${it.joinToString(", ")}. Showing the last known list.",
+                                "无法刷新 ${it.joinToString("、")} 上的自动化任务，当前显示上次的结果。",
                             )
                         }
                         if (!loadErr.isNullOrBlank()) {
@@ -435,7 +437,7 @@ fun AutomationsScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                     PocketIonTextActionButton(
-                                        text = tr("Retry", "重试"),
+                                        text = UeWords.retry(lang),
                                         onClick = {
                                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                                 coordinator.refreshAutomations(silent = false)
@@ -650,7 +652,7 @@ internal fun AutomationsEmptyState(
                             text = when {
                                 isComplete -> tr("No automations yet", "暂无自动化任务")
                                 hasLoaded -> tr("No automations to show", "暂无可显示的自动化任务")
-                                else -> tr("Automations haven't loaded yet", "自动化任务尚未加载")
+                                else -> tr("Automations haven’t loaded yet", "自动化任务尚未加载")
                             },
                             style = style.typography.titleMedium,
                             color = colors.inkReading,
@@ -659,7 +661,7 @@ internal fun AutomationsEmptyState(
                         if (offlineHosts.isNotEmpty()) {
                             Text(
                                 text = tr(
-                                    "Can't read automations on ${offlineHosts.joinToString(", ")} while offline",
+                                    "Can’t read automations on ${offlineHosts.joinToString(", ")} while offline",
                                     "${offlineHosts.joinToString("、")} 离线，无法读取其自动化任务",
                                 ),
                                 style = style.typography.bodyMedium,
@@ -668,7 +670,7 @@ internal fun AutomationsEmptyState(
                         }
                     }
                     if (offersRetry) {
-                        PocketIonTextActionButton(text = tr("Retry", "重试"), onClick = onRetry)
+                        PocketIonTextActionButton(text = UeWords.retry(LocalAppLanguage.current), onClick = onRetry)
                     }
                 }
                 Text(
@@ -700,7 +702,7 @@ private fun localizedCloudTriggerNotice(raw: String): String = when (raw) {
     "Account connection was not completed." ->
         tr("Account connection was not completed.", "账号关联尚未完成。")
     "Failed to refresh credentials" ->
-        tr("Failed to refresh credentials", "刷新凭证失败。")
+        UeWords.couldnt(tr("refresh credentials", "刷新凭证"), LocalAppLanguage.current)
     "OAuth authorization URL is not available for remote automations." ->
         tr(
             "OAuth authorization URL is not available for remote automations.",
@@ -911,7 +913,7 @@ internal fun DismissibleNotice(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = tr("Dismiss", "关闭"),
+                    contentDescription = UeWords.close(LocalAppLanguage.current),
                     tint = colors.inkMuted,
                     modifier = Modifier.size(style.iconSizes.badge),
                 )
@@ -933,8 +935,8 @@ internal fun DeleteAutomationConfirmDialog(
             "Are you sure you want to delete \"$title\"? Existing conversation history will remain intact.",
             "确定要删除“$title”吗？已有对话记录将保留。",
         ),
-        confirmText = tr("Delete", "删除"),
-        cancelText = tr("Cancel", "取消"),
+        confirmText = UeWords.delete(LocalAppLanguage.current),
+        cancelText = UeWords.cancel(LocalAppLanguage.current),
         icon = Icons.Rounded.DeleteOutline,
         isDestructive = true,
         animated = animated,
@@ -984,7 +986,7 @@ private fun AutomationNotFound(
 
 /** Says why an action on this automation failed, or that an accepted run has not been reported yet. */
 @Composable
-private fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boolean) {
+internal fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boolean, computerName: String?) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val hasError = !error.isNullOrBlank()
@@ -992,9 +994,13 @@ private fun AutomationActionFeedback(error: String?, isAwaitingRunReport: Boolea
     val text = if (hasError) {
         error.orEmpty()
     } else {
-        tr(
-            "The host accepted this run but hasn't reported it yet. It will appear under Runs once it starts.",
-            "主机已接受本次运行，但尚未上报记录。开始执行后会显示在下方运行记录中。",
+        ComputerWords.fill(
+            tr(
+                "{name} accepted this run but hasn’t reported it yet. It shows up under Runs once it starts.",
+                "{name} 已接受本次运行，但还没有上报。开始后会显示在运行记录中。",
+            ),
+            computerName,
+            LocalAppLanguage.current,
         )
     }
     val slotColor = if (hasError) colors.slotCoral else colors.slotAmber
@@ -1069,7 +1075,8 @@ fun AutomationDetailScreen(
     var showDetailDeleteConfirm by remember { mutableStateOf(false) }
     var showAllRuns by remember(automationId) { mutableStateOf(false) }
 
-    val runsOnHostLabel = remember(automation, connectionState) {
+    val runsOnHostName = remember(automation, connectionState) {
+        if (automation.isCloudAutomation) return@remember "Cloud"
         val originUuid = automation.originInstanceUuid?.trim().orEmpty()
         val resolved = if (originUuid.isNotEmpty()) {
             connectionState.availableRelayInstances
@@ -1078,9 +1085,9 @@ fun AutomationDetailScreen(
                     .firstOrNull { it.instanceId == originUuid }?.hostname?.takeIf { it.isNotBlank() }
         } else null
         resolved
-            ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
-            ?: "Desktop"
+            ?: connectionState.activeHost?.hostname
     }
+    val lang = LocalAppLanguage.current
 
     val nextRunDisplay = when {
         isPaused || automation.nextRunText == "Paused" -> tr("Paused", "已暂停")
@@ -1179,7 +1186,7 @@ fun AutomationDetailScreen(
                                 PocketIonMenuDivider()
                             }
                             PocketIonMenuItem(
-                                label = tr("Delete", "删除"),
+                                label = UeWords.delete(lang),
                                 icon = LineGlyphs.Trash,
                                 isDestructive = true,
                                 onClick = {
@@ -1262,6 +1269,7 @@ fun AutomationDetailScreen(
                 AutomationActionFeedback(
                     error = workspaceState.automationActionError(automation.id),
                     isAwaitingRunReport = automation.isAwaitingRunReport,
+                    computerName = runsOnHostName,
                 )
 
                 // 4. Metadata 2-Row Segmented Card (Board 131: Schedule + Agent)
@@ -1280,11 +1288,11 @@ fun AutomationDetailScreen(
                         onClick = { onEdit(automation.id) },
                     )
                     PocketIonListRow(
-                        title = "${automation.modelLabel} · $runsOnHostLabel",
+                        title = "${automation.modelLabel} · ${ComputerWords.label(runsOnHostName, lang)}",
                         subtitle = if (AutomationListPresentation.namesNoProject(automation.projectSlug)) {
-                            tr("Agent", "代理")
+                            tr("Agent", "Agent")
                         } else {
-                            tr("Agent · ${automation.projectSlug}", "代理 · ${automation.projectSlug}")
+                            tr("Agent · ${automation.projectSlug}", "Agent · ${automation.projectSlug}")
                         },
                         segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                         showChevron = true,
@@ -1419,7 +1427,11 @@ fun AutomationDetailScreen(
                             val runSummary = if (run.status == AutomationRunStatus.STARTING &&
                                 run.summary == "Waiting for host to record this run…"
                             ) {
-                                tr("Waiting for host to record this run…", "已派发主机，等待运行记录落盘…")
+                                ComputerWords.fill(
+                                    tr("Waiting for {name} to record this run…", "正在等待 {name} 记录这次运行…"),
+                                    runsOnHostName,
+                                    lang,
+                                )
                             } else {
                                 run.summary
                             }
@@ -1479,7 +1491,7 @@ fun AutomationDetailScreen(
                                 trailingContent = if (run.canRetry) {
                                     {
                                         PocketIonSecondaryButton(
-                                            text = tr("Retry", "重试"),
+                                            text = UeWords.retry(lang),
                                             size = PocketIonButtonSize.SMALL_40,
                                             onClick = {
                                                 scope.launch(start = CoroutineStart.UNDISPATCHED) {

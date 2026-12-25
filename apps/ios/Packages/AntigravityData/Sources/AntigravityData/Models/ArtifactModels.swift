@@ -684,7 +684,7 @@ public struct DiffLine: Codable, Sendable, Equatable, Identifiable {
 /// "no changed files". Mirrors KMP `DiffLoadFailure`.
 public struct DiffLoadFailure: Sendable, Equatable {
     public enum Kind: String, Sendable, Equatable {
-        /// HTTP 401/403: the host rejected this session.
+        /// HTTP 401/403: the computer refused access. `detail` is what it said about it, empty when it only sent a code.
         case auth
         /// The host does not implement `GetTurnDiff`; retrying will not help.
         case unsupported
@@ -699,18 +699,27 @@ public struct DiffLoadFailure: Sendable, Equatable {
         self.detail = detail
     }
 
-    public static func from(_ error: Error, unsupportedMessage: String) -> DiffLoadFailure {
-        let description = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if case AntigravityRPCError.unauthorized = error {
-            return DiffLoadFailure(kind: .auth, detail: description.isEmpty ? "Unauthorized (401/403)" : description)
+    public static func from(
+        _ error: Error,
+        unsupportedMessage: String,
+        computer: String? = nil,
+        language: AppLanguage = .english
+    ) -> DiffLoadFailure {
+        let isAuth: Bool = switch error {
+        case AntigravityRPCError.unauthorized: true
+        case AntigravityRPCError.httpError(let code, _): code == 401 || code == 403
+        default: false
         }
-        if case let AntigravityRPCError.httpError(code, _) = error, code == 401 || code == 403 {
-            return DiffLoadFailure(kind: .auth, detail: description.isEmpty ? "Unauthorized (401/403)" : description)
+        if isAuth {
+            return DiffLoadFailure(kind: .auth, detail: PocketIonComputerFailureWords.computersOwnWords(error) ?? "")
         }
         if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
             return DiffLoadFailure(kind: .unsupported, detail: unsupportedMessage)
         }
-        return DiffLoadFailure(kind: .other, detail: description.isEmpty ? "Failed to load turn diff" : description)
+        return DiffLoadFailure(
+            kind: .other,
+            detail: PocketIonComputerFailureWords.sentence(error, computer: computer, language: language)
+        )
     }
 }
 

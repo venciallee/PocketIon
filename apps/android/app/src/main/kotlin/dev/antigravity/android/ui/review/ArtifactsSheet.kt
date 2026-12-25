@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -377,8 +378,8 @@ fun ArtifactsSheet(
                                 contentAlignment = Alignment.TopCenter,
                             ) {
                                 PocketIonSkeletonListCard(
-                                    headerLabel = tr("Loading artifacts…", "正在加载产物…"),
                                     rowCount = 3,
+                                    modifier = Modifier.semantics { contentDescription = lang.t("Loading artifacts", "正在加载产物") },
                                 )
                             }
                         } else if (!hasAnyContent) {

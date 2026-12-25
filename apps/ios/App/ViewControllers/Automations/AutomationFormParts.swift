@@ -294,16 +294,21 @@ enum AutomationFormText {
 
     /// The one note of the form. `host` is `nil` for an automation that runs in the cloud.
     static func runNote(host: String?, lang: AppLanguage) -> String {
+        let review = AutomationRunStatus.needsReview.localizedTitle(for: lang)
         let approvals = lang.t(
-            "Anything that needs approval is denied and marked Needs review.",
-            "需要确认的操作会被拒绝，并标记为“待检查”。"
+            "Anything that needs approval is denied and marked \(review).",
+            "需要确认的操作会被拒绝，并标记为“\(review)”。"
         )
         guard let host else {
             return lang.t("Runs in the cloud, each time in a new conversation. ", "在云端运行，每次都会开启新对话。") + approvals
         }
-        return lang.t(
-            "Runs on \(host) with your files and tools, each time in a new conversation. ",
-            "在 \(host) 上使用你的文件与工具运行，每次都会开启新对话。"
+        return PocketIonComputerWords.fill(
+            lang.t(
+                "Runs on {name} with your files and tools, each time in a new conversation. ",
+                "在 {name} 上使用你的文件与工具运行，每次都会开启新对话。"
+            ),
+            host,
+            lang
         ) + approvals
     }
 

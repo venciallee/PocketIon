@@ -35,7 +35,7 @@ public object ComputerFailureWords {
     public fun computersOwnWords(error: Throwable): String? {
         val said = when (error) {
             is AntigravityRpcError.HttpError -> ProtocolCompatibilityEngine.unwrapErrorDetail(error.body, error.statusCode)
-            is AntigravityRpcError.Unauthorized -> error.detail
+            is AntigravityRpcError.Unauthorized -> ProtocolCompatibilityEngine.unwrapErrorDetail(error.detail.replaceFirst(ownNote, ""))
             is AntigravityRpcError.InteractionRejected -> error.detail
             else -> return null
         }.trim()
@@ -78,6 +78,8 @@ public object ComputerFailureWords {
         language,
     )
 
+    /** What the app writes in front of a refusal for its log: "HTTP 403 [GetTurnDiff]: ". */
+    private val ownNote = Regex("""^HTTP \d{3} \[[^\]]*\]:?""", RegexOption.IGNORE_CASE)
     private val timeoutCodes = setOf(408, 504)
     private val emptyWords = Regex("""(HTTP )?\d{3}|unknown( error)?\.?|unauthorized( \(401/403\))?\.?|forbidden\.?|error\.?""", RegexOption.IGNORE_CASE)
     private val transport = Regex("time[d-]?\\s?out|connect|resolve|unreachable|network|socket|reset|refused|closed", RegexOption.IGNORE_CASE)

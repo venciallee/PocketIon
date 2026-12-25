@@ -289,18 +289,18 @@ fun PermissionsPresetOverlayScreen(
                 if (isRemote) {
                     tr(
                         "Default for new Cloud conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                        "新云端会话的默认权限，将与「设置 › 权限」同步。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
+                        "新云端对话的默认权限，将与「设置 › 权限」同步。Auto 仅限你自己的电脑，云端对话提供「每次审批」与「Turbo」。",
                     )
                 } else {
                     tr(
                         "Default for new conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                        "新会话的默认权限，将与「设置 › 权限」同步。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
+                        "新对话的默认权限，将与「设置 › 权限」同步。Auto 仅限你自己的电脑，云端对话提供「每次审批」与「Turbo」。",
                     )
                 }
             } else {
                 tr(
                     "This conversation only. Default for new conversations: Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                    "仅作用于当前会话。新会话默认策略：设置 › 权限。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
+                    "仅作用于当前对话。新对话默认策略：设置 › 权限。Auto 仅限你自己的电脑，云端对话提供「每次审批」与「Turbo」。",
                 )
             },
             style = style.typography.bodyMedium,

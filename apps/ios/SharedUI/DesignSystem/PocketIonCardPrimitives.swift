@@ -970,10 +970,12 @@ public struct PocketIonStateCard: View {
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .multilineTextAlignment(.center)
 
-                Text(message)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
+                if !message.isEmpty {
+                    Text(message)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .multilineTextAlignment(.center)
+                }
 
                 if let actionTitle, let onAction {
                     PocketIonCapsuleButton(

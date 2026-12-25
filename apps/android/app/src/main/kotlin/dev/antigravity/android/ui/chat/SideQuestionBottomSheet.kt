@@ -46,9 +46,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.review.rememberConversationComputerName
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.launch
 
 /**
@@ -76,6 +80,8 @@ fun SideQuestionBottomSheet(
         coordinator.orchestrationStore.openSideQuestion(activeCascadeId)
     }
 
+    val lang = LocalAppLanguage.current
+    val computerName = rememberConversationComputerName(coordinator, activeCascadeId)
     var draft by remember { mutableStateOf("") }
     val thread = orchState.sideQuestionThread
     val isLiveDesktopUnsupported = !coordinator.isVerificationMode
@@ -141,7 +147,7 @@ fun SideQuestionBottomSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
+                        contentDescription = UeWords.close(lang),
                         tint = colors.inkReading,
                         modifier = Modifier.size(22.dp),
                     )
@@ -160,9 +166,10 @@ fun SideQuestionBottomSheet(
                 if (thread.messages.isEmpty()) {
                     Text(
                         text = if (isLiveDesktopUnsupported) {
-                            tr(
-                                "Side questions are not available on this host yet.",
-                                "当前主机暂不支持旁路提问。",
+                            ComputerWords.fill(
+                                tr("Side questions aren’t available on {name} yet.", "{name} 暂不支持旁路提问。"),
+                                computerName,
+                                lang,
                             )
                         } else {
                             tr(
@@ -177,8 +184,8 @@ fun SideQuestionBottomSheet(
                     if (isLiveDesktopUnsupported) {
                         Text(
                             text = tr(
-                                "Read-only preview · not yet supported on this host",
-                                "只读预览 · 当前主机暂不支持",
+                                "Read-only preview · not available on this computer yet",
+                                "只读预览 · 这台电脑暂不支持",
                             ),
                             style = style.typography.bodySmall,
                             color = colors.inkMuted,
@@ -245,7 +252,7 @@ fun SideQuestionBottomSheet(
                                                 modifier = Modifier.size(15.dp),
                                             )
                                             Text(
-                                                text = tr("Add to chat", "加入对话"),
+                                                text = tr("Add to conversation", "添加到对话"),
                                                 style = style.typography.labelLarge.copy(
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
@@ -296,7 +303,7 @@ fun SideQuestionBottomSheet(
                             if (draft.isEmpty()) {
                                 Text(
                                     text = if (isLiveDesktopUnsupported) {
-                                        tr("Unavailable on current host", "当前主机暂不支持")
+                                        tr("Unavailable on this computer", "这台电脑暂不支持")
                                     } else {
                                         tr("Ask without stopping the agent", "不中断当前任务直接提问")
                                     },

@@ -390,7 +390,7 @@ public struct AboutPocketIonView: View {
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             case .failed where didPerformManualCheck:
-                Text(lang.t("Failed · Retry", "检查失败 · 重试"))
+                Text(lang.t("Failed", "检查失败") + " · " + PocketIonWords.retry(lang))
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             default:
@@ -446,8 +446,8 @@ public struct AboutPocketIonView: View {
                 ))
             case .failed:
                 showToast(lang.t(
-                    "Unable to check for updates. Check your connection.",
-                    "检查更新失败，请检查网络连接后重试"
+                    "Couldn’t check for updates. Check your connection.",
+                    "无法检查更新，请检查网络连接。"
                 ))
             }
         }

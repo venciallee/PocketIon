@@ -1254,7 +1254,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         mockEngine.setState(error: AntigravityRPCError.httpError(statusCode: 500, body: "Backend error"))
         await store.refreshAutomations(silent: false)
         XCTAssertNotNil(store.automationsErrorText)
-        XCTAssertTrue(store.automationsErrorText?.contains("500") == true)
+        XCTAssertEqual(store.automationsErrorText, "Backend error", "What the computer said, without the code")
 
         // 4. Pull-to-refresh while already connected & online must NOT trigger reconnectNow/pool reset,
         //    and cancelling the outer SwiftUI `.refreshable` task must let the fetch complete cleanly.

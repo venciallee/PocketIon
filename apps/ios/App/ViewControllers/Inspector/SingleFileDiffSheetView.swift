@@ -350,7 +350,7 @@ public struct SingleFileDiffSheetView: View {
 
                 if !isEmbeddedInNavigationStack {
                     PocketIonSheetNestedPillButton(
-                        lang.t("Done", "完成"),
+                        PocketIonWords.done(lang),
                         height: 36,
                         accessibilityIdentifier: "btn-single-file-done"
                     ) {
@@ -539,13 +539,16 @@ public struct SingleFileDiffSheetView: View {
                 .background(AntigravityTheme.surfaceCode)
                 .clipped()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(lang.t("Loading file changes…", "正在加载文件变更…"))
+                .accessibilityLabel(lang.t("Loading file changes", "正在加载文件变更"))
                 .accessibilityIdentifier("single-file-loading-skeleton")
         } else if let loadFailure {
             DiffLoadFailureView(
                 failure: loadFailure,
+                computerName: store.conversationComputerName,
                 lang: lang,
-                title: loadFailure.kind == .other ? lang.t("Couldn't load this file's changes", "无法获取这个文件的变更") : nil
+                title: loadFailure.kind == .other
+                    ? PocketIonWords.couldnt(lang.t("load this file’s changes", "加载这个文件的变更"), lang)
+                    : nil
             ) {
                 Task { await loadIfNeeded(forceTurnDiffReload: true) }
             }
@@ -606,24 +609,20 @@ public struct SingleFileDiffSheetView: View {
                             .multilineTextAlignment(.center)
                     }
 
-                    Text(
+                    Text(PocketIonComputerWords.fill(
                         isBinaryMediaFile
-                            ? lang.t(
-                                "Preview unavailable for this file from this host.",
-                                "当前主机暂未返回此文件的预览内容。"
-                            )
-                            : lang.t(
-                                "Line-by-line patch content was not included by this host for this step.",
-                                "当前主机未返回此步骤的逐行变更内容。"
-                            )
-                    )
+                            ? lang.t("{name} didn’t send a preview of this file.", "{name} 没有返回此文件的预览。")
+                            : lang.t("{name} didn’t send the line changes for this step.", "{name} 没有返回此步骤的逐行变更。"),
+                        store.conversationComputerName,
+                        lang
+                    ))
                     .pocketIonFont(.footnote, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .multilineTextAlignment(.center)
 
                     if isBinaryMediaFile && hasValidFilePath && !store.isVerificationMode {
                         PocketIonCapsuleButton(
-                            lang.t("Retry", "重试"),
+                            PocketIonWords.retry(lang),
                             systemImage: "arrow.clockwise",
                             role: .prominent,
                             size: .regular

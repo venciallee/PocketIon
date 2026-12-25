@@ -5,7 +5,7 @@ import Foundation
 public extension PrimaryTab {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .agents: return language.t("Agents", "代理")
+        case .agents: return language.t("Agents", "Agent")
         case .automations: return language.t("Automations", "自动化")
         case .settings: return language.t("Settings", "设置")
         }
@@ -46,8 +46,8 @@ public extension ConversationSortField {
 public extension ProjectRuntimeTarget {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .macBookPro: return language.t("Desktop", "桌面设备")
-        case .cloud: return language.t("Cloud", "云端")
+        case .macBookPro: return PocketIonWords.thisComputer(language)
+        case .cloud: return PocketIonWords.cloud(language)
         }
     }
 
@@ -55,8 +55,8 @@ public extension ProjectRuntimeTarget {
         switch self {
         case .macBookPro:
             return language.t(
-                "Runs locally on your paired desktop device with direct filesystem access.",
-                "在已配对的桌面设备上本地运行，可直接访问本地文件系统。"
+                "Runs on your paired computer with direct access to its files.",
+                "在已配对的电脑上运行，可直接访问其中的文件。"
             )
         case .cloud:
             return language.t(
@@ -133,8 +133,8 @@ public extension AgentPermissionPreset {
             return language.t("Run all commands without restrictions.", "无限制自动执行所有命令。")
         case .inheritGlobal:
             return language.t(
-                "Follow your global workstation or remote agent preset.",
-                "沿用全局工作站或云端代理权限策略。"
+                "Follows the permissions set on your computer or in Cloud.",
+                "沿用电脑或云端的全局权限设置。"
             )
         }
     }
@@ -158,8 +158,8 @@ public extension AgentPermissionPreset {
             )
         case .inheritGlobal:
             return language.t(
-                "Follow your global workstation or remote agent preset.",
-                "沿用全局工作站或云端代理权限策略。"
+                "Follows the permissions set on your computer or in Cloud.",
+                "沿用电脑或云端的全局权限设置。"
             )
         }
     }
@@ -187,7 +187,7 @@ public extension InterfaceLayoutMode {
 public extension AutomationSectionKind {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .scheduled: return language.t("SCHEDULED", "定时任务")
+        case .scheduled: return language.t("SCHEDULED", "定时")
         case .alwaysOn: return language.t("ALWAYS ON", "常驻运行")
         case .paused: return language.t("PAUSED", "已暂停")
         }
@@ -227,7 +227,7 @@ public extension DiffCompareMode {
         case .turn: return language.t("Per Turn", "按轮次")
         case .uncommitted: return language.t("Uncommitted", "未提交")
         case .branch: return language.t("Branch", "分支对比")
-        case .agentEdits: return language.t("Agent Edits", "代理修改")
+        case .agentEdits: return language.t("Agent Edits", "Agent 修改")
         }
     }
 }
@@ -259,11 +259,11 @@ public enum AppLocalizationFormatter: Sendable {
         case "connecting...", "connecting…":
             return "连接中…"
         case "reconnecting...", "reconnecting…":
-            return "重连中…"
+            return "正在重连…"
         case "offline":
             return "离线"
         case "cloud online · local hosts offline":
-            return "云端在线 · 本地主机离线"
+            return "云端在线 · 本地电脑离线"
         default:
             if trimmed.hasPrefix("Offline · ") {
                 return "离线 · " + trimmed.dropFirst("Offline · ".count)

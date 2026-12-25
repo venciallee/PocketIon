@@ -33,14 +33,17 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationProjectChange
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CascadeModelConfig
+import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.ComputerFailureWords
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
@@ -116,7 +119,7 @@ fun AutomationNewScreen(
         val draft = AutomationDraft(name, prompt.trim(), projectSlug, schedule, pickedModel ?: models.default)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val error = saveScope.async(start = CoroutineStart.UNDISPATCHED) {
-                createAutomation(coordinator, draft, projects, runsIn, lang::t)
+                createAutomation(coordinator, draft, projects, runsIn, lang)
             }.await()
             isSubmitting = false
             submitError = error
@@ -163,7 +166,7 @@ fun AutomationNewScreen(
                 name = name,
                 onNameChange = { name = it },
                 nameTestTag = "input-new-automation-name",
-                note = automationRunNote(runsIn.hostName(tr("your computer", "你的电脑"))),
+                note = automationRunNote(isCloud, runsIn.computerName()),
             )
         }
     }
@@ -222,7 +225,7 @@ fun AutomationEditScreen(
         val draft = AutomationDraft(name, prompt.trim(), projectSlug, schedule, pickedModel ?: models.default)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val error = saveScope.async(start = CoroutineStart.UNDISPATCHED) {
-                updateAutomation(coordinator, target, originalSchedule, draft, projects, lang::t)
+                updateAutomation(coordinator, target, originalSchedule, draft, projects, runsIn.computerName(), lang)
             }.await()
             isSubmitting = false
             submitError = error
@@ -277,7 +280,7 @@ fun AutomationEditScreen(
                 note = if (isStartedByEvents) {
                     automationStartedByEventsNote()
                 } else {
-                    automationRunNote(runsIn.hostName(tr("your computer", "你的电脑")))
+                    automationRunNote(runsIn == AgentsHostFilterScope.AntigravityCloud, runsIn.computerName())
                 },
             )
             PocketIonDestructiveButton(
@@ -493,11 +496,11 @@ private fun automationScope(automation: AutomationItem?, state: ConnectionState)
     return AgentsHostFilterScope.LocalHost(id = origin, name = name.orEmpty())
 }
 
-/** The name of that computer, `null` for the cloud. */
-private fun AgentsHostFilterScope?.hostName(fallback: String): String? = when (this) {
-    AgentsHostFilterScope.AntigravityCloud -> null
-    is AgentsHostFilterScope.LocalHost -> name.ifBlank { fallback }
-    AgentsHostFilterScope.AllHosts, null -> fallback
+/** The name of that computer, `null` when it isn't known. */
+private fun AgentsHostFilterScope?.computerName(): String? = when (this) {
+    AgentsHostFilterScope.AntigravityCloud -> "Cloud"
+    is AgentsHostFilterScope.LocalHost -> name
+    AgentsHostFilterScope.AllHosts, null -> null
 }
 
 private val AutomationItemSaver = Saver<AutomationItem?, String>(
@@ -516,7 +519,7 @@ private suspend fun createAutomation(
     draft: AutomationDraft,
     projects: List<ProjectWorkspace>,
     runsIn: AgentsHostFilterScope?,
-    t: (String, String) -> String,
+    lang: AppLanguage,
 ): AutomationSaveError? {
     val title = effectiveAutomationName(draft.name, draft.prompt)
     val cron = draft.schedule.toCron().orEmpty()
@@ -540,36 +543,42 @@ private suspend fun createAutomation(
                 coordinator.connectionState.value.selectedLocalHost()?.id
             },
         )
-        if (created == null) notConnectedError(t) else null
+        if (created == null) notConnectedError(runsIn.computerName(), lang) else null
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        automationSaveError(coordinator, e, t)
+        automationSaveError(coordinator, e, runsIn.computerName(), lang)
     }
 }
 
-private fun notConnectedError(t: (String, String) -> String) =
-    AutomationSaveError(t("Not connected to your computer. Reconnect and try again.", "未连接到你的电脑。请重新连接后再试。"))
+private fun notConnectedError(computerName: String?, lang: AppLanguage) = AutomationSaveError(
+    ComputerWords.fill(
+        lang.t("Not connected to {name}. Reconnect, then retry.", "未连接到 {name}。请重新连接后重试。"),
+        computerName,
+        lang,
+    ),
+)
 
 private suspend fun automationSaveError(
     coordinator: AntigravityCoreCoordinator,
     error: Throwable,
-    t: (String, String) -> String,
+    computerName: String?,
+    lang: AppLanguage,
 ): AutomationSaveError {
     val isRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
     if (isRelay && error is AntigravityRpcError.Unauthorized) {
         return AutomationSaveError(
-            message = t("Your Google sign-in has expired. Sign in again to save.", "Google 登录已过期。请重新登录后再保存。"),
+            message = lang.t("Your Google sign-in has expired. Sign in again to save.", "Google 登录已过期。请重新登录后再保存。"),
             needsSignIn = true,
         )
     }
     val unsupported = if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
         coordinator.connectionStore.activeClient()?.capabilityProfile()
-            ?.userFacingUnsupportedMessage(HostCapability.SIDECAR_AUTOMATIONS)
+            ?.userFacingUnsupportedMessage(HostCapability.SIDECAR_AUTOMATIONS, lang)
     } else {
         null
     }
-    return AutomationSaveError(unsupported ?: ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
+    return AutomationSaveError(unsupported ?: ComputerFailureWords.sentence(error, computerName, lang, isCloudRelay = isRelay))
 }
 
 /**
@@ -582,12 +591,13 @@ private suspend fun updateAutomation(
     originalSchedule: AutomationSchedule,
     draft: AutomationDraft,
     projects: List<ProjectWorkspace>,
-    t: (String, String) -> String,
+    computerName: String?,
+    lang: AppLanguage,
 ): AutomationSaveError? {
     val keepsCron = original.cronExpression.isNotBlank() && draft.schedule == originalSchedule
     val cron = if (keepsCron) original.cronExpression else draft.schedule.toCron() ?: original.cronExpression
     if (!coordinator.isVerificationMode) {
-        val client = coordinator.connectionStore.activeClient() ?: return notConnectedError(t)
+        val client = coordinator.connectionStore.activeClient() ?: return notConnectedError(computerName, lang)
         try {
             client.updateAutomation(
                 automationId = original.id,
@@ -603,7 +613,7 @@ private suspend fun updateAutomation(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            return automationSaveError(coordinator, e, t)
+            return automationSaveError(coordinator, e, computerName, lang)
         }
     }
     writeAutomation(coordinator, original, draft, cron)

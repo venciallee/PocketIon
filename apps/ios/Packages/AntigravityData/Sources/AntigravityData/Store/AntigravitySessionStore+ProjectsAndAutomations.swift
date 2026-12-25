@@ -132,7 +132,7 @@ extension AntigravitySessionStore {
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .conversationAnnotations,
-                    fallbackActionLabel: "Creating project workspace"
+                    couldnt: self.appearancePreferences.language.t("create the project", "创建项目")
                 )
             }
         }
@@ -1717,38 +1717,11 @@ extension AntigravitySessionStore {
 
     // MARK: - Automations Actions (`UE06` — Native Antigravity 2.0 Sidecars)
 
-    internal static func formatAutomationError(
-        _ error: Error,
-        isCloudRelay: Bool = true,
-        language: AppLanguage
-    ) -> String {
-        if let rpcErr = error as? AntigravityRPCError {
-            switch rpcErr {
-            case .unauthorized:
-                if isCloudRelay {
-                    return language.t(
-                        "Your Google sign-in has expired. Sign in again below.",
-                        "Google 登录会话已过期，请点击下方重新登录。"
-                    )
-                }
-                return language.t(
-                    "The host refused this device. Check the pairing token or pair again.",
-                    "宿主机鉴权失败，请检查配对 Token 或重新配对。"
-                )
-            case .httpError:
-                return String(ProtocolCompatibilityEngine.formatUserFacingRpcError(rpcErr).prefix(160))
-            case .invalidEndpoint:
-                return language.t("The host can't be reached right now.", "暂时无法连接主机。")
-            case .decodingError:
-                return language.t("The host sent a reply this app can't read.", "主机返回了无法识别的内容。")
-            case .interactionRejected:
-                return language.t("The host refused this action.", "主机拒绝了该操作。")
-            case .interactionRejectedDetail(let msg):
-                let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? language.t("The host refused this action.", "主机拒绝了该操作。") : trimmed
-            }
-        }
-        return error.localizedDescription
+    private func automationFailureMessage(_ error: Error) -> String {
+        // One read asks several computers, so it isn't certain which one failed: no name.
+        let message = failureSentence(error, capability: .sidecarAutomations)
+        guard case AntigravityRPCError.httpError = error else { return message }
+        return String(message.prefix(160))
     }
 
     internal static func isAutomationCancellationError(_ error: Error) -> Bool {
@@ -1777,12 +1750,7 @@ extension AntigravitySessionStore {
         if Self.isAutomationCancellationError(error) {
             return
         }
-        let isRelay = (activeHost.channel == .cloudRelay)
-        let message = Self.formatAutomationError(
-            error,
-            isCloudRelay: isRelay,
-            language: appearancePreferences.language
-        )
+        let message = automationFailureMessage(error)
         if recordExpiredSignIn(error) {
             isAutomationsAuthExpired = true
             automationsErrorText = message
@@ -2223,7 +2191,7 @@ extension AntigravitySessionStore {
                             await handleLiveCapabilityWriteError(
                                 error,
                                 capability: .sidecarAutomations,
-                                fallbackActionLabel: "Refresh trigger credentials"
+                                couldnt: appearancePreferences.language.t("refresh credentials", "刷新凭证")
                             )
                         }
                     }
@@ -2268,7 +2236,7 @@ extension AntigravitySessionStore {
             await handleLiveCapabilityWriteError(
                 error,
                 capability: .sidecarAutomations,
-                fallbackActionLabel: "Refresh trigger credentials"
+                couldnt: appearancePreferences.language.t("refresh credentials", "刷新凭证")
             )
             cloudTriggerAuthNotice = "Failed to refresh credentials"
             cloudTriggerAuthNoticeIsError = true

@@ -73,7 +73,7 @@ public struct RemoteFolderPickerSheetView: View {
     }
 
     private var resolvedHostName: String {
-        targetHostName.isEmpty ? lang.t("Desktop", "桌面设备") : targetHostName
+        PocketIonComputerWords.label(targetHostName, lang)
     }
 
     public var body: some View {
@@ -106,7 +106,7 @@ public struct RemoteFolderPickerSheetView: View {
             )
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled(true)
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
+            Button(PocketIonWords.cancel(lang), role: .cancel) {
                 newFolderNameInput = ""
                 createFolderError = nil
             }
@@ -131,7 +131,7 @@ public struct RemoteFolderPickerSheetView: View {
                 set: { if !$0 { pendingMissingPathToCreate = nil } }
             )
         ) {
-            Button(lang.t("Cancel", "取消"), role: .cancel) {
+            Button(PocketIonWords.cancel(lang), role: .cancel) {
                 pendingMissingPathToCreate = nil
             }
             Button(lang.t("Create & Select", "创建并选择")) {
@@ -185,7 +185,7 @@ public struct RemoteFolderPickerSheetView: View {
                     diameter: 40,
                     iconSize: 15,
                     iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
+                    accessibilityLabel: PocketIonWords.close(lang),
                     accessibilityIdentifier: "btn-cancel-folder-picker"
                 ) {
                     onDismiss()
@@ -383,7 +383,7 @@ public struct RemoteFolderPickerSheetView: View {
                         message: errorMessage,
                         actionTitle: isReadDirUnsupported
                             ? lang.t("Enter path manually", "手动输入路径")
-                            : lang.t("Retry", "重试"),
+                            : PocketIonWords.retry(lang),
                         actionRole: .secondary
                     ) {
                         if isReadDirUnsupported {
@@ -579,11 +579,11 @@ public struct RemoteFolderPickerSheetView: View {
                 isReadDirUnsupported = true
                 isEditingPathManually = true
                 errorMessage = lang.t(
-                    "Folder browsing is not supported on this host version. Enter a folder path manually above.",
-                    "当前桌面主机版本暂不支持目录浏览，请在上方手动输入目录路径。"
+                    "This version of Antigravity can’t browse folders. Enter a path above.",
+                    "这个版本的 Antigravity 暂不支持浏览目录，请在上方输入路径。"
                 )
             } else {
-                errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                errorMessage = failureSentence(error)
             }
         }
     }
@@ -648,7 +648,7 @@ public struct RemoteFolderPickerSheetView: View {
                 pendingMissingPathToCreate = normalized
             }
         } catch {
-            createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            createFolderError = failureSentence(error)
         }
     }
 
@@ -671,7 +671,7 @@ public struct RemoteFolderPickerSheetView: View {
             AntigravityHaptics.selection()
             await loadDirectory(path: created)
         } catch {
-            createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            createFolderError = failureSentence(error)
         }
     }
 
@@ -686,8 +686,17 @@ public struct RemoteFolderPickerSheetView: View {
             AntigravityHaptics.selection()
             onSelectFolder(created)
         } catch {
-            createFolderError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            createFolderError = failureSentence(error)
         }
+    }
+
+    private func failureSentence(_ error: Error) -> String {
+        PocketIonComputerFailureWords.sentence(
+            error,
+            computer: targetHostName,
+            language: lang,
+            isCloudRelay: store.activeHost.channel == .cloudRelay
+        )
     }
 
     private func isUnsupportedCapabilityError(_ error: Error) -> Bool {

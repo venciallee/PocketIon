@@ -195,15 +195,15 @@ final class AutomationSetupIssueTests: XCTestCase {
         let notOn = AutomationSetupIssue(automationId: "a", title: "Drink Water", isNotEnabled: true, detail: "HTTP 500: busy")
         XCTAssertEqual(
             notOn.message(in: .english),
-            "“Drink Water” was created, but your computer couldn't turn it on, so it won't run yet. Tap Resume to try again.\nHTTP 500: busy"
+            "“Drink Water” was created, but your computer couldn’t turn it on, so it won’t run yet. Tap Resume to retry.\nHTTP 500: busy"
         )
         XCTAssertEqual(
             notOn.message(in: .zhHans),
-            "“Drink Water”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”再试一次。\nHTTP 500: busy"
+            "“Drink Water”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”重试。\nHTTP 500: busy"
         )
         XCTAssertEqual(
             AutomationSetupIssue(automationId: "a", title: "Drink Water", missingProject: "ledger-svc").message(in: .english),
-            "“Drink Water” was created, but your computer couldn't link it to ledger-svc. Edit it to pick the project again."
+            "“Drink Water” was created, but your computer couldn’t link it to ledger-svc. Edit it to pick the project again."
         )
         let neither = AutomationSetupIssue(automationId: "a", title: "T", missingProject: "All projects", isNotEnabled: true)
         XCTAssertTrue(neither.message(in: .english).contains("link it to all projects or turn it on"))

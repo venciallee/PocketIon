@@ -27,17 +27,17 @@ internal fun automationSetupMessage(issue: AutomationSetupIssue, t: (String, Str
     val project = issue.missingProject?.let { if (AutomationProjectSlug.isAll(it)) t("all projects", "所有项目") else it }
     val message = when {
         project != null && issue.isNotEnabled -> t(
-            "“$title” was created, but your computer couldn't link it to $project or turn it on. " +
+            "“$title” was created, but your computer couldn’t link it to $project or turn it on. " +
                 "Edit it to pick the project again, then tap Resume.",
             "“$title”已创建，但你的电脑没能把它关联到“$project”，也没能启用它。请编辑它、重新选择项目，再点“恢复”。",
         )
         project != null -> t(
-            "“$title” was created, but your computer couldn't link it to $project. Edit it to pick the project again.",
+            "“$title” was created, but your computer couldn’t link it to $project. Edit it to pick the project again.",
             "“$title”已创建，但你的电脑没能把它关联到“$project”。请编辑它，重新选择项目。",
         )
         else -> t(
-            "“$title” was created, but your computer couldn't turn it on, so it won't run yet. Tap Resume to try again.",
-            "“$title”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”再试一次。",
+            "“$title” was created, but your computer couldn’t turn it on, so it won’t run yet. Tap Resume to retry.",
+            "“$title”已创建，但你的电脑没能启用它，所以它还不会运行。点“恢复”重试。",
         )
     }
     return listOf(message, issue.detail).filter { it.isNotBlank() }.joinToString("\n")

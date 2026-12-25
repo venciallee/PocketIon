@@ -1949,30 +1949,27 @@ private struct ZoomableImagePageView: View {
                 .ignoresSafeArea()
 
                 if isShowingThumbnailOnly && loadPhase == .loading {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
-                        Text(lang.t("Loading full image…", "正在加载原图…"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.92))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
-                    )
-                    .environment(\.colorScheme, .dark)
-                    .padding(.bottom, 54)
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        )
+                        .environment(\.colorScheme, .dark)
+                        .padding(.bottom, 54)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(lang.t("Loading full image", "正在加载原图"))
                     .accessibilityIdentifier("image-preview-loading")
                 } else if isShowingThumbnailOnly && loadPhase == .failed && hasFetchableSource {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.orange)
-                        Text(refusalText ?? lang.t("Full image unavailable", "原图加载失败"))
+                        Text(refusalText ?? lang.t("Full image unavailable", "原图无法显示"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.9))
                         Button {
@@ -1982,7 +1979,7 @@ private struct ZoomableImagePageView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11, weight: .semibold))
-                                Text(lang.t("Retry", "重试"))
+                                Text(PocketIonWords.retry(lang))
                                     .font(.system(size: 12, weight: .semibold))
                             }
                             .foregroundStyle(Color.white)
@@ -2007,19 +2004,15 @@ private struct ZoomableImagePageView: View {
                 }
             }
         } else if loadPhase == .loading {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.regular)
-                    .tint(.white)
-                Text(lang.t("Loading image…", "正在加载图片…"))
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.78))
-            }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .environment(\.colorScheme, .dark)
-            .accessibilityElement(children: .combine)
+            ProgressView()
+                .controlSize(.regular)
+                .tint(.white)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .environment(\.colorScheme, .dark)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(lang.t("Loading image", "正在加载图片"))
             .accessibilityIdentifier("image-preview-loading")
         } else {
             unavailableState
@@ -2038,7 +2031,7 @@ private struct ZoomableImagePageView: View {
             Image(systemName: "photo.badge.exclamationmark")
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(Color.white.opacity(0.72))
-            Text(lang.t("Failed to load image", "图片加载失败"))
+            Text(PocketIonWords.couldnt(lang.t("load the image", "加载图片"), lang))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.92))
             if !item.title.isEmpty {
@@ -2051,7 +2044,7 @@ private struct ZoomableImagePageView: View {
             }
             Text(
                 refusalText ?? (hasFetchableSource
-                    ? lang.t("Check host or network connection and try again.", "请检查主机或网络连接后重试。")
+                    ? lang.t("Check your computer or the network, then retry.", "请检查电脑或网络连接，然后重试。")
                     : lang.t("Image data is unavailable.", "图片数据不可用。"))
             )
             .font(.system(size: 12.5))
@@ -2067,7 +2060,7 @@ private struct ZoomableImagePageView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 13, weight: .semibold))
-                        Text(lang.t("Retry", "重试"))
+                        Text(PocketIonWords.retry(lang))
                             .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundStyle(Color.white)
