@@ -185,7 +185,6 @@
   "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 1,
   "apps/ios/App/Views/Cascade/DesktopVersionCompatibilityViews.swift": 5,
   "apps/ios/App/Views/Cascade/InChatAutomationCardView.swift": 8,
-  "apps/ios/SharedUI/Brand/AntigravityBrandMark.swift": 7,
   "apps/ios/SharedUI/DesignSystem/AntigravityLiquidGlassChrome.swift": 1,
   "apps/ios/SharedUI/DesignSystem/AntigravityScrollToBottomButton.swift": 1
  },

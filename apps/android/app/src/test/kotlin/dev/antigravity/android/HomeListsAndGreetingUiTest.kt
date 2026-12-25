@@ -67,6 +67,17 @@ class HomeListsAndGreetingUiTest {
     private fun assertNear(expected: Dp, actual: Dp, tolerance: Dp = 1.dp) =
         assertTrue("expected $expected, was $actual", (expected - actual).value.let { it in -tolerance.value..tolerance.value })
 
+    /** The mark on its tile stands at the left edge, as large as [side]. */
+    private fun assertTile(side: Dp) {
+        // As drawn: the greeting scales the tile, which its measured size doesn't show.
+        val bounds = composeRule.onNodeWithTag("brand-tile").fetchSemanticsNode().boundsInRoot
+        with(composeRule.density) {
+            assertNear(16.dp, bounds.left.toDp())
+            assertNear(side, bounds.width.toDp())
+            assertNear(side, bounds.height.toDp())
+        }
+    }
+
     /** With the clock stopped nothing tells the composition about a new state by itself. */
     private fun change(set: () -> Unit) {
         set()
@@ -195,6 +206,7 @@ class HomeListsAndGreetingUiTest {
         // The first picture is already small: 16 + 40 + 14.
         assertNear(70.dp, left("home-greeting"))
         assertNear(8.dp, top("home-greeting"))
+        assertTile(40.dp)
         val small = top("lists")
         assertTrue("$small", small < 80.dp)
         composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.counts)
@@ -220,6 +232,7 @@ class HomeListsAndGreetingUiTest {
         assertNear(16.dp, left("home-greeting"))
         assertNear((640 - 24 - 200).dp, top("lists"))
         composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.headline)
+        assertTile(52.dp)
         assertTrue("one composition per change, none per frame", listCompositions <= composedAtStart + 2)
     }
 

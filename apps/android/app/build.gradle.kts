@@ -145,6 +145,8 @@ android {
                 System.getProperty("pocketion.perf.strict")?.let { perfStrict ->
                     it.systemProperty("pocketion.perf.strict", perfStrict)
                 }
+                // The mark's colours are checked against it.
+                it.inputs.file(rootProject.file("assets/brand/icon-spec.json"))
                 it.jvmArgs("-Xmx2048m")
                 it.testLogging {
                     events("failed")
