@@ -33,6 +33,8 @@ public struct SingleFileDiffSheetView: View {
     /// `false` until the first load pass ends, so the first frame shows a skeleton, not an empty state.
     @State private var hasFinishedInitialLoad: Bool = false
     @State private var loadFailure: DiffLoadFailure? = nil
+    /// Retry runs: its card stays, with a ring in the button.
+    @State private var isRetrying: Bool = false
     @State private var didCopy: Bool = false
 
     public init(
@@ -282,7 +284,8 @@ public struct SingleFileDiffSheetView: View {
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
-        .task(id: "\(filePath)#\(stepIndex ?? -1)") {
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: "\(filePath)#\(stepIndex ?? -1)#\(store.canAskConversationComputer)") {
             await loadIfNeeded(forceTurnDiffReload: false)
         }
         .accessibilityIdentifier("sheet-single-file-diff")
@@ -450,7 +453,7 @@ public struct SingleFileDiffSheetView: View {
     private func loadIfNeeded(forceTurnDiffReload: Bool) async {
         defer { hasFinishedInitialLoad = true }
         guard !store.isVerificationMode else { return }
-        loadFailure = nil
+        if isRetrying { await store.reachConversationComputer() }
         if let idx = stepIndex,
            (!hasValidFilePath || (resolvedDiffLines.isEmpty && resolvedTextContent == nil)) {
             isLoadingRemote = true
@@ -481,6 +484,16 @@ public struct SingleFileDiffSheetView: View {
         }
         if resolvedDiffLines.isEmpty && resolvedTextContent == nil && resolvedRichResource == nil {
             loadFailure = store.turnDiffLoadFailure
+        } else {
+            loadFailure = nil
+        }
+    }
+
+    private func retryLoad() {
+        isRetrying = true
+        Task {
+            await loadIfNeeded(forceTurnDiffReload: true)
+            isRetrying = false
         }
     }
 
@@ -532,25 +545,58 @@ public struct SingleFileDiffSheetView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .accessibilityIdentifier("single-file-rich-preview")
-        } else if isLoadingRemote || store.isLoadingTurnDiffs || isAwaitingFirstLoad {
-            DiffSkeletonRows(rowCount: 16, seed: 3)
-                .padding(.top, PocketIonSpacing.s8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(AntigravityTheme.surfaceCode)
-                .clipped()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(lang.t("Loading file changes…", "正在加载文件变更…"))
-                .accessibilityIdentifier("single-file-loading-skeleton")
-        } else if let loadFailure {
+        } else {
+            PocketIonLoadingContent(
+                isLoading: isWaitingForFile,
+                atOnce: true,
+                says: PocketIonWords.connectingTo(computer, lang),
+                wayOut: (PocketIonWords.retry(lang), retryLoad)
+            ) {
+                DiffSkeletonRows()
+                    .padding(.vertical, PocketIonSpacing.s8)
+                    .background(AntigravityTheme.surfaceCode)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(PocketIonWords.loading(lang.t("the file’s changes", "文件变更"), lang))
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .accessibilityIdentifier("single-file-loading-skeleton")
+            } content: {
+                nothingToShow
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    private var computer: String { store.conversationComputerName(lang) }
+
+    private var isWaitingForFile: Bool {
+        !isRetrying && (isLoadingRemote || store.isLoadingTurnDiffs || isAwaitingFirstLoad || store.isConnectingNow)
+    }
+
+    /// Why there are no lines: the computer can't be reached, it failed, or there are none for this file.
+    @ViewBuilder
+    private var nothingToShow: some View {
+        if let loadFailure {
             DiffLoadFailureView(
                 failure: loadFailure,
+                computer: computer,
                 lang: lang,
-                title: loadFailure.kind == .other ? lang.t("Couldn't load this file's changes", "无法获取这个文件的变更") : nil
-            ) {
-                Task { await loadIfNeeded(forceTurnDiffReload: true) }
-            }
+                title: PocketIonWords.couldnt(lang.t("load this file’s changes", "加载这个文件的变更"), lang),
+                place: .sheet,
+                isWorking: isRetrying,
+                onRetry: retryLoad
+            )
+        } else if store.isConversationComputerOffline {
+            PocketIonStateCard(
+                title: PocketIonWords.isOffline(computer, lang),
+                actionTitle: PocketIonWords.retry(lang),
+                place: .sheet,
+                isWorking: isRetrying,
+                actionIdentifier: "btn-diff-retry",
+                onAction: retryLoad
+            )
+            .accessibilityIdentifier("diff-load-failed")
         } else {
-            emptyDetailView
+            noLinesCard
         }
     }
 
@@ -589,81 +635,43 @@ public struct SingleFileDiffSheetView: View {
         .frame(minHeight: 22)
     }
 
-    private var emptyDetailView: some View {
-        VStack(spacing: PocketIonSpacing.s12) {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                VStack(spacing: PocketIonSpacing.s10) {
-                    PocketIonFileIconCapsule(path: displayPath.isEmpty ? filePath : displayPath)
-
-                    Text(fileName)
-                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-
-                    if let ca = matchedCodeAction, ca.hasMeaningfulDescription {
-                        Text(ca.description)
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-
-                    Text(
-                        isBinaryMediaFile
-                            ? lang.t(
-                                "Preview unavailable for this file from this host.",
-                                "当前主机暂未返回此文件的预览内容。"
-                            )
-                            : lang.t(
-                                "Line-by-line patch content was not included by this host for this step.",
-                                "当前主机未返回此步骤的逐行变更内容。"
-                            )
-                    )
-                    .pocketIonFont(.footnote, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .multilineTextAlignment(.center)
-
-                    if isBinaryMediaFile && hasValidFilePath && !store.isVerificationMode {
-                        PocketIonCapsuleButton(
-                            lang.t("Retry", "重试"),
-                            systemImage: "arrow.clockwise",
-                            role: .prominent,
-                            size: .regular
-                        ) {
-                            Task { await loadIfNeeded(forceTurnDiffReload: true) }
-                        }
-                    }
-
-                    if hasValidFilePath {
-                        PocketIonCapsuleButton(
-                            didCopy ? lang.t("Copied path", "已复制路径") : lang.t("Copy file path", "复制文件路径"),
-                            systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                            role: .secondary,
-                            size: .regular
-                        ) {
-                            copyText(displayPath)
-                            withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
-                                didCopy = true
-                            }
-                        }
-                    } else if showsReviewAllFiles && totalChangedFilesCount > 0 {
-                        PocketIonCapsuleButton(
-                            lang.t("Review changed files", "查看变更文件"),
-                            systemImage: "rectangle.stack",
-                            role: .prominent,
-                            size: .regular
-                        ) {
-                            store.presentedSheet = nil
-                            dismiss()
-                            store.currentRoute = .turnDiffReview
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(PocketIonSpacing.s20)
-            }
+    /// The computer answered and gave no lines for this file.
+    private var noLinesCard: some View {
+        let canRetry = isBinaryMediaFile && hasValidFilePath && !store.isVerificationMode
+        let action: (title: String, run: () -> Void)? = if canRetry {
+            (PocketIonWords.retry(lang), retryLoad)
+        } else if hasValidFilePath {
+            (didCopy ? lang.t("Copied path", "已复制路径") : lang.t("Copy file path", "复制文件路径"), copyPath)
+        } else if showsReviewAllFiles && totalChangedFilesCount > 0 {
+            (lang.t("Review changed files", "查看变更文件"), openAllFiles)
+        } else {
+            nil
         }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, PocketIonSpacing.s20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        return PocketIonStateCard(
+            title: fileName,
+            message: isBinaryMediaFile
+                ? lang.t("This computer gave no preview for this file.", "这台电脑没有返回此文件的预览。")
+                : lang.t("This computer gave no line-by-line changes for this step.", "这台电脑没有返回此步骤的逐行变更。"),
+            actionTitle: action?.title,
+            place: .sheet,
+            isWorking: isRetrying,
+            actionIdentifier: "btn-single-file-no-lines",
+            onAction: action?.run
+        )
+        .accessibilityIdentifier("single-file-no-lines")
+    }
+
+    private func copyPath() {
+        copyText(displayPath)
+        withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
+            didCopy = true
+        }
+    }
+
+    private func openAllFiles() {
+        store.presentedSheet = nil
+        dismiss()
+        store.currentRoute = .turnDiffReview
     }
 
     private var openFullReviewFooter: some View {

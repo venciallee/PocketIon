@@ -75,6 +75,7 @@ import dev.antigravity.shared.markdown.MarkdownInline
 import dev.antigravity.shared.markdown.MarkdownListMarker
 import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.UeSpec
 import kotlin.math.ceil
 
 /*
@@ -590,7 +591,7 @@ private fun TaskMark(marker: MarkdownListMarker.Task) {
             Icon(imageVector = ReplyGlyphs.Check, contentDescription = null, tint = colors.inkReading, modifier = Modifier.size(12.dp))
         } else if (marker.inProgress) {
             // Still: a reply keeps saying "in progress" long after the work ended, and nothing would ever stop the spin.
-            PocketIonBrandRingSpinner(size = 17.dp, strokeWidth = 1.9.dp, tint = colors.inkSecondary, animated = false)
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.ROW.dp, tint = colors.inkSecondary, animated = false)
         }
     }
 }

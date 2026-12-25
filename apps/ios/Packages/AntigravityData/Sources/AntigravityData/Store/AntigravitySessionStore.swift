@@ -936,6 +936,8 @@ public final class AntigravitySessionStore {
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle
     public var customizationsErrorMessage: String? = nil
+    /// The last failed read of the plugins ended with 401 or 403.
+    public internal(set) var wereCustomizationsRefused = false
     public var customizationsHostName: String? = nil
     public var customizationsScopeKey: String? = nil
     public var customizationsPresentationScope: CustomizationsPresentationScope = .global

@@ -153,7 +153,7 @@ public struct AntigravityPullToRefreshOrbView: View {
         if isAnimated && !reduceMotion {
             AntigravitySpinningRefreshArcView()
         } else {
-            AntigravityRunningArcIndicatorView(
+            PocketIonRingDrawing(
                 isAnimated: isAnimated,
                 size: 18,
                 tint: AntigravityTheme.brandRingStroke
@@ -197,7 +197,7 @@ private struct AntigravitySpinningRefreshArcView: View {
                     style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
                 )
                 .frame(width: 18, height: 18)
-                .animation(AntigravityMotion.ringRotate(reduceMotion: false)) { content in
+                .animation(AntigravityMotion.ringRotate()) { content in
                     content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
                 }
         }

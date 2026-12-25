@@ -86,7 +86,6 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -209,6 +208,12 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import androidx.compose.material.icons.rounded.Public
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonBar
+import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
+import dev.antigravity.android.core.ui.components.PocketIonWaitingRoom
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
+import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
@@ -250,6 +255,8 @@ import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
@@ -454,7 +461,7 @@ fun AgentsHomeScreen(
     val selectedProjectName = when {
         isExplicitNoProjectSelected -> tr("No Project", "无项目")
         selectedProject != null -> selectedProject.name
-        isShowingProjectLoadingPlaceholder -> tr("Loading...", "加载中…")
+        isShowingProjectLoadingPlaceholder -> null
         coordinator.isVerificationMode -> "ledger-svc"
         else -> tr("No Project", "无项目")
     }
@@ -1326,8 +1333,7 @@ fun AgentsHomeScreen(
                         }
                         HomeList.RUNNING -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                             PocketIonBrandRingSpinner(
-                                size = 14.dp,
-                                strokeWidth = 1.8.dp,
+                                size = UeSpec.Ring.ROW.dp,
                                 tint = colors.inkSecondary,
                                 animated = !coordinator.isVerificationMode && more.rows.any { runningRowState(it).isAnimated },
                             )
@@ -1540,7 +1546,7 @@ fun AgentsHomeScreen(
                                 ) {
                                     if (isConnectingToHost) {
                                         PocketIonBrandRingSpinner(
-                                            size = style.iconSizes.inline,
+                                            size = UeSpec.Ring.INLINE.dp,
                                             animated = !coordinator.isVerificationMode,
                                             modifier = Modifier.testTag("host-switcher-loading-indicator"),
                                         )
@@ -2181,6 +2187,7 @@ fun AgentsHomeScreen(
                                                 else -> LineGlyphs.Folder
                                             },
                                             contentDescription = when {
+                                                selectedProjectName == null -> null
                                                 selectedProject == null -> tr("No Project", "无项目")
                                                 isSelectedProjectCloud -> tr("Cloud project", "云端项目")
                                                 else -> tr("Local project", "本地项目")
@@ -2188,14 +2195,24 @@ fun AgentsHomeScreen(
                                             tint = if (selectedProject != null && isSelectedProjectCloud) colors.slotIonBlue else colors.inkSecondary,
                                             modifier = Modifier.size(style.iconSizes.row),
                                         )
-                                        Text(
-                                            text = selectedProjectName,
-                                            style = style.typography.labelLarge,
-                                            color = colors.inkReading,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
+                                        if (selectedProjectName == null) {
+                                            val loadingLabel = UeWords.loading(tr("project", "项目"), lang)
+                                            PocketIonSkeletonBar(
+                                                share = UeSpec.Bars.oneWidths[1],
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .semantics { contentDescription = loadingLabel },
+                                            )
+                                        } else {
+                                            Text(
+                                                text = selectedProjectName,
+                                                style = style.typography.labelLarge,
+                                                color = colors.inkReading,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                        }
                                         Icon(
                                             imageVector = LineGlyphs.ChevronDown,
                                             contentDescription = null,
@@ -3547,8 +3564,6 @@ private fun waitingIconForSummary(summary: CascadeSummary): androidx.compose.ui.
 /** Android rows of Home's lists and their sheets: a 40 tile with 12 above and below. */
 internal val HomeRowMinHeight = 64.dp
 private val HomeUnreadDotSize = 9.dp
-private val HomeRowRingSize = 16.dp
-private val HomeRowRingStroke = 2.dp
 
 @Composable
 private fun HomeRowChevron(contentDescription: String? = tr("Open conversation", "打开会话")) {
@@ -3578,8 +3593,7 @@ private fun HomeWaitingMark(
             null -> idle()
             HomeApprovalMark.BUSY -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                 PocketIonBrandRingSpinner(
-                    size = HomeRowRingSize,
-                    strokeWidth = HomeRowRingStroke,
+                    size = UeSpec.Ring.ROW.dp,
                     animated = motion != HomeMotion.NONE,
                     modifier = if (spinnerTag != null) Modifier.testTag(spinnerTag) else Modifier,
                 )
@@ -3665,8 +3679,7 @@ private fun HomeNeedsYouSegmentedRow(
         } else {
             PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
                 PocketIonBrandRingSpinner(
-                    size = HomeRowRingSize,
-                    strokeWidth = HomeRowRingStroke,
+                    size = UeSpec.Ring.ROW.dp,
                     animated = isRingAnimated && motion != HomeMotion.NONE,
                 )
             }
@@ -3722,8 +3735,8 @@ private fun HomeNeedsYouSegmentedRow(
             // The place of the chevron stays: the words beside it do not move.
             mark != null -> Spacer(Modifier.size(style.iconSizes.toolbar))
             isChecking -> PocketIonBrandRingSpinner(
-                size = HomeRowRingSize,
-                strokeWidth = HomeRowRingStroke,
+                size = UeSpec.Ring.ROW.dp,
+                label = tr("Checking status", "正在核对状态"),
                 animated = motion != HomeMotion.NONE,
                 modifier = Modifier.testTag("home-check-approval-spinner-$cascadeIdForTags"),
             )
@@ -4146,18 +4159,24 @@ private fun GlobalSearchModalSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = isExpanded)
-                    .padding(horizontal = spacing.s16, vertical = spacing.s24),
-                contentAlignment = Alignment.TopCenter,
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center,
             ) {
-                PocketIonStateCard(
-                    title = if (trimmedQuery.isEmpty()) {
-                        tr("No recent conversations", "暂无最近会话")
-                    } else {
-                        tr("No results for \"$trimmedQuery\"", "未找到与“$trimmedQuery”匹配的内容")
-                    },
-                    icon = LineGlyphs.Search,
-                    iconSlot = PocketIonAccentSlot.NEUTRAL,
-                )
+                if (trimmedQuery.isEmpty()) {
+                    PocketIonStateCard(
+                        title = tr("No recent conversations", "暂无最近对话"),
+                        place = PocketIonStateCardPlace.SHEET,
+                    )
+                } else {
+                    PocketIonStateCard(
+                        title = UeWords.noMatches(trimmedQuery, LocalAppLanguage.current),
+                        subtitle = tr("Search looks at titles and project names.", "只搜索标题和项目名。"),
+                        place = PocketIonStateCardPlace.SHEET,
+                        actionText = UeWords.clearSearch(LocalAppLanguage.current),
+                        actionTestTag = "btn-clear-search",
+                        onActionClick = { onQueryChange("") },
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -4831,7 +4850,7 @@ fun AgentsSidebarDrawerContent(
 
         // Memoize flat item list + sticky-section index map so drawer recompositions never
         // rebuild the full entry list or invalidate LazyColumn/sticky overlay keys.
-        val (drawerListEntries, stickyIndexMap) = remember(
+        val currentDrawerList = remember(
             sections,
             pinnedItems,
             pinnedProjectGroups,
@@ -5006,6 +5025,26 @@ fun AgentsSidebarDrawerContent(
                 projects = stickyProjectRanges.toList(),
             )
         }
+        val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
+            pinnedProjectGroups.isNotEmpty() ||
+            if (groupBy == DisplayGroupBy.NONE) {
+                flatItems.isNotEmpty()
+            } else {
+                unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
+            }
+        val drawerLoading = rememberPocketIonLoadingState(
+            isLoading = isDrawerSyncing && !isPullRefreshing && !hasAnyVisibleDrawerContent,
+        )
+        val isDrawerFiltered = displayOptions.archivedOnly || displayOptions.filterScopeLabel != "All conversations"
+        // Rows that come while the bars have to stay wait with them: until then the list is the one without rows.
+        val lastListWithoutRows = remember { DrawerListHolder(currentDrawerList) }
+        if (!hasAnyVisibleDrawerContent) lastListWithoutRows.list = currentDrawerList
+        val (drawerListEntries, stickyIndexMap) = if (drawerLoading.isWaiting) lastListWithoutRows.list else currentDrawerList
+        val rowsComeIn = if (drawerLoading.isComingIn) {
+            Modifier.graphicsLayer { alpha = drawerLoading.contentAlpha }
+        } else {
+            Modifier
+        }
         val listState = rememberLazyListState()
         val sectionHeaderHeightsPx = remember { mutableStateMapOf<DrawerStickySectionKind, Int>() }
         val projectHeaderHeightsPx = remember { mutableStateMapOf<String, Int>() }
@@ -5038,14 +5077,6 @@ fun AgentsSidebarDrawerContent(
                 }
             }
         }
-
-        val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
-            pinnedProjectGroups.isNotEmpty() ||
-            if (groupBy == DisplayGroupBy.NONE) {
-                flatItems.isNotEmpty()
-            } else {
-                unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
-            }
 
         // Outside the list, whose item indexes drive the sticky headers.
         if (!coordinator.isVerificationMode &&
@@ -5123,6 +5154,7 @@ fun AgentsSidebarDrawerContent(
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
+                                modifier = rowsComeIn,
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
@@ -5212,7 +5244,7 @@ fun AgentsSidebarDrawerContent(
                                 onCopyProjectName = { name ->
                                     clipboardManager.setText(AnnotatedString(name))
                                 },
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowsComeIn.onSizeChanged { size ->
                                     if (size.height > 0 && projectHeaderHeightsPx[entry.project.id] != size.height) {
                                         projectHeaderHeightsPx[entry.project.id] = size.height
                                     }
@@ -5229,6 +5261,7 @@ fun AgentsSidebarDrawerContent(
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
+                                modifier = rowsComeIn,
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
@@ -5246,6 +5279,7 @@ fun AgentsSidebarDrawerContent(
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
+                                modifier = rowsComeIn,
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
@@ -5264,7 +5298,7 @@ fun AgentsSidebarDrawerContent(
                                 isSticky = false,
                                 coordinator = coordinator,
                                 onNewConversation = onNewConversation,
-                                modifier = Modifier.onSizeChanged { size ->
+                                modifier = rowsComeIn.onSizeChanged { size ->
                                     if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.RECENTS] != size.height) {
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.RECENTS] = size.height
                                     }
@@ -5281,6 +5315,7 @@ fun AgentsSidebarDrawerContent(
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
+                                modifier = rowsComeIn,
                                 isMenuExpanded = rowMenu.isOpen(entry.key),
                                 onLongClick = { rowMenu.open(entry.key) },
                                 menuContent = {
@@ -5290,65 +5325,43 @@ fun AgentsSidebarDrawerContent(
                         }
                     }
                 }
-                if (isDrawerSyncing && !hasAnyVisibleDrawerContent) {
-                    if (!isPullRefreshing) {
-                        item(key = "sidebar-loading-state") {
-                            Column(
+                if (drawerLoading.isWaiting) {
+                    item(key = "sidebar-loading-state") {
+                        PocketIonWaitingRoom(
+                            loading = drawerLoading,
+                            wayOut = PocketIonWayOut(UeWords.retry(lang), ::triggerDrawerPullRefresh),
+                        ) {
+                            PocketIonSkeletonListCard(
+                                label = tr("conversations", "对话"),
+                                lines = 2,
+                                hasLead = false,
+                                inBox = false,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 36.dp)
+                                    .padding(horizontal = spacing.s12)
                                     .testTag("sidebar-loading-state"),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                PocketIonBrandRingSpinner(
-                                    size = style.iconSizes.composer,
-                                    animated = !coordinator.isVerificationMode,
-                                )
-                                Text(
-                                    text = tr("Loading conversations...", "正在加载对话..."),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colors.inkSecondary,
-                                )
-                            }
+                            )
                         }
                     }
-                } else if (!hasAnyVisibleDrawerContent && (displayOptions.archivedOnly || displayOptions.filterScopeLabel != "All conversations")) {
+                } else if (!hasAnyVisibleDrawerContent && !isDrawerSyncing && isDrawerFiltered) {
                     item(key = "sidebar-empty-filter-state") {
-                        Column(
+                        PocketIonStateCard(
+                            title = if (displayOptions.archivedOnly) {
+                                tr("No archived conversations", "暂无已归档对话")
+                            } else {
+                                tr("No matching conversations", "暂无符合条件的对话")
+                            },
+                            icon = if (displayOptions.archivedOnly) LineGlyphs.Archive else LineGlyphs.Filter,
+                            actionText = tr("Show all conversations", "显示全部对话"),
+                            actionTestTag = "btn-sidebar-clear-filter",
+                            onActionClick = {
+                                coordinator.workspaceStore.updateDisplayOptions {
+                                    it.copy(archivedOnly = false, filterScopeLabel = "All conversations")
+                                }
+                            },
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 36.dp, horizontal = 16.dp)
+                                .padding(horizontal = spacing.s12, vertical = spacing.s8)
                                 .testTag("sidebar-empty-filter-state"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = if (displayOptions.archivedOnly) {
-                                    tr("No archived conversations", "暂无已归档对话")
-                                } else {
-                                    tr("No matching conversations", "暂无符合条件的对话")
-                                },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = colors.inkSecondary,
-                            )
-                            TextButton(
-                                onClick = {
-                                    coordinator.workspaceStore.updateDisplayOptions {
-                                        it.copy(archivedOnly = false, filterScopeLabel = "All conversations")
-                                    }
-                                },
-                                modifier = Modifier.testTag("btn-sidebar-clear-filter"),
-                            ) {
-                                Text(
-                                    text = tr("Show all conversations", "显示全部对话"),
-                                    color = colors.accentPeriwinkle,
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -6495,6 +6508,9 @@ private fun DrawerProjectHeaderRow(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+/** The rows of the drawer with the places of their sticky headers. */
+private class DrawerListHolder(var list: Pair<List<DrawerListEntry>, DrawerStickyIndexMap>)
+
 @Composable
 private fun DrawerConversationRow(
     summary: CascadeSummary,
@@ -6506,6 +6522,7 @@ private fun DrawerConversationRow(
     isMenuExpanded: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
     menuContent: @Composable () -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
@@ -6513,7 +6530,7 @@ private fun DrawerConversationRow(
     val spacing = style.spacing
     val activePillBg = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
     val pressedPillBg = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
-    val containerModifier = Modifier
+    val containerModifier = modifier
         .fillMaxWidth()
         .padding(horizontal = spacing.s12)
         .clip(RoundedCornerShape(style.radii.drawer))
@@ -6589,7 +6606,7 @@ internal fun DrawerConversationTrailingIndicator(
                 contentAlignment = Alignment.Center,
             ) {
                 PocketIonBrandRingSpinner(
-                    size = style.metrics.progressRingInlineSize,
+                    size = UeSpec.Ring.INLINE.dp,
                     tint = colors.slotAmber,
                     animated = animated,
                 )
@@ -6626,7 +6643,8 @@ internal fun DrawerConversationTrailingIndicator(
             summary.status == CortexStepStatus.PENDING ||
             summary.hasRunningSubagents -> {
             PocketIonBrandRingSpinner(
-                size = style.metrics.progressRingInlineSize,
+                size = UeSpec.Ring.INLINE.dp,
+                label = tr("Running", "运行中"),
                 animated = animated,
             )
         }

@@ -1,26 +1,28 @@
+import AntigravityData
 import SwiftUI
 
-// MARK: - 1. Brand Open-Ring Spinner (Board 002 & Board 154)
+// MARK: - 1. The ring
 
-/// PocketIon v2 unified loading spinner (`ion-arc` — Board 154: "One spinner — the brand ring").
+/// The one ring for something that works. Pick `size` by use from `PocketIonSpec.Ring`.
 ///
-/// Features:
-/// - GPU-driven `1000ms` linear rotation + `1400ms` ease-in-out breathing arc (`5/60 ↔ 24/60`).
-/// - Optional anti-flash show delay (`respectsShowDelay: true`): waits `300ms` before fading in (`150ms`),
-///   then stays visible for at least `500ms` once shown so fast loads never flicker.
-/// - Optional completion morph (`isCompleted: true`): smoothly closes the open ring into an emerald checkmark
-///   (`220ms ease-out` stroke draw per Board 154).
-/// - Reduce Motion: stops rotating and pulses opacity (`60% ↔ 100%`).
-/// - Extension-safe (zero `UIApplication.shared`, zero `GeometryReader`).
+/// - Core Animation turns it, so a busy main thread doesn't stop it and nothing is drawn per frame here.
+/// - It goes on turning under Reduce Motion: standing still would say that nothing happens. Only its arc keeps its length.
+/// - `respectsShowDelay` waits `PocketIonSpec.Wait.show` first and then stays for `PocketIonSpec.Wait.hold`.
+/// - `isCompleted` turns it into a check mark.
+/// - Extension-safe (no `UIApplication.shared`, no `GeometryReader`).
 public struct PocketIonRingSpinner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public var isLoading: Bool
     public var isCompleted: Bool
+    /// false: the same ring, standing still, for something that waits its turn.
+    public var isAnimated: Bool
     public var size: CGFloat
     public var tint: Color?
     public var completedTint: Color
     public var respectsShowDelay: Bool
+    /// What VoiceOver reads. A ring that stands alone needs one: `PocketIonWords.loading`. Next to words it stays silent.
+    public var label: String?
 
     @State private var isVisible: Bool
     @State private var shownAt: Date?
@@ -29,48 +31,33 @@ public struct PocketIonRingSpinner: View {
     public init(
         isLoading: Bool = true,
         isCompleted: Bool = false,
-        size: CGFloat = PocketIonMetrics.Progress.inlineRingSize,
+        isAnimated: Bool = true,
+        size: CGFloat = PocketIonSpec.Ring.row,
         tint: Color? = nil,
         completedTint: Color = PocketIonAccentSlot.emerald.swatchColor,
-        respectsShowDelay: Bool = false
+        respectsShowDelay: Bool = false,
+        label: String? = nil
     ) {
         self.isLoading = isLoading
         self.isCompleted = isCompleted
+        self.isAnimated = isAnimated
         self.size = size
         self.tint = tint
         self.completedTint = completedTint
         self.respectsShowDelay = respectsShowDelay
+        self.label = label
         self._isVisible = State(initialValue: !respectsShowDelay && (isLoading || isCompleted))
         self._checkTrim = State(initialValue: isCompleted ? 1.0 : 0.0)
     }
 
     public var body: some View {
-        let strokeWidth = max(
-            1.4,
-            size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize)
-        )
-
         ZStack {
             if isCompleted {
-                ZStack {
-                    Circle()
-                        .stroke(completedTint.opacity(0.28), lineWidth: strokeWidth)
-                    PocketIonCheckmarkShape()
-                        .trim(from: 0, to: checkTrim)
-                        .stroke(
-                            completedTint,
-                            style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
-                        )
-                        .padding(size * 0.24)
-                }
-                .transition(.opacity)
+                checkMark
+                    .transition(.opacity)
             } else if isVisible {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: isLoading,
-                    size: size,
-                    tint: tint
-                )
-                .transition(.opacity)
+                PocketIonRingDrawing(isAnimated: isAnimated && isLoading, size: size, tint: tint)
+                    .transition(.opacity)
             }
         }
         .frame(width: size, height: size)
@@ -85,41 +72,114 @@ public struct PocketIonRingSpinner: View {
                 checkTrim = 0
             }
         }
-        .task(id: isLoading) {
-            guard respectsShowDelay else {
-                let target = isLoading || isCompleted
-                guard isVisible != target else { return }
-                withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) {
-                    isVisible = target
-                }
-                return
-            }
+        .task(id: isLoading) { await followLoading() }
+        .modifier(RingAccessibilityModifier(label: label))
+    }
 
-            if isLoading {
-                guard !isVisible else { return }
-                try? await Task.sleep(for: .seconds(PocketIonMotionSpec.loadingShowDelaySeconds))
-                guard !Task.isCancelled, isLoading else { return }
-                shownAt = Date()
-                withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) {
-                    isVisible = true
-                }
-            } else if isVisible && !isCompleted {
-                if let shownAt {
-                    let elapsed = Date().timeIntervalSince(shownAt)
-                    let remaining = PocketIonMotionSpec.loadingMinVisibleSeconds - elapsed
-                    if remaining > 0 {
-                        try? await Task.sleep(for: .seconds(remaining))
-                        guard !Task.isCancelled, !isLoading else { return }
-                    }
-                }
-                withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) {
-                    isVisible = false
-                }
-                shownAt = nil
-            }
+    private var checkMark: some View {
+        let strokeWidth = PocketIonRingDrawing.strokeWidth(for: size)
+        return ZStack {
+            Circle()
+                .stroke(completedTint.opacity(0.28), lineWidth: strokeWidth)
+            PocketIonCheckmarkShape()
+                .trim(from: 0, to: checkTrim)
+                .stroke(
+                    completedTint,
+                    style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
+                )
+                .padding(size * 0.24)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isCompleted ? "Completed" : "Loading")
+    }
+
+    private func followLoading() async {
+        guard respectsShowDelay else {
+            fade(to: isLoading || isCompleted)
+            return
+        }
+        if isLoading {
+            guard !isVisible else { return }
+            try? await Task.sleep(for: .seconds(PocketIonSpec.Wait.show))
+            guard !Task.isCancelled, isLoading else { return }
+            shownAt = Date()
+            fade(to: true)
+        } else if isVisible && !isCompleted {
+            let rest = LoadingPhase.hold(shown: shownAt.map { Date().timeIntervalSince($0) })
+            if rest > 0 {
+                try? await Task.sleep(for: .seconds(rest))
+                guard !Task.isCancelled, !isLoading else { return }
+            }
+            fade(to: false)
+            shownAt = nil
+        }
+    }
+
+    private func fade(to visible: Bool) {
+        guard isVisible != visible else { return }
+        withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) {
+            isVisible = visible
+        }
+    }
+}
+
+private struct RingAccessibilityModifier: ViewModifier {
+    let label: String?
+
+    func body(content: Content) -> some View {
+        if let label {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(.updatesFrequently)
+        } else {
+            content.accessibilityHidden(true)
+        }
+    }
+}
+
+/// The drawing inside `PocketIonRingSpinner`: a faint circle and an arc on it. Pages use the spinner, never this.
+internal struct PocketIonRingDrawing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var isAnimated: Bool
+    var size: CGFloat
+    var tint: Color?
+
+    /// How much of the circle the arc covers when its length stands still.
+    private static let stillArcFraction: CGFloat = 0.28
+
+    static func strokeWidth(for size: CGFloat) -> CGFloat {
+        max(1.4, size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize))
+    }
+
+    var body: some View {
+        let stroke = tint ?? AntigravityTheme.brandRingStroke
+        let track = tint.map { $0.opacity(0.16) } ?? AntigravityTheme.brandRingTrack
+        let lineWidth = Self.strokeWidth(for: size)
+
+        if isAnimated {
+            CoreAnimationRotatingArcView(
+                size: size,
+                trackColor: track,
+                trackWidth: lineWidth,
+                arcColor: stroke,
+                arcWidth: lineWidth,
+                arcFraction: reduceMotion ? Self.stillArcFraction : CGFloat(PocketIonMotionSpec.ringArcMaxFraction),
+                startAngleDegrees: -90.0,
+                duration: PocketIonSpec.Motion.Ring.turn,
+                variableSweep: !reduceMotion
+            )
+            .frame(width: size, height: size)
+        } else {
+            ZStack {
+                Circle()
+                    .stroke(track, lineWidth: lineWidth)
+                Circle()
+                    .trim(from: 0, to: Self.stillArcFraction)
+                    .stroke(stroke, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(-85))
+            }
+            .frame(width: size, height: size)
+        }
     }
 }
 
@@ -333,10 +393,7 @@ public struct PocketIonFloatingProgressStrip: View {
         let cardContent = VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: PocketIonSpacing.sm) {
                 if showsSpinner {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize
-                    )
+                    PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                 } else {
                     Circle()
                         .fill(statusSlot.swatchColor)
@@ -401,40 +458,31 @@ public struct PocketIonFloatingProgressStrip: View {
     }
 }
 
-// MARK: - 3. Shimmer Skeleton & Streaming Caret (Board 154)
+// MARK: - 3. Grey bars & Streaming Caret
 
-/// Zero-`GeometryReader` shimmering skeleton bar (Board 154: `+6%` angled band sweeping `1200ms linear ∞`).
-/// Degrades to a static `4%` tint when Reduce Motion is enabled. Safe inside resizable sheets and lazy lists.
+/// One grey bar where a line of text will be. A light runs over it, except under Reduce Motion.
+/// No `GeometryReader`, so it is safe inside resizable sheets and lazy lists.
 public struct PocketIonSkeletonBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public var width: CGFloat?
     public var height: CGFloat
-    public var cornerRadius: CGFloat
 
-    public init(
-        width: CGFloat? = nil,
-        height: CGFloat = 12,
-        cornerRadius: CGFloat = 6
-    ) {
+    /// `width` nil: all the room there is.
+    public init(width: CGFloat? = nil, height: CGFloat = PocketIonSpec.Bars.title) {
         self.width = width
         self.height = height
-        self.cornerRadius = cornerRadius
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let baseFill: Color = colorScheme == .dark
-            ? Color.white.opacity(PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
-            : AntigravityTheme.surfaceWell
-        let highlightFill: Color = colorScheme == .dark
-            ? Color.white.opacity(PocketIonMotionSpec.skeletonShimmerHighlightOpacity + PocketIonMotionSpec.skeletonReduceMotionTintOpacity)
-            : Color.white.opacity(0.75)
+        let opacity = colorScheme == .dark ? PocketIonSpec.Bars.dark : PocketIonSpec.Bars.light
+        let ink = AntigravityTheme.inkReading.opacity(opacity)
+        let light = AntigravityTheme.inkReading.opacity(opacity + PocketIonMotionSpec.skeletonShimmerHighlightOpacity)
 
         Group {
             if reduceMotion {
-                shape.fill(baseFill)
+                Capsule().fill(ink)
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
                     let phase = (context.date.timeIntervalSinceReferenceDate / PocketIonMotionSpec.skeletonShimmerDuration)
@@ -444,12 +492,12 @@ public struct PocketIonSkeletonBar: View {
                     let midStop = max(0.0, min(1.0, center))
                     let endStop = max(0.0, min(1.0, center + 0.25))
 
-                    shape.fill(
+                    Capsule().fill(
                         LinearGradient(
                             stops: [
-                                .init(color: baseFill, location: startStop),
-                                .init(color: highlightFill, location: midStop),
-                                .init(color: baseFill, location: endStop)
+                                .init(color: ink, location: startStop),
+                                .init(color: light, location: midStop),
+                                .init(color: ink, location: endStop)
                             ],
                             startPoint: UnitPoint(x: 0.0, y: 0.2),
                             endPoint: UnitPoint(x: 1.0, y: 0.8)
@@ -463,46 +511,64 @@ public struct PocketIonSkeletonBar: View {
     }
 }
 
-/// Standard Board 005 aligned skeleton list row (`34×28pt` capsule placeholder + title/subtitle bars).
+/// One row of grey bars, as high as the row it stands for. `index` picks how wide its bars are.
 public struct PocketIonSkeletonRow: View {
-    public var showsSubtitle: Bool
-    public var titleWidth: CGFloat?
-    public var subtitleWidth: CGFloat
+    /// 1 at the normal text size. The row grows with the text, as the one it stands for.
+    @ScaledMetric(relativeTo: .callout) private var textScale: CGFloat = 1
 
-    public init(
-        showsSubtitle: Bool = true,
-        titleWidth: CGFloat? = 176,
-        subtitleWidth: CGFloat = 112
-    ) {
-        self.showsSubtitle = showsSubtitle
-        self.titleWidth = titleWidth
-        self.subtitleWidth = subtitleWidth
+    public var index: Int
+    public var lines: Int
+    public var hasLead: Bool
+
+    public init(index: Int = 0, lines: Int = 2, hasLead: Bool = true) {
+        self.index = index
+        self.lines = lines
+        self.hasLead = hasLead
     }
 
     public var body: some View {
-        HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-            PocketIonSkeletonBar(
-                width: PocketIonMetrics.IconBadge.width,
-                height: PocketIonMetrics.IconBadge.height,
-                cornerRadius: PocketIonMetrics.IconBadge.cornerRadius
-            )
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.xs) {
-                PocketIonSkeletonBar(width: titleWidth, height: 13, cornerRadius: 6)
-                if showsSubtitle {
-                    PocketIonSkeletonBar(width: subtitleWidth, height: 10, cornerRadius: 5)
-                }
+        let scale = max(1, textScale)
+        HStack(spacing: PocketIonSpec.Distance.iconGap) {
+            if hasLead {
+                PocketIonSkeletonBar(width: PocketIonSpec.Row.slot, height: PocketIonSpec.Icon.state)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if lines > 1 {
+                VStack(alignment: .leading, spacing: PocketIonSpec.Bars.gap * scale) {
+                    bar(PocketIonSpec.Bars.titleWidths, height: PocketIonSpec.Bars.title * scale)
+                    bar(PocketIonSpec.Bars.lineWidths, height: PocketIonSpec.Bars.line * scale)
+                }
+            } else {
+                bar(PocketIonSpec.Bars.oneWidths, height: PocketIonSpec.Bars.title * scale)
+            }
         }
-        .padding(.leading, PocketIonSpacing.rowLeadingInset)
-        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-        .frame(
-            minHeight: showsSubtitle
-                ? PocketIonSpacing.listRowHeightSubtitle
-                : PocketIonSpacing.listRowHeightSingle
-        )
+        .padding(.horizontal, PocketIonSpec.Distance.inset)
+        .frame(minHeight: (lines > 1 ? PocketIonSpec.Row.two : PocketIonSpec.Row.one) * scale)
         .accessibilityHidden(true)
+    }
+
+    private func bar(_ widths: [CGFloat], height: CGFloat) -> some View {
+        WidthShareLayout(share: widths[index % widths.count]) {
+            PocketIonSkeletonBar(height: height)
+        }
+    }
+}
+
+/// Takes all the width there is and gives its one child a share of it.
+internal struct WidthShareLayout: Layout {
+    var share: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        guard let width = proposal.width, width.isFinite else { return child.sizeThatFits(proposal) }
+        let size = child.sizeThatFits(ProposedViewSize(width: width * share, height: proposal.height))
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width * share, height: bounds.height)
+        )
     }
 }
 

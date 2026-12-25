@@ -91,10 +91,13 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
@@ -892,7 +895,11 @@ fun SandboxedVideoPreviewPlayer(
             modifier = modifier.background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            PocketIonBrandRingSpinner(size = 24.dp)
+            PocketIonBrandRingSpinner(
+                size = UeSpec.Ring.ALONE.dp,
+                tint = Color.White,
+                label = UeWords.loading(tr("the video", "视频"), LocalAppLanguage.current),
+            )
         }
     } else {
         AndroidView(
@@ -1156,7 +1163,10 @@ fun SandboxedPdfPreviewView(
                 modifier = modifier.fillMaxWidth().height(200.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                PocketIonBrandRingSpinner(size = 24.dp)
+                PocketIonBrandRingSpinner(
+                    size = UeSpec.Ring.ALONE.dp,
+                    label = UeWords.loading(tr("the document", "文档"), LocalAppLanguage.current),
+                )
             }
         }
         renderedPages.isEmpty() -> {
@@ -1366,7 +1376,7 @@ internal fun ProgressiveCodePreviewBox(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PocketIonBrandRingSpinner(size = 16.dp)
+                PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp)
                 Text(
                     text = tr("Preparing code preview…", "正在准备代码预览…"),
                     style = style.typography.secondary,
@@ -1454,29 +1464,24 @@ internal fun ProgressiveCodePreviewBox(
                         }
                     } else if (hasMoreRemoteBytes && onLoadMoreRemote != null) {
                         ReplyRowButton(
-                            text = if (isLoadingRemoteMore) {
-                                tr("Loading…", "加载中…")
-                            } else {
-                                tr("Load more (+2 MB)", "加载更多 (+2 MB)")
-                            },
+                            text = tr("Load more (+2 MB)", "加载更多 (+2 MB)"),
+                            isWorking = isLoadingRemoteMore,
                             onClick = {
-                                if (!isLoadingRemoteMore) {
-                                    isLoadingRemoteMore = true
-                                    remoteLoadFailed = false
-                                    scope.launch {
-                                        val ok = try {
-                                            onLoadMoreRemote()
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                            false
-                                        }
-                                        isLoadingRemoteMore = false
-                                        if (ok) {
-                                            visibleLineLimit += CODE_PREVIEW_PAGE_STEP_LINES
-                                        } else {
-                                            remoteLoadFailed = true
-                                        }
+                                isLoadingRemoteMore = true
+                                remoteLoadFailed = false
+                                scope.launch {
+                                    val ok = try {
+                                        onLoadMoreRemote()
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        false
+                                    }
+                                    isLoadingRemoteMore = false
+                                    if (ok) {
+                                        visibleLineLimit += CODE_PREVIEW_PAGE_STEP_LINES
+                                    } else {
+                                        remoteLoadFailed = true
                                     }
                                 }
                             },

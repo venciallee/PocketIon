@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 // MARK: - 1. Grouped Content Card & Board 005 Inset Hairline Divider
@@ -274,11 +275,7 @@ public struct PocketIonListRow<Trailing: View>: View {
                 .frame(width: diameter, height: diameter)
                 .accessibilityHidden(true)
         case .spinner(let isAnimated, let tint):
-            AntigravityRunningArcIndicatorView(
-                isAnimated: isAnimated,
-                size: PocketIonMetrics.Progress.inlineRingSize,
-                tint: tint
-            )
+            PocketIonRingSpinner(isAnimated: isAnimated, tint: tint)
         case .custom(let view):
             view
         }
@@ -371,7 +368,9 @@ public enum PocketIonButtonSize: Sendable, Equatable {
 /// Centralized PocketIon v2 Capsule CTA Button (`50 large · 44 regular · 36 compact`).
 /// Automatically applies Stage 1 tokens, tactile press spring, accessible touch target, and optional loading ring.
 public struct PocketIonCapsuleButton: View {
+    @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.isEnabled) private var isEnabled
 
     public var title: String
@@ -420,13 +419,7 @@ public struct PocketIonCapsuleButton: View {
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s8) {
-                if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: foregroundColor
-                    )
-                } else if let systemImage {
+                if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: size == .compact ? PocketIonMetrics.IconSize.inline : PocketIonMetrics.IconSize.badge, weight: .semibold))
                         .foregroundStyle(leadingSlotColor ?? foregroundColor)
@@ -435,17 +428,25 @@ public struct PocketIonCapsuleButton: View {
                 Text(title)
                     .pocketIonFont(size.typographyStyle, maxPointSize: size == .compact ? 17 : 20)
                     .foregroundStyle(foregroundColor)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            }
+            // The words keep their room under the ring, so the button keeps its size.
+            .opacity(isLoading ? 0 : 1)
+            .overlay {
+                if isLoading { PocketIonRingSpinner(tint: foregroundColor) }
             }
             .padding(.horizontal, size.horizontalPadding)
             .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .frame(height: size.height)
+            .frame(minHeight: size.height)
             .background { buttonBackground }
             .frame(minHeight: size == .compact ? size.height : PocketIonMetrics.minTouchTargetPt)
             .contentShape(Capsule())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
         .allowsHitTesting(!isLoading)
+        // VoiceOver leaves out words that are transparent.
+        .accessibilityLabel(title)
+        .accessibilityValue(isLoading ? PocketIonWords.loading(title, lang) : "")
         .opacity(isEnabled ? 1.0 : 0.45)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }
@@ -886,10 +887,7 @@ public struct PocketIonOfflineBanner: View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         HStack(spacing: PocketIonSpacing.s10) {
             if isReconnecting {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: true,
-                    size: PocketIonMetrics.Progress.inlineRingSize
-                )
+                PocketIonRingSpinner()
             } else {
                 Image(systemName: "wifi.slash")
                     .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
@@ -928,26 +926,38 @@ public struct PocketIonOfflineBanner: View {
     }
 }
 
-/// Centered error / empty state grouped card matching Board 109 (`109_iOS_Diff_加载_失败_空`):
-/// `18pt` solid card, `34×28pt` semantic badge, `subheadSemibold` title, `footnote` message, and optional CTA.
+/// Where a `PocketIonStateCard` stands.
+public enum PocketIonStateCardPlace: Sendable, Equatable {
+    /// On a page: in a box, with its badge.
+    case page
+    /// In a sheet: the words alone, in the middle of the free room.
+    case sheet
+}
+
+/// Nothing here, or it failed: what it is, one line why or what comes here, and at most one quiet button.
+/// Its words come from `PocketIonWords` and from the place it stands for.
 public struct PocketIonStateCard: View {
-    public var systemImage: String
+    /// The badge on a page. A sheet shows none.
+    public var systemImage: String?
     public var slot: PocketIonAccentSlot
     public var title: String
-    public var message: String
+    public var message: String?
     public var actionTitle: String?
-    public var actionSystemImage: String?
-    public var actionRole: PocketIonButtonRole
+    public var place: PocketIonStateCardPlace
+    /// It is tried again: the card stays, a ring takes the place of the button's words.
+    public var isWorking: Bool
+    public var actionIdentifier: String
     public var onAction: (() -> Void)?
 
     public init(
-        systemImage: String,
+        systemImage: String? = nil,
         slot: PocketIonAccentSlot = .neutral,
         title: String,
-        message: String,
+        message: String? = nil,
         actionTitle: String? = nil,
-        actionSystemImage: String? = nil,
-        actionRole: PocketIonButtonRole = .prominent,
+        place: PocketIonStateCardPlace = .page,
+        isWorking: Bool = false,
+        actionIdentifier: String = "btn-state-action",
         onAction: (() -> Void)? = nil
     ) {
         self.systemImage = systemImage
@@ -955,40 +965,75 @@ public struct PocketIonStateCard: View {
         self.title = title
         self.message = message
         self.actionTitle = actionTitle
-        self.actionSystemImage = actionSystemImage
-        self.actionRole = actionRole
+        self.place = place
+        self.isWorking = isWorking
+        self.actionIdentifier = actionIdentifier
         self.onAction = onAction
     }
 
     public var body: some View {
-        PocketIonGroupedCard {
+        Group {
+            switch place {
+            case .page:
+                PocketIonGroupedCard {
+                    VStack(spacing: PocketIonSpacing.s8) {
+                        if let systemImage {
+                            AntigravityIconBadge(systemName: systemImage, slot: slot)
+                                .accessibilityHidden(true)
+                        }
+                        words
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(PocketIonSpec.Distance.inset)
+                }
+            case .sheet:
+                // With large text it may be higher than the sheet.
+                ViewThatFits(in: .vertical) {
+                    words
+                    ScrollView { words }
+                }
+                .padding(.horizontal, PocketIonSpec.Distance.edge)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        // An identifier set on the card stays on the card and doesn't take the place of the button's.
+        .accessibilityElement(children: .contain)
+        .task(id: spokenText) {
+            AccessibilityNotification.Announcement(spokenText).post()
+        }
+    }
+
+    private var spokenText: String {
+        [title, message].compactMap { $0 }.joined(separator: ". ")
+    }
+
+    private var words: some View {
+        VStack(spacing: PocketIonSpacing.s16) {
             VStack(spacing: PocketIonSpacing.s8) {
-                AntigravityIconBadge(systemName: systemImage, slot: slot)
-
                 Text(title)
-                    .pocketIonFont(.subheadSemibold, maxPointSize: 19)
+                    .pocketIonFont(.calloutSemibold)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .multilineTextAlignment(.center)
-
-                Text(message)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-
-                if let actionTitle, let onAction {
-                    PocketIonCapsuleButton(
-                        actionTitle,
-                        systemImage: actionSystemImage,
-                        role: actionRole,
-                        size: .regular,
-                        action: onAction
-                    )
-                    .padding(.top, PocketIonSpacing.s4)
+                if let message, !message.isEmpty {
+                    Text(message)
+                        .pocketIonFont(.footnote)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(PocketIonSpacing.s16)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+
+            if let actionTitle, let onAction {
+                PocketIonCapsuleButton(
+                    actionTitle,
+                    role: .secondary,
+                    isLoading: isWorking,
+                    accessibilityIdentifier: actionIdentifier,
+                    action: onAction
+                )
+            }
         }
+        .frame(maxWidth: .infinity)
     }
 }
 

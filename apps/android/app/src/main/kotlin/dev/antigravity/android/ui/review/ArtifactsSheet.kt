@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Public
@@ -70,11 +69,14 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
+import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
 import dev.antigravity.android.core.ui.components.PocketIonSkeletonListCard
 import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStateCardPlace
+import dev.antigravity.android.core.ui.components.PocketIonWayOut
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -83,11 +85,21 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LoadFailedCard
+import dev.antigravity.android.ui.LoadFailedLine
+import dev.antigravity.android.ui.StateCardRoom
+import dev.antigravity.android.ui.artifactsPageContent
+import dev.antigravity.android.ui.isFailure
+import dev.antigravity.android.ui.rememberConversationComputer
+import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.FilePatchDiff
+import dev.antigravity.shared.model.PageContent
+import dev.antigravity.shared.model.UeWords
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -148,33 +160,28 @@ fun ArtifactsSheet(
         if (isVerify) "cas-rate-limiter" else ""
     }
     val activeSteps = chatSlice.second
-    val conversationTitle by remember(coordinator, activeCascadeId, isVerify) {
+    val activeSummary by remember(coordinator, activeCascadeId) {
         coordinator.syncState
             .map { sync ->
-                if (isVerify) {
-                    "Add rate limiter"
-                } else {
-                    sync.summaries.firstOrNull {
-                        it.cascadeId == activeCascadeId ||
-                            AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
-                    }?.title?.trim().orEmpty()
+                sync.summaries.firstOrNull {
+                    it.cascadeId == activeCascadeId ||
+                        AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
                 }
             }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator, activeCascadeId, isVerify) {
-            if (isVerify) {
-                "Add rate limiter"
-            } else {
-                coordinator.syncState.value.summaries.firstOrNull {
-                    it.cascadeId == activeCascadeId ||
-                        AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
-                }?.title?.trim().orEmpty()
+        initialValue = remember(coordinator, activeCascadeId) {
+            coordinator.syncState.value.summaries.firstOrNull {
+                it.cascadeId == activeCascadeId ||
+                    AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
             }
         },
     )
+    val conversationTitle = if (isVerify) "Add rate limiter" else activeSummary?.title?.trim().orEmpty()
+    val computer = rememberConversationComputer(coordinator, activeSummary)
 
-    var isRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
+    // Without a computer to ask a read ends at once and says nothing, so only one that got an answer counts.
+    var hasReadArtifacts by remember(activeCascadeId) { mutableStateOf(isVerify || activeCascadeId.isBlank()) }
     // The cached list can be partial, so its size is shown only once the live refresh has finished.
     var hasSettledItemCount by remember(activeCascadeId) { mutableStateOf(isVerify) }
     var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsSheetFilterTab.ALL) }
@@ -212,28 +219,45 @@ fun ArtifactsSheet(
     val totalItemsCount = docArtifacts.size + changedFilePaths.size + mediaArtifacts.size + linkedPrs.size
     val hasAnyContent = totalItemsCount > 0
 
-    LaunchedEffect(activeCascadeId) {
+    val readArtifacts: suspend () -> Unit = {
+        val hasComputer = coordinator.connectionStore.activeClient() != null
+        coordinator.refreshConversationOverview(activeCascadeId)
+        hasReadArtifacts = hasReadArtifacts ||
+            (hasComputer && coordinator.reviewStore.state.value.artifactsLoadFailure == null)
+    }
+    // It runs again when there is a computer to ask.
+    LaunchedEffect(activeCascadeId, computer.canAnswer) {
         val connState = coordinator.connectionStore.state.value
         val canRefreshLive = !isVerify &&
             activeCascadeId.isNotBlank() &&
             (connState.isConnected || connState.hasPairedBackend)
         if (canRefreshLive) {
-            val hadCachedContent = hasAnyContent
-            if (!hadCachedContent) {
-                isRefreshing = true
-            } else {
-                // Only defer live refresh briefly when cached artifacts are already visible;
-                // when empty, begin fetching immediately with 0ms artificial delay.
-                delay(220L)
-            }
+            // Only defer live refresh briefly when cached artifacts are already visible;
+            // when empty, begin fetching immediately with 0ms artificial delay.
+            if (hasAnyContent) delay(220L)
             try {
-                runCatching { coordinator.refreshConversationOverview(activeCascadeId) }
-            } finally {
-                isRefreshing = false
+                readArtifacts()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                coordinator.connectionStore.recordDiagnosticEvent("Artifacts.failed", e.message.orEmpty())
             }
         }
         hasSettledItemCount = true
     }
+
+    val retry = rememberPageRetry(coordinator, activeCascadeId)
+    val loadFailure = reviewState.artifactsLoadFailure.takeIf { !isVerify }
+    val pageContent = retry.shown(
+        now = artifactsPageContent(
+            hasContent = hasAnyContent,
+            hasReadArtifacts = hasReadArtifacts,
+            failure = loadFailure,
+            computer = computer,
+        ),
+        computer = computer,
+    )
+    val loadAgain: () -> Unit = { retry.run(computer, readArtifacts) }
 
     val availableTabs = remember(docArtifacts.size, changedFilePaths.size, mediaArtifacts.size, linkedPrs.size) {
         val categories = buildList {
@@ -368,43 +392,34 @@ fun ArtifactsSheet(
                             Spacer(modifier = Modifier.height(spacing.s8))
                         }
 
-                        if (!hasAnyContent && isRefreshing) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.s12, vertical = spacing.s12),
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
+                        PocketIonLoadingContent(
+                            isLoading = pageContent == PageContent.BARS,
+                            atOnce = true,
+                            says = UeWords.connectingTo(computer.name, lang),
+                            wayOut = PocketIonWayOut(UeWords.retry(lang), loadAgain),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            placeholder = {
                                 PocketIonSkeletonListCard(
-                                    headerLabel = tr("Loading artifacts…", "正在加载产物…"),
-                                    rowCount = 3,
+                                    label = tr("artifacts", "产物"),
+                                    lines = 2,
+                                    hasLead = true,
+                                    modifier = Modifier.padding(start = spacing.s12, end = spacing.s12, top = spacing.s4),
                                 )
-                            }
-                        } else if (!hasAnyContent) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.s16)
-                                    .testTag("overview-empty-state"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                PocketIonStateCard(
-                                    title = tr("No artifacts yet", "暂无产物"),
-                                    subtitle = tr(
-                                        "Plans, specs, modified files, and linked pull requests from this conversation will appear here.",
-                                        "当前对话生成的文档、修改的文件和关联的 Pull Request 会显示在这里。",
-                                    ),
-                                    icon = Icons.Rounded.Layers,
-                                    iconSlot = PocketIonAccentSlot.ION_BLUE,
+                            },
+                        ) {
+                            if (pageContent != PageContent.CONTENT) {
+                                ArtifactsNothing(
+                                    content = pageContent,
+                                    computerName = computer.name,
+                                    isTryingAgain = retry.isRunning,
+                                    onRetry = loadAgain,
                                 )
+                                return@PocketIonLoadingContent
                             }
-                        } else {
                             LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     start = spacing.s12,
                                     end = spacing.s12,
@@ -413,6 +428,17 @@ fun ArtifactsSheet(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(spacing.s12),
                             ) {
+                                if (loadFailure != null) {
+                                    item(key = "load-failed") {
+                                        LoadFailedLine(
+                                            text = UeWords.couldnt(tr("load artifacts", "加载产物"), lang),
+                                            isWorking = retry.isRunning,
+                                            onRetry = loadAgain,
+                                            retryTestTag = "btn-overview-retry",
+                                            modifier = Modifier.testTag("overview-load-failed"),
+                                        )
+                                    }
+                                }
                                 // 1. Documents Section
                                 if (docArtifacts.isNotEmpty() && (effectiveTab == ArtifactsSheetFilterTab.ALL || effectiveTab == ArtifactsSheetFilterTab.DOCS)) {
                                     item(key = "section-documents") {
@@ -676,6 +702,37 @@ fun ArtifactsSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+/** No artifacts to show: why, or what comes here. */
+@Composable
+private fun ArtifactsNothing(
+    content: PageContent,
+    computerName: String,
+    isTryingAgain: Boolean,
+    onRetry: () -> Unit,
+) {
+    StateCardRoom {
+        if (content.isFailure) {
+            LoadFailedCard(
+                content = content,
+                computerName = computerName,
+                what = tr("load artifacts", "加载产物"),
+                place = PocketIonStateCardPlace.SHEET,
+                isTryingAgain = isTryingAgain,
+                onRetry = onRetry,
+                retryTestTag = "btn-overview-retry",
+                modifier = Modifier.testTag("overview-load-failed"),
+            )
+        } else {
+            PocketIonStateCard(
+                title = tr("No artifacts yet", "暂无产物"),
+                subtitle = tr("Plans, files and recordings show up here.", "计划、文件和录屏会出现在这里。"),
+                place = PocketIonStateCardPlace.SHEET,
+                modifier = Modifier.testTag("overview-empty-state"),
+            )
         }
     }
 }

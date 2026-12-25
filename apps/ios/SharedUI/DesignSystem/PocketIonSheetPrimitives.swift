@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 // MARK: - 1. Standardized Sheet Detents & Presentation Modifier (Board 153 & v2-ds-standard)
@@ -89,11 +90,7 @@ public struct PocketIonSheetNestedIconButton: View {
         } label: {
             Group {
                 if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: iconTint
-                    )
+                    PocketIonRingSpinner(tint: iconTint)
                 } else {
                     Image(systemName: systemImage)
                         .font(.system(size: iconSize, weight: iconWeight))

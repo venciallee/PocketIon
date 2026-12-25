@@ -2042,6 +2042,7 @@ extension AntigravitySessionStore {
         } catch {
             let isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
             customizations = .empty
+            wereCustomizationsRefused = DiffLoadFailure.from(error, unsupportedMessage: "").kind == .auth
             customizationsLoadPhase = isUnimplemented ? .unsupported : .error
             customizationsErrorMessage = isUnimplemented
                 ? "Remote plugin inventory is not supported by \(targetHostName)."

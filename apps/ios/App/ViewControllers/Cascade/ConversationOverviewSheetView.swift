@@ -44,7 +44,8 @@ public struct ConversationOverviewSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isRefreshing: Bool = false
+    /// The card whose Retry runs.
+    @State private var retriedContent: PageContent? = nil
     /// The cached list can be partial, so its size is shown only once the live refresh has finished.
     @State private var hasSettledItemCount = false
     @State private var selectedTab: FilterTab = .all
@@ -221,25 +222,73 @@ public struct ConversationOverviewSheetView: View {
                 }
         }
         .accessibilityIdentifier("sheet_conversation_overview")
-        .task {
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: store.canAskConversationComputer) {
             defer { hasSettledItemCount = true }
             guard !store.isVerificationMode,
                   store.hasPairedBackend || store.isLiveBackendConnected else { return }
-            let hadCachedContent = hasAnyOverviewContent
-            if !hadCachedContent {
-                isRefreshing = true
-            } else {
+            if hasAnyOverviewContent {
                 // Only defer live refresh briefly when cached artifacts are already visible so the
                 // sheet spring finishes cleanly; when empty, begin fetching immediately (0ms delay).
                 try? await Task.sleep(for: .milliseconds(220))
             }
-            guard !Task.isCancelled else {
-                isRefreshing = false
-                return
-            }
-            defer { isRefreshing = false }
+            guard !Task.isCancelled else { return }
             await store.refreshConversationOverview()
         }
+    }
+
+    private var computer: String { store.conversationComputerName(lang) }
+
+    private var pageContent: PageContent {
+        store.artifactsPageContent(hasContent: hasAnyOverviewContent).orStays(retriedContent)
+    }
+
+    private func retryLoad() {
+        let content = pageContent
+        retriedContent = content == .bars || content == .content ? nil : content
+        Task {
+            await store.reachConversationComputer()
+            await store.refreshConversationOverview()
+            retriedContent = nil
+        }
+    }
+
+    /// No artifacts to show: why, or what comes here.
+    @ViewBuilder
+    private func stateCard(_ content: PageContent) -> some View {
+        switch content {
+        case .refused:
+            failedCard(PocketIonWords.refusedAccess(computer, lang), PocketIonWords.signInThere(lang))
+        case .offline:
+            failedCard(PocketIonWords.isOffline(computer, lang), nil)
+        case .failed:
+            failedCard(
+                PocketIonWords.couldnt(lang.t("load artifacts", "加载产物"), lang),
+                store.artifactsLoadFailure?.reason(computer, lang) ?? PocketIonWords.didntAnswer(computer, lang)
+            )
+        case .empty:
+            PocketIonStateCard(
+                title: lang.t("No artifacts yet", "暂无产物"),
+                message: lang.t("Plans, files and recordings show up here.", "计划、文件和录屏会出现在这里。"),
+                place: .sheet
+            )
+            .accessibilityIdentifier("overview-empty-state")
+        case .content, .noMatches, .bars:
+            EmptyView()
+        }
+    }
+
+    private func failedCard(_ title: String, _ message: String?) -> some View {
+        PocketIonStateCard(
+            title: title,
+            message: message,
+            actionTitle: store.artifactsLoadFailure?.kind == .unsupported ? nil : PocketIonWords.retry(lang),
+            place: .sheet,
+            isWorking: retriedContent != nil,
+            actionIdentifier: "btn-overview-retry",
+            onAction: retryLoad
+        )
+        .accessibilityIdentifier("overview-load-failed")
     }
 
     private var rootSheetContent: some View {
@@ -252,41 +301,63 @@ public struct ConversationOverviewSheetView: View {
                     .padding(.bottom, PocketIonSpacing.s12)
             }
 
-            if !hasAnyOverviewContent && isRefreshing {
-                VStack(spacing: PocketIonSpacing.s12) {
-                    PocketIonRingSpinner(isLoading: true, size: 22, respectsShowDelay: false)
-                    Text(lang.t("Loading artifacts…", "正在加载产物…"))
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            let content = pageContent
+            PocketIonLoadingContent(
+                isLoading: content == .bars,
+                atOnce: true,
+                says: PocketIonWords.connectingTo(computer, lang),
+                wayOut: (PocketIonWords.retry(lang), retryLoad)
+            ) {
+                PocketIonSkeletonListCard(
+                    label: lang.t("artifacts", "产物"),
+                    lines: 2,
+                    hasLead: true,
+                    cornerRadius: 20
+                )
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.top, PocketIonSpacing.s2)
+            } content: {
+                if hasAnyOverviewContent {
+                    artifactsList
+                } else {
+                    stateCard(content)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !hasAnyOverviewContent {
-                emptyArtifactsState
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                        if !documentArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
-                            documentsSection
-                        }
-                        if !changedFiles.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .code) {
-                            codeChangesSection
-                        }
-                        if !mediaArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .media) {
-                            mediaSection
-                        }
-                        if !linkedPullRequests.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
-                            pullRequestsSection
-                        }
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .padding(.top, PocketIonSpacing.s2)
-                    .padding(.bottom, PocketIonSpacing.s24)
-                }
-                .antigravitySoftVerticalScrollEdges()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .antigravityLiquidGlassSheetSurface(isNativeSheet: isPresentedAsNativeSheet)
+    }
+
+    private var artifactsList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                if store.artifactsLoadFailure != nil {
+                    LoadFailedLine(
+                        text: PocketIonWords.couldnt(lang.t("load artifacts", "加载产物"), lang),
+                        retryIdentifier: "btn-overview-retry",
+                        onRetry: retryLoad
+                    )
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("overview-load-failed")
+                }
+                if !documentArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
+                    documentsSection
+                }
+                if !changedFiles.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .code) {
+                    codeChangesSection
+                }
+                if !mediaArtifacts.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .media) {
+                    mediaSection
+                }
+                if !linkedPullRequests.isEmpty && (effectiveSelectedTab == .all || effectiveSelectedTab == .docs) {
+                    pullRequestsSection
+                }
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.top, PocketIonSpacing.s2)
+            .padding(.bottom, PocketIonSpacing.s24)
+        }
+        .antigravitySoftVerticalScrollEdges()
     }
 
     // MARK: - 1. Sheet Header & Segmented Filter (Boards 103 & 104)
@@ -381,26 +452,6 @@ public struct ConversationOverviewSheetView: View {
         case .media:
             return lang.t("Media \(mediaArtifacts.count)", "媒体 \(mediaArtifacts.count)")
         }
-    }
-
-    // MARK: - 2. Empty State
-
-    private var emptyArtifactsState: some View {
-        VStack(spacing: 0) {
-            PocketIonStateCard(
-                systemImage: "square.stack.3d.up.fill",
-                slot: .neutral,
-                title: lang.t("No artifacts yet", "暂无产物"),
-                message: lang.t(
-                    "Plans, specs, modified files, and media from this conversation will appear here.",
-                    "当前对话生成的文档、修改的文件和媒体会显示在这里。"
-                )
-            )
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.top, PocketIonSpacing.s16)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityIdentifier("overview-empty-state")
     }
 
     // MARK: - 3. Documents Section (Boards 103 & 104)

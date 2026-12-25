@@ -4,7 +4,7 @@ import AntigravityData
 /// Branch & Worktree picker sheet for the Home composer (`v2-ds-branch`, `v2-ios-branch-picker`,
 /// `v2-ios-branch-more`, `v2-ios-branch-search`).
 ///
-/// - Displays cached branches immediately on open, with 6 skeleton rows when nothing is cached yet.
+/// - Displays cached branches immediately on open, with grey rows while the computer has not answered yet.
 /// - Performs on-demand single-repository `GetRepoInfos` refresh (deferred past sheet spring settle)
 ///   and periodic background refresh while open.
 /// - Supports instant client-side filtering with match highlighting and progressive 50-row lazy chunking.
@@ -27,6 +27,8 @@ struct HomeBranchPickerSheet: View {
     @State private var footerHeight: CGFloat = 0
     @State private var deferredRefreshTask: Task<Void, Never>? = nil
     @State private var expandChunkTask: Task<Void, Never>? = nil
+    /// The card whose Retry runs: the store forgets why it was there when the new try starts.
+    @State private var retriedContent: PageContent? = nil
     @FocusState private var isSearchFocused: Bool
 
     init(
@@ -72,10 +74,6 @@ struct HomeBranchPickerSheet: View {
         store.cachedRepoBranches(forRepoUri: project.workspaceUri, instanceUuid: instanceUuid)
     }
 
-    private var isInitialLoading: Bool {
-        !isCloudProject && cachedSnapshot == nil && store.loadingRepoBranchKeys.contains(cacheKey)
-    }
-
     private var isRefreshingInBackground: Bool {
         !isCloudProject && store.refreshingRepoBranchKeys.contains(cacheKey)
     }
@@ -88,7 +86,8 @@ struct HomeBranchPickerSheet: View {
         if let snapshot = cachedSnapshot, !snapshot.branches.isEmpty {
             return snapshot.orderedBranches(defaultBranchHint: project.defaultBranchName)
         }
-        // Fallback before live GetRepoInfos resolves (or for Cloud projects / ESDD fixtures without seeded snapshots)
+        // The branch the project starts on is no answer of the computer: it must not hide that there was none.
+        guard !isAskingComputer else { return [] }
         var seen = Set<String>()
         var fallback: [RepoBranchInfo] = []
         let active = project.defaultBranchName
@@ -104,6 +103,30 @@ struct HomeBranchPickerSheet: View {
             fallback.append(RepoBranchInfo(name: trimmed, isCurrentBranch: false))
         }
         return fallback
+    }
+
+    /// The branches of this project come from a computer. Cloud projects and made-up data have no one to ask.
+    private var isAskingComputer: Bool {
+        !isCloudProject
+            && !store.isVerificationMode
+            && !project.workspaceUri.isEmpty
+            && (store.hasPairedBackend || store.isLiveBackendConnected)
+    }
+
+    private var computer: String {
+        store.resolvedHostName(forInstanceUuid: instanceUuid, fallback: project.hostName)
+    }
+
+    private func pageContent(filtered: [RepoBranchInfo], all: [RepoBranchInfo], query: String) -> PageContent {
+        let answered = !isAskingComputer || cachedSnapshot != nil
+        return PageContent.of(
+            hasContent: !filtered.isEmpty,
+            answered: answered,
+            isSearching: !query.isEmpty && !all.isEmpty,
+            refused: store.repoBranchRefusedKeys.contains(cacheKey),
+            offline: !answered && !store.isConnectingNow && !store.isProjectHostReachable(project),
+            failed: branchLoadError != nil
+        ).orStays(retriedContent)
     }
 
     private func normalizedFilteredBranches(
@@ -134,19 +157,15 @@ struct HomeBranchPickerSheet: View {
 
     /// Short lists hug their content so the dimmed area right below them dismisses the sheet;
     /// longer lists keep the standard half-height detent.
-    private var compactDetent: PresentationDetent {
+    private func compactDetent(for content: PageContent) -> PresentationDetent {
         let fitted = headerHeight + listContentHeight + footerHeight + PocketIonSpacing.s16
-        guard listContentHeight > 0, !isInitialLoading, fitted < Self.compactDetentMaxHeight else {
+        guard listContentHeight > 0, content == .content, fitted < Self.compactDetentMaxHeight else {
             return .medium
         }
         return .height(fitted.rounded(.up))
     }
 
     private static let compactDetentMaxHeight: CGFloat = 440
-
-    private var availableDetents: [PresentationDetent] {
-        [compactDetent, .large]
-    }
 
     var body: some View {
         let allBranches = allOrderedBranches
@@ -156,6 +175,8 @@ struct HomeBranchPickerSheet: View {
         let displayedBranches = Array(filteredBranches.prefix(visibleLimit))
         let hasMoreChunks = visibleLimit < filteredBranches.count
         let prefetchIndex = max(0, displayedBranches.count - RepoBranchesSnapshot.clientPrefetchThreshold)
+        let content = pageContent(filtered: filteredBranches, all: allBranches, query: trimmedQuery)
+        let compactDetent = compactDetent(for: content)
 
         VStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -170,72 +191,79 @@ struct HomeBranchPickerSheet: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if isInitialLoading {
-                        ForEach(0..<6, id: \.self) { index in
-                            BranchPickerSkeletonRowView(widthRatio: skeletonWidthRatio(for: index))
-                        }
-                    } else if filteredBranches.isEmpty {
-                        emptyStateRow(trimmedQuery: trimmedQuery)
-                    } else {
-                        ForEach(Array(displayedBranches.enumerated()), id: \.element.name) { idx, branch in
-                            let isSelected = branch.name == initialSelectedBranch
-                            let isDisabled = branch.isCheckedOutInAnotherWorktree && !createNewWorktree
-                            BranchPickerRowView(
-                                branch: branch,
-                                isSelected: isSelected,
-                                isDisabled: isDisabled,
-                                highlightQuery: trimmedQuery,
-                                language: lang,
-                                onTap: {
-                                    AntigravityHaptics.selection()
-                                    onSelect(branch.name, createNewWorktree)
+            PocketIonLoadingContent(
+                isLoading: content == .bars,
+                atOnce: true,
+                says: PocketIonWords.connectingTo(computer, lang),
+                wayOut: (PocketIonWords.retry(lang), { retryLoad(content) })
+            ) {
+                PocketIonSkeletonListCard(
+                    label: lang.t("branches", "分支"),
+                    lines: 1,
+                    hasLead: false,
+                    isInBox: false
+                )
+            } content: {
+                if content == .content {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(displayedBranches.enumerated()), id: \.element.name) { idx, branch in
+                                let isSelected = branch.name == initialSelectedBranch
+                                let isDisabled = branch.isCheckedOutInAnotherWorktree && !createNewWorktree
+                                BranchPickerRowView(
+                                    branch: branch,
+                                    isSelected: isSelected,
+                                    isDisabled: isDisabled,
+                                    highlightQuery: trimmedQuery,
+                                    language: lang,
+                                    onTap: {
+                                        AntigravityHaptics.selection()
+                                        onSelect(branch.name, createNewWorktree)
+                                    }
+                                )
+                                .equatable()
+                                .onAppear {
+                                    // Pure in-memory client-side chunk reveal (zero network side effects).
+                                    if hasMoreChunks && idx >= prefetchIndex {
+                                        scheduleNextChunkReveal(totalFilteredCount: filteredBranches.count)
+                                    }
                                 }
-                            )
-                            .equatable()
-                            .onAppear {
-                                // Pure in-memory client-side chunk reveal (zero network side effects).
-                                if hasMoreChunks && idx >= prefetchIndex {
+                            }
+
+                            if hasMoreChunks {
+                                inlineStatusSpinnerRow(text: nil, identifier: "branch-picker-loading-more")
+                                .onAppear {
                                     scheduleNextChunkReveal(totalFilteredCount: filteredBranches.count)
                                 }
+                            } else if isRefreshingInBackground && !trimmedQuery.isEmpty {
+                                inlineStatusSpinnerRow(
+                                    text: lang.t("Searching all \(totalCount) branches", "正在搜索全部 \(totalCount) 个分支"),
+                                    identifier: "branch-picker-searching-all"
+                                )
+                            } else if branchLoadError != nil {
+                                inlineRetryRow
+                            } else if trimmedQuery.isEmpty && totalCount > 0 {
+                                Text(lang.t("All \(totalCount) branches", "共 \(totalCount) 个分支"))
+                                    .pocketIonFont(.caption, maxPointSize: 13)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                                    .padding(.vertical, PocketIonSpacing.s14)
+                                    .accessibilityIdentifier("branch-picker-end-footer")
                             }
                         }
-
-                        if hasMoreChunks {
-                            inlineStatusSpinnerRow(
-                                text: lang.t("Loading more...", "加载更多..."),
-                                identifier: "branch-picker-loading-more"
-                            )
-                            .onAppear {
-                                scheduleNextChunkReveal(totalFilteredCount: filteredBranches.count)
-                            }
-                        } else if isRefreshingInBackground && !trimmedQuery.isEmpty {
-                            inlineStatusSpinnerRow(
-                                text: lang.t("Searching all \(totalCount) branches...", "正在搜索全部 \(totalCount) 个分支..."),
-                                identifier: "branch-picker-searching-all"
-                            )
-                        } else if let errorText = branchLoadError {
-                            inlineRetryRow(errorText: errorText)
-                        } else if trimmedQuery.isEmpty && totalCount > 0 {
-                            Text(lang.t("All \(totalCount) branches", "共 \(totalCount) 个分支"))
-                                .pocketIonFont(.caption, maxPointSize: 13)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(.vertical, PocketIonSpacing.s14)
-                                .accessibilityIdentifier("branch-picker-end-footer")
+                        .padding(.bottom, PocketIonSpacing.s8)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listContentHeight = $0 }
+                    }
+                    .onScrollPhaseChange { _, newPhase in
+                        if newPhase == .interacting && selectedDetent != .large {
+                            selectedDetent = .large
                         }
                     }
-                }
-                .padding(.bottom, PocketIonSpacing.s8)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listContentHeight = $0 }
-            }
-            .onScrollPhaseChange { _, newPhase in
-                if newPhase == .interacting && selectedDetent != .large {
-                    selectedDetent = .large
+                } else {
+                    stateCard(content, query: trimmedQuery)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             if !isCloudProject {
                 VStack(spacing: 0) {
@@ -251,7 +279,7 @@ struct HomeBranchPickerSheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-branch-picker-sheet")
-        .presentationDetents(Set(availableDetents), selection: $selectedDetent)
+        .presentationDetents([compactDetent, .large], selection: $selectedDetent)
         .onChange(of: compactDetent) { _, newValue in
             // Keep the selection inside the detent set when the fitted height changes.
             if selectedDetent != .large { selectedDetent = newValue }
@@ -363,62 +391,94 @@ struct HomeBranchPickerSheet: View {
         }
     }
 
-    private func emptyStateRow(trimmedQuery: String) -> some View {
-        VStack(spacing: PocketIonSpacing.s10) {
-            if let errorText = branchLoadError, trimmedQuery.isEmpty {
-                inlineRetryRow(errorText: errorText)
-            } else {
-                Text(
-                    trimmedQuery.isEmpty
-                        ? lang.t("No branches found", "未找到分支")
-                        : lang.t("No branch matches \"\(trimmedQuery)\"", "未找到匹配「\(trimmedQuery)」的分支")
-                )
-                .pocketIonFont(.subhead, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, PocketIonSpacing.s24)
-                .padding(.horizontal, PocketIonSpacing.s20)
-                .accessibilityIdentifier("branch-picker-empty-state")
+    /// No branches to pick: why, or what fits the search.
+    @ViewBuilder
+    private func stateCard(_ content: PageContent, query: String) -> some View {
+        switch content {
+        case .refused:
+            failedCard(content, PocketIonWords.refusedAccess(computer, lang), PocketIonWords.signInThere(lang))
+        case .offline:
+            failedCard(content, PocketIonWords.isOffline(computer, lang), startOnDefaultBranch)
+        case .failed:
+            failedCard(
+                content,
+                PocketIonWords.couldnt(lang.t("load branches", "加载分支"), lang),
+                [PocketIonWords.didntAnswer(computer, lang), startOnDefaultBranch]
+                    .compactMap { $0 }
+                    .joined(separator: lang.t(" ", ""))
+            )
+        case .noMatches:
+            PocketIonStateCard(
+                title: PocketIonWords.noMatches(query, lang),
+                actionTitle: PocketIonWords.clearSearch(lang),
+                place: .sheet,
+                actionIdentifier: "btn-clear-search"
+            ) {
+                searchQuery = ""
             }
+            .accessibilityIdentifier("branch-picker-empty-state")
+        case .empty:
+            PocketIonStateCard(title: lang.t("No branches yet", "暂无分支"), place: .sheet)
+                .accessibilityIdentifier("branch-picker-empty-state")
+        case .content, .bars:
+            EmptyView()
         }
     }
 
-    private func inlineStatusSpinnerRow(text: String, identifier: String) -> some View {
-        HStack(spacing: PocketIonSpacing.s10) {
-            AntigravityRunningArcIndicatorView(
-                isAnimated: true,
-                size: PocketIonMetrics.Progress.inlineRingSize,
-                tint: AntigravityTheme.inkSecondary
-            )
-            Text(text)
-                .pocketIonFont(.subhead, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            Spacer(minLength: 0)
+    /// The conversation can start without the list: on the branch the project is on.
+    private var startOnDefaultBranch: String? {
+        let branch = project.defaultBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !branch.isEmpty else { return nil }
+        return lang.t("You can start on \(branch).", "可以先从 \(branch) 开始。")
+    }
+
+    private func failedCard(_ content: PageContent, _ title: String, _ message: String?) -> some View {
+        PocketIonStateCard(
+            title: title,
+            message: message,
+            actionTitle: PocketIonWords.retry(lang),
+            place: .sheet,
+            isWorking: retriedContent != nil,
+            actionIdentifier: "branch-picker-retry-button"
+        ) {
+            retryLoad(content)
         }
+        .accessibilityIdentifier("branch-picker-error-row")
+    }
+
+    /// `text` nil: the next rows come by themselves, so only the ring shows.
+    private func inlineStatusSpinnerRow(text: String?, identifier: String) -> some View {
+        HStack(spacing: PocketIonSpacing.s10) {
+            PocketIonRingSpinner(
+                size: PocketIonSpec.Ring.row,
+                label: text == nil ? PocketIonWords.loading(lang.t("more branches", "更多分支"), lang) : nil
+            )
+            if let text {
+                Text(text)
+                    .pocketIonFont(.subhead, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.vertical, PocketIonSpacing.s12)
         .accessibilityIdentifier(identifier)
     }
 
-    private func inlineRetryRow(errorText: String) -> some View {
+    /// The branches stay, and one line at their end says that they may be old.
+    private var inlineRetryRow: some View {
         HStack(spacing: PocketIonSpacing.s8) {
-            Text(lang.t("Couldn't load branches", "分支加载失败"))
+            Text(PocketIonWords.couldnt(lang.t("load branches", "加载分支"), lang))
                 .pocketIonFont(.footnote, maxPointSize: 14)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .lineLimit(2)
             Spacer(minLength: 0)
             Button {
                 AntigravityHaptics.selection()
-                Task { @MainActor in
-                    _ = await store.refreshRepoBranches(
-                        repoUri: project.workspaceUri,
-                        instanceUuidOverride: instanceUuid,
-                        forceRefresh: true
-                    )
-                }
+                retryLoad(.content)
             } label: {
-                Text(lang.t("Retry", "重试"))
+                Text(PocketIonWords.retry(lang))
                     .pocketIonFont(.footnoteSemibold, maxPointSize: 14)
                     .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                     .padding(.horizontal, PocketIonSpacing.s10)
@@ -429,7 +489,7 @@ struct HomeBranchPickerSheet: View {
         }
         .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.vertical, PocketIonSpacing.s12)
-        .accessibilityHint(errorText)
+        .accessibilityHint(PocketIonWords.didntAnswer(computer, lang))
         .accessibilityIdentifier("branch-picker-error-row")
     }
 
@@ -467,14 +527,18 @@ struct HomeBranchPickerSheet: View {
         .contentShape(Rectangle())
     }
 
-    private func skeletonWidthRatio(for index: Int) -> CGFloat {
-        switch index % 6 {
-        case 0: return 0.34
-        case 1: return 0.62
-        case 2: return 0.54
-        case 3: return 0.70
-        case 4: return 0.48
-        default: return 0.58
+    private func retryLoad(_ content: PageContent) {
+        retriedContent = content == .bars || content == .content ? nil : content
+        Task { @MainActor in
+            if !store.isProjectHostReachable(project) {
+                await store.reconnectNow(userInitiated: true)
+            }
+            _ = await store.refreshRepoBranches(
+                repoUri: project.workspaceUri,
+                instanceUuidOverride: instanceUuid,
+                forceRefresh: true
+            )
+            retriedContent = nil
         }
     }
 }
@@ -593,26 +657,5 @@ private struct BranchPickerRowView: View, Equatable {
             searchStart = range.upperBound
         }
         return attributed
-    }
-}
-
-private struct BranchPickerSkeletonRowView: View {
-    let widthRatio: CGFloat
-
-    var body: some View {
-        HStack(spacing: PocketIonSpacing.s12) {
-            Circle()
-                .fill(AntigravityTheme.surfaceSheetChip)
-                .frame(width: 14, height: 14)
-
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(AntigravityTheme.surfaceSheetChip)
-                .frame(width: max(84, 220 * widthRatio), height: 14)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.vertical, PocketIonSpacing.s14)
-        .accessibilityHidden(true)
     }
 }

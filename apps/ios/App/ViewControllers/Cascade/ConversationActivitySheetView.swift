@@ -184,7 +184,7 @@ public struct ConversationActivitySheetView: View {
             }
 
             if !snapshot.hasAnyActivity {
-                SwarmAwareEmptyActivityState(
+                NothingInActivity(
                     store: store,
                     lang: lang,
                     isSwarmFocused: effectiveTab == .swarm || initialTab == .swarm
@@ -1387,8 +1387,7 @@ private struct SwarmSheetRefreshLeafButton: View {
         } label: {
             Group {
                 if store.isRefreshingSwarmBoard {
-                    ProgressView()
-                        .controlSize(.small)
+                    PocketIonRingSpinner(size: PocketIonSpec.Ring.row)
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 14, weight: .semibold))
@@ -1401,78 +1400,57 @@ private struct SwarmSheetRefreshLeafButton: View {
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
         .disabled(store.isRefreshingSwarmBoard)
         .accessibilityLabel(lang.t("Refresh Swarm", "刷新 Swarm"))
+        .accessibilityValue(store.isRefreshingSwarmBoard ? PocketIonWords.loading("Swarm", lang) : "")
         .accessibilityIdentifier("btn-swarm-refresh")
     }
 }
 
-/// Isolated empty/loading view for Activity & Swarm sheet so volatile `isRefreshingSwarmBoard`
-/// reads stay localized to the empty state.
-private struct SwarmAwareEmptyActivityState: View {
+/// Nothing to show in the sheet. A view of its own, so that `isRefreshingSwarmBoard` redraws only this.
+private struct NothingInActivity: View {
     @Bindable var store: AntigravitySessionStore
     let lang: AppLanguage
     let isSwarmFocused: Bool
+    /// Refresh was tapped on the card: it stays, with a ring in its button.
+    @State private var isRefreshing = false
 
     var body: some View {
-        VStack(spacing: PocketIonSpacing.s12) {
-            if store.isRefreshingSwarmBoard && isSwarmFocused {
-                ProgressView()
-                    .controlSize(.regular)
-                Text(lang.t("Loading Swarm board…", "正在加载 Swarm 协作看板…"))
-                    .pocketIonFont(.headline, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Text(lang.t(
-                    "Fetching active members and recent board updates.",
-                    "正在拉取当前对话的协作团队成员与讨论板。"
-                ))
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, PocketIonSpacing.s28)
+        PocketIonLoadingContent(
+            isLoading: isSwarmFocused && store.isRefreshingSwarmBoard && !isRefreshing,
+            atOnce: true,
+            says: PocketIonWords.connectingTo(store.conversationComputerName(lang), lang),
+            wayOut: (PocketIonWords.retry(lang), refresh)
+        ) {
+            PocketIonSkeletonListCard(label: "Swarm", lines: 2, hasLead: true)
+                .padding(.horizontal, PocketIonSpacing.s16)
+        } content: {
+            if isSwarmFocused {
+                PocketIonStateCard(
+                    title: lang.t("No Swarm yet", "暂无 Swarm"),
+                    message: lang.t("Type /swarm to start one.", "输入 /swarm 即可开始。"),
+                    actionTitle: lang.t("Refresh", "刷新"),
+                    place: .sheet,
+                    isWorking: isRefreshing,
+                    actionIdentifier: "btn-swarm-empty-refresh",
+                    onAction: refresh
+                )
+                .accessibilityIdentifier("activity-empty-state")
             } else {
-                AntigravityBrandMonochromeMark(
-                    tint: AntigravityTheme.inkSecondary,
-                    size: 36
+                PocketIonStateCard(
+                    title: lang.t("No background tasks yet", "暂无后台任务"),
+                    message: lang.t("Commands show up here while they run.", "命令运行时会显示在这里。"),
+                    place: .sheet
                 )
-                Text(
-                    isSwarmFocused
-                        ? lang.t("No active Swarm found", "暂未检测到活跃的 Swarm")
-                        : lang.t("No background tasks yet", "暂无后台任务")
-                )
-                .pocketIonFont(.headline, maxPointSize: 20)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                Text(
-                    isSwarmFocused
-                        ? lang.t(
-                            "Start a /swarm session or tap Refresh to load the latest roster and board posts.",
-                            "发起 /swarm 协作或点击刷新以拉取最新的成员状态与共享讨论板。"
-                        )
-                        : lang.t(
-                            "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
-                            "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。"
-                        )
-                )
-                .pocketIonFont(.footnote, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, PocketIonSpacing.s28)
-
-                if isSwarmFocused {
-                    PocketIonCapsuleButton(
-                        lang.t("Refresh Swarm", "刷新 Swarm"),
-                        systemImage: "arrow.clockwise",
-                        role: .secondary,
-                        size: .regular,
-                        accessibilityIdentifier: "btn-swarm-empty-refresh"
-                    ) {
-                        Task { @MainActor in
-                            await store.refreshSwarmBoard(forceRefresh: true)
-                        }
-                    }
-                    .padding(.top, PocketIonSpacing.s4)
-                }
+                .accessibilityIdentifier("activity-empty-state")
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("activity-empty-state")
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func refresh() {
+        isRefreshing = true
+        Task { @MainActor in
+            await store.refreshSwarmBoard(forceRefresh: true)
+            isRefreshing = false
+        }
     }
 }

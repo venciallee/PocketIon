@@ -95,6 +95,9 @@ public struct TurnDiffReviewViewController: View {
     @State private var requestedFilePath: String? = nil
     /// `false` until the first load pass ends, so the first frame shows a skeleton, not "No changed files".
     @State private var hasFinishedInitialLoad: Bool = false
+    /// The card whose Retry runs, and why it was there: the store forgets that when the new try starts.
+    @State private var retriedContent: PageContent? = nil
+    @State private var retriedFailure: DiffLoadFailure? = nil
 
     private let verificationFiles: [DiffFilePageSpec] = [
         DiffFilePageSpec(
@@ -219,7 +222,84 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func retryLiveLoad() {
-        Task { await store.loadLiveArtifactsAndDiffs(includeArtifacts: false, forceRefresh: true) }
+        let content = pageContent(fileItems)
+        retriedContent = content == .bars ? nil : content
+        retriedFailure = liveLoadFailure
+        Task {
+            await store.reachConversationComputer()
+            await store.loadLiveArtifactsAndDiffs(includeArtifacts: false, forceRefresh: true)
+            retriedContent = nil
+            retriedFailure = nil
+        }
+    }
+
+    private var computer: String { store.conversationComputerName(lang) }
+
+    private func pageContent(_ files: [DiffFileItem]) -> PageContent {
+        let failure = liveLoadFailure
+        let answered = isVerify || (!isLoadingLiveDiffs && failure == nil && store.canAskConversationComputer)
+        return PageContent.of(
+            hasContent: !files.isEmpty,
+            answered: answered,
+            refused: failure?.kind == .auth,
+            offline: !answered && store.isConversationComputerOffline,
+            failed: failure != nil
+        ).orStays(retriedContent)
+    }
+
+    /// Nothing to review yet: grey rows, or why there is nothing.
+    private func nothingToReview(_ content: PageContent) -> some View {
+        ScrollView {
+            PocketIonLoadingContent(
+                isLoading: content == .bars,
+                says: PocketIonWords.connectingTo(computer, lang),
+                wayOut: (PocketIonWords.retry(lang), retryLiveLoad)
+            ) {
+                PocketIonSkeletonListCard(
+                    label: lang.t("changed files", "变更文件"),
+                    lines: 2,
+                    hasLead: true,
+                    identifier: "diff-loading-skeleton"
+                )
+            } content: {
+                stateCard(content)
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.top, 66)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    @ViewBuilder
+    private func stateCard(_ content: PageContent) -> some View {
+        if content == .offline {
+            PocketIonStateCard(
+                systemImage: "wifi.slash",
+                slot: .neutral,
+                title: PocketIonWords.isOffline(computer, lang),
+                actionTitle: PocketIonWords.retry(lang),
+                isWorking: retriedContent != nil,
+                actionIdentifier: "btn-diff-retry",
+                onAction: retryLiveLoad
+            )
+            .accessibilityIdentifier("diff-load-failed")
+        } else if let failure = liveLoadFailure ?? retriedFailure {
+            DiffLoadFailureView(
+                failure: failure,
+                computer: computer,
+                lang: lang,
+                isWorking: retriedContent != nil,
+                onRetry: retryLiveLoad
+            )
+        } else if content == .empty {
+            PocketIonStateCard(
+                systemImage: "doc.text.fill",
+                slot: .neutral,
+                title: lang.t("No changed files yet", "暂无变更文件"),
+                message: lang.t("Edits show up here as the agent makes them.", "Agent 修改文件后会显示在这里。")
+            )
+            .accessibilityIdentifier("diff-empty-state")
+        }
     }
 
     public var body: some View {
@@ -230,18 +310,8 @@ public struct TurnDiffReviewViewController: View {
             VStack(spacing: 0) {
                 if !files.isEmpty {
                     continuousDiffScroll(files)
-                } else if isLoadingLiveDiffs {
-                    ScrollView {
-                        DiffLoadingCard(lang: lang, rowCount: 3)
-                            .padding(.horizontal, PocketIonSpacing.s12)
-                            .padding(.top, 66)
-                    }
-                } else if let failure = liveLoadFailure {
-                    DiffLoadFailureView(failure: failure, lang: lang, onRetry: retryLiveLoad)
-                        .padding(.top, 50)
                 } else {
-                    DiffEmptyStateCard(lang: lang)
-                        .padding(.top, 50)
+                    nothingToReview(pageContent(files))
                 }
             }
 
@@ -301,7 +371,8 @@ public struct TurnDiffReviewViewController: View {
             scrollToRequestedFileIfListed()
             seedDefaultExpansionIfNeeded(fileItems)
         }
-        .task {
+        // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
+        .task(id: store.canAskConversationComputer) {
             if !isVerify {
                 await store.loadLiveArtifactsAndDiffs(includeArtifacts: false)
                 scrollToRequestedFileIfListed()
@@ -762,7 +833,7 @@ public struct TurnDiffReviewViewController: View {
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .syncBanner:
-            DiffSyncStrip(lang: lang)
+            DiffSyncStrip(computer: computer, lang: lang)
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.bottom, PocketIonSpacing.s10)
         case .failureBanner(let failure):
@@ -787,20 +858,7 @@ public struct TurnDiffReviewViewController: View {
             .padding(.horizontal, PocketIonSpacing.s12)
         case .linesLoading:
             diffCodeWellRow {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
-                        Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s10)
-                    .padding(.bottom, PocketIonSpacing.s4)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("diff-file-lines-loading")
-                    DiffSkeletonRows(rowCount: 4, seed: 2)
-                }
+                DiffLinesLoadingRows(lang: lang)
             }
             .padding(.horizontal, PocketIonSpacing.s12)
         case .linesMissing(_, let showRetry):
@@ -871,7 +929,7 @@ public struct TurnDiffReviewViewController: View {
                         .padding(.bottom, PocketIonSpacing.s10)
 
                     if isLoadingLiveDiffs {
-                        DiffSyncStrip(lang: lang)
+                        DiffSyncStrip(computer: computer, lang: lang)
                             .padding(.bottom, PocketIonSpacing.s10)
                     } else if let failure = liveLoadFailure {
                         DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
@@ -1163,20 +1221,7 @@ public struct TurnDiffReviewViewController: View {
 
         if liveDiff.lines.isEmpty && isLoadingLiveDiffs {
             diffCodeWellRow {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
-                        Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s10)
-                    .padding(.bottom, PocketIonSpacing.s4)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("diff-file-lines-loading")
-                    DiffSkeletonRows(rowCount: 4, seed: 2)
-                }
+                DiffLinesLoadingRows(lang: lang)
             }
         } else if liveDiff.lines.isEmpty {
             diffCodeWellRow {

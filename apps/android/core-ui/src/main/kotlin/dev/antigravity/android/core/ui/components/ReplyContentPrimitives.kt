@@ -49,15 +49,19 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.icons.ReplyGlyphs
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.EmbedSignInException
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 /*
  * What a reply holds besides its words (`v2-ds-chat-render`, Android): one plain surface, one caption line, one Expand
@@ -201,21 +205,30 @@ internal fun ReplyExpandCapsule(
     }
 }
 
-/** The one thing a row can do besides opening: a small tonal button. */
+/** The one thing a row can do besides opening: a small tonal button. While it works, a ring takes its text's place. */
 @Composable
-internal fun ReplyRowButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReplyRowButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isWorking: Boolean = false,
+) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val workingLabel = UeWords.loading(text, LocalAppLanguage.current)
     Box(
         modifier = modifier
             .clip(CircleShape)
             .background(colors.surfaceRowButton)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = !isWorking, role = Role.Button, onClick = onClick)
+            .then(if (isWorking) Modifier.semantics { stateDescription = workingLabel } else Modifier)
             .heightIn(min = 32.dp)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, style = style.reply.button, color = colors.inkReading, maxLines = 1)
+        PocketIonLabelOrRing(isWorking = isWorking, ringTint = colors.inkReading) {
+            Text(text = text, style = style.reply.button, color = colors.inkReading, maxLines = 1)
+        }
     }
 }
 
@@ -289,7 +302,7 @@ internal fun ReplyRowDivider() {
 internal fun ReplyLoading(name: String, modifier: Modifier = Modifier, height: Dp = ReplyContentMetrics.LoadingHeight) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val label = tr("Loading $name", "正在加载 $name")
+    val label = UeWords.loading(name, LocalAppLanguage.current)
     ReplySurface(modifier = modifier.semantics { contentDescription = label }) {
         Row(
             modifier = Modifier
@@ -299,7 +312,7 @@ internal fun ReplyLoading(name: String, modifier: Modifier = Modifier, height: D
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PocketIonBrandRingSpinner(size = 14.dp, strokeWidth = 1.8.dp, tint = colors.inkSecondary)
+            PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, tint = colors.inkSecondary)
             Text(
                 text = name,
                 style = style.reply.note,

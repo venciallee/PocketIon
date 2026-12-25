@@ -379,9 +379,7 @@ public struct AutomationDetailView: View {
             Spacer(minLength: PocketIonSpacing.s8)
 
             PocketIonCapsuleButton(
-                item.isRunningNow
-                    ? (isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"))
-                    : lang.t("Run Now", "立即运行"),
+                lang.t("Run Now", "立即运行"),
                 systemImage: "play",
                 role: .prominent,
                 size: .regular,
@@ -391,6 +389,12 @@ public struct AutomationDetailView: View {
                 store.triggerAutomationNow(item.id)
             }
             .disabled(item.isRunningNow)
+            // On the screen the ring stands in for the words, so the button keeps its width.
+            .accessibilityLabel(
+                item.isRunningNow
+                    ? (isStarting ? lang.t("Starting…", "正在启动…") : lang.t("Running…", "运行中…"))
+                    : lang.t("Run Now", "立即运行")
+            )
         }
     }
 

@@ -1,3 +1,4 @@
+import AntigravityData
 import SwiftUI
 
 /// Groups sibling Liquid Glass controls inside iOS 26 `GlassEffectContainer` so optical lensing
@@ -193,11 +194,7 @@ public struct AntigravityGlassIconButton: View {
         Button(action: action) {
             Group {
                 if isLoading {
-                    AntigravityRunningArcIndicatorView(
-                        isAnimated: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: iconTint
-                    )
+                    PocketIonRingSpinner(tint: iconTint)
                 } else {
                     Image(systemName: systemImage)
                         .font(.system(size: iconSize, weight: iconWeight))
@@ -307,10 +304,7 @@ public struct PocketIonGlassHostPillLabel: View {
         HStack(spacing: isLoading ? PocketIonSpacing.s8 : PocketIonMetrics.GlassControl.pillContentGap) {
             Group {
                 if isLoading {
-                    PocketIonRingSpinner(
-                        isLoading: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize - 2
-                    )
+                    PocketIonRingSpinner(size: PocketIonSpec.Ring.inline)
                 } else {
                     Circle()
                         .fill(statusSlot.swatchColor)
